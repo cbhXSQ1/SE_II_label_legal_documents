@@ -2,6 +2,9 @@ package com.seii.legal.data.mysql;
 
 import com.seii.legal.common.enums.RoundType;
 import com.seii.legal.common.enums.SubmissionStatus;
+import com.seii.legal.data.entity.CutVersion;
+import com.seii.legal.data.entity.Element;
+import com.seii.legal.data.entity.Relation;
 import com.seii.legal.data.entity.Submission;
 import com.seii.legal.data.entity.TaskRound;
 import com.seii.legal.data.repository.AnnotationRepository;
@@ -21,11 +24,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
-import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
 import org.springframework.transaction.annotation.EnableTransactionManagement;
 import org.springframework.transaction.support.TransactionTemplate;
 import static org.junit.jupiter.api.Assertions.*;
@@ -45,9 +45,7 @@ class RoundSubmissionTest {
 
     @BeforeAll
     static void setup() {
-        DataSource source = new DriverManagerDataSource(System.getenv("LEGAL_TEST_JDBC_URL"),
-                System.getenv("LEGAL_TEST_DB_USER"), System.getenv("LEGAL_TEST_DB_PASSWORD"));
-        new ResourceDatabasePopulator(new ClassPathResource("db/mysql/V001__rounds_and_submissions.sql")).execute(source);
+        DataSource source = MysqlTestSchema.source();
         var manager = new DataSourceTransactionManager(source);
         context = new AnnotationConfigApplicationContext();
         context.registerBean(JdbcTemplate.class, () -> new JdbcTemplate(source));
@@ -72,6 +70,87 @@ class RoundSubmissionTest {
     private Submission submission(String round, String actor, String content) {
         return new Submission(null, task, "doc", RoundType.CUTTING, round, actor, NOW,
                 "v1.2", content, SubmissionStatus.SUBMITTED, null);
+    }
+
+    private CutVersion cut(String id, String round, String actor) {
+        return new CutVersion(id, task, "doc", actor, RoundType.CUTTING, round,
+                List.of("起点", "逗号,引号\""), List.of("段𠮷", "段𠮷"), NOW);
+    }
+
+    @Test
+    void cutReadsKeepAnnotatorsAndRoundInstancesSeparate() {
+        String first = open(1);
+        String old = annotations.saveCutVersion(cut(null, first, "甲"));
+        String newest = annotations.saveCutVersion(cut(null, first, "甲"));
+        String other = annotations.saveCutVersion(cut(null, first, "乙"));
+        assertEquals(cut(old, first, "甲"), annotations.findCutVersion(old).orElseThrow());
+        assertEquals(newest, annotations.findCutVersion(task, "doc", "甲", RoundType.CUTTING).orElseThrow().versionId());
+        assertEquals(other, annotations.findCutVersionByRound(first, "乙").orElseThrow().versionId());
+        assertTrue(annotations.findCutVersionByRound(first, null).isEmpty());
+        String shared = annotations.saveCutVersion(cut(null, first, null));
+        assertEquals(shared, annotations.findCutVersionByRound(first, null).orElseThrow().versionId());
+
+        rounds.closeRound(first, NOW);
+        String next = open(2);
+        assertTrue(annotations.findCutVersion(task, "doc", "甲", RoundType.CUTTING).isEmpty());
+        assertTrue(annotations.findCutVersionByRound(next, "甲").isEmpty());
+        assertEquals(newest, annotations.findCutVersionByRound(first, "甲").orElseThrow().versionId());
+    }
+
+    @Test
+    void storedVersionsPreserveContentsOrderAndEmptyRevisions() {
+        String cut = annotations.saveCutVersion(cut(null, open(1), "甲"));
+        Element a = new Element("a", null, null, "p2", "事实", null, 2, 7, 9, true, null, "证据𠮷");
+        Element b = new Element("b", null, null, "p1", "理由", "附属", 1, 1, 4, false, "存疑", "文本");
+        String elements = annotations.saveElements(cut, List.of(a, b));
+        var expectedElements = List.of(
+                new Element("a", cut, elements, "p2", "事实", null, 2, 7, 9, true, null, "证据𠮷"),
+                new Element("b", cut, elements, "p1", "理由", "附属", 1, 1, 4, false, "存疑", "文本"));
+        assertEquals(expectedElements, annotations.findElements(cut));
+        Relation relation = new Relation("r1", elements, "R1", "支持", List.of("b", "a"), "正向", "b → a", 2);
+        String relations = annotations.saveRelations(elements, List.of(relation));
+        assertEquals(List.of(relation), annotations.findRelations(elements));
+
+        String emptyRelations = annotations.saveRelations(elements, List.of());
+        String emptyElements = annotations.saveElements(cut, List.of());
+        assertEquals(emptyRelations, annotations.findLatestRelationVersion(elements).orElseThrow());
+        assertEquals(emptyElements, annotations.findLatestElementVersion(cut).orElseThrow());
+        assertTrue(annotations.findElements(cut).isEmpty());
+        assertTrue(annotations.findRelations(elements).isEmpty());
+        assertTrue(annotations.findLatestRelationVersion(emptyElements).isEmpty());
+        assertEquals(expectedElements, annotations.findElementsByVersion(elements));
+        assertEquals(List.of(relation), annotations.findRelationsByVersion(relations));
+    }
+
+    @Test
+    void versionWritesRejectMismatchedOrMissingParents() {
+        String round = open(1);
+        String id = annotations.saveCutVersion(cut(null, round, "甲"));
+        assertThrows(DataConflictException.class, () -> annotations.saveCutVersion(cut(id, round, "乙")));
+        var mismatch = new CutVersion(null, task, "other-doc", "甲", RoundType.CUTTING, round,
+                List.of(), List.of(), NOW);
+        assertThrows(DataConflictException.class, () -> annotations.saveCutVersion(mismatch));
+        assertThrows(DataConflictException.class, () -> annotations.saveElements("missing-cut", List.of()));
+        assertThrows(DataConflictException.class, () -> annotations.saveRelations("missing-elements", List.of()));
+        assertTrue(annotations.findCutVersion("missing").isEmpty());
+        assertTrue(annotations.findElementsByVersion("missing").isEmpty());
+        assertTrue(annotations.findRelationsByVersion("missing").isEmpty());
+    }
+
+    @Test
+    void callerRollbackRemovesAllThreeVersionWrites() {
+        String round = open(1);
+        String cutId = UUID.randomUUID().toString();
+        String elementVersion = transaction.execute(tx -> {
+            annotations.saveCutVersion(cut(cutId, round, "甲"));
+            String elements = annotations.saveElements(cutId, List.of());
+            annotations.saveRelations(elements, List.of());
+            tx.setRollbackOnly();
+            return elements;
+        });
+        assertTrue(annotations.findCutVersion(cutId).isEmpty());
+        assertTrue(annotations.findLatestElementVersion(cutId).isEmpty());
+        assertTrue(annotations.findLatestRelationVersion(elementVersion).isEmpty());
     }
 
     @Test

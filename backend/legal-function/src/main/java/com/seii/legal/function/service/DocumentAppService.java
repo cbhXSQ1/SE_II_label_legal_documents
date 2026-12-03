@@ -11,6 +11,8 @@ import com.seii.legal.data.entity.Document;
 import com.seii.legal.data.entity.StoredFile;
 import com.seii.legal.data.repository.AccountRepository;
 import com.seii.legal.data.repository.DocumentRepository;
+import com.seii.legal.data.repository.DuplicateDocumentException;
+import org.springframework.transaction.interceptor.TransactionAspectSupport;
 import com.seii.legal.data.repository.FileRepository;
 import com.seii.legal.data.repository.SessionRepository;
 import com.seii.legal.function.dto.document.CaseInfoView;
@@ -131,7 +133,14 @@ public class DocumentAppService {
                 now,
                 null,
                 auth.user().system());
-        String documentId = documentRepository.save(document);
+        String documentId;
+        try {
+            documentId = documentRepository.save(document);
+        } catch (DuplicateDocumentException duplicate) {
+            // Discard any original file inserted by this concurrent upload.
+            TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
+            return AppResult.ok(duplicateResult(duplicate.existing()));
+        }
         documentRepository.saveCaseInfo(documentId, caseInfo, true, false, auth.user().accountId(), now);
         return AppResult.ok(new DocumentUploadResult(
                 documentId,

@@ -20,7 +20,7 @@ import com.seii.legal.function.dto.SessionView;
 import com.seii.legal.rule.identity.IdentityRule;
 import java.time.LocalDateTime;
 import java.util.List;
-import java.util.Objects;
+import com.seii.legal.common.security.AccountPasswords;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -52,7 +52,7 @@ public class AuthAppService {
             return AppResult.fail("账号或密码错误");
         }
         Account account = accountRepository.findByAccount(command.account()).orElse(null);
-        if (account == null || !Objects.equals(account.password(), command.password())) {
+        if (account == null || !AccountPasswords.matches(account.password(), command.password())) {
             return AppResult.fail("账号或密码错误");
         }
         if (!identityRule.isEnabled(account)) {
