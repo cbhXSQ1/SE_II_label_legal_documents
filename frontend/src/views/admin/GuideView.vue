@@ -10,11 +10,19 @@ const latest = ref('')
 const importVisible = ref(false)
 const form = reactive({ version: '', scope: '' })
 const parsed = ref(null)
+const parseAttempted = ref(false)
 const fileId = ref('')
 const fileName = ref('')
 const editable = reactive({ nonProps: '', props: '', relations: '', diagramRules: '' })
 const parsing = ref(false)
 const saving = ref(false)
+
+function resetEditable() {
+  editable.nonProps = ''
+  editable.props = ''
+  editable.relations = ''
+  editable.diagramRules = ''
+}
 
 async function load() {
   loading.value = true
@@ -28,6 +36,10 @@ async function load() {
 function openImport() {
   Object.assign(form, { version: '', scope: '' })
   parsed.value = null
+  parseAttempted.value = false
+  fileId.value = ''
+  fileName.value = ''
+  resetEditable()
   importVisible.value = true
 }
 
@@ -38,27 +50,51 @@ function uploadFile(options) {
   fileApi.upload(formData).then((r) => {
     fileId.value = r.fileId
     fileName.value = r.fileName
+    parsed.value = null
+    parseAttempted.value = false
+    resetEditable()
     options.onSuccess(r)
   }).catch(() => options.onError(new Error('上传失败')))
 }
 
+function onExceed() {
+  ElMessage.warning('一次只能上传一个指南文件，请先移除已上传文件')
+}
+
+function onRemove() {
+  fileId.value = ''
+  fileName.value = ''
+  parsed.value = null
+  parseAttempted.value = false
+  resetEditable()
+}
+
 async function onParse() {
   if (!fileId.value) { ElMessage.warning('请先上传指南文件'); return }
+  if (parsing.value) return
   parsing.value = true
+  parseAttempted.value = true
   try {
     const r = await adminApi.parseGuide({ fileId: fileId.value })
-    parsed.value = r.content
+    parsed.value = r.content || {}
     const c = r.content || {}
     editable.nonProps = (c.nonProps || []).join('\n')
     editable.props = (c.props || []).join('\n')
     editable.relations = (c.relations || []).join('\n')
     editable.diagramRules = (c.diagramRules || []).join('\n')
     if (!form.version) form.version = latest.value || 'v1.2'
-  } catch (e) { /* ignore */ } finally { parsing.value = false }
+  } catch (e) {
+    // 解析失败时保留可手工填写/修改的编辑区，错误提示已由请求层统一处理
+    parsed.value = null
+    resetEditable()
+  } finally {
+    parsing.value = false
+  }
 }
 
 async function onSave() {
   if (!form.version || !form.scope) { ElMessage.warning('请填写版本号和适用范围'); return }
+  if (saving.value) return
   saving.value = true
   try {
     const content = {
@@ -98,7 +134,8 @@ onMounted(load)
       <el-form-item label="版本号"><el-input v-model="form.version" placeholder="如 v1.3" /></el-form-item>
       <el-form-item label="适用范围"><el-input v-model="form.scope" placeholder="如：全部任务 / 仅教学" /></el-form-item>
       <el-form-item label="指南文件">
-        <el-upload :http-request="uploadFile" :limit="1">
+        <el-upload :http-request="uploadFile" :limit="1" accept=".docx"
+          :on-exceed="onExceed" :on-remove="onRemove">
           <el-button>{{ fileName || '选择指南文件' }}</el-button>
         </el-upload>
       </el-form-item>
@@ -106,8 +143,8 @@ onMounted(load)
         <el-button type="primary" :loading="parsing" :disabled="!fileId" @click="onParse">解析指南文件</el-button>
       </el-form-item>
     </el-form>
-    <template v-if="parsed">
-      <el-divider content-position="left">读出的内容（可修改）</el-divider>
+    <template v-if="parsed || parseAttempted">
+      <el-divider content-position="left">{{ parsed ? '读出的内容（可修改）' : '未能自动解析，可手工填写内容' }}</el-divider>
       <el-form label-width="100px">
         <el-form-item label="非命题要素"><el-input v-model="editable.nonProps" type="textarea" :rows="2" /></el-form-item>
         <el-form-item label="命题要素"><el-input v-model="editable.props" type="textarea" :rows="2" /></el-form-item>
@@ -116,8 +153,8 @@ onMounted(load)
       </el-form>
     </template>
     <template #footer>
-      <el-button @click="importVisible = false">取消</el-button>
-      <el-button type="primary" :loading="saving" @click="onSave">保存版本</el-button>
+      <el-button :disabled="saving" @click="importVisible = false">取消</el-button>
+      <el-button type="primary" :loading="saving" :disabled="parsing" @click="onSave">保存版本</el-button>
     </template>
   </el-dialog>
 </template>

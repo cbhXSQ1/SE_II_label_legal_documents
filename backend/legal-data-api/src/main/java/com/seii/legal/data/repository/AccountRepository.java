@@ -2,6 +2,7 @@ package com.seii.legal.data.repository;
 
 import com.seii.legal.common.enums.AccountStatus;
 import com.seii.legal.common.enums.IdentityType;
+import com.seii.legal.common.enums.SystemType;
 import com.seii.legal.common.page.PageResult;
 import com.seii.legal.data.entity.Account;
 import com.seii.legal.data.entity.AccountChangeLog;
@@ -18,6 +19,27 @@ public interface AccountRepository {
     PageResult<Account> search(String keyword, int page, int size);
 
     PageResult<Account> search(String keyword, IdentityType identity, int page, int size);
+
+    /**
+     * 教学账号列表：先在 TEACHING 系统内筛选教师/学生，再分页，保证 total 为真实总数。
+     * 默认实现供测试替身使用；生产实现应在数据库中完成过滤与分页。
+     */
+    default PageResult<Account> searchTeaching(
+            String keyword, AccountStatus status, String classId, int page, int size) {
+        PageResult<Account> all = search(keyword, 1, PageResult.MAX_SIZE);
+        List<Account> matched = all.records().stream()
+                .filter(item -> item.roles() != null && item.roles().stream()
+                        .anyMatch(role -> role.system() == SystemType.TEACHING
+                                && ("TEACHER".equalsIgnoreCase(role.code())
+                                || "STUDENT".equalsIgnoreCase(role.code()))))
+                .filter(item -> status == null || item.status() == status)
+                .toList();
+        int p = PageResult.normalizePage(page);
+        int s = PageResult.normalizeSize(size);
+        int from = Math.min((p - 1) * s, matched.size());
+        int to = Math.min(from + s, matched.size());
+        return new PageResult<>(matched.subList(from, to), matched.size(), p, s);
+    }
 
     String save(Account account);
 

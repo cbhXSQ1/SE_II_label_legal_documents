@@ -139,7 +139,8 @@ public class AdminAppService {
                     List.of(receiverId),
                     "APPROVAL_RESULT",
                     "账号申请审批结果通知",
-                    "您的账号申请处理结果：" + nextStatus.name() + (request.note() == null ? "" : "，说明：" + request.note()),
+                    "您的账号申请处理结果：" + applicationStatusText(nextStatus)
+                            + (request.note() == null ? "" : "，说明：" + request.note()),
                     true
             ));
             return AppResult.ok(null, List.of("查看待审批申请"));
@@ -301,34 +302,50 @@ public class AdminAppService {
         return authTemplate.execute(credential, ADMIN_ONLY, null, null, "仅管理员可查看总体情况", ctx -> {
             int p = FunctionHelpers.normalizePage(page);
             int s = FunctionHelpers.normalizeSize(size);
-            PageResult<AnnotationTask> raw = taskRepository.findAll(system, p, s);
+            List<AdminDtos.OverviewTaskItem> allItems = new ArrayList<>();
             long totalConflicts = 0L;
-            List<AdminDtos.OverviewTaskItem> taskItems = new ArrayList<>();
-            for (AnnotationTask task : raw.records()) {
-                TaskProgress progress = taskRepository.findProgress(task.taskId());
-                int due = progress != null ? progress.expectedCount()
-                        : (task.annotatorIds() == null ? 0 : task.annotatorIds().size());
-                int submitted = progress != null ? progress.submittedCount() : 0;
-                int unsubmitted = progress != null ? progress.unsubmittedCount() : Math.max(0, due - submitted);
-                int conflictCount = progress != null ? progress.conflictCount() : 0;
-                int confirmedCount = progress != null ? progress.confirmedCount() : 0;
-                Double avgScore = progress != null ? progress.averageScore() : null;
-                totalConflicts += conflictCount;
-                taskItems.add(new AdminDtos.OverviewTaskItem(
-                        task.taskId(),
-                        task.name(),
-                        resolveUserName(task.publisherId()),
-                        TimeFormats.format(task.publishedAt()),
-                        TimeFormats.format(task.deadline()),
-                        due,
-                        submitted,
-                        unsubmitted,
-                        conflictCount,
-                        confirmedCount,
-                        avgScore
-                ));
+            long totalTasks = 0L;
+            int fetchPage = 1;
+            while (true) {
+                PageResult<AnnotationTask> chunk =
+                        taskRepository.findAll(system, fetchPage, PageResult.MAX_SIZE);
+                totalTasks = chunk.total();
+                for (AnnotationTask task : chunk.records()) {
+                    TaskProgress progress = taskRepository.findProgress(task.taskId());
+                    int due = progress != null ? progress.expectedCount()
+                            : (task.annotatorIds() == null ? 0 : task.annotatorIds().size());
+                    int submitted = progress != null ? progress.submittedCount() : 0;
+                    int unsubmitted = progress != null ? progress.unsubmittedCount() : Math.max(0, due - submitted);
+                    int conflictCount = progress != null ? progress.conflictCount() : 0;
+                    int confirmedCount = progress != null ? progress.confirmedCount() : 0;
+                    Double avgScore = progress != null ? progress.averageScore() : null;
+                    totalConflicts += conflictCount;
+                    allItems.add(new AdminDtos.OverviewTaskItem(
+                            task.taskId(),
+                            task.name(),
+                            resolveUserName(task.publisherId()),
+                            TimeFormats.format(task.publishedAt()),
+                            TimeFormats.format(task.deadline()),
+                            due,
+                            submitted,
+                            unsubmitted,
+                            conflictCount,
+                            confirmedCount,
+                            avgScore
+                    ));
+                }
+                boolean last = chunk.records().isEmpty()
+                        || (long) fetchPage * PageResult.MAX_SIZE >= chunk.total();
+                if (last) {
+                    break;
+                }
+                fetchPage++;
             }
-            return AppResult.ok(new AdminDtos.OverviewResponse(raw.total(), totalConflicts, taskItems));
+            int from = Math.min((p - 1) * s, allItems.size());
+            int to = Math.min(from + s, allItems.size());
+            List<AdminDtos.OverviewTaskItem> pageItems = from >= to
+                    ? List.of() : List.copyOf(allItems.subList(from, to));
+            return AppResult.ok(new AdminDtos.OverviewResponse(totalTasks, totalConflicts, pageItems));
         });
     }
 
@@ -344,6 +361,18 @@ public class AdminAppService {
             return "";
         }
         return accountRepository.findById(accountId).map(Account::name).orElse(accountId);
+    }
+
+    private static String applicationStatusText(ApplicationStatus status) {
+        if (status == null) {
+            return "已处理";
+        }
+        return switch (status) {
+            case APPROVED -> "已批准";
+            case REJECTED -> "已拒绝";
+            case RETURNED -> "已退回";
+            case PENDING -> "待审批";
+        };
     }
 
     private List<String> safeList(List<String> input) {

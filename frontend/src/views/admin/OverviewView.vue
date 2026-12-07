@@ -2,12 +2,26 @@
 import { ref, onMounted } from 'vue'
 import { adminApi } from '@/api'
 
+const PAGE_SIZE = 20
+
 const loading = ref(false)
+const page = ref(1)
 const data = ref({ taskCount: 0, conflictCount: 0, tasks: [] })
 
 async function load() {
   loading.value = true
-  try { data.value = await adminApi.overview() } catch (e) { /* ignore */ } finally { loading.value = false }
+  try {
+    data.value = await adminApi.overview({ page: page.value, size: PAGE_SIZE })
+  } catch (e) {
+    data.value = { taskCount: 0, conflictCount: 0, tasks: [] }
+  } finally {
+    loading.value = false
+  }
+}
+
+function onPageChange(p) {
+  page.value = p
+  load()
 }
 
 onMounted(load)
@@ -23,15 +37,25 @@ onMounted(load)
     <el-card shadow="never">
       <template #header><span class="title">任务总体情况</span></template>
       <el-table :data="data.tasks" empty-text="暂无任务">
-        <el-table-column prop="name" label="任务名称" min-width="200" />
-        <el-table-column prop="publisher" label="发布人" width="90" />
-        <el-table-column prop="deadline" label="截止时间" width="160" />
+        <el-table-column prop="name" label="任务名称" min-width="220" show-overflow-tooltip />
+        <el-table-column prop="publisher" label="发布人" width="110" show-overflow-tooltip />
+        <el-table-column prop="deadline" label="截止时间" width="180" show-overflow-tooltip />
         <el-table-column prop="due" label="应完成" width="80" />
         <el-table-column prop="submitted" label="已提交" width="80" />
         <el-table-column prop="unsubmitted" label="未提交" width="80" />
         <el-table-column prop="conflictCount" label="冲突" width="80" />
         <el-table-column prop="confirmedCount" label="已确认" width="80" />
       </el-table>
+      <div v-if="data.taskCount > PAGE_SIZE" class="pager">
+        <el-pagination
+          background
+          layout="prev, pager, next, total"
+          :current-page="page"
+          :page-size="PAGE_SIZE"
+          :total="data.taskCount"
+          @current-change="onPageChange"
+        />
+      </div>
     </el-card>
   </div>
 </template>
@@ -43,4 +67,5 @@ onMounted(load)
 .num.red { color: #f56c6c; }
 .lbl { color: #909399; font-size: 12px; margin-top: 4px; }
 .title { font-weight: 600; }
+.pager { display: flex; justify-content: flex-end; margin-top: 14px; }
 </style>

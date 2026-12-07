@@ -61,6 +61,23 @@ public class JdbcAccountRepository implements AccountRepository {
     }
 
     @Override
+    public PageResult<Account> searchTeaching(
+            String keyword, AccountStatus status, String classId, int page, int size) {
+        String query = keyword == null ? "" : keyword;
+        String statusName = status == null ? null : status.name();
+        String classFilter = classId == null || classId.isBlank() ? null : classId;
+        return JdbcRows.page(jdbc, ACCOUNT, """
+                user_account WHERE (INSTR(login_name, ?) > 0 OR INSTR(name, ?) > 0)
+                AND (? IS NULL OR status = ?)
+                AND (JSON_CONTAINS(roles, JSON_OBJECT('code', 'TEACHER', 'system', 'TEACHING'))
+                    OR JSON_CONTAINS(roles, JSON_OBJECT('code', 'STUDENT', 'system', 'TEACHING')))
+                AND (? IS NULL OR account_id IN (
+                    SELECT student_id FROM class_membership WHERE class_id = ? AND left_at IS NULL))
+                """, "login_name, account_id", page, size,
+                query, query, statusName, statusName, classFilter, classFilter);
+    }
+
+    @Override
     public String save(Account account) {
         String password = account.password();
         String verifier = AccountPasswords.isEncoded(password) ? password : AccountPasswords.encode(password);

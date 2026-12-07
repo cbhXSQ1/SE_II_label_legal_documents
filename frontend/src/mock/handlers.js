@@ -578,7 +578,11 @@ function fileUpload(ctx) {
   if (r.fail) return fail(r.message)
   const file = ctx.body && ctx.body.file
   const name = (file && file.name) || '上传文件.docx'
-  return ok({ fileId: 'f' + Date.now(), fileName: name, format: 'docx' })
+  const fileId = 'f' + Date.now()
+  const format = (name.split('.').pop() || '').toLowerCase()
+  ctx.db.uploads = ctx.db.uploads || {}
+  ctx.db.uploads[fileId] = { fileName: name, format }
+  return ok({ fileId, fileName: name, format: format || 'docx' })
 }
 
 function notificationList(ctx) {
@@ -600,6 +604,10 @@ function notificationRead(ctx) {
 function guideParse(ctx) {
   const r = requireSession(ctx)
   if (r.fail) return fail(r.message)
+  const { fileId } = ctx.body || {}
+  const file = (ctx.db.uploads || {})[fileId]
+  if (!file) return fail('指南文件不存在')
+  if (file.format !== 'docx') return fail('指南文件格式不正确或无法解析')
   const p = ctx.db.guide.parsed
   return ok({ content: { nonProps: p.nonProps, props: p.props, relations: p.relations, diagramRules: p.diagramRules || [] } })
 }
@@ -797,7 +805,7 @@ function adminImportGuide(ctx) {
 function adminOverview(ctx) {
   const r = requireSession(ctx)
   if (r.fail) return fail(r.message)
-  const tasks = ctx.db.tasks.map((t) => {
+  const allTasks = ctx.db.tasks.map((t) => {
     const p = progressOf(ctx.db, t)
     const publisher = nameOf(ctx.db, t.managerId)
     return {
@@ -816,13 +824,17 @@ function adminOverview(ctx) {
       averageScore: null
     }
   })
-  const conflictCount = tasks.reduce((sum, t) => sum + t.conflictCount, 0)
+  const conflictCount = allTasks.reduce((sum, t) => sum + t.conflictCount, 0)
+  const pageNum = Number(ctx.params.page) || 1
+  const size = Number(ctx.params.size) || 20
   return ok({
-    taskCount: tasks.length,
-    totalTasks: tasks.length,
+    taskCount: allTasks.length,
+    totalTasks: allTasks.length,
     conflictCount,
     totalConflicts: conflictCount,
-    tasks
+    page: pageNum,
+    size,
+    tasks: allTasks.slice((pageNum - 1) * size, (pageNum - 1) * size + size)
   })
 }
 
@@ -1133,13 +1145,52 @@ function teachingAdminClasses(ctx) {
 function teachingAdminAccounts(ctx) {
   const r = requireSession(ctx)
   if (r.fail) return fail(r.message)
-  const list = ctx.db.accounts.filter((a) => a.roles.some((role) => role === 'TEACHER' || role === 'STUDENT')).map((a) => ({ id: a.id, account: a.account, name: a.name, identity: a.roles[0], status: a.status, className: '法学2501班' }))
-  return ok(page(list))
+  const keyword = String(ctx.params.keyword || '').trim()
+  const status = String(ctx.params.status || '').trim()
+  const classId = String(ctx.params.classId || '').trim()
+  const pageNum = Number(ctx.params.page) || 1
+  const size = Number(ctx.params.size) || 20
+  const classMemberIds = classId
+    ? new Set((ctx.db.classMembers || [])
+      .filter((m) => m.classId === classId)
+      .map((m) => m.studentId))
+    : null
+  const list = ctx.db.accounts
+    .filter((a) => Array.isArray(a.roles) && a.roles.some((role) => role === 'TEACHER' || role === 'STUDENT'))
+    .filter((a) => !keyword || String(a.account).includes(keyword) || String(a.name).includes(keyword))
+    .filter((a) => !status || a.status === status)
+    .filter((a) => !classMemberIds || classMemberIds.has(a.id))
+    .map((a) => {
+      const identity = a.roles.includes('TEACHER') ? 'TEACHER' : 'STUDENT'
+      const member = (ctx.db.classMembers || []).find((m) => m.studentId === a.id)
+      const cls = member ? (ctx.db.classes || []).find((c) => c.id === member.classId) : null
+      return { id: a.id, account: a.account, name: a.name, identity, status: a.status, className: cls ? cls.name : '' }
+    })
+  return ok(page(list, pageNum, size))
 }
 function teachingAdminApplications(ctx) {
   const r = requireSession(ctx)
   if (r.fail) return fail(r.message)
-  return ok(page(ctx.db.applications.filter((a) => a.system === 'TEACHING' && a.status === 'PENDING')))
+  const pageNum = Number(ctx.params.page) || 1
+  const size = Number(ctx.params.size) || 20
+  const list = ctx.db.applications
+    .filter((a) => a.system === 'TEACHING' && a.status === 'PENDING')
+    .map((a) => {
+      const time = a.appliedAt || a.submittedAt || ''
+      return {
+        id: a.id,
+        applicationId: a.id,
+        name: a.name,
+        unit: a.unit,
+        system: a.system,
+        identity: a.identity,
+        status: a.status,
+        reason: a.reason || a.note || '',
+        submittedAt: time,
+        appliedAt: time
+      }
+    })
+  return ok(page(list, pageNum, size))
 }
 function teachingAdminReview(ctx) {
   const r = requireSession(ctx)

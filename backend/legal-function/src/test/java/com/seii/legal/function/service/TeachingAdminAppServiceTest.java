@@ -27,6 +27,7 @@ import com.seii.legal.data.repository.TeachingAdminRepository;
 import com.seii.legal.function.dto.teachingadmin.AccountQuery;
 import com.seii.legal.function.dto.teachingadmin.AccountView;
 import com.seii.legal.function.dto.teachingadmin.ApplicationQuery;
+import com.seii.legal.function.dto.teachingadmin.ApplicationView;
 import com.seii.legal.function.dto.teachingadmin.ClassQuery;
 import com.seii.legal.function.dto.teachingadmin.ClassView;
 import com.seii.legal.function.dto.teachingadmin.ImportCommand;
@@ -42,6 +43,7 @@ import com.seii.legal.rule.teaching.TeachingAdminRule;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -389,6 +391,7 @@ class TeachingAdminAppServiceTest {
         teaching.studentClasses.put("s1", "c1");
         teaching.members.add(new ClassMember("c1", "s1", "S001", NOW, "ACTIVE"));
         teaching.classMemberMap.put("c1", List.of(new ClassMember("c1", "s1", "S001", NOW, "ACTIVE")));
+        accounts.classMembers.put("c1", Set.of("s1"));
 
         AppResult<PageResult<AccountView>> result = service.listAccounts("cred",
                 new AccountQuery("c1", "ENABLED", "张", 1, 20));
@@ -409,15 +412,63 @@ class TeachingAdminAppServiceTest {
                 ApplicationStatus.PENDING);
         applications.pendingPage = new PageResult<>(List.of(application), 1, 1, 20);
 
-        AppResult<PageResult<AccountApplication>> result = service.listApplications("cred",
+        AppResult<PageResult<ApplicationView>> result = service.listApplications("cred",
                 new ApplicationQuery("PENDING", 0, 0));
 
         assertTrue(result.success());
         assertEquals(1, result.data().records().size());
+        ApplicationView view = result.data().records().get(0);
+        assertEquals("a1", view.id());
+        assertEquals("a1", view.applicationId());
+        assertEquals("张老师", view.name());
+        assertEquals("课程组", view.unit());
+        assertEquals(SystemType.TEACHING, view.system());
+        assertEquals(IdentityType.TEACHER, view.identity());
+        assertEquals(ApplicationStatus.PENDING, view.status());
+        assertEquals("申请", view.reason());
+        assertFalse(view.submittedAt() == null || view.submittedAt().isBlank());
+        assertEquals(view.submittedAt(), view.appliedAt());
         assertEquals(IdentityType.TEACHING_ADMIN, applications.lastApproverIdentity);
         assertEquals(SystemType.TEACHING, applications.lastSystem);
         assertEquals(1, applications.lastPage);
         assertEquals(20, applications.lastSize);
+    }
+
+    @Test
+    void listApplicationsViewDoesNotExposePasswordOrApprover() {
+        List<String> components = Arrays.stream(ApplicationView.class.getRecordComponents())
+                .map(java.lang.reflect.RecordComponent::getName)
+                .toList();
+
+        assertFalse(components.contains("password"));
+        assertFalse(components.contains("approverId"));
+        assertFalse(components.contains("approvedAt"));
+        assertTrue(components.contains("applicationId"));
+        assertTrue(components.contains("submittedAt"));
+    }
+
+    @Test
+    void listAccountsFiltersTeachingAccountsBeforePaging() {
+        Account teacher = account("teacher1", "t001", "赵老师", AccountStatus.ENABLED,
+                new Role("TEACHER", "教师", SystemType.TEACHING));
+        Account student = account("s1", "s001", "张三", AccountStatus.ENABLED,
+                new Role("STUDENT", "学生", SystemType.TEACHING));
+        Account annotator = account("a1", "a001", "刘标注", AccountStatus.ENABLED,
+                new Role("ANNOTATOR", "标注员", SystemType.ANNOTATION));
+        accounts.allAccounts = List.of(teacher, student, annotator);
+
+        AppResult<PageResult<AccountView>> first = service.listAccounts("cred",
+                new AccountQuery(null, null, null, 1, 1));
+        AppResult<PageResult<AccountView>> second = service.listAccounts("cred",
+                new AccountQuery(null, null, null, 2, 1));
+
+        assertTrue(first.success());
+        assertEquals(2, first.data().total());
+        assertEquals(1, first.data().records().size());
+        assertEquals("teacher1", first.data().records().get(0).id());
+        assertEquals(2, second.data().total());
+        assertEquals(1, second.data().records().size());
+        assertEquals("s1", second.data().records().get(0).id());
     }
 
     @Test
@@ -537,6 +588,7 @@ class TeachingAdminAppServiceTest {
     private static final class FakeAccountRepository implements AccountRepository {
         private final Map<String, Account> accounts = new HashMap<>();
         private final Map<String, Account> teachersByNo = new HashMap<>();
+        private final Map<String, Set<String>> classMembers = new HashMap<>();
         private List<Account> allAccounts = List.of();
         private Account savedAccount;
         private String savedRolesAccountId;
@@ -561,6 +613,22 @@ class TeachingAdminAppServiceTest {
         @Override
         public PageResult<Account> search(String keyword, IdentityType identity, int page, int size) {
             return new PageResult<>(allAccounts, allAccounts.size(), page, size);
+        }
+
+        @Override
+        public PageResult<Account> searchTeaching(
+                String keyword, AccountStatus status, String classId, int page, int size) {
+            List<Account> matched = allAccounts.stream()
+                    .filter(item -> item.roles() != null && item.roles().stream()
+                            .anyMatch(role -> role.system() == SystemType.TEACHING
+                                    && ("TEACHER".equals(role.code()) || "STUDENT".equals(role.code()))))
+                    .filter(item -> status == null || item.status() == status)
+                    .filter(item -> classId == null || classId.isBlank()
+                            || classMembers.getOrDefault(classId, Set.of()).contains(item.accountId()))
+                    .toList();
+            int from = Math.min(Math.max(page - 1, 0) * size, matched.size());
+            return new PageResult<>(matched.subList(from, Math.min(from + size, matched.size())),
+                    matched.size(), Math.max(page, 1), size);
         }
 
         @Override

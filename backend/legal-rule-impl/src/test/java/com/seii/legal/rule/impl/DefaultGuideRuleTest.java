@@ -1,14 +1,20 @@
 package com.seii.legal.rule.impl;
 
+import com.seii.legal.common.exception.BusinessException;
 import com.seii.legal.data.entity.GuideVersion;
 import com.seii.legal.rule.guide.GuideRule;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class DefaultGuideRuleTest {
@@ -51,6 +57,43 @@ class DefaultGuideRuleTest {
     }
 
     @Test
+    void readLabelsExtractsLabelsFromDocxDocumentXml() throws IOException {
+        byte[] docx = docx("""
+                <w:document><w:body>
+                <w:p><w:r><w:t>非命题要素：IS、AS、SS</w:t></w:r></w:p>
+                <w:p><w:r><w:t>命题要素：SF、GF、SM</w:t></w:r></w:p>
+                <w:p><w:r><w:t>关系类型：S、J</w:t></w:r></w:p>
+                </w:body></w:document>
+                """);
+
+        GuideRule.GuideContent content = rule.readLabels(docx, "docx");
+
+        assertEquals(List.of("IS", "AS", "SS"), content.nonPropositionTypes());
+        assertEquals(List.of("SF", "GF", "SM"), content.propositionTypes());
+        assertEquals(List.of("S", "J"), content.relationTypes());
+    }
+
+    @Test
+    void readLabelsRejectsInvalidDocx() {
+        BusinessException broken = assertThrows(BusinessException.class,
+                () -> rule.readLabels("不是压缩包".getBytes(StandardCharsets.UTF_8), "docx"));
+        assertEquals("指南文件格式不正确或无法解析", broken.getMessage());
+
+        BusinessException noDocument = assertThrows(BusinessException.class,
+                () -> rule.readLabels(zipWithoutDocument(), "docx"));
+        assertEquals("指南文件格式不正确或无法解析", noDocument.getMessage());
+    }
+
+    @Test
+    void readLabelsRejectsDocxWithoutLabels() throws IOException {
+        byte[] docx = docx("<w:document><w:body><w:p><w:r><w:t>这是一份没有标签的说明</w:t></w:r></w:p></w:body></w:document>");
+
+        BusinessException exception = assertThrows(BusinessException.class,
+                () -> rule.readLabels(docx, "docx"));
+        assertEquals("指南文件格式不正确或无法解析", exception.getMessage());
+    }
+
+    @Test
     void canSaveVersionRejectsDuplicateAndBlankVersions() {
         GuideVersion existing = new GuideVersion("v1.0", "scope", LocalDateTime.now(), "op",
                 "ACTIVE", List.of(), List.of(), List.of(), "", null);
@@ -72,5 +115,27 @@ class DefaultGuideRuleTest {
         rule.registerReference("TASK", "t1", "v1.0");
         rule.ensureReadOnly(null);
         rule.registerReference(null, null, null);
+    }
+
+    private static byte[] docx(String documentXml) throws IOException {
+        return zipEntry("word/document.xml", documentXml);
+    }
+
+    private static byte[] zipWithoutDocument() {
+        try {
+            return zipEntry("word/styles.xml", "<styles/>");
+        } catch (IOException exception) {
+            throw new IllegalStateException(exception);
+        }
+    }
+
+    private static byte[] zipEntry(String name, String content) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        try (ZipOutputStream zip = new ZipOutputStream(out)) {
+            zip.putNextEntry(new ZipEntry(name));
+            zip.write(content.getBytes(StandardCharsets.UTF_8));
+            zip.closeEntry();
+        }
+        return out.toByteArray();
     }
 }

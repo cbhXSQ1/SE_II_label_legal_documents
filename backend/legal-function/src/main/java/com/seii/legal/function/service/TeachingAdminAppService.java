@@ -26,6 +26,7 @@ import com.seii.legal.data.repository.TeachingAdminRepository;
 import com.seii.legal.function.dto.teachingadmin.AccountQuery;
 import com.seii.legal.function.dto.teachingadmin.AccountView;
 import com.seii.legal.function.dto.teachingadmin.ApplicationQuery;
+import com.seii.legal.function.dto.teachingadmin.ApplicationView;
 import com.seii.legal.function.dto.teachingadmin.ClassQuery;
 import com.seii.legal.function.dto.teachingadmin.ClassView;
 import com.seii.legal.function.dto.teachingadmin.ImportCommand;
@@ -37,6 +38,7 @@ import com.seii.legal.function.dto.teachingadmin.ImportResultView;
 import com.seii.legal.function.dto.teachingadmin.ReviewCommand;
 import com.seii.legal.function.support.ImportFormatException;
 import com.seii.legal.function.support.TeachingImportTemplate;
+import com.seii.legal.function.support.TimeFormats;
 import com.seii.legal.function.support.XlsxSheetReader;
 import com.seii.legal.rule.identity.AccountRule;
 import com.seii.legal.rule.identity.IdentityRule;
@@ -51,7 +53,6 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
-import java.util.stream.Collectors;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -260,30 +261,18 @@ public class TeachingAdminAppService {
         int size = size(query == null ? null : query.size());
         String keyword = query == null ? null : query.keyword();
         String status = query == null ? null : query.status();
-        PageResult<Account> source = accountRepository.search(keyword, page, size);
-        Set<String> allowedStudentIds = null;
-        if (classId != null && !classId.isBlank()) {
-            allowedStudentIds = teachingAdminRepository.findClassMembers(classId).stream()
-                    .map(ClassMember::studentId)
-                    .collect(Collectors.toSet());
-        }
-        Set<String> filterIds = allowedStudentIds;
         AccountStatus statusFilter = parseStatus(status);
+        PageResult<Account> source = accountRepository.searchTeaching(
+                keyword, statusFilter, classId, page, size);
         List<AccountView> views = source.records().stream()
-                .filter(item -> filterIds == null || filterIds.contains(item.accountId()))
-                .filter(item -> statusFilter == null || item.status() == statusFilter)
-                .filter(item -> {
-                    IdentityType identity = teachingIdentity(item);
-                    return identity == IdentityType.TEACHER || identity == IdentityType.STUDENT;
-                })
                 .map(this::toAccountView)
                 .toList();
-        return AppResult.ok(new PageResult<>(views, views.size(), source.page(), source.size()),
+        return AppResult.ok(new PageResult<>(views, source.total(), source.page(), source.size()),
                 List.of("查看账号申请"));
     }
 
     @Transactional(readOnly = true)
-    public AppResult<PageResult<AccountApplication>> listApplications(String credential, ApplicationQuery query) {
+    public AppResult<PageResult<ApplicationView>> listApplications(String credential, ApplicationQuery query) {
         AuthOutcome auth = authorize(credential, REVIEW_FORBIDDEN, null);
         if (!auth.ok()) {
             return AppResult.fail(auth.message());
@@ -292,7 +281,18 @@ public class TeachingAdminAppService {
         int size = size(query == null ? null : query.size());
         PageResult<AccountApplication> result = applicationRepository.findPending(
                 IdentityType.TEACHING_ADMIN, SystemType.TEACHING, page, size);
-        return AppResult.ok(result, List.of("审批账号申请"));
+        List<ApplicationView> views = result.records().stream()
+                .map(this::toApplicationView)
+                .toList();
+        return AppResult.ok(new PageResult<>(views, result.total(), result.page(), result.size()),
+                List.of("审批账号申请"));
+    }
+
+    private ApplicationView toApplicationView(AccountApplication application) {
+        String time = TimeFormats.format(application.appliedAt());
+        return new ApplicationView(application.applicationId(), application.applicationId(),
+                application.name(), application.unit(), application.system(), application.identity(),
+                application.status(), application.note(), time, time);
     }
 
     @Transactional
