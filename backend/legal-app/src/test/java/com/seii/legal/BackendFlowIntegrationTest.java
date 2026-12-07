@@ -43,7 +43,8 @@ class BackendFlowIntegrationTest {
             "V006__answer_items_and_timing.sql",
             "V007__learning_record_first_read.sql",
             "V008__exercise_answers_published.sql",
-            "V009__import_fingerprint.sql",\n            "V010__backfill_task_published_at.sql"
+            "V009__import_fingerprint.sql",
+            "V010__backfill_task_published_at.sql"
     };
 
     @Autowired
@@ -89,9 +90,9 @@ class BackendFlowIntegrationTest {
         }
         populator.execute(jdbcTemplate.getDataSource());
 
-        accountRepository.save(new Account(null, "alice", "pw", "Alice", "璇剧▼缁?,
+        accountRepository.save(new Account(null, "alice", "pw", "Alice", "课程组",
                 AccountStatus.ENABLED,
-                List.of(new Role("ANNOTATOR", "鏍囨敞鍛?, SystemType.ANNOTATION))));
+                List.of(new Role("ANNOTATOR", "标注员", SystemType.ANNOTATION))));
     }
 
     @Test
@@ -104,4 +105,3 @@ class BackendFlowIntegrationTest {
                 accountRepository.findByAccount("alice").orElseThrow(), IdentityType.ANNOTATOR));
     }
 }
-
