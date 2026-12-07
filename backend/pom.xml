@@ -20,6 +20,8 @@
         <module>legal-data-api</module>
         <module>legal-data-mysql</module>
         <module>legal-rule-api</module>
+        <module>legal-rule-impl</module>
         <module>legal-function</module>
+        <module>legal-app</module>
     </modules>
 </project>
