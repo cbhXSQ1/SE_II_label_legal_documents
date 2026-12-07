@@ -18,7 +18,7 @@ const ICONS = {
   图示审查: 'Picture', 最终版本: 'CircleCheck', 待回复问题: 'QuestionFilled',
   上传文书: 'Upload', 知识点: 'Collection', 学习材料: 'Reading', 练习任务: 'Tickets',
   班级学习情况: 'PieChart', 针对性练习: 'Aim', 教师反馈: 'ChatDotRound',
-  学习材料: 'Reading', 练习任务: 'Tickets', 作答记录: 'DocumentChecked', 学习情况: 'PieChart',
+  作答记录: 'DocumentChecked', 学习情况: 'PieChart',
   导入班级名单: 'UploadFilled', 班级管理: 'School', 账号管理: 'Management'
 }
 function iconFor(item) {
@@ -49,7 +49,7 @@ async function onLogout() {
     <el-container>
       <el-header class="header">
         <div class="sys-name">
-          <el-tag size="small" type="primary">{{ auth.systemName }}</el-tag>
+          <el-tag size="small" type="primary" effect="dark">{{ auth.systemName }}</el-tag>
           <span class="id-name">{{ auth.identityName }}</span>
         </div>
         <el-dropdown trigger="click">
@@ -73,15 +73,15 @@ async function onLogout() {
 </template>
 
 <style scoped>
-.aside { background: #1f2d3d; color: #fff; }
-.logo { color: #fff; font-size: 15px; font-weight: 700; padding: 18px 16px; line-height: 1.4; border-bottom: 1px solid rgba(255,255,255,.08); }
+.aside { background: linear-gradient(180deg, #1e2b3c 0%, #17202e 100%); color: #fff; }
+.logo { color: #fff; font-size: 16px; font-weight: 700; padding: 20px 18px; line-height: 1.45; letter-spacing: .5px; border-bottom: 1px solid rgba(255,255,255,.08); }
 .menu { border-right: none; background: transparent; }
-.menu :deep(.el-menu-item) { color: #c0c4cc; }
-.menu :deep(.el-menu-item.is-active) { color: #fff; background: #409eff; }
-.menu :deep(.el-menu-item:hover) { background: #2b3a4d; color: #fff; }
-.header { display: flex; align-items: center; justify-content: space-between; background: #fff; border-bottom: 1px solid #e4e7ed; }
+.menu :deep(.el-menu-item) { color: #b8c0cc; height: 48px; line-height: 48px; }
+.menu :deep(.el-menu-item:hover) { background: rgba(255,255,255,.06); color: #fff; }
+.menu :deep(.el-menu-item.is-active) { color: #fff; background: linear-gradient(90deg, #409eff, #2f7fd8); }
+.header { display: flex; align-items: center; justify-content: space-between; background: #fff; border-bottom: 1px solid #ebeef5; box-shadow: 0 1px 4px rgba(0,21,41,.04); }
 .sys-name { display: flex; align-items: center; gap: 8px; font-size: 14px; }
 .id-name { font-weight: 600; }
 .user-name { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; color: #303133; }
-.main { background: #f5f7fa; padding: 16px; overflow: auto; }
+.main { background: #f0f2f5; padding: 16px; overflow: auto; }
 </style>

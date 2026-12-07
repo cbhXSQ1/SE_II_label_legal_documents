@@ -13,7 +13,7 @@ const tasks = ref([])
 async function load() {
   if (!taskId.value) {
     loading.value = true
-    try { tasks.value = await taskApi.myTasks() } catch (e) { /* 拦截器已提示 */ } finally { loading.value = false }
+    try { tasks.value = (await taskApi.myTasks()).tasks } catch (e) { /* 拦截器已提示 */ } finally { loading.value = false }
     return
   }
   loading.value = true

@@ -19,7 +19,7 @@ const creating = ref(false)
 
 async function load() {
   loading.value = true
-  try { tasks.value = await taskApi.myTasks() } catch (e) { /* 拦截器已提示 */ } finally { loading.value = false }
+  try { tasks.value = (await taskApi.myTasks()).tasks } catch (e) { /* 拦截器已提示 */ } finally { loading.value = false }
 }
 
 async function openCreate() {

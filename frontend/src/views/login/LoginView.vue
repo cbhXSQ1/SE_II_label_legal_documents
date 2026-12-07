@@ -1,9 +1,10 @@
 <script setup>
-import { ref, reactive } from 'vue'
+import { ref, reactive, computed } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { useAuthStore } from '@/store/auth'
 import { authApi } from '@/api'
+import { SYSTEMS, IDENTITIES, IDENTITY_SYSTEM } from '@/utils/dict'
 
 const auth = useAuthStore()
 const router = useRouter()
@@ -33,7 +34,8 @@ async function onLogin() {
 }
 
 const applyVisible = ref(false)
-const applyForm = reactive({ name: '', unit: '', system: '', identity: '', note: '' })
+const applyForm = reactive({ name: '', unit: '', system: '', identity: '', studentNo: '', teacherNo: '', note: '' })
+const availableIdentities = computed(() => Object.keys(IDENTITY_SYSTEM).filter((id) => !applyForm.system || IDENTITY_SYSTEM[id] === applyForm.system))
 const applying = ref(false)
 async function onSubmitApply() {
   applying.value = true
@@ -73,9 +75,18 @@ async function onSubmitApply() {
       <el-form label-width="90px">
         <el-form-item label="姓名"><el-input v-model="applyForm.name" /></el-form-item>
         <el-form-item label="单位"><el-input v-model="applyForm.unit" /></el-form-item>
-        <el-form-item label="申请身份">
-          <el-input v-model="applyForm.identity" placeholder="如：标注员 / 教师 / 学生" />
+        <el-form-item label="申请系统">
+          <el-select v-model="applyForm.system" style="width: 100%;" @change="applyForm.identity = ''">
+            <el-option v-for="(name, key) in SYSTEMS" :key="key" :label="name" :value="key" />
+          </el-select>
         </el-form-item>
+        <el-form-item label="申请身份">
+          <el-select v-model="applyForm.identity" style="width: 100%;" placeholder="选择身份">
+            <el-option v-for="id in availableIdentities" :key="id" :label="IDENTITIES[id]" :value="id" />
+          </el-select>
+        </el-form-item>
+        <el-form-item v-if="applyForm.identity === 'STUDENT'" label="学号"><el-input v-model="applyForm.studentNo" /></el-form-item>
+        <el-form-item v-if="applyForm.identity === 'TEACHER'" label="工号"><el-input v-model="applyForm.teacherNo" /></el-form-item>
         <el-form-item label="说明"><el-input v-model="applyForm.note" type="textarea" /></el-form-item>
       </el-form>
       <template #footer>
@@ -87,11 +98,15 @@ async function onSubmitApply() {
 </template>
 
 <style scoped>
-.login-page { height: 100%; display: flex; align-items: center; justify-content: center; background: linear-gradient(135deg, #1f2d3d 0%, #409eff 100%); }
-.login-card { width: 400px; padding: 12px 8px; }
-.title { font-size: 18px; font-weight: 700; text-align: center; }
-.subtitle { text-align: center; color: #909399; font-size: 13px; margin: 6px 0 18px; }
+.login-page { height: 100%; display: flex; align-items: center; justify-content: center;
+  background: radial-gradient(1100px 600px at 18% 8%, #2b4a72 0%, transparent 55%),
+              radial-gradient(900px 500px at 85% 90%, #1e4b8f 0%, transparent 55%),
+              linear-gradient(135deg, #16202e 0%, #1f4f8a 55%, #409eff 100%); }
+.login-card { width: 400px; border-radius: 14px; padding: 20px 16px; box-shadow: 0 18px 44px rgba(0, 21, 41, .30); }
+.title { font-size: 20px; font-weight: 700; text-align: center; color: #1f2d3d; }
+.subtitle { text-align: center; color: #909399; font-size: 13px; margin: 8px 0 22px; }
 .w-full { width: 100%; }
 .foot { margin-top: 14px; display: flex; justify-content: space-between; align-items: center; }
+.foot :deep(.el-link) { white-space: nowrap; }
 .hint { font-size: 12px; color: #c0c4cc; }
 </style>

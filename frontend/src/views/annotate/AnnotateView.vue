@@ -56,7 +56,7 @@ function typeName(t) {
 async function load() {
   if (needPicker.value) {
     pickerLoading.value = true
-    try { pickerTasks.value = await taskApi.myTasks() } catch (e) { /* ignore */ }
+    try { pickerTasks.value = (await taskApi.myTasks()).tasks } catch (e) { /* ignore */ }
     finally { pickerLoading.value = false }
     return
   }
@@ -67,11 +67,12 @@ async function load() {
       annotationApi.load(taskId.value, documentId.value)
     ])
     doc.value = docRes
-    pieces.value = annRes.pieces || []
-    segments.value = annRes.segments || []
-    relations.value = annRes.relations || []
-    diagram.value = annRes.diagram || []
-    origDiagram.value = JSON.parse(JSON.stringify(annRes.diagram || []))
+    const content = annRes.content || {}
+    pieces.value = content.pieces || []
+    segments.value = content.segments || []
+    relations.value = content.relations || []
+    diagram.value = content.diagram || []
+    origDiagram.value = JSON.parse(JSON.stringify(content.diagram || []))
     submitted.value = !!annRes.submitted
   } catch (e) {
     // 拦截器已提示
@@ -204,14 +205,14 @@ async function regenerate() {
 
 // —— 提交 / 保存 ——
 async function saveDraft() {
-  await annotationApi.saveDraft({ taskId: taskId.value, documentId: documentId.value, pieces: pieces.value, segments: segments.value, relations: relations.value, diagram: diagram.value })
+  await annotationApi.saveDraft({ taskId: taskId.value, documentId: documentId.value, round: 'STRUCTURED', pieces: pieces.value, segments: segments.value, relations: relations.value, diagram: diagram.value })
   ElMessage.success('草稿已保存')
 }
 async function submit() {
   try {
     await ElMessageBox.confirm('提交后保持只读，是否继续提交？', '提交结构化标注', { type: 'warning' })
   } catch (e) { return }
-  await annotationApi.submit({ taskId: taskId.value, documentId: documentId.value, pieces: pieces.value, segments: segments.value, relations: relations.value, diagram: diagram.value })
+  await annotationApi.submit({ taskId: taskId.value, documentId: documentId.value, round: 'STRUCTURED', requestId: 'req-' + Date.now(), pieces: pieces.value, segments: segments.value, relations: relations.value, diagram: diagram.value })
   submitted.value = true
   ElMessage.success('已提交')
 }

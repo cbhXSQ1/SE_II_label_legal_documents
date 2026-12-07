@@ -27,7 +27,7 @@ async function onCreate() {
   if (!exportForm.fileName) { ElMessage.warning('请填写文件名'); return }
   exporting.value = true
   try {
-    const r = await exportApi.create(exportForm)
+    const r = await exportApi.create({ ...exportForm, requestId: 'req-' + Date.now() })
     ElMessage.success('导出成功：' + r.downloadUrl)
     exportVisible.value = false
   } catch (e) { /* 拦截器已提示 */ } finally { exporting.value = false }
