@@ -30,6 +30,16 @@ function uploadFile(options) {
   }).catch(() => options.onError(new Error('上传失败')))
 }
 
+function onExceed() {
+  ElMessage.warning('一次只能上传一个名单文件，请先移除已上传文件')
+}
+
+function onRemove() {
+  fileId.value = ''
+  preview.value = null
+  result.value = null
+}
+
 function base64ToBlob(base64) {
   const binary = atob(base64)
   const bytes = new Uint8Array(binary.length)
@@ -95,7 +105,8 @@ function reasonOf(row) {
         请先<a class="template-link" @click="downloadTemplate">下载模板</a>，填写班级编号、班级名称、学期、负责教师工号、学生学号、学生姓名后上传。
       </template>
     </el-alert>
-    <el-upload drag :http-request="uploadFile" :limit="1" accept=".xlsx" class="mb">
+    <el-upload drag :http-request="uploadFile" :limit="1" accept=".xlsx" class="mb"
+      :on-exceed="onExceed" :on-remove="onRemove">
       <el-icon><UploadFilled /></el-icon>
       <div class="el-upload__text">将填好的 Excel 拖到此处，或<em>点击上传</em></div>
       <template #tip><div class="el-upload__tip">仅支持 .xlsx 格式，每行一名学生；同一班级可重复填写班级编号。</div></template>

@@ -95,6 +95,8 @@ class AdminAppServiceTest {
         ArgumentCaptor<DomainNotificationEvent> captor = ArgumentCaptor.forClass(DomainNotificationEvent.class);
         verify(eventPublisher).publishEvent(captor.capture());
         assertEquals(List.of("acc-new"), captor.getValue().receiverIds());
+        assertTrue(captor.getValue().content().contains("已批准"));
+        assertFalse(captor.getValue().content().contains("APPROVED"));
         assertTrue(captor.getValue().sendMail());
     }
 

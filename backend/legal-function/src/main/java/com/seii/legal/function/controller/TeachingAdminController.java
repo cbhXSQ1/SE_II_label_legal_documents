@@ -2,10 +2,10 @@ package com.seii.legal.function.controller;
 
 import com.seii.legal.common.page.PageResult;
 import com.seii.legal.common.result.AppResult;
-import com.seii.legal.data.entity.AccountApplication;
 import com.seii.legal.function.dto.teachingadmin.AccountQuery;
 import com.seii.legal.function.dto.teachingadmin.AccountView;
 import com.seii.legal.function.dto.teachingadmin.ApplicationQuery;
+import com.seii.legal.function.dto.teachingadmin.ApplicationView;
 import com.seii.legal.function.dto.teachingadmin.ClassQuery;
 import com.seii.legal.function.dto.teachingadmin.ClassView;
 import com.seii.legal.function.dto.teachingadmin.ImportCommand;
@@ -96,7 +96,7 @@ public class TeachingAdminController {
     }
 
     @GetMapping("/applications")
-    public AppResult<PageResult<AccountApplication>> applications(
+    public AppResult<PageResult<ApplicationView>> applications(
             @RequestHeader("Authorization") String credential,
             @RequestParam(required = false) String status,
             @RequestParam(required = false) Integer page,
