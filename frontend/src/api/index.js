@@ -118,6 +118,8 @@ export const studentApi = {
 // ==================== 教学管理 ====================
 export const teachingAdminApi = {
   import: (payload) => request.post('/teaching-admin/import', payload),
+  preview: (payload) => request.post('/teaching-admin/import/preview', payload),
+  template: () => request.get('/teaching-admin/import/template', { responseType: 'blob' }),
   importResult: (importId) => request.get(`/teaching-admin/import/${importId}/result`),
   classes: (params) => request.get('/teaching-admin/classes', { params }),
   accounts: (params) => request.get('/teaching-admin/accounts', { params }),

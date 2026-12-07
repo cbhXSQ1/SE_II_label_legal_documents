@@ -1,5 +1,5 @@
 <script setup>
-import { ref, reactive, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { exportApi, fileApi } from '@/api'
@@ -27,9 +27,21 @@ async function load() {
   } catch (e) { /* 拦截器已提示 */ } finally { loading.value = false }
 }
 
+const importWarnings = computed(() => importResult.value?.preview?.warnings || [])
+
 function openExport(t) {
-  Object.assign(exportForm, { taskId: t.id, content: '标注数据', dataFormat: 'Excel', diagramFormat: 'PNG', fileName: t.id + '_标注导出' })
+  Object.assign(exportForm, { taskId: t.id, content: '标注数据', dataFormat: 'Excel', diagramFormat: 'PNG', fileName: t.id + '_标注导出.zip' })
   exportVisible.value = true
+}
+
+function downloadFile(url, fileName) {
+  if (!url) return
+  const link = document.createElement('a')
+  link.href = url
+  link.download = fileName || ''
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
 }
 
 async function onCreate() {
@@ -37,7 +49,9 @@ async function onCreate() {
   exporting.value = true
   try {
     const r = await exportApi.create({ ...exportForm, requestId: 'req-' + Date.now() })
-    ElMessage.success('导出成功：' + r.downloadUrl)
+    const fileName = r.fileName || exportForm.fileName
+    ElMessage.success('导出成功：' + fileName)
+    downloadFile(r.downloadUrl, fileName)
     exportVisible.value = false
   } catch (e) { /* 拦截器已提示 */ } finally { exporting.value = false }
 }
@@ -148,7 +162,10 @@ onMounted(load)
           <el-radio value="SVG">SVG</el-radio>
         </el-radio-group>
       </el-form-item>
-      <el-form-item label="文件名"><el-input v-model="exportForm.fileName" /></el-form-item>
+      <el-form-item label="文件名">
+        <el-input v-model="exportForm.fileName" placeholder="例如：任务1_标注导出" />
+        <div class="form-tip">导出包会自动补全 .zip 后缀</div>
+      </el-form-item>
     </el-form>
     <template #footer>
       <el-button @click="exportVisible = false">取消</el-button>
@@ -169,6 +186,7 @@ onMounted(load)
         v-model:file-list="importFileList"
         drag
         action="#"
+        accept=".zip,application/zip"
         :auto-upload="false"
         :limit="1"
         :on-change="onImportFileChange"
@@ -183,7 +201,13 @@ onMounted(load)
     </template>
 
     <template v-else>
-      <el-alert type="success" :closable="false" show-icon title="导入完成，已生成任务草稿" class="mb" />
+      <el-alert
+        :type="importWarnings.length ? 'warning' : 'success'"
+        :closable="false"
+        show-icon
+        :title="importWarnings.length ? '导入完成，已生成任务草稿（请查看警告）' : '导入完成，已生成任务草稿'"
+        class="mb"
+      />
       <el-descriptions :column="2" border>
         <el-descriptions-item label="任务名称" :span="2">{{ importResult.preview?.taskName || '—' }}</el-descriptions-item>
         <el-descriptions-item label="草稿任务 ID">{{ importResult.taskId || '—' }}</el-descriptions-item>
@@ -191,6 +215,11 @@ onMounted(load)
           <el-tag :type="importResult.preview?.guideVersionMatch ? 'success' : 'warning'" size="small">
             {{ importResult.preview?.guideVersionMatch ? '通过' : '不一致' }}
           </el-tag>
+        </el-descriptions-item>
+        <el-descriptions-item label="导出指南版本">{{ importResult.preview?.guideVersion || '—' }}</el-descriptions-item>
+        <el-descriptions-item label="当前指南版本">{{ importResult.preview?.currentGuideVersion || '—' }}</el-descriptions-item>
+        <el-descriptions-item label="文书" :span="2">
+          {{ importResult.preview?.documentTitle || importResult.preview?.documentId || '—' }}
         </el-descriptions-item>
         <el-descriptions-item label="文书数">{{ importResult.preview?.documentCount ?? '—' }}</el-descriptions-item>
         <el-descriptions-item label="提交数">{{ importResult.preview?.submissionCount ?? '—' }}</el-descriptions-item>
@@ -203,6 +232,9 @@ onMounted(load)
         title="导出文件的指南版本与当前版本不一致，请核对后再修改/发布任务"
         class="mt"
       />
+      <el-alert v-if="importWarnings.length" type="warning" :closable="false" show-icon class="mt">
+        <div v-for="(warning, i) in importWarnings" :key="i">{{ warning }}</div>
+      </el-alert>
       <el-alert v-if="importResult.preview?.errors?.length" type="error" :closable="false" show-icon class="mt">
         <div v-for="(err, i) in importResult.preview.errors" :key="i">{{ err }}</div>
       </el-alert>
@@ -228,5 +260,6 @@ onMounted(load)
 .title { font-weight: 600; }
 .mb { margin-bottom: 16px; }
 .mt { margin-top: 16px; }
+.form-tip { color: #909399; font-size: 12px; line-height: 18px; }
 .import-guide { margin-top: 12px; color: #909399; font-size: 13px; }
 </style>
