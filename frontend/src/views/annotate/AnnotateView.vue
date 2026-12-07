@@ -13,10 +13,13 @@ const router = useRouter()
 
 const taskId = computed(() => route.query.taskId || '')
 const documentId = computed(() => route.query.documentId || '')
-const needPicker = computed(() => !taskId.value || !documentId.value)
+const needPicker = computed(() => !taskId.value)
+const missingDocument = computed(() => !!taskId.value && !documentId.value)
 
 const loading = ref(false)
 const loadError = ref('')
+const savingDraft = ref(false)
+const submitting = ref(false)
 const doc = ref(null)
 const pieces = ref([])
 const segments = ref([])
@@ -27,6 +30,7 @@ const activeTab = ref('cut')
 // 先按切分轮兜底，加载后以 annotationApi.load 返回的 round 为准
 const round = ref('CUTTING')
 const allowedActions = ref([])
+const actionsLoaded = ref(false)
 const activeCollapse = ref(['origin'])
 const submitted = ref(false)
 const taskInfo = ref(null)
@@ -52,32 +56,49 @@ const readOnlyReason = computed(() => {
 })
 
 // —— 后端 allowedActions ——
-const actionsKnown = computed(() => allowedActions.value.length > 0)
+// 空数组也是有效结果：表示当前状态没有任何可写动作，必须按“不可编辑”处理。
+const actionsKnown = computed(() => actionsLoaded.value)
 function allows(action) {
-  // 后端未返回动作列表时退回“非只读即可用”的兼容逻辑
-  return !actionsKnown.value || allowedActions.value.includes(action)
+  if (actionsKnown.value) return allowedActions.value.includes(action)
+  // 兼容旧后端未返回 allowedActions 的情况，仅按明确可写的任务状态兜底
+  const status = taskInfo.value?.status
+  if (status === 'PUBLISHED') return ['保存草稿', '提交切分'].includes(action)
+  if (status === 'CUTTING_CONFIRMED') return ['保存草稿', '提交结构化标注'].includes(action)
+  return false
 }
 const roundSubmitLabel = computed(() => (round.value === 'CUTTING' ? '提交切分' : '提交结构化标注'))
 const canSaveDraft = computed(() => !readOnly.value && allows('保存草稿'))
 function canSubmitRound(value) {
   if (readOnly.value) return false
-  if (!actionsKnown.value) return round.value === value
-  const label = value === 'CUTTING' ? '提交切分' : '提交结构化标注'
-  return allowedActions.value.includes(label)
-    || allowedActions.value.includes('继续修改并重新提交')
+  if (actionsKnown.value) {
+    const label = value === 'CUTTING' ? '提交切分' : '提交结构化标注'
+    return allowedActions.value.includes(label)
+  }
+  const status = taskInfo.value?.status
+  if (status === 'PUBLISHED') return value === 'CUTTING'
+  if (status === 'CUTTING_CONFIRMED') return value === 'STRUCTURED'
+  return false
 }
 const canSubmit = computed(() => canSubmitRound(round.value))
 const canEdit = computed(() => {
   if (readOnly.value) return false
-  if (!actionsKnown.value) return true
+  if (!actionsKnown.value) {
+    const status = taskInfo.value?.status
+    return status === 'PUBLISHED' || status === 'CUTTING_CONFIRMED'
+  }
   return allowedActions.value.some((action) =>
     ['保存草稿', '提交切分', '提交结构化标注', '继续修改并重新提交'].includes(action)
   )
 })
 const actionBlockedReason = computed(() => {
-  if (readOnly.value || !actionsKnown.value) return ''
-  if (!canEdit.value) return '当前任务状态不可编辑，仅供查看'
-  return ''
+  if (readOnly.value || canEdit.value) return ''
+  const status = taskInfo.value?.status
+  if (status === 'DRAFT') return '任务尚未发布，不能进行标注'
+  if (status === 'WITHDRAWN') return '任务已撤回，不能进行标注'
+  if (status === 'CUTTING_PENDING') return '切分已提交，等待汇总或裁定'
+  if (status === 'STRUCTURED_PENDING') return '标注已提交，等待裁定或确认'
+  if (status === 'CONFIRMED') return '任务已确认，仅供查看'
+  return '当前任务状态不可编辑，仅供查看'
 })
 
 // 选择任务
@@ -107,36 +128,139 @@ function typeName(t) {
   return t || '未标'
 }
 
+// —— 兼容历史/不完整标注内容 ——
+function asArray(value) {
+  return Array.isArray(value) ? value : []
+}
+function textValue(value) {
+  return value == null ? '' : String(value)
+}
+function numberOrNull(value) {
+  const n = Number(value)
+  return Number.isFinite(n) ? n : null
+}
+// 历史提交可能只有 {id,start,end} 而没有 text，用文书原文按位置回填
+function normalizeTextRows(raw, sourceText, idPrefix) {
+  return asArray(raw).map((item, index) => {
+    const row = item && typeof item === 'object' ? item : {}
+    const start = numberOrNull(row.start)
+    const end = numberOrNull(row.end)
+    let text = textValue(row.text)
+    if (!text && sourceText && start !== null && end !== null && end > start) {
+      text = sourceText.slice(start, end)
+    }
+    return {
+      ...row,
+      id: row.id || idPrefix + (index + 1),
+      text,
+      type: row.type || ''
+    }
+  })
+}
+function normalizeDiagramList(raw) {
+  return asArray(raw).map((item, index) => {
+    const dg = item && typeof item === 'object' ? item : {}
+    return {
+      ...dg,
+      id: dg.id || 'dg' + (index + 1),
+      title: dg.title || '论证图示',
+      nodes: asArray(dg.nodes),
+      relNodes: asArray(dg.relNodes),
+      edges: asArray(dg.edges)
+    }
+  })
+}
+function resetWorkbenchContent() {
+  pieces.value = []
+  segments.value = []
+  relations.value = []
+  diagram.value = []
+  origDiagram.value = []
+  submitted.value = false
+}
+function failLoad(message) {
+  loadError.value = message
+  ElMessage.error(message)
+}
+
 async function load() {
+  loadError.value = ''
   if (needPicker.value) {
     pickerLoading.value = true
     try { pickerTasks.value = (await taskApi.myTasks()).tasks } catch (e) { /* ignore */ }
     finally { pickerLoading.value = false }
     return
   }
+  if (missingDocument.value) {
+    loading.value = false
+    return
+  }
   loading.value = true
-  loadError.value = ''
   try {
-    const [docRes, annRes, guideRes, taskRes] = await Promise.all([
-      documentApi.detail(documentId.value),
-      annotationApi.load(taskId.value, documentId.value),
-      annotationApi.guide(taskId.value).catch(() => null),
-      taskApi.detail(taskId.value).catch(() => null)
-    ])
+    // 先校验任务/文书，再加载标注内容；所有校验请求静默失败，只提示一次。
+    let taskRes = null
+    try {
+      taskRes = await taskApi.detail(taskId.value, { silentError: true })
+    } catch (e) {
+      taskRes = null
+    }
+    if (!taskRes) {
+      resetWorkbenchContent()
+      taskInfo.value = null
+      failLoad('任务不存在或无权访问，请重新选择')
+      return
+    }
+    taskInfo.value = taskRes
+
+    let docRes = null
+    try {
+      docRes = await documentApi.detail(documentId.value, { silentError: true })
+    } catch (e) {
+      docRes = null
+    }
+    if (!docRes) {
+      resetWorkbenchContent()
+      failLoad('文书不存在或不属于该任务，请重新选择')
+      return
+    }
     doc.value = docRes
+
+    let annRes = null
+    try {
+      annRes = await annotationApi.load(taskId.value, documentId.value, { silentError: true })
+    } catch (e) {
+      resetWorkbenchContent()
+      failLoad(e?.message || '标注数据加载失败，请重新选择')
+      return
+    }
     const content = annRes.content || {}
-    pieces.value = content.pieces || []
-    segments.value = content.segments || []
-    relations.value = content.relations || []
-    diagram.value = content.diagram || []
-    origDiagram.value = JSON.parse(JSON.stringify(content.diagram || []))
+    const hasContent = asArray(content.segments).length > 0
+      || asArray(content.relations).length > 0
+      || asArray(content.diagram).length > 0
+    if (!annRes.round && !hasContent) {
+      resetWorkbenchContent()
+      failLoad('当前文书没有可标注的轮次或不属于该任务，请重新选择')
+      return
+    }
+
+    const guideRes = await annotationApi
+      .guide(taskId.value, { silentError: true })
+      .catch(() => null)
+
+    const sourceText = docRes.reasonText || docRes.content
+      || asArray(content.pieces).map((p) => textValue(p?.text)).join('')
+    pieces.value = normalizeTextRows(content.pieces, sourceText, 's')
+    segments.value = normalizeTextRows(content.segments, sourceText, 'P')
+    relations.value = asArray(content.relations)
+    diagram.value = normalizeDiagramList(content.diagram)
+    origDiagram.value = JSON.parse(JSON.stringify(diagram.value))
     submitted.value = !!annRes.submitted
     if (annRes.round === 'CUTTING' || annRes.round === 'STRUCTURED') {
       round.value = annRes.round
     }
-    allowedActions.value = Array.isArray(annRes.allowedActions) ? [...annRes.allowedActions] : []
+    actionsLoaded.value = Array.isArray(annRes.allowedActions)
+    allowedActions.value = actionsLoaded.value ? [...annRes.allowedActions] : []
 
-    taskInfo.value = taskRes || null
     if (guideRes) {
       guideInfo.value = {
         version: guideRes.version || guideInfo.value.version,
@@ -149,23 +273,19 @@ async function load() {
     }
 
     // 任务详情缺失时也尝试查询最终版本，避免只读状态漏判
-    const needCheckFinal = taskRes ? taskRes.status === 'CONFIRMED' : true
+    const needCheckFinal = taskRes.status === 'CONFIRMED'
     if (needCheckFinal && documentId.value) {
       finalInfo.value = await adjudicationApi
-        .final({ taskId: taskId.value, documentId: documentId.value })
+        .final({ taskId: taskId.value, documentId: documentId.value }, { silentError: true })
         .catch(() => null)
     } else {
       finalInfo.value = null
     }
   } catch (e) {
-    loadError.value = e?.message || '无法加载标注任务'
+    if (!loadError.value) failLoad(e?.message || '标注数据加载失败，请重新选择')
   } finally {
     loading.value = false
   }
-}
-
-function backToTaskPicker() {
-  router.push({ path: '/annotate' })
 }
 
 onMounted(load)
@@ -174,6 +294,9 @@ watch(round, (r) => { activeTab.value = r === 'CUTTING' ? 'cut' : 'elements' })
 
 function enterTask(task) {
   router.push({ path: '/annotate', query: { taskId: task.id, documentId: task.documentId } })
+}
+function goPicker() {
+  router.push({ path: '/annotate' })
 }
 
 // —— 切分 ——
@@ -292,6 +415,7 @@ function addRelation() {
   if (!canEdit.value) return
   const f = relForm
   if (['S', 'A', 'M'].includes(f.type) && (!f.src || !f.dst)) { ElMessage.warning('请选择两个命题'); return }
+  if (['S', 'A', 'M'].includes(f.type) && f.src === f.dst) { ElMessage.warning('不能选择同一个段落'); return }
   if (['J', 'I'].includes(f.type) && f.multi.length < 2) { ElMessage.warning('请至少选择两个命题'); return }
   const members = ['J', 'I'].includes(f.type) ? [...f.multi].sort((a, b) => pNum(a) - pNum(b)) : [f.src, f.dst]
   relations.value.push({ id: 'R' + (relations.value.length + 1), type: f.type, members, formal: buildFormal() })
@@ -360,17 +484,23 @@ function validateBeforeSubmit(target) {
   return ''
 }
 async function saveDraft() {
+  if (savingDraft.value) return
   if (readOnly.value) { ElMessage.warning('当前为只读状态，不能保存草稿'); return }
   if (!canSaveDraft.value) { ElMessage.warning('当前任务状态不能保存草稿'); return }
+  savingDraft.value = true
   try {
     await annotationApi.saveDraft({ taskId: taskId.value, documentId: documentId.value, round: round.value, pieces: pieces.value, segments: segments.value, relations: relations.value, diagram: diagram.value })
     ElMessage.success('草稿已保存')
   } catch (e) {
     // 拦截器已提示错误，保留当前页面可编辑状态
+  } finally {
+    savingDraft.value = false
   }
 }
-async function submit(targetRound) {
-  const target = targetRound === 'CUTTING' || targetRound === 'STRUCTURED' ? targetRound : round.value
+async function submit() {
+  if (submitting.value) return
+  // 轮次由后端 load 决定，避免使用前端切换后的错误轮次
+  const target = round.value
   if (readOnly.value) { ElMessage.warning('当前为只读状态，不能重复提交'); return }
   if (!canSubmitRound(target)) {
     ElMessage.warning(target === 'CUTTING' ? '当前任务状态不能提交切分' : '当前任务状态不能提交结构化标注')
@@ -386,6 +516,7 @@ async function submit(targetRound) {
       { type: 'warning' }
     )
   } catch (e) { return }
+  submitting.value = true
   try {
     await annotationApi.submit({
       taskId: taskId.value,
@@ -403,6 +534,8 @@ async function submit(targetRound) {
     await load()
   } catch (e) {
     // 拦截器已提示错误；保持页面可编辑，避免未捕获的 Promise 异常
+  } finally {
+    submitting.value = false
   }
 }
 
@@ -440,10 +573,17 @@ async function onConfirmGuide() {
     </el-table>
   </div>
 
-  <!-- 不允许进入的任务（如草稿未发布）：显示错误并提供返回入口 -->
+  <!-- 缺少文书 -->
+  <div v-else-if="missingDocument" class="page-card">
+    <el-empty description="请选择文书">
+      <el-button type="primary" @click="goPicker">返回任务列表</el-button>
+    </el-empty>
+  </div>
+
+  <!-- 任务/文书不存在或无权访问 -->
   <div v-else-if="loadError" class="page-card">
-    <el-empty :description="loadError" :image-size="80">
-      <el-button type="primary" @click="backToTaskPicker">返回任务列表</el-button>
+    <el-empty :description="loadError">
+      <el-button type="primary" @click="goPicker">返回任务列表</el-button>
     </el-empty>
   </div>
 
@@ -451,17 +591,14 @@ async function onConfirmGuide() {
   <div v-else class="workbench" v-loading="loading">
     <div class="topbar">
       <div class="doc-title">
-        <el-radio-group v-model="round" size="small">
-          <el-radio-button value="CUTTING">切分轮</el-radio-button>
-          <el-radio-button value="STRUCTURED">结构化轮</el-radio-button>
-        </el-radio-group>
-        <span>{{ doc?.title }}</span>
+        <el-tag size="small" type="info">{{ round === 'CUTTING' ? '切分轮' : '结构化轮' }}</el-tag>
+        <span class="doc-name">{{ doc?.title }}</span>
         <el-tag v-if="doc?.caseNo" size="small" type="info">{{ doc.caseNo }}</el-tag>
       </div>
       <div class="actions">
         <el-button @click="openGuide">指南 {{ guideInfo.version }}{{ guideInfo.confirmed ? '（已确认）' : '' }}</el-button>
-        <el-button :disabled="!canSaveDraft" @click="saveDraft">保存草稿</el-button>
-        <el-button type="primary" :disabled="readOnly || !canSubmit" @click="submit()">{{ readOnly ? (submitted ? '已提交（只读）' : '任务已确认（只读）') : roundSubmitLabel }}</el-button>
+        <el-button :disabled="!canSaveDraft || savingDraft" :loading="savingDraft" @click="saveDraft">保存草稿</el-button>
+        <el-button type="primary" :disabled="readOnly || !canSubmit || submitting" :loading="submitting" @click="submit()">{{ readOnly ? (submitted ? '已提交（只读）' : '任务已确认（只读）') : roundSubmitLabel }}</el-button>
       </div>
     </div>
 
@@ -518,7 +655,6 @@ async function onConfirmGuide() {
             <div class="bar">
               <el-button size="small" :disabled="!canEdit" @click="mergeSegments">合并相邻</el-button>
               <el-button size="small" :disabled="!canEdit" @click="splitSegment">拆分</el-button>
-              <el-button size="small" type="primary" :disabled="readOnly || !canSubmitRound('CUTTING')" @click="submit('CUTTING')">提交切分</el-button>
             </div>
           </el-tab-pane>
 
@@ -596,7 +732,7 @@ async function onConfirmGuide() {
       <p><b>适用范围：</b>{{ guideInfo.scope }}</p>
       <p><b>阅读确认：</b><el-tag size="small" :type="guideInfo.confirmed ? 'success' : 'warning'">{{ guideInfo.confirmed ? '已确认' : '未确认' }}</el-tag></p>
       <p><b>非命题要素：</b>争议焦点 IS、态度声明 AS、总结性陈述 SS、判决依据 JG、判决结果 JD、其他 Non-O</p>
-      <p><b>命题要素：</b>SF 个别事实、GF 一般事实、SM 个别规范、GM 一般规范；GM 分 GM-L/I/U/M/O，SM 分 SM / SM-C</p>
+      <p><b>命题要素：</b>SF 个别事实判断、GF 一般事实判断、SM 个别规范判断、GM 一般规范判断；GM 分 GM-L/I/U/M/O，SM 分 SM / SM-C</p>
       <p><b>关系：</b>S 支持、A 反对、J 组合、M 匹配、I 同一</p>
       <el-checkbox v-model="guideChecked">我已阅读并理解</el-checkbox>
       <template #footer>
@@ -608,14 +744,14 @@ async function onConfirmGuide() {
 </template>
 
 <style scoped>
-.workbench { display: flex; flex-direction: column; height: 100%; }
-.topbar { display: flex; justify-content: space-between; align-items: center; background: #fff; border-radius: 8px; padding: 10px 16px; margin-bottom: 12px; }
-.doc-title { font-weight: 600; display: flex; align-items: center; gap: 8px; }
-.actions { display: flex; gap: 8px; }
-.actions :deep(.el-button.is-disabled) { background: #f5f7fa; border-color: #e4e7ed; color: #c0c4cc; }
+.workbench { display: flex; flex-direction: column; height: 100%; min-width: 0; }
+.topbar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; background: #fff; border-radius: 8px; padding: 10px 16px; margin-bottom: 12px; }
+.doc-title { font-weight: 600; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0; }
+.doc-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .readonly-tip { margin-bottom: 12px; }
 .three-col { flex: 1; display: grid; grid-template-columns: 300px 1fr 1.1fr; gap: 12px; min-height: 0; }
-.col { background: #fff; border-radius: 8px; padding: 12px; overflow: hidden; display: flex; flex-direction: column; }
+.col { background: #fff; border-radius: 8px; padding: 12px; overflow: hidden; display: flex; flex-direction: column; min-width: 0; }
 .seg-title { font-weight: 600; margin: 10px 0 8px; }
 .scroll { overflow: auto; }
 .reason-text { max-height: 200px; font-size: 13px; color: #606266; }
@@ -636,4 +772,21 @@ async function onConfirmGuide() {
 .rel-row { display: flex; align-items: center; gap: 8px; padding: 4px 0; border-bottom: 1px dashed #f0f0f0; }
 .rid { font-weight: 700; color: #e6a23c; }
 .hint { color: #e6a23c; font-size: 12px; padding: 8px 0; }
+
+/* 窄屏：三栏改为纵向堆叠，顶栏换行，提交按钮始终可达 */
+@media (max-width: 1280px) {
+  .workbench { height: auto; min-height: 100%; }
+  .three-col { grid-template-columns: minmax(0, 1fr); }
+  .col { overflow: visible; }
+  .seg-list { max-height: 320px; }
+}
+@media (max-width: 600px) {
+  .topbar { align-items: flex-start; padding: 10px; }
+  .doc-title, .actions { width: 100%; }
+  .doc-name { width: 100%; white-space: normal; word-break: break-all; }
+  .actions .el-button { flex: 1 1 auto; margin-left: 0; }
+  .bar { flex-wrap: wrap; }
+  .bar .el-button { margin-left: 0; }
+  .rel-form .el-select { max-width: 100%; }
+}
 </style>

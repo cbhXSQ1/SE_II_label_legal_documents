@@ -344,7 +344,11 @@ public class TaskAppService {
             PageResult<AnnotationTask> result = queryDispatcher.dispatch(
                     identity, user.accountId(), targetSystem, safeKeyword,
                     normalizePage(page), normalizeSize(size));
-            List<TaskListItem> items = result.records().stream().map(this::toListItem).toList();
+            List<TaskListItem> items = result.records().stream()
+                    .filter(task -> identity != IdentityType.ANNOTATOR
+                            || task.status() != TaskStatus.DRAFT)
+                    .map(this::toListItem)
+                    .toList();
             return AppResult.ok(new TaskListView(items, result.total(), result.page(), result.size()));
         });
     }

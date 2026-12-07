@@ -12,6 +12,39 @@ const zoom = ref(1)
 const W = 780
 const H = 560
 
+// 兼容历史/不完整数据：缺 text 的段落、缺 nodes/relNodes/edges 的图示
+function asArray(value) {
+  return Array.isArray(value) ? value : []
+}
+function num(value, fallback = 0) {
+  const n = Number(value)
+  return Number.isFinite(n) ? n : fallback
+}
+function normalizeDiagram(dg, index) {
+  const value = dg && typeof dg === 'object' ? dg : {}
+  return {
+    ...value,
+    id: value.id || 'dg' + (index + 1),
+    title: value.title || '论证图示',
+    nodes: asArray(value.nodes).map((n, i) => ({
+      ...(n && typeof n === 'object' ? n : {}),
+      id: n?.id || 'P' + (i + 1),
+      x: num(n?.x),
+      y: num(n?.y)
+    })),
+    relNodes: asArray(value.relNodes).map((n, i) => ({
+      ...(n && typeof n === 'object' ? n : {}),
+      id: n?.id || 'rn' + (i + 1),
+      x: num(n?.x),
+      y: num(n?.y)
+    })),
+    edges: asArray(value.edges).map((e) => {
+      const edge = e && typeof e === 'object' ? e : {}
+      return { ...edge, from: edge.from ?? '', to: edge.to ?? '', arrow: !!edge.arrow }
+    })
+  }
+}
+
 function pos(diagram, id) {
   const n = diagram.nodes.find((n) => n.id === id)
   if (n) return { x: n.x, y: n.y, type: 'node' }
@@ -58,7 +91,10 @@ function edgesOf(diagram) {
   })
 }
 
-const rendered = computed(() => props.diagrams.map((dg) => ({ ...dg, edges: edgesOf(dg) })))
+const rendered = computed(() => asArray(props.diagrams).map((dg, index) => {
+  const normalized = normalizeDiagram(dg, index)
+  return { ...normalized, edges: edgesOf(normalized) }
+}))
 
 let dragging = null
 function svgPoint(e, svg) {
@@ -102,7 +138,7 @@ function onUp() {
       </el-button-group>
     </div>
 
-    <div v-if="!diagrams || diagrams.length === 0" class="empty">
+    <div v-if="rendered.length === 0" class="empty">
       <el-empty description="暂无图示，请先在「关系」页建立关系后生成" />
     </div>
 

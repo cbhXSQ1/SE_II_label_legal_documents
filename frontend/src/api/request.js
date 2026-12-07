@@ -76,7 +76,7 @@ instance.interceptors.response.use(
       }
       // 保留后端 allowedActions 供页面判断按钮可用性；设为不可枚举，
       // 避免参与 JSON 序列化或混入业务数据。
-      if (r.data && typeof r.data === 'object' && Array.isArray(r.allowedActions) && r.allowedActions.length) {
+      if (r.data && typeof r.data === 'object' && Array.isArray(r.allowedActions)) {
         Object.defineProperty(r.data, 'allowedActions', {
           value: r.allowedActions,
           enumerable: false,

@@ -45,15 +45,15 @@ export const taskApi = {
   withdraw: (taskId, payload) => request.post(`/task/${taskId}/withdraw`, payload),
   reopen: (taskId, payload) => request.post(`/task/${taskId}/reopen`, payload),
   myTasks: (params) => request.get('/task/my', { params }),
-  detail: (taskId) => request.get(`/task/${taskId}`),
+  detail: (taskId, config) => request.get(`/task/${taskId}`, config),
   progress: (taskId, config = {}) => request.get(`/task/${taskId}/progress`, config)
 }
 
 // ==================== 标注 ====================
 export const annotationApi = {
-  guide: (taskId) => request.get('/annotation/guide', { params: { taskId } }),
+  guide: (taskId, config) => request.get('/annotation/guide', { params: { taskId }, ...(config || {}) }),
   confirmGuide: (payload) => request.post('/annotation/confirm-guide', payload),
-  load: (taskId, documentId) => request.get('/annotation/load', { params: { taskId, documentId } }),
+  load: (taskId, documentId, config) => request.get('/annotation/load', { params: { taskId, documentId }, ...(config || {}) }),
   saveDraft: (payload) => request.post('/annotation/draft', payload),
   submit: (payload) => request.post('/annotation/submit', payload)
 }
@@ -67,7 +67,7 @@ export const adjudicationApi = {
   expertQuestions: (params) => request.get('/adjudication/expert-questions', { params }),
   expertReply: (payload) => request.post('/adjudication/expert-reply', payload),
   diagramReview: (payload) => request.post('/adjudication/diagram-review', payload),
-  final: (params) => request.get('/adjudication/final', { params }),
+  final: (params, config) => request.get('/adjudication/final', { params, ...(config || {}) }),
   finalConfirm: (payload) => request.post('/adjudication/final-confirm', payload)
 }
 

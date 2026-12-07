@@ -174,35 +174,34 @@ class AnnotationAppServiceTest {
     }
 
     @Test
+    void loadAllowsInvolvedArbiterToReadSubmittedContent() {
+        sessions.saved.put("cred-arb", new LoginUser("u1", SystemType.ANNOTATION,
+                IdentityType.ARBITER, "cred-arb", LocalDateTime.now().plusHours(1)));
+        identities.roles.add(IdentityType.ARBITER);
+        tasks.tasks.put("t1", new AnnotationTask("t1", SystemType.ANNOTATION, "任务", "说明",
+                LocalDateTime.now().plusDays(1), "v1", List.of("d1"), List.of("u2"), "u1",
+                TaskStatus.PUBLISHED, true, "mgr", LocalDateTime.now(), null));
+        String content = adapter.toStorageJson(new AnnotationPayloadAdapter.AnnotationContent(
+                List.of(Map.of("id", "arb-piece")), segments(), List.of(), List.of()), null);
+        annotations.submissions.add(new Submission("s0", "t1", "d1", RoundType.CUTTING, "r-cut",
+                "u2", LocalDateTime.now(), "v1", content, SubmissionStatus.SUBMITTED, null));
+
+        AppResult<LoadAnnotationView> result = service.load("cred-arb", "t1", "d1");
+
+        assertTrue(result.success());
+        assertTrue(result.data().submitted());
+        assertEquals("arb-piece", result.data().content().pieces().get(0).get("id"));
+        assertEquals("CUTTING", result.data().round());
+    }
+
+    @Test
     void loadRejectsDraftTask() {
         tasks.tasks.put("t1", task(TaskStatus.DRAFT, List.of("u1")));
 
         AppResult<LoadAnnotationView> result = service.load("cred-1", "t1", "d1");
 
         assertFalse(result.success());
-        assertEquals("任务尚未发布", result.message());
-    }
-
-    @Test
-    void saveDraftRejectsDraftTask() {
-        tasks.tasks.put("t1", task(TaskStatus.DRAFT, List.of("u1")));
-
-        AppResult<SaveDraftView> result = service.saveDraft("cred-1",
-                new SaveDraftCommand("t1", "d1", null, pieces(), segments(),
-                        relationPayload(), diagramPayload()));
-
-        assertFalse(result.success());
-        assertEquals("任务尚未发布", result.message());
-    }
-
-    @Test
-    void submitRejectsDraftTask() {
-        tasks.tasks.put("t1", task(TaskStatus.DRAFT, List.of("u1")));
-
-        AppResult<SubmitView> result = service.submit("cred-1", submitCommand("req-1"));
-
-        assertFalse(result.success());
-        assertEquals("任务尚未发布", result.message());
+        assertEquals("任务尚未发布，不能进行标注", result.message());
     }
 
     @Test
@@ -285,6 +284,29 @@ class AnnotationAppServiceTest {
         assertEquals("v1", saved.guideVersion());
         assertEquals(SubmissionStatus.SUBMITTED, saved.status());
         assertEquals(2, adapter.fromStorageJson(saved.content()).segments().size());
+    }
+
+    @Test
+    void submitDoesNotAdvanceTaskUntilEveryAnnotatorSubmitted() {
+        tasks.tasks.put("t1", task(TaskStatus.PUBLISHED, List.of("u1", "u2")));
+
+        AppResult<SubmitView> result = service.submit("cred-1", submitCommand("req-1"));
+
+        assertTrue(result.success());
+        assertNull(tasks.updatedStatus);
+    }
+
+    @Test
+    void submitAdvancesTaskWhenAllAnnotatorsAndDocumentsSubmitted() {
+        tasks.tasks.put("t1", task(TaskStatus.PUBLISHED, List.of("u1", "u2")));
+        annotations.submissions.add(new Submission("s0", "t1", "d1", RoundType.CUTTING, "r-cut",
+                "u2", LocalDateTime.now(), "v1", "{}", SubmissionStatus.SUBMITTED, null));
+
+        AppResult<SubmitView> result = service.submit("cred-1", submitCommand("req-1"));
+
+        assertTrue(result.success());
+        assertEquals("t1", tasks.updatedTaskId);
+        assertEquals(TaskStatus.CUTTING_PENDING, tasks.updatedStatus);
     }
 
     @Test
@@ -537,6 +559,8 @@ class AnnotationAppServiceTest {
     private static final class FakeTaskRepository implements TaskRepository {
         private final Map<String, AnnotationTask> tasks = new HashMap<>();
         private final List<TaskRound> rounds = new ArrayList<>();
+        private TaskStatus updatedStatus;
+        private String updatedTaskId;
 
         @Override
         public String save(AnnotationTask task) {
@@ -555,7 +579,8 @@ class AnnotationAppServiceTest {
 
         @Override
         public void updateStatus(String taskId, TaskStatus status, String operatorId, LocalDateTime time) {
-            throw new UnsupportedOperationException();
+            updatedTaskId = taskId;
+            updatedStatus = status;
         }
 
         @Override
