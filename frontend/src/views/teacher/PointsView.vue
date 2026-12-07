@@ -3,7 +3,8 @@ import { ref, reactive, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { teacherApi } from '@/api'
 
-const CATEGORIES = ['文本切割', '非命题要素', '命题要素', '关系类型', '嵌套结构', '论证图示']
+// “关系”是历史/导入数据中的别名，与“关系类型”等价，保留在可选项中避免编辑时类别丢失
+const CATEGORIES = ['文本切割', '非命题要素', '命题要素', '关系类型', '关系', '嵌套结构', '论证图示']
 const loading = ref(false)
 const list = ref([])
 const counts = ref({ materials: {}, questions: {} })
@@ -37,14 +38,19 @@ async function load() {
 function materialCount(row) { return counts.value.materials[row.pointId] || 0 }
 function questionCount(row) { return counts.value.questions[row.pointId] || 0 }
 function openCreate() { Object.assign(form, { id: '', name: '', category: '', description: '', difficulty: '中' }); dialogVisible.value = true }
-function openEdit(row) { Object.assign(form, { id: row.pointId, name: row.name, category: row.category, description: row.description, difficulty: row.difficulty }); dialogVisible.value = true }
+function openEdit(row) { Object.assign(form, { id: row.pointId || row.id, name: row.name, category: row.category, description: row.description, difficulty: row.difficulty }); dialogVisible.value = true }
 async function onSave() {
-  if (!form.name) { ElMessage.warning('请填写知识点名称'); return }
+  const name = (form.name || '').trim()
+  if (!name) { ElMessage.warning('知识点名称不能为空'); return }
   if (!form.category) { ElMessage.warning('请选择类别'); return }
-  await teacherApi.savePoint(form)
-  ElMessage.success('已保存')
-  dialogVisible.value = false
-  load()
+  try {
+    await teacherApi.savePoint({ ...form, name })
+    ElMessage.success('已保存')
+    dialogVisible.value = false
+    load()
+  } catch (e) {
+    // 请求拦截器已提示具体错误，保持弹窗打开以便修改
+  }
 }
 async function onDelete(row) {
   const materialNames = materialRows.value

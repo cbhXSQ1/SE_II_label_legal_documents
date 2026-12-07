@@ -1,6 +1,6 @@
 <script setup>
 import { ref, reactive, onMounted, computed } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { teacherApi, guideApi, fileApi } from '@/api'
 
 const TYPES = ['指南讲解', '标准样例', '讲义', '微课']
@@ -64,7 +64,7 @@ async function openEdit(row) {
   guides.value = g.versions || []
   await loadPoints()
   Object.assign(form, {
-    id: row.materialId,
+    id: row.materialId || row.id,
     title: row.title || '',
     type: row.type || '指南讲解',
     guideVersion: row.guideVersion || '',
@@ -102,15 +102,33 @@ async function uploadSelectedFile() {
 }
 
 async function onSave() {
-  if (!form.title || !form.guideVersion) { ElMessage.warning('请填写标题并选择指南版本'); return }
+  const title = (form.title || '').trim()
+  if (!title || !form.guideVersion) { ElMessage.warning('请填写标题并选择指南版本'); return }
   if (!form.classId) { ElMessage.warning('请选择班级（暂无班级列表时可手动输入班级 ID）'); return }
   if (form.publish && !form.content.trim() && !hasFile.value) {
     ElMessage.warning('发布材料需要填写正文内容或上传文件'); return
   }
+  const duplicate = list.value.find((item) => {
+    const itemId = item.materialId || item.id
+    return itemId !== form.id
+      && (item.title || '').trim() === title
+      && (item.classId || '') === form.classId
+  })
+  if (duplicate) {
+    try {
+      await ElMessageBox.confirm(
+        `班级「${className(form.classId)}」下已存在同名材料「${title}」，是否仍要保存？`,
+        '标题重复',
+        { type: 'warning', confirmButtonText: '仍要保存', cancelButtonText: '返回修改' }
+      )
+    } catch (e) {
+      return
+    }
+  }
   uploading.value = true
   try {
     const fileId = await uploadSelectedFile()
-    await teacherApi.saveMaterial({ ...form, fileId })
+    await teacherApi.saveMaterial({ ...form, title, fileId })
     ElMessage.success('已保存')
     dialogVisible.value = false
     load()

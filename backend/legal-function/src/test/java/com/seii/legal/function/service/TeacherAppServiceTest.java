@@ -164,6 +164,25 @@ class TeacherAppServiceTest {
     }
 
     @Test
+    void savePointRejectsBlankName() {
+        AppResult<IdResult> result = service.savePoint(CRED,
+                new KnowledgePointCommand(null, "   ", "命题要素", "说明", "中"));
+
+        assertFalse(result.success());
+        assertEquals("知识点名称不能为空", result.message());
+        assertTrue(teaching.savedPoints.isEmpty());
+    }
+
+    @Test
+    void savePointTrimsNameBeforeSaveAndUniqueness() {
+        AppResult<IdResult> result = service.savePoint(CRED,
+                new KnowledgePointCommand(null, "  命题要素  ", "命题要素", "说明", "中"));
+
+        assertTrue(result.success());
+        assertEquals("命题要素", teaching.points.get(result.data().id()).name());
+    }
+
+    @Test
     void savePointCreatesWithTeacherOwnership() {
         AppResult<IdResult> result = service.savePoint(CRED,
                 new KnowledgePointCommand(null, "命题要素", "命题要素", "说明", "中"));
@@ -299,6 +318,28 @@ class TeacherAppServiceTest {
 
         assertFalse(result.success());
         assertEquals("题目缺少：标准结果", result.message());
+        assertTrue(teaching.savedQuestions.isEmpty());
+    }
+
+    @Test
+    void saveQuestionRejectsChoiceWithoutEnoughOptions() {
+        AppResult<QuestionResult> result = service.saveQuestion(CRED,
+                new QuestionCommand(null, "单选", "题干", null, "中", List.of("kp1"),
+                        List.of("A选项", "  "), "A", Map.of("answer", "A"), "v1.2", "c1"));
+
+        assertFalse(result.success());
+        assertEquals("单选、多选题至少需要两个选项", result.message());
+        assertTrue(teaching.savedQuestions.isEmpty());
+    }
+
+    @Test
+    void saveQuestionRejectsObjectiveWithoutAnswer() {
+        AppResult<QuestionResult> result = service.saveQuestion(CRED,
+                new QuestionCommand(null, "单选", "题干", null, "中", List.of("kp1"),
+                        List.of("A选项", "B选项"), " ", Map.of(), "v1.2", "c1"));
+
+        assertFalse(result.success());
+        assertEquals("请填写正确答案", result.message());
         assertTrue(teaching.savedQuestions.isEmpty());
     }
 

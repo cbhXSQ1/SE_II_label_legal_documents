@@ -835,8 +835,10 @@ function teacherPoints(ctx) {
 function teacherSavePoint(ctx) {
   const r = requireSession(ctx)
   if (r.fail) return fail(r.message)
-  const { id, name, category, description, difficulty } = ctx.body || {}
-  if (ctx.db.knowledgePoints.some((k) => k.name === name && k.id !== id)) return fail('知识点名称已经存在')
+  const { id, category, description, difficulty } = ctx.body || {}
+  const name = String((ctx.body || {}).name == null ? '' : (ctx.body || {}).name).trim()
+  if (!name) return fail('知识点名称不能为空')
+  if (ctx.db.knowledgePoints.some((k) => (k.name || '').trim() === name && k.id !== id)) return fail('知识点名称已经存在')
   if (id) { const k = ctx.db.knowledgePoints.find((x) => x.id === id); if (k) Object.assign(k, { name, category, description, difficulty }) }
   else ctx.db.knowledgePoints.push({ id: 'kp' + (ctx.db.knowledgePoints.length + 1), teacherId: r.session.accountId, name, category, description, difficulty, materialCount: 0, questionCount: 0 })
   return ok({ id: id || ('kp' + ctx.db.knowledgePoints.length) })
@@ -877,7 +879,10 @@ function teacherSaveQuestion(ctx) {
   const r = requireSession(ctx)
   if (r.fail) return fail(r.message)
   const { id, type, stem, guideVersion, difficulty, pointIds, options, answer } = ctx.body || {}
-  const q = { id: id || ('q' + (ctx.db.questions.length + 1)), classId: 'c1', teacherId: r.session.accountId, type, stem, difficulty, points: pointIds, options, answer, version: 1, status: '已发布' }
+  const filled = (options || []).map((option) => String(option == null ? '' : option).trim()).filter(Boolean)
+  if (['单选', '多选'].includes(type) && filled.length < 2) return fail('单选、多选题至少需要两个选项')
+  if (['单选', '多选', '判断'].includes(type) && !String(answer == null ? '' : answer).trim()) return fail('请填写正确答案')
+  const q = { id: id || ('q' + (ctx.db.questions.length + 1)), classId: 'c1', teacherId: r.session.accountId, type, stem, difficulty, points: pointIds, options: filled, answer, version: 1, status: '已发布' }
   if (id) { const old = ctx.db.questions.find((x) => x.id === id); if (old) Object.assign(old, q) } else ctx.db.questions.push(q)
   return ok({ id: q.id, version: 1 })
 }
