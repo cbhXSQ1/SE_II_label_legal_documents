@@ -3,6 +3,7 @@ import { ref, reactive, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { exportApi, fileApi } from '@/api'
+import { validateUploadFile } from '@/utils/uploadRules'
 
 const router = useRouter()
 const loading = ref(false)
@@ -69,9 +70,17 @@ function openImport() {
 }
 
 function onImportFileChange(file, files) {
-  importFile.value = file.raw || null
-  importFileList.value = files.slice(-1)
+  const raw = file.raw || null
+  const error = validateUploadFile(raw, ['zip'], '仅支持 ZIP（.zip）文件')
   importError.value = ''
+  if (error) {
+    ElMessage.error(error)
+    importFile.value = null
+    importFileList.value = []
+    return
+  }
+  importFile.value = raw
+  importFileList.value = files.slice(-1)
 }
 
 function onImportFileRemove() {

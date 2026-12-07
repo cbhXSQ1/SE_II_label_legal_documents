@@ -2,6 +2,7 @@
 import { ref, reactive, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import { adminApi, fileApi } from '@/api'
+import { validateUploadFile } from '@/utils/uploadRules'
 
 const loading = ref(false)
 const versions = ref([])
@@ -32,6 +33,12 @@ function openImport() {
 }
 
 function uploadFile(options) {
+  const error = validateUploadFile(options.file, ['docx'], '仅支持 Word（.docx）文件')
+  if (error) {
+    ElMessage.error(error)
+    options.onError(new Error(error))
+    return
+  }
   const formData = new FormData()
   formData.append('file', options.file)
   formData.append('type', 'docx')
@@ -98,7 +105,7 @@ onMounted(load)
       <el-form-item label="版本号"><el-input v-model="form.version" placeholder="如 v1.3" /></el-form-item>
       <el-form-item label="适用范围"><el-input v-model="form.scope" placeholder="如：全部任务 / 仅教学" /></el-form-item>
       <el-form-item label="指南文件">
-        <el-upload :http-request="uploadFile" :limit="1">
+        <el-upload :http-request="uploadFile" :limit="1" accept=".docx">
           <el-button>{{ fileName || '选择指南文件' }}</el-button>
         </el-upload>
       </el-form-item>

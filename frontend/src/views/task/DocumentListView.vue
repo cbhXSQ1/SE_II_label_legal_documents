@@ -2,6 +2,12 @@
 import { ref, reactive, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import { documentApi, fileApi } from '@/api'
+import {
+  DOCUMENT_ACCEPT,
+  DOCUMENT_EXTENSIONS,
+  DOCUMENT_UNSUPPORTED,
+  validateUploadFile
+} from '@/utils/uploadRules'
 
 const loading = ref(false)
 const docs = ref([])
@@ -52,7 +58,15 @@ function openUpload() {
 }
 
 function onFileChange(file, files) {
-  uploadFile.value = file.raw || null
+  const raw = file.raw || null
+  const error = validateUploadFile(raw, DOCUMENT_EXTENSIONS, DOCUMENT_UNSUPPORTED)
+  if (error) {
+    ElMessage.error(error)
+    uploadFile.value = null
+    uploadFileList.value = []
+    return
+  }
+  uploadFile.value = raw
   uploadFileList.value = files.slice(-1)
 }
 
@@ -67,6 +81,8 @@ function onFileExceed() {
 
 async function onUpload() {
   if (!uploadFile.value) { ElMessage.warning('请选择文书文件'); return }
+  const invalid = validateUploadFile(uploadFile.value, DOCUMENT_EXTENSIONS, DOCUMENT_UNSUPPORTED)
+  if (invalid) { ElMessage.error(invalid); return }
   uploading.value = true
   try {
     const formData = new FormData()
@@ -152,6 +168,7 @@ onMounted(load)
           action="#"
           :auto-upload="false"
           :limit="1"
+          :accept="DOCUMENT_ACCEPT"
           :on-change="onFileChange"
           :on-remove="onFileRemove"
           :on-exceed="onFileExceed"
@@ -159,7 +176,7 @@ onMounted(load)
         >
           <el-icon><UploadFilled /></el-icon>
           <div class="el-upload__text">将文书文件拖到此处，或<em>点击上传</em></div>
-          <template #tip><div class="el-upload__tip">支持 Word / PDF / 纯文本；文件上传后会解析裁判理由与案件信息</div></template>
+          <template #tip><div class="el-upload__tip">仅支持 Word / PDF / 纯文本（.doc/.docx/.pdf/.txt/.md/.csv）；文件上传后会解析裁判理由与案件信息</div></template>
         </el-upload>
       </el-form-item>
     </el-form>

@@ -2,6 +2,12 @@
 import { ref, reactive, onMounted, computed } from 'vue'
 import { ElMessage } from 'element-plus'
 import { teacherApi, guideApi, fileApi } from '@/api'
+import {
+  MATERIAL_ACCEPT,
+  MATERIAL_EXTENSIONS,
+  MATERIAL_UNSUPPORTED,
+  validateUploadFile
+} from '@/utils/uploadRules'
 
 const TYPES = ['指南讲解', '标准样例', '讲义', '微课']
 const loading = ref(false)
@@ -79,7 +85,15 @@ async function openEdit(row) {
 }
 
 function onFileChange(file, files) {
-  selectedFile.value = file.raw || null
+  const raw = file.raw || null
+  const error = validateUploadFile(raw, MATERIAL_EXTENSIONS, MATERIAL_UNSUPPORTED)
+  if (error) {
+    ElMessage.error(error)
+    selectedFile.value = null
+    fileList.value = []
+    return
+  }
+  selectedFile.value = raw
   fileList.value = files.slice(-1)
 }
 
@@ -104,6 +118,10 @@ async function uploadSelectedFile() {
 async function onSave() {
   if (!form.title || !form.guideVersion) { ElMessage.warning('请填写标题并选择指南版本'); return }
   if (!form.classId) { ElMessage.warning('请选择班级（暂无班级列表时可手动输入班级 ID）'); return }
+  const fileError = selectedFile.value
+    ? validateUploadFile(selectedFile.value, MATERIAL_EXTENSIONS, MATERIAL_UNSUPPORTED)
+    : ''
+  if (fileError) { ElMessage.error(fileError); return }
   if (form.publish && !form.content.trim() && !hasFile.value) {
     ElMessage.warning('发布材料需要填写正文内容或上传文件'); return
   }
@@ -207,12 +225,13 @@ onMounted(load)
           action="#"
           :auto-upload="false"
           :limit="1"
+          :accept="MATERIAL_ACCEPT"
           :on-change="onFileChange"
           :on-remove="onFileRemove"
           :on-exceed="onFileExceed"
         >
           <el-button>选择文件</el-button>
-          <template #tip><div class="el-upload__tip">可选，支持 Word / PDF / 文本；保存时上传并关联 fileId</div></template>
+          <template #tip><div class="el-upload__tip">可选，支持 Word / PDF / 文本 / ZIP / 图片（.doc/.docx/.pdf/.txt/.md/.zip/.png/.jpg/.jpeg/.svg）；保存时上传并关联 fileId</div></template>
         </el-upload>
       </el-form-item>
       <el-form-item label="发布"><el-switch v-model="form.publish" /></el-form-item>

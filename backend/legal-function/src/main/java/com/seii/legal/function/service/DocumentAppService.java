@@ -21,6 +21,7 @@ import com.seii.legal.function.dto.document.DocumentListItemView;
 import com.seii.legal.function.dto.document.DocumentUploadResult;
 import com.seii.legal.function.dto.document.SaveCaseInfoCommand;
 import com.seii.legal.function.dto.document.UploadDocumentCommand;
+import com.seii.legal.function.support.FileUploadValidator;
 import com.seii.legal.rule.identity.IdentityRule;
 import com.seii.legal.rule.task.TaskRule;
 import java.nio.charset.StandardCharsets;
@@ -88,15 +89,27 @@ public class DocumentAppService {
             }
             fileName = firstNonBlank(stored.fileName(), fileName);
             format = firstNonBlank(stored.format(), format);
-            if (content == null || content.isBlank()) {
-                content = stored.content() == null ? "" : new String(stored.content(), StandardCharsets.UTF_8);
+            bytes = stored.content() == null
+                    ? (content == null ? new byte[0] : content.getBytes(StandardCharsets.UTF_8))
+                    : stored.content();
+            if (bytes.length == 0) {
+                return AppResult.fail(FileUploadValidator.EMPTY_CONTENT);
             }
-            bytes = stored.content() == null ? content.getBytes(StandardCharsets.UTF_8) : stored.content();
-        } else {
             if (content == null || content.isBlank()) {
+                content = new String(bytes, StandardCharsets.UTF_8);
+            }
+        } else {
+            if (content == null) {
                 return AppResult.fail("请上传文书文件");
             }
+            if (content.isBlank()) {
+                return AppResult.fail(FileUploadValidator.EMPTY_CONTENT);
+            }
             bytes = content.getBytes(StandardCharsets.UTF_8);
+        }
+        String invalid = FileUploadValidator.validateDocument(fileName, format, bytes);
+        if (invalid != null) {
+            return AppResult.fail(invalid);
         }
         String documentType = taskRule.recognizeDocumentType(command.type(), bytes);
         if (documentType == null || documentType.isBlank()) {
