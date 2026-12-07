@@ -1,7 +1,13 @@
 package com.seii.legal.data.mysql;
 
+import java.sql.ResultSet;
+import java.sql.Statement;
+import java.util.ArrayList;
+import java.util.List;
 import javax.sql.DataSource;
 import org.springframework.core.io.ClassPathResource;
+import org.springframework.jdbc.core.ConnectionCallback;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
 
@@ -12,6 +18,23 @@ final class MysqlTestSchema {
         if (source == null) {
             var db = new DriverManagerDataSource(System.getenv("LEGAL_TEST_JDBC_URL"),
                     System.getenv("LEGAL_TEST_DB_USER"), System.getenv("LEGAL_TEST_DB_PASSWORD"));
+            JdbcTemplate jdbc = new JdbcTemplate(db);
+            jdbc.execute((ConnectionCallback<Void>) connection -> {
+                try (Statement statement = connection.createStatement()) {
+                    statement.execute("SET FOREIGN_KEY_CHECKS=0");
+                    List<String> tables = new ArrayList<>();
+                    try (ResultSet result = statement.executeQuery("SHOW TABLES")) {
+                        while (result.next()) {
+                            tables.add(result.getString(1));
+                        }
+                    }
+                    for (String table : tables) {
+                        statement.execute("DROP TABLE IF EXISTS `" + table.replace("`", "``") + "`");
+                    }
+                    statement.execute("SET FOREIGN_KEY_CHECKS=1");
+                }
+                return null;
+            });
             var scripts = new ResourceDatabasePopulator();
             for (String script : new String[]{"V001__rounds_and_submissions.sql", "V002__files_and_guides.sql",
                     "V003__annotation_versions.sql", "V004__teaching_tasks_and_exports.sql",
