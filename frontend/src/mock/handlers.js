@@ -670,6 +670,43 @@ const routes = [
   ['post', '/teaching-admin/applications/review', teachingAdminReview]
 ]
 
+// 接口 → 允许的身份（不在表里的接口 = 任何已登录用户可访问）
+const ROLE_MAP = {
+  // 管理后台
+  '/admin/applications': ['ADMIN'], '/admin/applications/review': ['ADMIN'], '/admin/accounts': ['ADMIN'],
+  '/admin/accounts/roles': ['ADMIN'], '/admin/guide/parse': ['ADMIN'], '/admin/guide/import': ['ADMIN'],
+  '/admin/guide': ['ADMIN'], '/admin/overview': ['ADMIN'],
+  // 教师
+  '/teacher/points': ['TEACHER'], '/teacher/points/delete': ['TEACHER'], '/teacher/materials': ['TEACHER'],
+  '/teacher/materials/status': ['TEACHER'], '/teacher/questions': ['TEACHER'], '/teacher/exercises': ['TEACHER'],
+  '/teacher/class-learning': ['TEACHER'], '/teacher/threshold': ['TEACHER'], '/teacher/targeted': ['TEACHER'],
+  '/teacher/score': ['TEACHER'], '/teacher/feedback': ['TEACHER'],
+  // 学生
+  '/student/materials': ['STUDENT'], '/student/exercises': ['STUDENT'], '/student/exercise/:id': ['STUDENT'],
+  '/student/answer/draft': ['STUDENT'], '/student/answer/submit': ['STUDENT'], '/student/answers': ['STUDENT'],
+  '/student/answer/:id': ['STUDENT'], '/student/learning': ['STUDENT'],
+  // 教学管理
+  '/teaching-admin/import': ['TEACHING_ADMIN'], '/teaching-admin/import/:id/result': ['TEACHING_ADMIN'],
+  '/teaching-admin/classes': ['TEACHING_ADMIN'], '/teaching-admin/accounts': ['TEACHING_ADMIN'],
+  '/teaching-admin/applications': ['TEACHING_ADMIN'], '/teaching-admin/applications/review': ['TEACHING_ADMIN'],
+  // 任务
+  '/task/create': ['TASK_MANAGER'], '/task/:id/publish': ['TASK_MANAGER'], '/task/:id/update': ['TASK_MANAGER'],
+  '/task/:id/withdraw': ['TASK_MANAGER'], '/task/:id/reopen': ['TASK_MANAGER'],
+  '/task/my': ['TASK_MANAGER', 'ANNOTATOR', 'ARBITER'], '/task/:id/progress': ['TASK_MANAGER', 'ARBITER'],
+  // 文书
+  '/document/list': ['TASK_MANAGER', 'TEACHER'], '/document/upload': ['TASK_MANAGER', 'TEACHER'],
+  '/document/:id': ['TASK_MANAGER', 'TEACHER', 'ANNOTATOR', 'ARBITER'],
+  // 标注
+  '/annotation/guide': ['ANNOTATOR', 'TASK_MANAGER', 'ARBITER'], '/annotation/confirm-guide': ['ANNOTATOR'],
+  '/annotation/load': ['ANNOTATOR', 'ARBITER'], '/annotation/draft': ['ANNOTATOR'], '/annotation/submit': ['ANNOTATOR'],
+  // 裁定
+  '/adjudication/compare': ['ARBITER'], '/adjudication/conflicts': ['ARBITER'], '/adjudication/decide': ['ARBITER'],
+  '/adjudication/expert-question': ['ARBITER'], '/adjudication/expert-questions': ['EXPERT'], '/adjudication/expert-reply': ['EXPERT'],
+  '/adjudication/diagram-review': ['ARBITER'], '/adjudication/final': ['ARBITER', 'TASK_MANAGER', 'ANNOTATOR'], '/adjudication/final-confirm': ['ARBITER'],
+  // 导出
+  '/export/tasks': ['TASK_MANAGER'], '/export/create': ['TASK_MANAGER'], '/export/import': ['TASK_MANAGER']
+}
+
 export function matchRoute(method, url) {
   for (const [m, pattern, handler] of routes) {
     if (m !== method) continue
@@ -681,7 +718,16 @@ export function matchRoute(method, url) {
     if (match) {
       const pathParams = {}
       keys.forEach((k, i) => { pathParams[k] = decodeURIComponent(match[i + 1]) })
-      return (ctx) => handler(ctx, pathParams)
+      const roles = ROLE_MAP[pattern]
+      return (ctx) => {
+        if (roles && roles.length > 0) {
+          const identity = ctx.db.session && ctx.db.session.identity
+          if (!identity || !roles.includes(identity)) {
+            return { success: false, message: '当前身份无权访问该接口', data: null, allowedActions: [] }
+          }
+        }
+        return handler(ctx, pathParams)
+      }
     }
   }
   return null
