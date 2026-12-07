@@ -133,7 +133,10 @@ public class TeacherAppService {
                 existing == null ? null : existing.parentId(),
                 command.category(),
                 auth.accountId(),
-                existing == null ? now : existing.createdAt());
+                existing == null ? now : existing.createdAt(),
+                command.difficulty() != null
+                        ? command.difficulty()
+                        : existing == null ? null : existing.difficulty());
         return AppResult.ok(new IdResult(teachingRepository.saveKnowledgePoint(point)));
     }
 
@@ -336,6 +339,13 @@ public class TeacherAppService {
         if (!blank(command.classId()) && !ownsClass(auth.accountId(), command.classId())) {
             return AppResult.fail("只能操作自己班级的练习任务");
         }
+        LocalDateTime exerciseNow = LocalDateTime.now();
+        String description = command.description() != null
+                ? command.description() : existing == null ? null : existing.description();
+        boolean allowRedo = command.allowRedo() != null
+                ? command.allowRedo() : existing != null && existing.allowRedo();
+        String guideVersion = command.guideVersion() != null
+                ? command.guideVersion() : existing == null ? null : existing.guideVersion();
         Exercise exercise = new Exercise(
                 command.id(),
                 command.classId(),
@@ -344,7 +354,11 @@ public class TeacherAppService {
                 command.questionIds(),
                 command.deadline(),
                 existing == null ? "PUBLISHED" : existing.status(),
-                existing == null ? LocalDateTime.now() : existing.createdAt());
+                existing == null ? exerciseNow : existing.createdAt(),
+                description,
+                allowRedo,
+                guideVersion,
+                existing == null ? exerciseNow : existing.publishedAt());
         String id = teachingRepository.saveExercise(exercise);
         if (!blank(command.guideVersion())) {
             guideRepository.saveReference("EXERCISE", id, command.guideVersion());

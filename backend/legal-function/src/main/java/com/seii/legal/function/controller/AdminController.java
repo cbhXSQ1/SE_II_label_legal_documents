@@ -65,7 +65,7 @@ public class AdminController {
         return adminAppService.importGuide(credential, request);
     }
 
-    @GetMapping("/guides")
+    @GetMapping({"/guide", "/guides"})
     public AppResult<AdminDtos.GuideListResponse> guides(
             @RequestHeader("Authorization") String credential) {
         return adminAppService.listGuides(credential);

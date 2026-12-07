@@ -11,6 +11,10 @@ public record Exercise(
         List<String> questionIds,
         LocalDateTime deadline,
         String status,
-        LocalDateTime createdAt
+        LocalDateTime createdAt,
+        String description,
+        boolean allowRedo,
+        String guideVersion,
+        LocalDateTime publishedAt
 ) {
 }

@@ -1,7 +1,6 @@
 package com.seii.legal.data.entity;
 
 import java.time.LocalDateTime;
-import java.util.List;
 
 public record KnowledgePoint(
         String pointId,
@@ -10,6 +9,7 @@ public record KnowledgePoint(
         String parentId,
         String category,
         String teacherId,
-        LocalDateTime createdAt
+        LocalDateTime createdAt,
+        String difficulty
 ) {
 }

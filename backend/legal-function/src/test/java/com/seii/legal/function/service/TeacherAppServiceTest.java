@@ -404,7 +404,8 @@ class TeacherAppServiceTest {
     void feedbackRejectsForeignClassAnswer() {
         teaching.answers.put("a1", answer("a1", 0.0, "待教师批改"));
         teaching.exercises.put("e1", new Exercise("e1", "c9", "u9", "别处练习", List.of("q1"),
-                LocalDateTime.now().plusDays(1), "PUBLISHED", LocalDateTime.now()));
+                LocalDateTime.now().plusDays(1), "PUBLISHED", LocalDateTime.now(),
+                null, false, null, null));
 
         AppResult<Void> result = service.feedback(CRED, new FeedbackCommand("a1", 88.0, "写得好"));
 
@@ -428,7 +429,8 @@ class TeacherAppServiceTest {
     }
 
     private static KnowledgePoint point(String id, String name, String category, String teacherId) {
-        return new KnowledgePoint(id, name, "说明", null, category, teacherId, LocalDateTime.now());
+        return new KnowledgePoint(id, name, "说明", null, category, teacherId,
+                LocalDateTime.now(), null);
     }
 
     private static Question question(String id, int version) {
@@ -443,7 +445,8 @@ class TeacherAppServiceTest {
 
     private static Exercise exercise(String id) {
         return new Exercise(id, "c1", TEACHER_ID, "练习一", List.of("q1"),
-                LocalDateTime.now().plusDays(1), "PUBLISHED", LocalDateTime.now());
+                LocalDateTime.now().plusDays(1), "PUBLISHED", LocalDateTime.now(),
+                null, false, null, null);
     }
 
     private static Account account(String id, String name) {
@@ -581,7 +584,7 @@ class TeacherAppServiceTest {
         public String saveKnowledgePoint(KnowledgePoint point) {
             String id = point.pointId() == null ? "kp" + seq++ : point.pointId();
             points.put(id, new KnowledgePoint(id, point.name(), point.description(), point.parentId(),
-                    point.category(), point.teacherId(), point.createdAt()));
+                    point.category(), point.teacherId(), point.createdAt(), point.difficulty()));
             savedPoints.add(points.get(id));
             return id;
         }
@@ -693,7 +696,9 @@ class TeacherAppServiceTest {
         public String saveExercise(Exercise exercise) {
             String id = exercise.exerciseId() == null ? "e" + seq++ : exercise.exerciseId();
             exercises.put(id, new Exercise(id, exercise.classId(), exercise.teacherId(), exercise.name(),
-                    exercise.questionIds(), exercise.deadline(), exercise.status(), exercise.createdAt()));
+                    exercise.questionIds(), exercise.deadline(), exercise.status(), exercise.createdAt(),
+                    exercise.description(), exercise.allowRedo(), exercise.guideVersion(),
+                    exercise.publishedAt()));
             savedExercises.add(exercises.get(id));
             return id;
         }

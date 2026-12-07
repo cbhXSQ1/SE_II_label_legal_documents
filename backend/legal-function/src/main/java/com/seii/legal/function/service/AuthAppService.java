@@ -82,7 +82,8 @@ public class AuthAppService {
                 single ? systemName(only.system()) : null,
                 single ? identityName(only.identity()) : null,
                 single,
-                views));
+                views),
+                single ? List.of("进入首页") : List.of("选择系统与身份"));
     }
 
     @Transactional
@@ -117,7 +118,8 @@ public class AuthAppService {
                 systemName(command.system()),
                 identityName(command.identity()),
                 options.size() == 1,
-                views));
+                views),
+                List.of("进入首页"));
     }
 
     @Transactional

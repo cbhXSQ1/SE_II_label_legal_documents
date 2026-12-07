@@ -31,6 +31,12 @@ public class AuthActionTemplate {
     public record AuthContext(LoginUser user, Account account, DataScope scope) {
     }
 
+    public <T> AppResult<T> executeAuthenticated(
+            String credential,
+            Function<AuthContext, AppResult<T>> action) {
+        return execute(credential, null, null, null, null, action);
+    }
+
     public <T> AppResult<T> execute(
             String credential,
             Set<IdentityType> allowedIdentities,
@@ -38,6 +44,9 @@ public class AuthActionTemplate {
             String classId,
             String forbiddenMessage,
             Function<AuthContext, AppResult<T>> action) {
+        if (credential == null || credential.isBlank()) {
+            throw new IllegalStateException("登录已失效，请重新登录");
+        }
         LoginUser user = sessionRepository.findByCredential(credential)
                 .orElseThrow(() -> new IllegalStateException("登录已失效，请重新登录"));
         Account account = accountRepository.findById(user.accountId())
@@ -46,13 +55,16 @@ public class AuthActionTemplate {
             return AppResult.fail("账号已停用，请联系管理员");
         }
         if (allowedIdentities != null && !allowedIdentities.isEmpty()) {
-            boolean permitted = allowedIdentities.contains(user.identity())
+            boolean permitted = user.identity() != null
+                    && allowedIdentities.contains(user.identity())
                     && identityRule.hasRole(account, user.identity());
             if (!permitted) {
                 return AppResult.fail(forbiddenMessage);
             }
         }
-        DataScope scope = identityRule.resolveScope(user, taskId, classId);
+        DataScope scope = user.identity() == null
+                ? null
+                : identityRule.resolveScope(user, taskId, classId);
         return action.apply(new AuthContext(user, account, scope));
     }
 }

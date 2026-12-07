@@ -237,16 +237,14 @@ public class AdminAppService {
                 return AppResult.fail("请上传指南文件或提供解析后的标签内容");
             }
 
-            List<String> mergedTags = new ArrayList<>();
-            mergedTags.addAll(nonProps);
-            mergedTags.addAll(props);
             GuideVersion version = new GuideVersion(
                     request.version().trim(),
                     request.scope().trim(),
                     TimeFormats.now(),
                     ctx.user().accountId(),
                     "ACTIVE",
-                    mergedTags,
+                    nonProps,
+                    props,
                     relations,
                     String.join("\n", diagramRules),
                     request.fileId()

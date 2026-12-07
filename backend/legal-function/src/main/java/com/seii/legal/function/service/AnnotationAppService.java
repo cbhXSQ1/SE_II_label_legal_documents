@@ -20,6 +20,7 @@ import com.seii.legal.function.dto.annotation.SaveDraftCommand;
 import com.seii.legal.function.dto.annotation.SaveDraftView;
 import com.seii.legal.function.dto.annotation.SubmitCommand;
 import com.seii.legal.function.dto.annotation.SubmitView;
+import com.seii.legal.function.support.AllowedActionResolver;
 import com.seii.legal.function.support.AnnotationPayloadAdapter;
 import com.seii.legal.function.support.AnnotationPayloadAdapter.AnnotationContent;
 import com.seii.legal.function.support.AuthActionTemplate;
@@ -49,6 +50,7 @@ public class AnnotationAppService {
     private static final String ANNOTATOR_FORBIDDEN = "只有本任务标注员可以标注";
     private static final Set<String> PROPOSITION_TYPES = Set.of(
             "SF", "GF", "SM", "GM", "SM-C", "GM-L", "GM-I", "GM-U", "GM-M", "GM-O");
+    private static final AllowedActionResolver ACTIONS = new AllowedActionResolver();
 
     private final AuthActionTemplate authTemplate;
     private final TaskRepository taskRepository;
@@ -118,7 +120,8 @@ public class AnnotationAppService {
                     }
                     String roundName = round.map(value -> value.type().name()).orElse(null);
                     return AppResult.ok(new LoadAnnotationView(
-                            content, submission != null, roundName));
+                            content, submission != null, roundName),
+                            ACTIONS.resolve(task.status(), ctx.user().identity()));
                 });
     }
 

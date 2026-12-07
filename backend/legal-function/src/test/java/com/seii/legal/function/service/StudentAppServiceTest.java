@@ -324,7 +324,8 @@ class StudentAppServiceTest {
     }
 
     private Exercise exercise(String id, String classId, LocalDateTime deadline, String status) {
-        return new Exercise(id, classId, "t1", "练习" + id, List.of("q1", "q2"), deadline, status, now.minusDays(1));
+        return new Exercise(id, classId, "t1", "练习" + id, List.of("q1", "q2"), deadline, status,
+                now.minusDays(1), null, false, null, null);
     }
 
     private Question question(String id) {

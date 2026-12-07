@@ -98,7 +98,7 @@ class PublicQueryAppServiceTest {
     @Test
     void listGuidesMapsAvailableVersions() {
         guides.available.add(new GuideVersion("v1.2", "全部", LocalDateTime.of(2026, 11, 27, 10, 30),
-                "admin", "AVAILABLE", List.of(), List.of(), null, "f1"));
+                "admin", "AVAILABLE", List.of(), List.of(), List.of(), null, "f1"));
 
         AppResult<GuideListResult> result = service.listGuides("cred-1");
 
