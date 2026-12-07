@@ -9,14 +9,18 @@ import com.seii.legal.common.page.PageResult;
 import com.seii.legal.common.result.AppResult;
 import com.seii.legal.data.entity.Account;
 import com.seii.legal.data.entity.AnnotationTask;
+import com.seii.legal.data.entity.Document;
 import com.seii.legal.data.entity.ExportFile;
 import com.seii.legal.data.entity.ExportRecord;
 import com.seii.legal.data.entity.FinalVersion;
+import com.seii.legal.data.entity.GuideVersion;
 import com.seii.legal.data.entity.StoredFile;
 import com.seii.legal.data.repository.AccountRepository;
 import com.seii.legal.data.repository.AdjudicationRepository;
+import com.seii.legal.data.repository.DocumentRepository;
 import com.seii.legal.data.repository.ExportRepository;
 import com.seii.legal.data.repository.FileRepository;
+import com.seii.legal.data.repository.GuideRepository;
 import com.seii.legal.data.repository.SessionRepository;
 import com.seii.legal.data.repository.TaskRepository;
 import com.seii.legal.function.dto.export.ExportCommand;
@@ -27,11 +31,11 @@ import com.seii.legal.function.dto.export.ImportCommand;
 import com.seii.legal.function.dto.export.ImportResult;
 import com.seii.legal.rule.export.ExportRule;
 import com.seii.legal.rule.identity.IdentityRule;
-import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -49,6 +53,8 @@ public class ExportAppService {
     private final ExportRepository exportRepository;
     private final FileRepository fileRepository;
     private final AdjudicationRepository adjudicationRepository;
+    private final DocumentRepository documentRepository;
+    private final GuideRepository guideRepository;
     private final ExportRule exportRule;
 
     public ExportAppService(
@@ -59,6 +65,8 @@ public class ExportAppService {
             ExportRepository exportRepository,
             FileRepository fileRepository,
             AdjudicationRepository adjudicationRepository,
+            DocumentRepository documentRepository,
+            GuideRepository guideRepository,
             ExportRule exportRule) {
         this.sessionRepository = sessionRepository;
         this.accountRepository = accountRepository;
@@ -67,6 +75,8 @@ public class ExportAppService {
         this.exportRepository = exportRepository;
         this.fileRepository = fileRepository;
         this.adjudicationRepository = adjudicationRepository;
+        this.documentRepository = documentRepository;
+        this.guideRepository = guideRepository;
         this.exportRule = exportRule;
     }
 
@@ -122,29 +132,54 @@ public class ExportAppService {
         if (command.requestId() == null || command.requestId().isBlank()) {
             return AppResult.fail("请求标识不能为空");
         }
+        String fileName = zipFileName(command.fileName());
         List<String> existing = exportRepository.findRecords(command.taskId()).stream()
                 .map(ExportRecord::fileName)
                 .toList();
-        if (exportRule.fileNameExists(command.fileName(), existing)) {
+        if (exportRule.fileNameExists(fileName, existing)) {
             return AppResult.fail("文件名已经存在");
         }
         exportRule.assemble(version, command.content());
-        String payload = "Excel".equalsIgnoreCase(command.dataFormat())
-                ? exportRule.toExcel(version)
-                : exportRule.toJson(version);
         LocalDateTime now = LocalDateTime.now();
-        byte[] bytes = payload == null ? new byte[0] : payload.getBytes(StandardCharsets.UTF_8);
-        String fileId = fileRepository.save(
-                command.fileName(), command.dataFormat(), bytes, managerId, now, "EXPORT");
+        String guideVersion = firstNonBlank(task.guideVersion(), version.guideVersion());
+        GuideVersion guide = blank(guideVersion)
+                ? null : guideRepository.findVersion(guideVersion).orElse(null);
+        List<String> documentIds = task.documentIds() == null ? List.of() : task.documentIds();
+        String documentId = documentIds.isEmpty() ? version.documentId() : documentIds.get(0);
+        Document document = blank(documentId)
+                ? null : documentRepository.findById(documentId).orElse(null);
+        String documentTitle = document == null ? null : document.title();
+        List<ExportRule.Annotator> annotators = annotators(task.annotatorIds());
+        ExportRule.Annotator arbiter = annotator(task.arbiterId());
+        String exportedAt = now.format(DateTimeFormatter.ISO_LOCAL_DATE_TIME);
+        byte[] bytes = exportRule.toPackage(new ExportRule.ExportPackageContext(
+                version,
+                task.taskId(),
+                task.name(),
+                guideVersion,
+                documentIds,
+                documentId,
+                documentTitle,
+                annotators,
+                arbiter,
+                guide,
+                exportedAt,
+                command.dataFormat(),
+                command.diagramFormat(),
+                command.content()));
+        if (bytes == null || bytes.length == 0) {
+            return AppResult.fail("导出包生成失败");
+        }
+        String fileId = fileRepository.save(fileName, "ZIP", bytes, managerId, now, "EXPORT");
         ExportRecord record = new ExportRecord(
                 null,
                 managerId,
                 now,
                 command.taskId(),
-                task.guideVersion(),
-                command.fileName(),
-                command.dataFormat(),
-                command.content(),
+                guideVersion,
+                fileName,
+                "ZIP",
+                "application/zip",
                 command.dataFormat(),
                 command.diagramFormat(),
                 fileId);
@@ -152,12 +187,12 @@ public class ExportAppService {
         ExportFile file = new ExportFile(
                 fileId,
                 exportId,
-                command.fileName(),
-                command.dataFormat(),
+                fileName,
+                "ZIP",
                 bytes,
                 now);
         exportRepository.saveFile(file, exportId);
-        return AppResult.ok(new ExportResult(exportId, "/app/file/" + fileId),
+        return AppResult.ok(new ExportResult(exportId, "/app/file/" + fileId, fileName),
                 List.of("下载导出文件", "查看导出历史"));
     }
 
@@ -174,23 +209,36 @@ public class ExportAppService {
         if (file == null) {
             return AppResult.fail("文件不存在");
         }
-        ExportRule.ImportPreview preview = exportRule.parseImport(file.content(), null);
+        String currentGuideVersion = currentGuideVersion();
+        ExportRule.ImportPreview preview = exportRule.parseImport(file.content(), currentGuideVersion);
         if (preview == null) {
             return AppResult.fail("导入文件解析失败");
         }
         if (preview.errors() != null && !preview.errors().isEmpty()) {
             return AppResult.fail("导入失败：" + String.join("；", preview.errors()));
         }
+        List<String> warnings = new ArrayList<>();
+        List<String> annotatorIds = resolveAnnotators(preview, warnings);
+        if (!blank(preview.arbiterId()) && accountRepository.findById(preview.arbiterId()).isEmpty()) {
+            warnings.add("裁定员 " + display(preview.arbiterName(), preview.arbiterId())
+                    + " 未找到对应账号，已保留标识");
+        }
+        preview = withWarnings(preview, warnings);
+        List<String> documentIds = new ArrayList<>(preview.documentIds());
+        if (documentIds.isEmpty() && !blank(preview.documentId())) {
+            documentIds.add(preview.documentId().trim());
+        }
+        String guideVersion = blank(preview.guideVersion()) ? null : preview.guideVersion().trim();
         AnnotationTask draft = new AnnotationTask(
                 null,
                 SystemType.ANNOTATION,
                 preview.taskName(),
-                "由导出文件再导入",
+                importDescription(preview),
                 LocalDateTime.now().plusDays(7),
-                null,
-                List.of(),
-                List.of(),
-                null,
+                guideVersion,
+                documentIds,
+                annotatorIds,
+                blank(preview.arbiterId()) ? null : preview.arbiterId().trim(),
                 TaskStatus.DRAFT,
                 true,
                 auth.user().accountId(),
@@ -198,6 +246,162 @@ public class ExportAppService {
                 null);
         String taskId = taskRepository.save(draft);
         return AppResult.ok(new ImportResult(taskId, preview), List.of("修改任务", "发布任务"));
+    }
+
+    private List<ExportRule.Annotator> annotators(List<String> annotatorIds) {
+        List<ExportRule.Annotator> result = new ArrayList<>();
+        if (annotatorIds == null) {
+            return result;
+        }
+        for (String annotatorId : annotatorIds) {
+            if (blank(annotatorId)) {
+                continue;
+            }
+            result.add(annotator(annotatorId));
+        }
+        return result;
+    }
+
+    private ExportRule.Annotator annotator(String accountId) {
+        if (blank(accountId)) {
+            return null;
+        }
+        String id = accountId.trim();
+        String name = accountRepository.findById(id).map(Account::name).orElse(null);
+        return new ExportRule.Annotator(id, name);
+    }
+
+    private List<String> resolveAnnotators(ExportRule.ImportPreview preview, List<String> warnings) {
+        List<String> result = new ArrayList<>();
+        List<String> ids = preview.annotatorIds() == null ? List.of() : preview.annotatorIds();
+        List<String> names = preview.annotatorNames() == null ? List.of() : preview.annotatorNames();
+        for (int index = 0; index < ids.size(); index++) {
+            String id = ids.get(index);
+            if (blank(id)) {
+                continue;
+            }
+            String trimmed = id.trim();
+            if (!result.contains(trimmed)) {
+                result.add(trimmed);
+            }
+            if (accountRepository.findById(trimmed).isEmpty()) {
+                String name = index < names.size() ? names.get(index) : null;
+                warnings.add("标注员 " + display(name, trimmed) + " 未找到对应账号，已保留标识");
+            }
+        }
+        return result;
+    }
+
+    private ExportRule.ImportPreview withWarnings(
+            ExportRule.ImportPreview preview, List<String> extraWarnings) {
+        List<String> warnings = new ArrayList<>(
+                preview.warnings() == null ? List.of() : preview.warnings());
+        for (String warning : extraWarnings) {
+            if (warning != null && !warning.isBlank() && !warnings.contains(warning)) {
+                warnings.add(warning);
+            }
+        }
+        return new ExportRule.ImportPreview(
+                preview.taskName(),
+                preview.documentCount(),
+                preview.submissionCount(),
+                preview.guideVersionMatch(),
+                preview.errors() == null ? List.of() : preview.errors(),
+                preview.taskId(),
+                preview.guideVersion(),
+                preview.currentGuideVersion(),
+                preview.documentId(),
+                preview.documentTitle(),
+                preview.documentIds() == null ? List.of() : preview.documentIds(),
+                preview.annotatorIds() == null ? List.of() : preview.annotatorIds(),
+                preview.annotatorNames() == null ? List.of() : preview.annotatorNames(),
+                preview.arbiterId(),
+                preview.arbiterName(),
+                preview.exportedAt(),
+                warnings);
+    }
+
+    private String importDescription(ExportRule.ImportPreview preview) {
+        StringBuilder builder = new StringBuilder("由导出文件再导入");
+        if (!blank(preview.taskId()) || !blank(preview.taskName())) {
+            builder.append("\n源任务：").append(display(preview.taskName(), preview.taskId()));
+            if (!blank(preview.taskId()) && !blank(preview.taskName())) {
+                builder.append("（").append(preview.taskId()).append("）");
+            }
+        }
+        if (!blank(preview.guideVersion())) {
+            builder.append("\n指南版本：").append(preview.guideVersion());
+        }
+        if (!blank(preview.documentTitle()) || !blank(preview.documentId())) {
+            builder.append("\n文书：").append(display(preview.documentTitle(), preview.documentId()));
+        }
+        List<String> ids = preview.annotatorIds() == null ? List.of() : preview.annotatorIds();
+        List<String> names = preview.annotatorNames() == null ? List.of() : preview.annotatorNames();
+        if (!ids.isEmpty() || !names.isEmpty()) {
+            builder.append("\n标注员：");
+            int size = Math.max(ids.size(), names.size());
+            for (int index = 0; index < size; index++) {
+                if (index > 0) {
+                    builder.append("、");
+                }
+                String id = index < ids.size() ? ids.get(index) : null;
+                String name = index < names.size() ? names.get(index) : null;
+                builder.append(display(name, id));
+            }
+        }
+        if (!blank(preview.arbiterId()) || !blank(preview.arbiterName())) {
+            builder.append("\n裁定员：").append(display(preview.arbiterName(), preview.arbiterId()));
+        }
+        if (!blank(preview.exportedAt())) {
+            builder.append("\n导出时间：").append(preview.exportedAt());
+        }
+        return builder.toString();
+    }
+
+    private String currentGuideVersion() {
+        List<GuideVersion> available = guideRepository.findAvailable();
+        if (available == null || available.isEmpty()) {
+            return null;
+        }
+        for (GuideVersion guide : available) {
+            if (guide != null && "ACTIVE".equalsIgnoreCase(guide.status())) {
+                return guide.version();
+            }
+        }
+        return available.get(0) == null ? null : available.get(0).version();
+    }
+
+    private String zipFileName(String fileName) {
+        String base = blank(fileName) ? "导出包" : fileName.trim();
+        String lower = base.toLowerCase(Locale.ROOT);
+        if (lower.endsWith(".zip")) {
+            return base;
+        }
+        int dot = base.lastIndexOf('.');
+        if (dot > 0 && base.length() - dot <= 6) {
+            base = base.substring(0, dot);
+        }
+        return base + ".zip";
+    }
+
+    private String display(String name, String fallback) {
+        if (!blank(name)) {
+            return name.trim();
+        }
+        return blank(fallback) ? "未知" : fallback.trim();
+    }
+
+    private boolean blank(String value) {
+        return value == null || value.isBlank();
+    }
+
+    private String firstNonBlank(String... values) {
+        for (String value : values) {
+            if (!blank(value)) {
+                return value.trim();
+            }
+        }
+        return null;
     }
 
     private AuthAttempt authenticate(String credential) {

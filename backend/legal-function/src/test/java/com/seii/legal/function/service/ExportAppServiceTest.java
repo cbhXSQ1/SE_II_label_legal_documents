@@ -14,12 +14,15 @@ import com.seii.legal.data.entity.Account;
 import com.seii.legal.data.entity.AdjudicationRecord;
 import com.seii.legal.data.entity.AnnotationTask;
 import com.seii.legal.data.entity.DiagramReview;
+import com.seii.legal.data.entity.Document;
 import com.seii.legal.data.entity.ExpertQuestion;
 import com.seii.legal.data.entity.ExpertReply;
 import com.seii.legal.data.entity.ExportFile;
 import com.seii.legal.data.entity.ExportRecord;
 import com.seii.legal.data.entity.FinalVersion;
+import com.seii.legal.data.entity.GuideVersion;
 import com.seii.legal.data.entity.ImportPreviewRecord;
+import com.seii.legal.data.entity.ReadingRecord;
 import com.seii.legal.data.entity.Role;
 import com.seii.legal.data.entity.StoredFile;
 import com.seii.legal.data.entity.TaskAssignment;
@@ -28,8 +31,10 @@ import com.seii.legal.data.entity.TaskProgress;
 import com.seii.legal.data.entity.TaskRound;
 import com.seii.legal.data.repository.AccountRepository;
 import com.seii.legal.data.repository.AdjudicationRepository;
+import com.seii.legal.data.repository.DocumentRepository;
 import com.seii.legal.data.repository.ExportRepository;
 import com.seii.legal.data.repository.FileRepository;
+import com.seii.legal.data.repository.GuideRepository;
 import com.seii.legal.data.repository.SessionRepository;
 import com.seii.legal.data.repository.TaskRepository;
 import com.seii.legal.function.dto.export.ExportCommand;
@@ -39,6 +44,8 @@ import com.seii.legal.function.dto.export.ImportCommand;
 import com.seii.legal.function.dto.export.ImportResult;
 import com.seii.legal.rule.export.ExportRule;
 import com.seii.legal.rule.identity.IdentityRule;
+import java.io.ByteArrayOutputStream;
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -46,6 +53,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -65,9 +74,12 @@ class ExportAppServiceTest {
     private final FakeExportRepository exports = new FakeExportRepository();
     private final FakeFileRepository files = new FakeFileRepository();
     private final FakeAdjudicationRepository adjudications = new FakeAdjudicationRepository();
+    private final FakeDocumentRepository documents = new FakeDocumentRepository();
+    private final FakeGuideRepository guides = new FakeGuideRepository();
     private final FakeExportRule rule = new FakeExportRule();
     private final ExportAppService service = new ExportAppService(
-            sessions, accounts, identities, tasks, exports, files, adjudications, rule);
+            sessions, accounts, identities, tasks, exports, files, adjudications,
+            documents, guides, rule);
 
     @Test
     void exportableTasksFiltersConfirmedTasksOfManager() {
@@ -110,9 +122,11 @@ class ExportAppServiceTest {
         assertTrue(result.success());
         assertEquals("exp-1", result.data().exportId());
         assertEquals("/app/file/file-1", result.data().downloadUrl());
+        assertEquals("out.zip", result.data().fileName());
         assertNotNull(exports.lastRecord);
         assertEquals("out.zip", exports.lastRecord.fileName());
-        assertEquals("标注数据", exports.lastRecord.contentType());
+        assertEquals("ZIP", exports.lastRecord.format());
+        assertEquals("application/zip", exports.lastRecord.contentType());
         assertEquals("JSON", exports.lastRecord.dataFormat());
         assertEquals("PNG", exports.lastRecord.diagramFormat());
         assertEquals("file-1", exports.lastRecord.fileId());
@@ -121,12 +135,33 @@ class ExportAppServiceTest {
         assertEquals("exp-1", exports.lastFile.exportId());
         assertEquals("file-1", exports.lastFile.fileId());
         assertEquals("out.zip", files.lastSaved.fileName());
-        assertEquals("JSON", files.lastSaved.format());
+        assertEquals("ZIP", files.lastSaved.format());
         assertEquals("EXPORT", files.lastSaved.type());
         assertNotNull(files.lastSaved.content());
+        assertTrue(files.lastSaved.content().length > 4);
+        assertEquals('P', files.lastSaved.content()[0]);
+        assertEquals('K', files.lastSaved.content()[1]);
         assertEquals(1, files.saveCalls);
         assertEquals(1, rule.assembleCalls);
-        assertEquals(1, rule.toJsonCalls);
+        assertEquals(1, rule.packageCalls);
+        assertEquals(0, rule.toJsonCalls);
+        assertEquals(0, rule.toExcelCalls);
+    }
+
+    @Test
+    void createNormalizesFileNameToZip() {
+        login("u-mgr", IdentityType.TASK_MANAGER);
+        task("t1", "u-mgr", TaskStatus.CONFIRMED, "d1");
+        adjudications.finalVersions.put("t1|d1", finalVersion("t1", "d1"));
+
+        AppResult<ExportResult> result = service.create("cred",
+                new ExportCommand("t1", "两者", "Excel", "PNG", "out.xlsx", "req-7"));
+
+        assertTrue(result.success());
+        assertEquals("out.zip", result.data().fileName());
+        assertEquals("out.zip", files.lastSaved.fileName());
+        assertEquals("ZIP", exports.lastRecord.format());
+        assertEquals("Excel", exports.lastRecord.dataFormat());
     }
 
     @Test
@@ -145,7 +180,7 @@ class ExportAppServiceTest {
     }
 
     @Test
-    void createExcelUsesExcelMapper() {
+    void createExcelStillProducesZipPackage() {
         login("u-mgr", IdentityType.TASK_MANAGER);
         task("t1", "u-mgr", TaskStatus.CONFIRMED, "d1");
         adjudications.finalVersions.put("t1|d1", finalVersion("t1", "d1"));
@@ -154,8 +189,10 @@ class ExportAppServiceTest {
                 new ExportCommand("t1", "两者", "Excel", "PNG", "out.xlsx", "req-2"));
 
         assertTrue(result.success());
-        assertEquals(1, rule.toExcelCalls);
+        assertEquals(1, rule.packageCalls);
+        assertEquals(0, rule.toExcelCalls);
         assertEquals(0, rule.toJsonCalls);
+        assertEquals("Excel", exports.lastRecord.dataFormat());
     }
 
     @Test
@@ -228,6 +265,37 @@ class ExportAppServiceTest {
         assertEquals(TaskStatus.DRAFT, draft.status());
         assertEquals("u-mgr", draft.publisherId());
         assertEquals(1, tasks.saveCalls);
+    }
+
+    @Test
+    void importPreservesManifestMetadataAndReportsWarnings() {
+        login("u-mgr", IdentityType.TASK_MANAGER);
+        files.files.put("f1", storedFile("f1"));
+        guides.versions.add(new GuideVersion("v1.2", "课程组", NOW, "admin", "ACTIVE",
+                List.of(), List.of(), List.of(), "", null));
+        rule.preview = new ExportRule.ImportPreview(
+                "期末练习", 1, 1, false, List.of(),
+                "t1", "v1.1", "v1.2", "d1", "判决书",
+                List.of("d1"), List.of("a1"), List.of("张三"), "u-arb", "李四",
+                "2026-11-28T10:00:00", List.of("指南版本不一致：导出包为 v1.1，当前为 v1.2"));
+
+        AppResult<ImportResult> result = service.importFile("cred", new ImportCommand("f1"));
+
+        assertTrue(result.success());
+        assertEquals("v1.2", rule.lastCurrentGuide);
+        AnnotationTask draft = tasks.lastSaved;
+        assertNotNull(draft);
+        assertEquals("期末练习", draft.name());
+        assertEquals("v1.1", draft.guideVersion());
+        assertEquals(List.of("d1"), draft.documentIds());
+        assertEquals(List.of("a1"), draft.annotatorIds());
+        assertEquals("u-arb", draft.arbiterId());
+        assertTrue(draft.description().contains("判决书"));
+        assertTrue(draft.description().contains("张三"));
+        assertTrue(result.data().preview().warnings()
+                .contains("指南版本不一致：导出包为 v1.1，当前为 v1.2"));
+        assertTrue(result.data().preview().warnings().stream()
+                .anyMatch(warning -> warning.contains("未找到对应账号")));
     }
 
     @Test
@@ -625,12 +693,95 @@ class ExportAppServiceTest {
         }
     }
 
+    private static final class FakeDocumentRepository implements DocumentRepository {
+        private final Map<String, Document> documents = new HashMap<>();
+
+        @Override
+        public String save(Document document) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public Optional<Document> findById(String documentId) {
+            return Optional.ofNullable(documents.get(documentId));
+        }
+
+        @Override
+        public Optional<Document> findByCaseNo(String caseNo) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public PageResult<Document> search(String keyword, SystemType system, int page, int size) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public void saveCaseInfo(String documentId, com.seii.legal.data.entity.CaseInfo caseInfo,
+                                 boolean autoParsed, boolean manualEdited, String operatorId,
+                                 LocalDateTime time) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public Optional<com.seii.legal.data.entity.CaseInfo> findCaseInfo(String documentId) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public void saveRangeChange(String documentId, String beforeRange, String afterRange,
+                                    String operatorId, LocalDateTime time) {
+            throw new UnsupportedOperationException();
+        }
+    }
+
+    private static final class FakeGuideRepository implements GuideRepository {
+        private final List<GuideVersion> versions = new ArrayList<>();
+
+        @Override
+        public Optional<GuideVersion> findVersion(String version) {
+            return versions.stream().filter(item -> item.version().equals(version)).findFirst();
+        }
+
+        @Override
+        public List<GuideVersion> findAvailable() {
+            return versions;
+        }
+
+        @Override
+        public String saveVersion(GuideVersion version) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public void saveReference(String objectType, String objectId, String version) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public Optional<String> findReference(String objectType, String objectId) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public void saveReadingRecord(ReadingRecord record) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public Optional<ReadingRecord> findReadingRecord(String userId, String version) {
+            throw new UnsupportedOperationException();
+        }
+    }
+
     private static final class FakeExportRule implements ExportRule {
         private ExportRule.ImportPreview preview = new ExportRule.ImportPreview(
                 "导入任务", 0, 0, true, List.of());
         private int assembleCalls;
         private int toJsonCalls;
         private int toExcelCalls;
+        private int packageCalls;
+        private String lastCurrentGuide;
 
         @Override
         public String assemble(FinalVersion version, String selection) {
@@ -656,8 +807,28 @@ class ExportAppServiceTest {
         }
 
         @Override
+        public byte[] toPackage(ExportPackageContext context) {
+            packageCalls++;
+            return zipBytes();
+        }
+
+        @Override
         public ImportPreview parseImport(byte[] file, String currentGuideVersion) {
+            lastCurrentGuide = currentGuideVersion;
             return preview;
+        }
+
+        private static byte[] zipBytes() {
+            try (ByteArrayOutputStream output = new ByteArrayOutputStream();
+                 ZipOutputStream zip = new ZipOutputStream(output, StandardCharsets.UTF_8)) {
+                zip.putNextEntry(new ZipEntry("manifest.json"));
+                zip.write("{\"formatVersion\":\"1.0\"}".getBytes(StandardCharsets.UTF_8));
+                zip.closeEntry();
+                zip.finish();
+                return output.toByteArray();
+            } catch (Exception exception) {
+                throw new IllegalStateException(exception);
+            }
         }
     }
 }
