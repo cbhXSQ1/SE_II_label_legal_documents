@@ -8,6 +8,7 @@ import com.seii.legal.data.entity.LearningMaterial;
 import com.seii.legal.data.entity.Question;
 import com.seii.legal.data.entity.TeachingClass;
 import com.seii.legal.function.dto.student.AnswerDetailView;
+import com.seii.legal.function.dto.teacher.AnswerPublishCommand;
 import com.seii.legal.function.dto.teacher.ClassLearningView;
 import com.seii.legal.function.dto.teacher.ExerciseCommand;
 import com.seii.legal.function.dto.teacher.FeedbackCommand;
@@ -125,6 +126,13 @@ public class TeacherController {
             @RequestHeader("Authorization") String credential,
             @RequestBody ExerciseCommand command) {
         return teacherAppService.saveExercise(credential, command);
+    }
+
+    @PostMapping("/exercises/answers")
+    public AppResult<Void> publishAnswers(
+            @RequestHeader("Authorization") String credential,
+            @RequestBody AnswerPublishCommand command) {
+        return teacherAppService.publishAnswers(credential, command);
     }
 
     @GetMapping("/class-learning")

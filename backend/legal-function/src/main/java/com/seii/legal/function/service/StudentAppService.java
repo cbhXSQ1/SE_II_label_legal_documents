@@ -20,6 +20,7 @@ import com.seii.legal.data.entity.LearningRecord;
 import com.seii.legal.data.entity.LearningStat;
 import com.seii.legal.data.entity.PointScoreRow;
 import com.seii.legal.data.entity.Question;
+import com.seii.legal.data.entity.QuestionVersion;
 import com.seii.legal.data.entity.TeacherFeedback;
 import com.seii.legal.data.entity.TeachingClass;
 import com.seii.legal.data.repository.AccountRepository;
@@ -131,8 +132,8 @@ public class StudentAppService {
             LearningRecord existing = teachingRepository
                     .findLearningRecord(context.user().accountId(), material.materialId())
                     .orElse(null);
-            int duration = Math.max(command.resolvedDuration(),
-                    existing == null ? 0 : existing.durationSeconds());
+            int duration = (existing == null ? 0 : existing.durationSeconds())
+                    + command.resolvedDuration();
             LocalDateTime readAt = command.readAt() != null
                     ? command.readAt() : LocalDateTime.now();
             teachingRepository.saveLearningRecord(new LearningRecord(
@@ -188,8 +189,9 @@ public class StudentAppService {
             if (questions == null) {
                 return AppResult.fail("题目不存在");
             }
-            boolean showStandard = exercise.deadline() != null
-                    && exercise.deadline().isBefore(LocalDateTime.now());
+            boolean showStandard = exercise.answersPublished()
+                    || (exercise.deadline() != null
+                            && exercise.deadline().isBefore(LocalDateTime.now()));
             List<StudentQuestionView> views = questions.stream()
                     .map(question -> new StudentQuestionView(
                             question.questionId(),
@@ -308,7 +310,7 @@ public class StudentAppService {
                     scores.add(total);
                     differences.addAll(itemDifferences);
                     items.add(new AnswerItem(null, null, question.questionId(), answerContent,
-                            total, itemDifferences));
+                            total, itemDifferences, question.version()));
                 }
                 average = round1(teachingRule.average(scores));
                 systemFeedback = differences.isEmpty()
@@ -320,7 +322,8 @@ public class StudentAppService {
                 items.clear();
                 for (Question question : questions) {
                     items.add(new AnswerItem(null, null, question.questionId(),
-                            answerContents.getOrDefault(question.questionId(), ""), 0.0, List.of()));
+                            answerContents.getOrDefault(question.questionId(), ""), 0.0, List.of(),
+                            question.version()));
                 }
             }
             AnswerRecord answer = new AnswerRecord(
@@ -387,12 +390,18 @@ public class StudentAppService {
             for (Question question : questions) {
                 byId.put(question.questionId(), question);
             }
-            boolean showStandard = exercise != null && exercise.deadline() != null
-                    && exercise.deadline().isBefore(LocalDateTime.now());
+            boolean showStandard = exercise != null && (exercise.answersPublished()
+                    || (exercise.deadline() != null
+                            && exercise.deadline().isBefore(LocalDateTime.now())));
             List<AnswerItem> records = teachingRepository.findAnswerItems(answerId);
             List<AnswerItemView> items = new ArrayList<>();
             for (AnswerItem item : records) {
                 Question question = byId.get(item.questionId());
+                String standard = item.questionVersion() > 0
+                        ? versionedStandard(item.questionId(), item.questionVersion()) : null;
+                if (standard == null && question != null) {
+                    standard = displayStandard(question);
+                }
                 items.add(new AnswerItemView(
                         item.questionId(),
                         question == null ? null : question.type(),
@@ -400,7 +409,8 @@ public class StudentAppService {
                         item.answer(),
                         item.score(),
                         item.differences() == null ? List.of() : item.differences(),
-                        showStandard && question != null ? displayStandard(question) : null));
+                        showStandard ? standard : null,
+                        item.questionVersion()));
             }
             TeacherFeedback teacherFeedback = teachingRepository.findTeacherFeedback(answerId).orElse(null);
             AnswerDetailView view = new AnswerDetailView(
@@ -626,6 +636,16 @@ public class StudentAppService {
             return question.answer();
         }
         return standardAnswer(question);
+    }
+
+    private String versionedStandard(String questionId, int questionVersion) {
+        if (questionVersion <= 0) {
+            return null;
+        }
+        return teachingRepository.findQuestionVersion(questionId, questionVersion)
+                .map(QuestionVersion::standardAnswer)
+                .filter(answer -> answer != null && !answer.isBlank())
+                .orElse(null);
     }
 
     private String toJson(List<AnswerDraftItem> answers) {

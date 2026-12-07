@@ -28,6 +28,7 @@ import com.seii.legal.data.repository.TeachingAdminRepository;
 import com.seii.legal.data.repository.TeachingRepository;
 import com.seii.legal.function.dto.student.AnswerDetailView;
 import com.seii.legal.function.dto.student.AnswerItemView;
+import com.seii.legal.function.dto.teacher.AnswerPublishCommand;
 import com.seii.legal.function.dto.teacher.ClassLearningView;
 import com.seii.legal.function.dto.teacher.ExerciseCommand;
 import com.seii.legal.function.dto.teacher.FeedbackCommand;
@@ -413,12 +414,37 @@ public class TeacherAppService {
                 description,
                 allowRedo,
                 guideVersion,
-                publishedAt);
+                publishedAt,
+                existing != null && existing.answersPublished());
         String id = teachingRepository.saveExercise(exercise);
         if (!blank(command.guideVersion())) {
             guideRepository.saveReference("EXERCISE", id, command.guideVersion());
         }
         return AppResult.ok(new IdResult(id));
+    }
+
+    @Transactional
+    public AppResult<Void> publishAnswers(String credential, AnswerPublishCommand command) {
+        Auth auth = authenticate(credential, null);
+        if (!auth.ok()) {
+            return AppResult.fail(auth.message());
+        }
+        if (command == null || blank(command.exerciseId())) {
+            return AppResult.fail("练习任务不能为空");
+        }
+        if (command.published() == null) {
+            return AppResult.fail("请选择答案发布状态");
+        }
+        Exercise exercise = teachingRepository.findExercise(command.exerciseId()).orElse(null);
+        if (exercise == null) {
+            return AppResult.fail("练习任务不存在");
+        }
+        if (!auth.accountId().equals(exercise.teacherId())) {
+            return AppResult.fail("只能修改自己的练习任务");
+        }
+        teachingRepository.updateExerciseAnswersPublished(command.exerciseId(),
+                command.published(), auth.accountId(), LocalDateTime.now());
+        return AppResult.ok(null);
     }
 
     @Transactional(readOnly = true)
@@ -656,6 +682,12 @@ public class TeacherAppService {
         List<AnswerItemView> items = new ArrayList<>();
         for (AnswerItem item : records) {
             Question question = byId.get(item.questionId());
+            String standard = item.questionVersion() > 0
+                    ? versionedStandard(item.questionId(), item.questionVersion()) : null;
+            if (standard == null && question != null) {
+                standard = question.answer() == null || question.answer().isBlank()
+                        ? question.standardJson() : question.answer();
+            }
             items.add(new AnswerItemView(
                     item.questionId(),
                     question == null ? null : question.type(),
@@ -663,8 +695,8 @@ public class TeacherAppService {
                     item.answer(),
                     item.score(),
                     item.differences() == null ? List.of() : item.differences(),
-                    question == null ? null : (question.answer() == null || question.answer().isBlank()
-                            ? question.standardJson() : question.answer())));
+                    standard,
+                    item.questionVersion()));
         }
         TeacherFeedback feedback = teachingRepository.findTeacherFeedback(answerId).orElse(null);
         return AppResult.ok(new AnswerDetailView(
@@ -828,6 +860,16 @@ public class TeacherAppService {
         } catch (JsonProcessingException e) {
             throw new IllegalStateException("标准答案序列化失败");
         }
+    }
+
+    private String versionedStandard(String questionId, int questionVersion) {
+        if (questionVersion <= 0) {
+            return null;
+        }
+        return teachingRepository.findQuestionVersion(questionId, questionVersion)
+                .map(QuestionVersion::standardAnswer)
+                .filter(answer -> answer != null && !answer.isBlank())
+                .orElse(null);
     }
 
     private static List<String> splitIds(String value) {

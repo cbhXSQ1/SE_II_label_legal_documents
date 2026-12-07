@@ -39,7 +39,7 @@ final class MysqlTestSchema {
             for (String script : new String[]{"V001__rounds_and_submissions.sql", "V002__files_and_guides.sql",
                     "V003__annotation_versions.sql", "V004__teaching_tasks_and_exports.sql",
                     "V005__identity_documents_adjudication.sql", "V006__answer_items_and_timing.sql",
-                    "V007__learning_record_first_read.sql"}) {
+                    "V007__learning_record_first_read.sql", "V008__exercise_answers_published.sql"}) {
                 scripts.addScript(new ClassPathResource("db/mysql/" + script));
             }
             scripts.execute(db);

@@ -837,9 +837,19 @@ function teacherSaveExercise(ctx) {
   if (r.fail) return fail(r.message)
   const { id, name, description, deadline, allowRedo, guideVersion, classId, questionIds, publish } = ctx.body || {}
   const published = publish !== false
-  const e = { id: id || ('e' + (ctx.db.exercises.length + 1)), teacherId: r.session.accountId, name, description, deadline, allowRedo, guideVersion, classId, questionIds, status: published ? '已发布' : '草稿', publishedAt: published ? '2026-09-21 09:00' : null }
+  const current = id ? ctx.db.exercises.find((x) => x.id === id) : null
+  const e = { id: id || ('e' + (ctx.db.exercises.length + 1)), teacherId: r.session.accountId, name, description, deadline, allowRedo, guideVersion, classId, questionIds, status: published ? '已发布' : '草稿', publishedAt: published ? '2026-09-21 09:00' : null, answersPublished: current ? !!current.answersPublished : false }
   if (id) { const old = ctx.db.exercises.find((x) => x.id === id); if (old) Object.assign(old, e) } else ctx.db.exercises.push(e)
   return ok({ id: e.id })
+}
+function teacherPublishAnswers(ctx) {
+  const r = requireSession(ctx)
+  if (r.fail) return fail(r.message)
+  const { exerciseId, published } = ctx.body || {}
+  const exercise = ctx.db.exercises.find((x) => x.id === exerciseId)
+  if (!exercise) return fail('练习任务不存在')
+  exercise.answersPublished = !!published
+  return ok(null)
 }
 function teacherClasses(ctx) {
   const r = requireSession(ctx)
@@ -951,7 +961,7 @@ function studentExerciseDetail(ctx, path) {
       difficulty: q.difficulty,
       pointIds: q.pointIds || [],
       options: q.options || [],
-      standardAnswer: null
+      standardAnswer: e.answersPublished ? (q.answer || q.standardJson || null) : null
     }))
   return ok({
     id: e.id,
@@ -1120,6 +1130,7 @@ const routes = [
   ['post', '/teacher/questions', teacherSaveQuestion],
   ['get', '/teacher/exercises', teacherExercises],
   ['post', '/teacher/exercises', teacherSaveExercise],
+  ['post', '/teacher/exercises/answers', teacherPublishAnswers],
   ['get', '/teacher/classes', teacherClasses],
   ['get', '/teacher/class-learning', teacherClassLearning],
   ['post', '/teacher/threshold', teacherThreshold],
@@ -1153,6 +1164,7 @@ const ROLE_MAP = {
   // 教师
   '/teacher/points': ['TEACHER'], '/teacher/points/delete': ['TEACHER'], '/teacher/materials': ['TEACHER'],
   '/teacher/materials/status': ['TEACHER'], '/teacher/questions': ['TEACHER'], '/teacher/exercises': ['TEACHER'],
+  '/teacher/exercises/answers': ['TEACHER'],
   '/teacher/class-learning': ['TEACHER'], '/teacher/threshold': ['TEACHER'], '/teacher/targeted': ['TEACHER'],
   '/teacher/score': ['TEACHER'], '/teacher/feedback': ['TEACHER'],
   // 学生

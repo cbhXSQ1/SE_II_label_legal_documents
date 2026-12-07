@@ -10,6 +10,7 @@ public record AnswerItemView(
         String answer,
         double score,
         List<DifferenceItem> differences,
-        String standardAnswer
+        String standardAnswer,
+        int questionVersion
 ) {
 }

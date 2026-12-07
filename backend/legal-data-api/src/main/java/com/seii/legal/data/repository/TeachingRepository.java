@@ -55,6 +55,9 @@ public interface TeachingRepository {
 
     void updateExerciseStatus(String exerciseId, String status, String operatorId, LocalDateTime time);
 
+    void updateExerciseAnswersPublished(String exerciseId, boolean published, String operatorId,
+            LocalDateTime time);
+
     PageResult<Exercise> findExercises(String classId, String status, int page, int size);
 
     String saveAnswer(AnswerRecord answer, String requestId);

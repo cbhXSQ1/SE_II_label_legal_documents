@@ -97,6 +97,7 @@ onMounted(load)
           <template #default="{ row }">{{ formatAnswer(row.answer) }}</template>
         </el-table-column>
         <el-table-column prop="score" label="得分" width="70" />
+        <el-table-column prop="questionVersion" label="题目版本" width="90" />
         <el-table-column label="差异" min-width="180">
           <template #default="{ row }">
             <div v-for="(d, i) in row.differences || []" :key="i">

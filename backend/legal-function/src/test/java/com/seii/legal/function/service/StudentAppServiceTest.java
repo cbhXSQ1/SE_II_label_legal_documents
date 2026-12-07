@@ -688,7 +688,7 @@ class StudentAppServiceTest {
 
         @Override
         public Optional<QuestionVersion> findQuestionVersion(String questionId, int version) {
-            throw new UnsupportedOperationException();
+            return Optional.empty();
         }
 
         @Override
@@ -712,6 +712,18 @@ class StudentAppServiceTest {
         @Override
         public void updateExerciseStatus(String exerciseId, String status, String operatorId, LocalDateTime time) {
             throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public void updateExerciseAnswersPublished(String exerciseId, boolean published,
+                String operatorId, LocalDateTime time) {
+            if (exercise != null && exercise.exerciseId().equals(exerciseId)) {
+                exercise = new Exercise(exercise.exerciseId(), exercise.classId(),
+                        exercise.teacherId(), exercise.name(), exercise.questionIds(),
+                        exercise.deadline(), exercise.status(), exercise.createdAt(),
+                        exercise.description(), exercise.allowRedo(), exercise.guideVersion(),
+                        exercise.publishedAt(), published);
+            }
         }
 
         @Override

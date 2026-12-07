@@ -7,8 +7,13 @@ const loading = ref(false)
 const list = ref([])
 const detailVisible = ref(false)
 const current = ref(null)
+const openedAt = ref(0)
 
-function openMaterial(row) { current.value = row; detailVisible.value = true }
+function openMaterial(row) {
+  current.value = row
+  detailVisible.value = true
+  openedAt.value = Date.now()
+}
 
 function formatTime(value) {
   if (!value) return '—'
@@ -22,7 +27,10 @@ async function load() {
 
 async function confirmRead() {
   if (!current.value) return
-  await studentApi.confirmMaterialRead({ materialId: current.value.id })
+  const durationSeconds = openedAt.value
+    ? Math.max(0, Math.round((Date.now() - openedAt.value) / 1000))
+    : 0
+  await studentApi.confirmMaterialRead({ materialId: current.value.id, durationSeconds })
   ElMessage.success('已确认理解')
   detailVisible.value = false
   load()

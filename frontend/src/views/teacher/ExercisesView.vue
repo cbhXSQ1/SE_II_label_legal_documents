@@ -110,6 +110,13 @@ async function onSaveExercise(publish = true) {
   load()
 }
 
+async function toggleAnswers(row) {
+  const published = !row.answersPublished
+  await teacherApi.publishAnswers({ exerciseId: row.exerciseId, published })
+  ElMessage.success(published ? '标准答案已发布' : '已取消发布标准答案')
+  load()
+}
+
 function openQuestion() {
   Object.assign(questionForm, {
     id: '', type: '单选', stem: '', guideVersion: 'v1.2', difficulty: '中', pointIds: [], options: ['', ''], answer: '',
@@ -169,9 +176,15 @@ onMounted(load)
             <template #default="{ row }">{{ (row.questionIds || []).length }}</template>
           </el-table-column>
           <el-table-column prop="status" label="状态" width="90" />
-          <el-table-column label="操作" width="90">
+          <el-table-column label="答案状态" width="100">
+            <template #default="{ row }">{{ row.answersPublished ? '已发布' : '未发布' }}</template>
+          </el-table-column>
+          <el-table-column label="操作" width="220">
             <template #default="{ row }">
               <el-button link type="primary" @click="openExercise(row)">修改</el-button>
+              <el-button link type="primary" @click="toggleAnswers(row)">
+                {{ row.answersPublished ? '取消发布答案' : '发布答案' }}
+              </el-button>
             </template>
           </el-table-column>
         </el-table>

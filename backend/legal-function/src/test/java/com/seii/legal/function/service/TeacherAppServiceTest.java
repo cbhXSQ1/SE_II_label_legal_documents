@@ -729,7 +729,7 @@ class TeacherAppServiceTest {
             exercises.put(id, new Exercise(id, exercise.classId(), exercise.teacherId(), exercise.name(),
                     exercise.questionIds(), exercise.deadline(), exercise.status(), exercise.createdAt(),
                     exercise.description(), exercise.allowRedo(), exercise.guideVersion(),
-                    exercise.publishedAt()));
+                    exercise.publishedAt(), exercise.answersPublished()));
             savedExercises.add(exercises.get(id));
             return id;
         }
@@ -742,6 +742,19 @@ class TeacherAppServiceTest {
         @Override
         public void updateExerciseStatus(String exerciseId, String status, String operatorId, LocalDateTime time) {
             throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public void updateExerciseAnswersPublished(String exerciseId, boolean published,
+                String operatorId, LocalDateTime time) {
+            Exercise exercise = exercises.get(exerciseId);
+            if (exercise != null) {
+                exercises.put(exerciseId, new Exercise(exercise.exerciseId(), exercise.classId(),
+                        exercise.teacherId(), exercise.name(), exercise.questionIds(),
+                        exercise.deadline(), exercise.status(), exercise.createdAt(),
+                        exercise.description(), exercise.allowRedo(), exercise.guideVersion(),
+                        exercise.publishedAt(), published));
+            }
         }
 
         @Override
