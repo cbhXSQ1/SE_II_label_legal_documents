@@ -32,7 +32,8 @@ instance.interceptors.response.use(
     const r = res.data
     if (r && typeof r.success === 'boolean') {
       if (!r.success) {
-        ElMessage.error(r.message || '操作失败')
+        // 轮询类请求可传 silent: true，失败时不打扰用户，由页面自行展示空状态
+        if (!res.config?.silent) ElMessage.error(r.message || '操作失败')
         return Promise.reject(new Error(r.message || '操作失败'))
       }
       return r.data
@@ -41,7 +42,7 @@ instance.interceptors.response.use(
   },
   (err) => {
     const msg = err?.response?.data?.message || err?.message || '网络连接失败，请重试'
-    ElMessage.error(msg)
+    if (!err?.config?.silent) ElMessage.error(msg)
     return Promise.reject(err)
   }
 )

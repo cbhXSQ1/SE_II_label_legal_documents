@@ -21,6 +21,7 @@ const routes = [
     component: () => import('@/layouts/AppLayout.vue'),
     children: [
       { path: '', name: 'home', component: () => import('@/views/home/HomeView.vue'), meta: { title: '首页' } },
+      { path: 'notifications', name: 'notifications', component: () => import('@/views/notification/NotificationsView.vue'), meta: { title: '我的通知' } },
       { path: 'annotate', name: 'annotate', component: () => import('@/views/annotate/AnnotateView.vue'), meta: { title: '标注工作台' } },
 
       // —— 管理后台 ——
@@ -84,8 +85,8 @@ router.beforeEach((to) => {
   if (!to.meta.public && to.name !== 'select' && !auth.identity) {
     return { name: 'select' }
   }
-  // 角色鉴权：路径必须在当前身份可访问的模块内（公开页与选择系统/身份页除外）
-  if (auth.identity && !to.meta.public && to.name !== 'select' && to.path !== '/') {
+  // 角色鉴权：路径必须在当前身份可访问的模块内（公开页、选择系统/身份页、通知页除外）
+  if (auth.identity && !to.meta.public && to.name !== 'select' && to.name !== 'notifications' && to.path !== '/') {
     const allowed = modulePrefixes(auth.identity).some((p) => to.path.startsWith(p))
     if (!allowed) return { path: '/' }
   }
