@@ -32,6 +32,9 @@ function openImport() {
   importVisible.value = true
 }
 
+function onGuideExceed() {
+  ElMessage.warning('一次只能上传一个指南文件，请先移除已选文件')
+}
 function uploadFile(options) {
   const error = validateUploadFile(options.file, ['docx'], '仅支持 Word（.docx）文件')
   if (error) {
@@ -105,7 +108,7 @@ onMounted(load)
       <el-form-item label="版本号"><el-input v-model="form.version" placeholder="如 v1.3" /></el-form-item>
       <el-form-item label="适用范围"><el-input v-model="form.scope" placeholder="如：全部任务 / 仅教学" /></el-form-item>
       <el-form-item label="指南文件">
-        <el-upload :http-request="uploadFile" :limit="1" accept=".docx">
+        <el-upload :http-request="uploadFile" :limit="1" :on-exceed="onGuideExceed" accept=".docx">
           <el-button>{{ fileName || '选择指南文件' }}</el-button>
         </el-upload>
       </el-form-item>

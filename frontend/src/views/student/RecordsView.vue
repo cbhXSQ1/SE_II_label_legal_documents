@@ -68,6 +68,7 @@ onMounted(load)
 <template>
   <el-card shadow="never" v-loading="loading">
     <template #header><span class="title">作答记录</span></template>
+    <div class="mobile-hint">表格较宽，左右滑动可查看完整内容与操作按钮</div>
     <el-table :data="list" empty-text="暂无作答记录">
       <el-table-column label="任务" min-width="160">
         <template #default="{ row }">{{ taskName(row) }}</template>
@@ -149,4 +150,6 @@ onMounted(load)
   max-height: 70vh;
   overflow: auto;
 }
+.mobile-hint { display: none; }
+@media (max-width: 600px) { .mobile-hint { display: block; margin-bottom: 8px; color: #909399; font-size: 12px; } }
 </style>

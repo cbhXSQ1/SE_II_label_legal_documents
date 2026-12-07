@@ -659,7 +659,9 @@ public class TeacherAppService {
         teachingRepository.saveTeacherFeedback(command.answerId(), auth.accountId(), content, now);
         String notice = command.score() == null
                 ? "教师反馈：" + content
-                : "教师反馈：" + content + "，得分：" + command.score();
+                : "教师反馈：" + content
+                        + (content.matches(".*[。！？!?；;]$") ? " 得分：" : "，得分：")
+                        + command.score();
         notificationService.sendInApp(answer.studentId(), notice, "TEACHER_FEEDBACK");
         return AppResult.ok(null);
     }

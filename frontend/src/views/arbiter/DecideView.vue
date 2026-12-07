@@ -9,6 +9,7 @@ import {
   defaultRound,
   matchesDocument
 } from '@/utils/tasks'
+import { TASK_STATUS } from '@/utils/dict'
 
 const route = useRoute()
 const router = useRouter()
@@ -271,7 +272,9 @@ watch([taskId, documentId], load)
     <template #header><span class="title">选择任务裁定冲突</span></template>
     <el-table :data="pickerTasks" empty-text="暂无可裁定任务">
       <el-table-column prop="name" label="任务名称" min-width="220" />
-      <el-table-column prop="status" label="状态" width="120" />
+      <el-table-column label="状态" width="120">
+        <template #default="{ row }">{{ TASK_STATUS[row.status] || row.status }}</template>
+      </el-table-column>
       <el-table-column label="操作" width="120">
         <template #default="{ row }">
           <el-button type="primary" size="small" @click="router.push({ path: '/arbiter/decide', query: { taskId: row.id, documentId: row.documentId } })">裁定</el-button>

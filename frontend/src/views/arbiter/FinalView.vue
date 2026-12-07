@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { taskApi, adjudicationApi } from '@/api'
 import { fmtDateTime } from '@/utils/format'
+import { TASK_STATUS } from '@/utils/dict'
 import { actionableTasks, matchesDocument } from '@/utils/tasks'
 
 const route = useRoute()
@@ -91,7 +92,9 @@ watch([taskId, documentId], load)
     <template #header><span class="title">选择任务确认最终版本</span></template>
     <el-table :data="pickerTasks" empty-text="暂无可确认任务">
       <el-table-column prop="name" label="任务名称" min-width="220" />
-      <el-table-column prop="status" label="状态" width="120" />
+      <el-table-column label="状态" width="120">
+        <template #default="{ row }">{{ TASK_STATUS[row.status] || row.status }}</template>
+      </el-table-column>
       <el-table-column label="操作" width="140">
         <template #default="{ row }">
           <el-button type="primary" size="small" @click="router.push({ path: '/arbiter/final', query: { taskId: row.id, documentId: row.documentId } })">查看最终版本</el-button>

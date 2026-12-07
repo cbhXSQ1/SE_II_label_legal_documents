@@ -22,12 +22,11 @@ function handleAuthExpired(message) {
   const now = Date.now()
   if (now - lastAuthExpiredAt > 3000) {
     lastAuthExpiredAt = now
-    ElMessage.error(message || '登录已失效，请重新登录')
   }
   if (!location.pathname.startsWith('/login')) {
-    // 保留当前页面路径，登录后可回到原页面
+    // 保留当前页面路径，登录后可回到原页面；expired=1 让登录页显示一次被踢提示
     const current = location.pathname + location.search + location.hash
-    location.replace('/login?redirect=' + encodeURIComponent(current))
+    location.replace('/login?redirect=' + encodeURIComponent(current) + '&expired=1')
   }
 }
 

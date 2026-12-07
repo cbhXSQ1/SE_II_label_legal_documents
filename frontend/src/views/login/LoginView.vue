@@ -1,5 +1,5 @@
 <script setup>
-import { ref, reactive, computed } from 'vue'
+import { ref, reactive, computed, onMounted } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { useAuthStore } from '@/store/auth'
@@ -38,6 +38,11 @@ const emptyApplyForm = () => ({ name: '', unit: '', account: '', system: '', ide
 const applyForm = reactive(emptyApplyForm())
 const availableIdentities = computed(() => Object.keys(IDENTITY_SYSTEM).filter((id) => !applyForm.system || IDENTITY_SYSTEM[id] === applyForm.system))
 const applying = ref(false)
+onMounted(() => {
+  if (route.query.expired) {
+    ElMessage.error('登录已失效，请重新登录')
+  }
+})
 
 function openApply() {
   Object.assign(applyForm, emptyApplyForm())

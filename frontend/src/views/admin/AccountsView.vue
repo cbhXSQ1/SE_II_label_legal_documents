@@ -4,6 +4,7 @@ import { ElMessage } from 'element-plus'
 import { adminApi } from '@/api'
 import { IDENTITIES } from '@/utils/dict'
 import { roleCombinationError, roleDisabled } from '@/utils/roles'
+import { getSession } from '@/utils/session'
 
 const loading = ref(false)
 const saving = ref(false)
@@ -18,6 +19,8 @@ const form = reactive({ accountId: '', name: '', roles: [], status: 'ENABLED' })
 const ALL_ROLES = Object.keys(IDENTITIES)
 
 const roleError = computed(() => roleCombinationError(form.roles))
+const currentAccountId = computed(() => getSession()?.accountId || '')
+const isSelf = computed(() => !!form.accountId && form.accountId === currentAccountId.value)
 
 async function load() {
   loading.value = true
@@ -121,6 +124,7 @@ onMounted(load)
         </div>
       </div>
     </template>
+    <div class="mobile-hint">表格较宽，左右滑动可查看完整内容与操作按钮</div>
     <el-table :data="list" empty-text="暂无账号">
       <el-table-column prop="account" label="账号" width="140" />
       <el-table-column prop="name" label="姓名" width="100" />
@@ -180,7 +184,10 @@ onMounted(load)
     <template #footer>
       <div class="dialog-actions">
         <el-button :disabled="saving" @click="roleVisible = false">取消</el-button>
-        <el-button type="primary" :loading="saving" @click="onSave">保存</el-button>
+        <el-tooltip v-if="isSelf" content="自己的角色由其他管理员修改" placement="top">
+          <span><el-button type="primary" disabled>保存</el-button></span>
+        </el-tooltip>
+        <el-button v-else type="primary" :loading="saving" @click="onSave">保存</el-button>
       </div>
     </template>
   </el-dialog>
@@ -195,4 +202,6 @@ onMounted(load)
 .pager { display: flex; justify-content: flex-end; margin-top: 12px; overflow-x: auto; }
 .dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .dialog-actions :deep(.el-button + .el-button) { margin-left: 0; }
+.mobile-hint { display: none; }
+@media (max-width: 600px) { .mobile-hint { display: block; margin-bottom: 8px; color: #909399; font-size: 12px; } }
 </style>

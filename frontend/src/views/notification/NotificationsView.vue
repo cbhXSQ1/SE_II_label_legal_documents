@@ -179,7 +179,6 @@ onMounted(() => {
     <div v-if="showPagination" class="pager">
       <el-pagination
         background
-        small
         layout="prev, pager, next"
         :current-page="page"
         :page-size="PAGE_SIZE"

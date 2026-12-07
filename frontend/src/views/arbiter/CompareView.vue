@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { taskApi, adjudicationApi } from '@/api'
 import { percent } from '@/utils/format'
+import { TASK_STATUS } from '@/utils/dict'
 import { actionableTasks, defaultRound, isActionableTask, matchesDocument } from '@/utils/tasks'
 
 const route = useRoute()
@@ -162,7 +163,9 @@ watch([round, annotatorA, annotatorB], invalidateResult)
     <el-table :data="pickerTasks" empty-text="暂无可比对任务">
       <el-table-column prop="name" label="任务名称" min-width="220" />
       <el-table-column prop="guide" label="指南版本" width="100" />
-      <el-table-column prop="status" label="状态" width="120" />
+      <el-table-column label="状态" width="120">
+        <template #default="{ row }">{{ TASK_STATUS[row.status] || row.status }}</template>
+      </el-table-column>
       <el-table-column label="操作" width="120">
         <template #default="{ row }">
           <el-button type="primary" size="small" @click="router.push({ path: '/arbiter/compare', query: { taskId: row.id, documentId: row.documentId } })">比对</el-button>

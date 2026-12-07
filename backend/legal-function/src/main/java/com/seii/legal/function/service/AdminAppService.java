@@ -172,7 +172,7 @@ public class AdminAppService {
                         List.of(receiverId),
                         "APPROVAL_RESULT",
                         "账号申请审批结果通知",
-                        "您的账号申请处理结果：" + applicationStatusLabel(nextStatus)
+                        "您的账号申请处理结果：" + applicationStatusText(nextStatus)
                                 + (reviewNote == null ? "" : "，说明：" + reviewNote),
                         true
                 ));

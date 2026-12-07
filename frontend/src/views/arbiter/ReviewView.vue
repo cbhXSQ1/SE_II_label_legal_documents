@@ -5,6 +5,7 @@ import { ElMessage } from 'element-plus'
 import { taskApi, annotationApi, adjudicationApi } from '@/api'
 import ArgumentDiagram from '@/components/ArgumentDiagram.vue'
 import { actionableTasks, matchesDocument } from '@/utils/tasks'
+import { TASK_STATUS } from '@/utils/dict'
 
 const route = useRoute()
 const router = useRouter()
@@ -153,7 +154,9 @@ watch([taskId, documentId], load)
     <template #header><span class="title">选择任务审查图示</span></template>
     <el-table :data="pickerTasks" empty-text="暂无可审查任务">
       <el-table-column prop="name" label="任务名称" min-width="220" />
-      <el-table-column prop="status" label="状态" width="120" />
+      <el-table-column label="状态" width="120">
+        <template #default="{ row }">{{ TASK_STATUS[row.status] || row.status }}</template>
+      </el-table-column>
       <el-table-column label="操作" width="120">
         <template #default="{ row }">
           <el-button type="primary" size="small" @click="router.push({ path: '/arbiter/review', query: { taskId: row.id, documentId: row.documentId } })">审查</el-button>

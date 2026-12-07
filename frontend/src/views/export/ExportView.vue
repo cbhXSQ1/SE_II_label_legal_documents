@@ -95,7 +95,7 @@ function onImportFileChange(file, files) {
   const error = validateUploadFile(raw, ['zip'], '仅支持 ZIP（.zip）文件')
   importError.value = ''
   if (error) {
-    ElMessage.error(error)
+    importError.value = error
     importFile.value = null
     importFileList.value = []
     return
@@ -107,6 +107,7 @@ function onImportFileChange(file, files) {
 function onImportFileRemove() {
   importFile.value = null
   importFileList.value = []
+  importError.value = ''
 }
 
 function onImportFileExceed() {
