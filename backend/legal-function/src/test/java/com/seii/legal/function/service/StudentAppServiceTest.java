@@ -312,14 +312,14 @@ class StudentAppServiceTest {
     }
 
     @Test
-    void answerDetailReportsComparisonInProgress() {
+    void answerDetailReturnsZeroScoreWithoutDifferences() {
         identity.scope = DataScope.OWN_ANSWERS;
         teaching.answers.put("a1", answer("a1", "e1", "u1", 0, "已提交", now));
 
         AppResult<AnswerDetailView> result = service.answerDetail("cred", "a1");
 
-        assertFalse(result.success());
-        assertEquals("正在比对，请稍后刷新", result.message());
+        assertTrue(result.success());
+        assertTrue(result.data().differences().isEmpty());
     }
 
     @Test

@@ -6,15 +6,34 @@ import { teacherApi } from '@/api'
 const CATEGORIES = ['文本切割', '非命题要素', '命题要素', '关系类型', '嵌套结构', '论证图示']
 const loading = ref(false)
 const list = ref([])
+const counts = ref({ materials: {}, questions: {} })
 const dialogVisible = ref(false)
 const form = reactive({ id: '', name: '', category: '', description: '', difficulty: '中' })
 
 async function load() {
   loading.value = true
-  try { list.value = (await teacherApi.points()).records || [] } catch (e) { /* ignore */ } finally { loading.value = false }
+  try {
+    const [p, m, q] = await Promise.all([
+      teacherApi.points({ page: 1, size: 200 }),
+      teacherApi.materials().catch(() => ({ records: [] })),
+      teacherApi.questions().catch(() => ({ records: [] }))
+    ])
+    list.value = p.records || []
+    const materials = {}
+    const questions = {}
+    for (const item of m.records || []) {
+      for (const pointId of item.pointIds || []) materials[pointId] = (materials[pointId] || 0) + 1
+    }
+    for (const item of q.records || []) {
+      for (const pointId of item.pointIds || []) questions[pointId] = (questions[pointId] || 0) + 1
+    }
+    counts.value = { materials, questions }
+  } catch (e) { /* ignore */ } finally { loading.value = false }
 }
+function materialCount(row) { return counts.value.materials[row.pointId] || 0 }
+function questionCount(row) { return counts.value.questions[row.pointId] || 0 }
 function openCreate() { Object.assign(form, { id: '', name: '', category: '', description: '', difficulty: '中' }); dialogVisible.value = true }
-function openEdit(row) { Object.assign(form, { id: row.id, name: row.name, category: row.category, description: row.description, difficulty: row.difficulty }); dialogVisible.value = true }
+function openEdit(row) { Object.assign(form, { id: row.pointId, name: row.name, category: row.category, description: row.description, difficulty: row.difficulty }); dialogVisible.value = true }
 async function onSave() {
   if (!form.name) { ElMessage.warning('请填写知识点名称'); return }
   if (!form.category) { ElMessage.warning('请选择类别'); return }
@@ -25,7 +44,7 @@ async function onSave() {
 }
 async function onDelete(row) {
   try { await ElMessageBox.confirm('删除后关联的学习材料和题目保留，是否继续？', '删除知识点', { type: 'warning' }) } catch (e) { return }
-  await teacherApi.deletePoint({ id: row.id })
+  await teacherApi.deletePoint({ id: row.pointId })
   ElMessage.success('已删除')
   load()
 }
@@ -41,8 +60,12 @@ onMounted(load)
       <el-table-column prop="name" label="名称" min-width="140" />
       <el-table-column prop="category" label="类别" width="120" />
       <el-table-column prop="difficulty" label="难度" width="80" />
-      <el-table-column prop="materialCount" label="关联材料" width="90" />
-      <el-table-column prop="questionCount" label="关联题目" width="90" />
+      <el-table-column label="关联材料" width="90">
+        <template #default="{ row }">{{ materialCount(row) }}</template>
+      </el-table-column>
+      <el-table-column label="关联题目" width="90">
+        <template #default="{ row }">{{ questionCount(row) }}</template>
+      </el-table-column>
       <el-table-column label="操作" width="140">
         <template #default="{ row }">
           <el-button link type="primary" @click="openEdit(row)">修改</el-button>

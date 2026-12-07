@@ -4,16 +4,39 @@ import { studentApi } from '@/api'
 
 const loading = ref(false)
 const list = ref([])
+const exerciseNames = ref({})
 const detailVisible = ref(false)
 const detail = ref(null)
 
+function taskName(row) {
+  return exerciseNames.value[row.exerciseId] || row.exerciseId
+}
+
+function formatTime(value) {
+  if (!value) return '—'
+  return String(value).replace('T', ' ').slice(0, 16)
+}
+
 async function load() {
   loading.value = true
-  try { list.value = (await studentApi.answers()).answers || [] } catch (e) { /* ignore */ } finally { loading.value = false }
+  try {
+    const [answers, exercises] = await Promise.all([
+      studentApi.answers(),
+      studentApi.exercises().catch(() => ({ exercises: [] }))
+    ])
+    list.value = answers.answers || []
+    const names = {}
+    for (const exercise of exercises.exercises || []) names[exercise.id] = exercise.name
+    exerciseNames.value = names
+  } catch (e) { /* ignore */ } finally { loading.value = false }
 }
 async function openDetail(row) {
-  detail.value = await studentApi.answerDetail(row.id)
-  detailVisible.value = true
+  const answerId = row.answerId || row.id
+  if (!answerId) return
+  try {
+    detail.value = await studentApi.answerDetail(answerId)
+    detailVisible.value = true
+  } catch (e) { /* 拦截器已提示 */ }
 }
 onMounted(load)
 </script>
@@ -22,8 +45,12 @@ onMounted(load)
   <el-card shadow="never" v-loading="loading">
     <template #header><span class="title">作答记录</span></template>
     <el-table :data="list" empty-text="暂无作答记录">
-      <el-table-column prop="exerciseId" label="任务" width="100" />
-      <el-table-column prop="submittedAt" label="提交时间" width="170" />
+      <el-table-column label="任务" min-width="160">
+        <template #default="{ row }">{{ taskName(row) }}</template>
+      </el-table-column>
+      <el-table-column label="提交时间" width="170">
+        <template #default="{ row }">{{ formatTime(row.submittedAt) }}</template>
+      </el-table-column>
       <el-table-column prop="score" label="得分" width="80" />
       <el-table-column prop="status" label="状态" width="110" />
       <el-table-column label="操作" width="120">

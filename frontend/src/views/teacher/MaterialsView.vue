@@ -92,8 +92,17 @@ async function onSave() {
   } catch (e) { /* 拦截器已提示 */ } finally { uploading.value = false }
 }
 
+function isPublished(row) {
+  return row.status === '已发布' || row.status === 'PUBLISHED'
+}
+function statusText(row) {
+  if (isPublished(row)) return '已发布'
+  if (row.status === 'DRAFT' || row.status === '草稿') return '草稿'
+  return row.status || '草稿'
+}
+
 async function onStatus(row, status) {
-  await teacherApi.materialStatus({ id: row.id, status })
+  await teacherApi.materialStatus({ id: row.materialId || row.id, status })
   ElMessage.success(status === '已下架' ? '已下架' : '已发布')
   load()
 }
@@ -110,11 +119,13 @@ onMounted(load)
       <el-table-column prop="type" label="类型" width="100" />
       <el-table-column prop="guideVersion" label="指南版本" width="100" />
       <el-table-column prop="classId" label="班级" width="100" />
-      <el-table-column prop="status" label="状态" width="90" />
+      <el-table-column label="状态" width="90">
+        <template #default="{ row }">{{ statusText(row) }}</template>
+      </el-table-column>
       <el-table-column label="操作" width="140">
         <template #default="{ row }">
-          <el-button v-if="row.status !== '已发布'" link type="success" @click="onStatus(row, '已发布')">发布</el-button>
-          <el-button v-if="row.status === '已发布'" link type="warning" @click="onStatus(row, '已下架')">下架</el-button>
+          <el-button v-if="!isPublished(row)" link type="success" @click="onStatus(row, '已发布')">发布</el-button>
+          <el-button v-if="isPublished(row)" link type="warning" @click="onStatus(row, '已下架')">下架</el-button>
         </template>
       </el-table-column>
     </el-table>
@@ -148,7 +159,7 @@ onMounted(load)
       </el-form-item>
       <el-form-item label="知识点">
         <el-select v-model="form.pointIds" multiple filterable collapse-tags placeholder="可多选知识点" style="width: 100%;">
-          <el-option v-for="p in points" :key="p.id" :label="p.name" :value="p.id" />
+          <el-option v-for="p in points" :key="p.pointId" :label="p.name" :value="p.pointId" />
         </el-select>
       </el-form-item>
       <el-form-item label="正文内容">

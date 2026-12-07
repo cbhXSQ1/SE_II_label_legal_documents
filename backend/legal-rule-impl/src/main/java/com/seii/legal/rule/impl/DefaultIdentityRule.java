@@ -55,7 +55,7 @@ public class DefaultIdentityRule implements IdentityRule {
             case ANNOTATOR, TASK_MANAGER -> DataScope.OWN_TASKS;
             case ARBITER, EXPERT -> DataScope.TASK_SUBMISSIONS;
             case TEACHER -> DataScope.OWN_CLASS;
-            case STUDENT -> DataScope.OWN_ANSWERS;
+            case STUDENT -> classId == null ? DataScope.OWN_ANSWERS : DataScope.OWN_CLASS;
             case ADMIN -> DataScope.ALL_TASKS;
             case TEACHING_ADMIN -> DataScope.TEACHING_ACCOUNTS;
         };

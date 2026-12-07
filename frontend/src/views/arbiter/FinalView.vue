@@ -51,7 +51,7 @@ watch([taskId, documentId], load)
     <template #header>
       <div class="head">
         <span class="title">确认最终标注版本</span>
-        <el-button type="success" :disabled="final?.status === 'CONFIRMED'" @click="onConfirm">确认最终版本</el-button>
+        <el-button type="success" :disabled="!final || final.status === 'CONFIRMED'" @click="onConfirm">{{ final?.status === 'CONFIRMED' ? '已确认（只读）' : '确认最终版本' }}</el-button>
       </div>
     </template>
     <template v-if="final">

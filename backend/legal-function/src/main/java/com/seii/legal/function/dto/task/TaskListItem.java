@@ -12,6 +12,7 @@ public record TaskListItem(
         boolean teaching,
         List<String> annotators,
         String arbiter,
-        String documentId
+        String documentId,
+        List<String> annotatorIds
 ) {
 }

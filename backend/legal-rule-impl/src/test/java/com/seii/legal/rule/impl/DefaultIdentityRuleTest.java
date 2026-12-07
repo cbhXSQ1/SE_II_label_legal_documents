@@ -71,7 +71,10 @@ class DefaultIdentityRuleTest {
         assertEquals(DataScope.TASK_SUBMISSIONS, scope(IdentityType.ARBITER));
         assertEquals(DataScope.TASK_SUBMISSIONS, scope(IdentityType.EXPERT));
         assertEquals(DataScope.OWN_CLASS, scope(IdentityType.TEACHER));
-        assertEquals(DataScope.OWN_ANSWERS, scope(IdentityType.STUDENT));
+        assertEquals(DataScope.OWN_CLASS, scope(IdentityType.STUDENT));
+        assertEquals(DataScope.OWN_ANSWERS, rule.resolveScope(new LoginUser("a1",
+                SystemType.TEACHING, IdentityType.STUDENT, "cred", LocalDateTime.now().plusHours(1)),
+                null, null));
         assertEquals(DataScope.ALL_TASKS, scope(IdentityType.ADMIN));
         assertEquals(DataScope.TEACHING_ACCOUNTS, scope(IdentityType.TEACHING_ADMIN));
         assertNull(rule.resolveScope(null, "t1", "c1"));

@@ -119,7 +119,7 @@ watch([taskId, documentId], load)
       <div class="head">
         <span class="title">
           裁定冲突
-          <el-radio-group v-model="round" size="small" style="margin-left: 12px;">
+          <el-radio-group v-model="round" size="small" style="margin-left: 12px;" @change="load">
             <el-radio-button value="CUTTING">切分轮</el-radio-button>
             <el-radio-button value="STRUCTURED">结构化轮</el-radio-button>
           </el-radio-group>

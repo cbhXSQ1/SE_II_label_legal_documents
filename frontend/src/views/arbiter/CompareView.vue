@@ -18,6 +18,11 @@ const annotatorB = ref('')
 const result = ref(null)
 const annotators = ref([])
 
+const STRUCTURED_STATUSES = ['CUTTING_CONFIRMED', 'STRUCTURED_PENDING', 'CONFIRMED']
+function defaultRound(status) {
+  return STRUCTURED_STATUSES.includes(status) ? 'STRUCTURED' : 'CUTTING'
+}
+
 async function load() {
   if (!taskId.value || !documentId.value) {
     loading.value = true
@@ -32,16 +37,18 @@ async function load() {
   annotators.value = ids.map((id, i) => ({ id, name: names[i] || id }))
   annotatorA.value = annotators.value[0]?.id || ''
   annotatorB.value = annotators.value[1]?.id || ''
+  round.value = defaultRound(t?.status)
 }
 
 async function onCompare() {
   if (!annotatorA.value || !annotatorB.value) return
   comparing.value = true
+  result.value = null
   try {
     result.value = await adjudicationApi.compare({
       taskId: taskId.value, documentId: documentId.value, round: round.value, annotatorA: annotatorA.value, annotatorB: annotatorB.value
     })
-  } catch (e) { /* ignore */ } finally { comparing.value = false }
+  } catch (e) { /* 拦截器已提示 */ } finally { comparing.value = false }
 }
 
 function toDecide() {

@@ -333,7 +333,7 @@ public class TaskAppService {
                     task.description(), formatTime(task.deadline()), task.guideVersion(),
                     documentAdapter.toDocumentId(task.documentIds()), annotators, arbiter,
                     task.status(), publisher, formatTime(task.publishedAt()),
-                    task.withdrawReason());
+                    task.withdrawReason(), task.annotatorIds());
             return AppResult.ok(view, ACTIONS.resolve(task.status(), ctx.user().identity()));
         });
     }
@@ -480,7 +480,7 @@ public class TaskAppService {
         return new TaskListItem(task.taskId(), task.name(), task.guideVersion(),
                 formatTime(task.deadline()), task.status(), task.system() == SystemType.TEACHING,
                 displayNames(task.annotatorIds()), displayName(task.arbiterId()),
-                documentAdapter.toDocumentId(task.documentIds()));
+                documentAdapter.toDocumentId(task.documentIds()), task.annotatorIds());
     }
 
     private List<String> displayNames(List<String> accountIds) {

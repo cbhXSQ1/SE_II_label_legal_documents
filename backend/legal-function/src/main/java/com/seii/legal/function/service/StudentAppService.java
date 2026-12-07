@@ -252,7 +252,9 @@ public class StudentAppService {
                 }
             }
             double average = round1(teachingRule.average(scores));
-            String systemFeedback = systemFeedback(differences);
+            String systemFeedback = differences.isEmpty()
+                    ? (average >= 100.0 ? "作答全部正确" : "作答已提交，请等待教师反馈")
+                    : "自动比对发现 " + differences.size() + " 项差异";
             AnswerRecord answer = new AnswerRecord(
                     null,
                     exercise.exerciseId(),
@@ -296,9 +298,6 @@ public class StudentAppService {
             List<DifferenceItem> differences = teachingRepository.findDifferences(answerId, null);
             if (differences == null) {
                 differences = List.of();
-            }
-            if (differences.isEmpty() && answer.score() == 0 && SUBMITTED.equals(answer.status())) {
-                return AppResult.fail("正在比对，请稍后刷新");
             }
             TeacherFeedback teacherFeedback = teachingRepository.findTeacherFeedback(answerId).orElse(null);
             AnswerDetailView view = new AnswerDetailView(

@@ -21,11 +21,13 @@ onMounted(load)
   <el-card shadow="never" v-loading="loading">
     <template #header><span class="title">我的学习情况</span></template>
     <el-table :data="stats" empty-text="还没有学习记录">
-      <el-table-column prop="pointId" label="知识点" width="120" />
+      <el-table-column label="知识点" width="120">
+        <template #default="{ row }">{{ row.pointId || '全部' }}</template>
+      </el-table-column>
       <el-table-column prop="practiceCount" label="练习次数" width="100" />
       <el-table-column prop="bestScore" label="最好成绩" width="100" />
-      <el-table-column prop="recentScore" label="最近成绩" width="100" />
-      <el-table-column prop="completion" label="完成状态" width="120" />
+      <el-table-column prop="latestScore" label="最近成绩" width="100" />
+      <el-table-column prop="completionStatus" label="完成状态" width="120" />
     </el-table>
   </el-card>
 </template>

@@ -37,13 +37,12 @@ onMounted(load)
       <template #header><span class="title">学生列表</span></template>
       <el-table :data="students" empty-text="暂无学生">
         <el-table-column prop="name" label="姓名" width="100" />
-        <el-table-column prop="materials" label="材料完成" width="100" />
-        <el-table-column prop="exercises" label="练习完成" width="100" />
-        <el-table-column label="得分" width="130">
-          <template #default="{ row }">{{ (row.scores || []).join(' / ') }}</template>
-        </el-table-column>
+        <el-table-column prop="practiceCount" label="练习次数" width="100" />
+        <el-table-column prop="bestScore" label="最好成绩" width="100" />
+        <el-table-column prop="recentScore" label="最近成绩" width="100" />
+        <el-table-column prop="completion" label="完成状态" width="120" />
         <el-table-column label="薄弱知识点" min-width="160">
-          <template #default="{ row }"><el-tag v-for="w in row.weakPoints" :key="w" size="small" type="danger" class="mr">{{ w }}</el-tag></template>
+          <template #default="{ row }"><el-tag v-for="w in row.weakPoints || []" :key="w" size="small" type="danger" class="mr">{{ w }}</el-tag></template>
         </el-table-column>
       </el-table>
     </el-card>

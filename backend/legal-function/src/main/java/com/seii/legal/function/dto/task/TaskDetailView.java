@@ -15,6 +15,7 @@ public record TaskDetailView(
         TaskStatus status,
         String publisher,
         String publishedAt,
-        String withdrawReason
+        String withdrawReason,
+        List<String> annotatorIds
 ) {
 }

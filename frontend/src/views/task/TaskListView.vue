@@ -274,7 +274,7 @@ onMounted(load)
     </template>
   </el-dialog>
 
-  <el-dialog v-model="detailVisible" title="任务详情" width="640px" v-loading="detailLoading">
+  <el-dialog v-model="detailVisible" title="任务详情" width="640px">
     <el-descriptions v-if="taskDetail" :column="2" border>
       <el-descriptions-item label="任务名称" :span="2">{{ taskDetail.name }}</el-descriptions-item>
       <el-descriptions-item label="任务说明" :span="2">{{ taskDetail.description || '—' }}</el-descriptions-item>

@@ -374,7 +374,10 @@ public class AdjudicationAppService {
                 value.elementVersionId(),
                 value.relationVersionId(),
                 value.diagramId());
-        return AppResult.ok(new FinalVersionView(content, value.guideVersion(), value.confirmedBy(),
+        String confirmedBy = value.confirmedBy() == null ? null
+                : accountRepository.findById(value.confirmedBy()).map(Account::name)
+                        .orElse(value.confirmedBy());
+        return AppResult.ok(new FinalVersionView(content, value.guideVersion(), confirmedBy,
                 value.confirmedAt(), value.status()),
                 ACTIONS.resolve(task.status(), user.identity()));
     }
@@ -523,7 +526,7 @@ public class AdjudicationAppService {
         if (command.note() != null && !command.note().isBlank()) {
             parts.add(command.note());
         }
-        return String.join("；", parts);
+        return String.join("\n", parts);
     }
 
     private static String replyContent(ExpertReplyCommand command) {
@@ -540,7 +543,7 @@ public class AdjudicationAppService {
         if (Boolean.TRUE.equals(command.unanswerable())) {
             parts.add("无法判断");
         }
-        return String.join("；", parts);
+        return String.join("\n", parts);
     }
 
     private ExpertQuestionView toView(ExpertQuestion question) {
@@ -558,7 +561,8 @@ public class AdjudicationAppService {
         if (content == null || content.isBlank()) {
             return null;
         }
-        for (String part : content.split("[；;]")) {
+        String[] lines = content.contains("\n") ? content.split("\\n") : content.split("[；;]");
+        for (String part : lines) {
             String value = part.trim();
             if (value.startsWith(label + "：") || value.startsWith(label + ":")) {
                 return value.substring(label.length() + 1).trim();

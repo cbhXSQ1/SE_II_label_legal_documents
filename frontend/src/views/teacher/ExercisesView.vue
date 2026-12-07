@@ -4,6 +4,11 @@ import { ElMessage } from 'element-plus'
 import { teacherApi, guideApi } from '@/api'
 import { QUESTION_TYPES } from '@/utils/dict'
 
+function formatTime(value) {
+  if (!value) return '—'
+  return String(value).replace('T', ' ').slice(0, 16)
+}
+
 const OBJECTIVE_TYPES = ['单选', '多选', '判断']
 const STANDARD_FIELDS = {
   切割: [
@@ -135,7 +140,9 @@ onMounted(load)
         <el-table :data="exercises" empty-text="暂无练习任务">
           <el-table-column prop="name" label="任务名称" min-width="180" />
           <el-table-column prop="guideVersion" label="指南版本" width="100" />
-          <el-table-column prop="deadline" label="截止时间" width="160" />
+          <el-table-column label="截止时间" width="160">
+            <template #default="{ row }">{{ formatTime(row.deadline) }}</template>
+          </el-table-column>
           <el-table-column label="题目数" width="90">
             <template #default="{ row }">{{ (row.questionIds || []).length }}</template>
           </el-table-column>
@@ -167,7 +174,7 @@ onMounted(load)
       <el-form-item label="允许重做"><el-switch v-model="exerciseForm.allowRedo" /></el-form-item>
       <el-form-item label="选择题目">
         <el-select v-model="exerciseForm.questionIds" multiple collapse-tags style="width: 100%;">
-          <el-option v-for="q in questions" :key="q.id" :label="q.id + ' ' + q.stem" :value="q.id" />
+          <el-option v-for="q in questions" :key="q.questionId || q.id" :label="(q.questionId || q.id) + ' ' + q.stem" :value="q.questionId || q.id" />
         </el-select>
       </el-form-item>
     </el-form>

@@ -191,7 +191,9 @@ public class TeacherAppService {
         if (!blank(command.fileId()) && fileRepository.find(command.fileId()).isEmpty()) {
             return AppResult.fail("文件不存在");
         }
-        if (!blank(command.classId()) && !ownsClass(auth.accountId(), command.classId())) {
+        String classId = !blank(command.classId()) ? command.classId()
+                : existing != null ? existing.classId() : resolveClassId(auth.accountId(), null);
+        if (!blank(classId) && !ownsClass(auth.accountId(), classId)) {
             return AppResult.fail("只能操作自己班级的学习材料");
         }
         LocalDateTime now = LocalDateTime.now();
@@ -209,7 +211,7 @@ public class TeacherAppService {
                 command.content(),
                 command.pointIds() == null ? List.of() : command.pointIds(),
                 command.fileId(),
-                command.classId(),
+                classId,
                 status,
                 auth.accountId(),
                 existing == null ? now : existing.createdAt(),
@@ -218,7 +220,7 @@ public class TeacherAppService {
                 publishedAt);
         if (publish) {
             List<String> missing = teachingRule.checkMaterialPublish(material, guideVersion,
-                    command.classId());
+                    classId);
             if (missing != null && !missing.isEmpty()) {
                 return AppResult.fail("缺少发布条件：" + String.join("、", missing));
             }
@@ -275,7 +277,9 @@ public class TeacherAppService {
                 return AppResult.fail("只能修改自己的题目");
             }
         }
-        if (!blank(command.classId()) && !ownsClass(auth.accountId(), command.classId())) {
+        String classId = !blank(command.classId()) ? command.classId()
+                : existing != null ? existing.classId() : resolveClassId(auth.accountId(), null);
+        if (!blank(classId) && !ownsClass(auth.accountId(), classId)) {
             return AppResult.fail("只能操作自己班级的题目");
         }
         String standardJson = serializeStandard(command.standard());
@@ -283,7 +287,7 @@ public class TeacherAppService {
                 ? existing == null ? null : existing.guideVersion()
                 : command.guideVersion();
         Question base = existing == null
-                ? new Question(null, command.classId(), auth.accountId(), command.type(), command.stem(),
+                ? new Question(null, classId, auth.accountId(), command.type(), command.stem(),
                         command.documentId(), command.difficulty(),
                         command.pointIds() == null ? List.of() : command.pointIds(), standardJson,
                         command.options() == null ? List.of() : command.options(), command.answer(),
@@ -299,7 +303,7 @@ public class TeacherAppService {
         int version = teachingRule.nextVersion(base);
         Question question = new Question(
                 command.id(),
-                blank(command.classId()) ? base.classId() : command.classId(),
+                classId,
                 auth.accountId(),
                 command.type(),
                 command.stem(),
@@ -348,7 +352,9 @@ public class TeacherAppService {
                 return AppResult.fail("只能修改自己的练习任务");
             }
         }
-        if (!blank(command.classId()) && !ownsClass(auth.accountId(), command.classId())) {
+        String classId = !blank(command.classId()) ? command.classId()
+                : existing != null ? existing.classId() : resolveClassId(auth.accountId(), null);
+        if (!blank(classId) && !ownsClass(auth.accountId(), classId)) {
             return AppResult.fail("只能操作自己班级的练习任务");
         }
         LocalDateTime exerciseNow = LocalDateTime.now();
@@ -360,12 +366,12 @@ public class TeacherAppService {
                 ? command.guideVersion() : existing == null ? null : existing.guideVersion();
         Exercise exercise = new Exercise(
                 command.id(),
-                command.classId(),
+                classId,
                 auth.accountId(),
                 command.name(),
                 command.questionIds(),
                 command.deadline(),
-                existing == null ? "PUBLISHED" : existing.status(),
+                existing == null ? "已发布" : existing.status(),
                 existing == null ? exerciseNow : existing.createdAt(),
                 description,
                 allowRedo,
@@ -384,6 +390,9 @@ public class TeacherAppService {
         Auth auth = authenticate(credential, classId);
         if (!auth.ok()) {
             return AppResult.fail(auth.message());
+        }
+        if (blank(classId)) {
+            classId = teacherClassIds(auth.accountId()).stream().findFirst().orElse(null);
         }
         String ownershipError = classOwnershipError(auth.accountId(), classId, "只能查看自己班级的学习情况");
         if (ownershipError != null) {
@@ -417,12 +426,13 @@ public class TeacherAppService {
         if (!auth.ok()) {
             return AppResult.fail(auth.message());
         }
-        String ownershipError = classOwnershipError(auth.accountId(), command.classId(), "只能设置自己班级的薄弱阈值");
+        String classId = resolveClassId(auth.accountId(), command.classId());
+        String ownershipError = classOwnershipError(auth.accountId(), classId, "只能设置自己班级的薄弱阈值");
         if (ownershipError != null) {
             return AppResult.fail(ownershipError);
         }
         int threshold = command.threshold() == null ? DEFAULT_THRESHOLD : command.threshold();
-        teachingRepository.saveWeakThreshold(command.classId(), threshold);
+        teachingRepository.saveWeakThreshold(classId, threshold);
         return AppResult.ok(null);
     }
 
@@ -432,11 +442,18 @@ public class TeacherAppService {
         if (!auth.ok()) {
             return AppResult.fail(auth.message());
         }
+        if (blank(classId)) {
+            classId = teacherClassIds(auth.accountId()).stream().findFirst().orElse(null);
+        }
         String ownershipError = classOwnershipError(auth.accountId(), classId, "只能查看自己班级的针对性练习");
         if (ownershipError != null) {
             return AppResult.fail(ownershipError);
         }
         List<String> ids = splitIds(pointIds);
+        if (ids.isEmpty()) {
+            ids = teachingRepository.findKnowledgePoints(auth.accountId(), null, 1, MAX_SIZE).records()
+                    .stream().map(KnowledgePoint::pointId).collect(Collectors.toList());
+        }
         if (ids.isEmpty()) {
             return AppResult.ok(new TargetedView(List.of(), List.of()));
         }
@@ -462,7 +479,8 @@ public class TeacherAppService {
                 .sorted(Comparator.comparingDouble(TargetedPointView::bestScore))
                 .collect(Collectors.toList());
         List<Question> pool = teachingRepository.findQuestions(classId, null, 1, MAX_SIZE).records();
-        return AppResult.ok(new TargetedView(points, teachingRule.targetedQuestions(weak, pool)));
+        List<Question> selected = weak.isEmpty() ? pool : teachingRule.targetedQuestions(weak, pool);
+        return AppResult.ok(new TargetedView(points, selected));
     }
 
     @Transactional
@@ -653,6 +671,13 @@ public class TeacherAppService {
         return teachingAdminRepository.findClasses(null, teacherId, 1, MAX_SIZE).records().stream()
                 .map(TeachingClass::classId)
                 .collect(Collectors.toList());
+    }
+
+    private String resolveClassId(String teacherId, String classId) {
+        if (!blank(classId)) {
+            return classId;
+        }
+        return teacherClassIds(teacherId).stream().findFirst().orElse(null);
     }
 
     private <T> PageResult<T> merge(List<PageResult<T>> pages, int page, int size) {

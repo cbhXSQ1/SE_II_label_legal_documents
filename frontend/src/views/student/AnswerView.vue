@@ -13,14 +13,26 @@ const submitting = ref(false)
 const savingDraft = ref(false)
 const savedAt = ref('')
 
-const OBJ = ['单选', '多选', '判断']
-function isObjective(q) { return OBJ.includes(q.type) }
+function questionKey(q) { return q.questionId || q.id }
+function questionType(q) {
+  const type = String(q.type || '')
+  if (type.includes('多选')) return 'multiple'
+  if (type.includes('判断')) return 'judgement'
+  if (type.includes('单选')) return 'single'
+  return 'other'
+}
+function isObjective(q) { return questionType(q) !== 'other' }
+function optionLetter(index) { return String.fromCharCode(65 + index) }
 
 function buildAnswers() {
-  return (exercise.value?.questions || []).map((q) => ({
-    questionId: q.id,
-    content: Array.isArray(answers[q.id]) ? answers[q.id].join(',') : String(answers[q.id] ?? '')
-  }))
+  return (exercise.value?.questions || []).map((q) => {
+    const key = questionKey(q)
+    const value = answers[key]
+    return {
+      questionId: key,
+      content: Array.isArray(value) ? value.join(',') : String(value ?? '')
+    }
+  })
 }
 
 async function load() {
@@ -33,12 +45,12 @@ async function onSaveDraft() {
   savingDraft.value = true
   try {
     const r = await studentApi.answerDraft({ exerciseId: exerciseId.value, answers: buildAnswers() })
-    savedAt.value = r?.savedAt || new Date().toLocaleString()
+    savedAt.value = r?.savedAt ? String(r.savedAt).replace('T', ' ').slice(0, 19) : new Date().toLocaleString()
     ElMessage.success('草稿已保存')
   } catch (e) { /* ignore */ } finally { savingDraft.value = false }
 }
 async function onSubmit() {
-  const unanswered = (exercise.value?.questions || []).filter((q) => isObjective(q) && (answers[q.id] == null || answers[q.id] === ''))
+  const unanswered = (exercise.value?.questions || []).filter((q) => isObjective(q) && (answers[questionKey(q)] == null || answers[questionKey(q)] === ''))
   if (unanswered.length > 0) { ElMessage.warning('还有未作答题目，请继续作答'); return }
   submitting.value = true
   try {
@@ -59,21 +71,21 @@ onMounted(load)
     <template #header><span class="title">作答：{{ exercise?.name || '' }}</span></template>
     <el-empty v-if="!exercise" description="请从练习任务进入作答" />
     <div v-else>
-      <div v-for="q in exercise.questions" :key="q.id" class="q">
-        <div class="stem">{{ q.id }}. {{ q.stem }}</div>
-        <el-radio-group v-if="q.type === '单选'" v-model="answers[q.id]">
-          <el-radio v-for="(o, i) in q.options" :key="i" :value="String(i)">{{ o }}</el-radio>
+      <div v-for="(q, qi) in exercise.questions" :key="questionKey(q)" class="q">
+        <div class="stem">{{ qi + 1 }}. {{ q.stem }}</div>
+        <el-radio-group v-if="questionType(q) === 'single'" v-model="answers[questionKey(q)]">
+          <el-radio v-for="(o, i) in q.options || []" :key="i" :value="optionLetter(i)">{{ optionLetter(i) }}. {{ o }}</el-radio>
         </el-radio-group>
-        <el-checkbox-group v-else-if="q.type === '多选'" v-model="answers[q.id]">
-          <el-checkbox v-for="(o, i) in q.options" :key="i" :value="String(i)">{{ o }}</el-checkbox>
+        <el-checkbox-group v-else-if="questionType(q) === 'multiple'" v-model="answers[questionKey(q)]">
+          <el-checkbox v-for="(o, i) in q.options || []" :key="i" :value="optionLetter(i)">{{ optionLetter(i) }}. {{ o }}</el-checkbox>
         </el-checkbox-group>
-        <el-radio-group v-else-if="q.type === '判断'" v-model="answers[q.id]">
+        <el-radio-group v-else-if="questionType(q) === 'judgement'" v-model="answers[questionKey(q)]">
           <el-radio value="正确">正确</el-radio>
           <el-radio value="错误">错误</el-radio>
         </el-radio-group>
         <div v-else class="anno-q">
           <el-tag type="primary" size="small">标注题（切割/要素/关系/图示）</el-tag>
-          <el-checkbox :model-value="answers[q.id] === '已标注'" @change="(v) => { answers[q.id] = v ? '已标注' : '' }">已完成标注</el-checkbox>
+          <el-checkbox :model-value="answers[questionKey(q)] === '已标注'" @change="(v) => { answers[questionKey(q)] = v ? '已标注' : '' }">已完成标注</el-checkbox>
         </div>
       </div>
       <el-divider />

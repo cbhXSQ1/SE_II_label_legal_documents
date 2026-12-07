@@ -37,7 +37,7 @@ onMounted(load)
     <el-card shadow="never">
       <template #header><span class="title">从本班题目池选择题目</span></template>
       <el-checkbox-group v-model="form.questionIds" class="qlist">
-        <el-checkbox v-for="q in questions" :key="q.id" :value="q.id">{{ q.id }} · {{ q.stem }}</el-checkbox>
+        <el-checkbox v-for="q in questions" :key="q.questionId || q.id" :value="q.questionId || q.id">{{ q.questionId || q.id }} · {{ q.stem }}</el-checkbox>
       </el-checkbox-group>
       <el-divider />
       <el-form inline>

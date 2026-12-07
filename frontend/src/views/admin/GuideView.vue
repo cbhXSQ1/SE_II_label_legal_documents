@@ -87,7 +87,9 @@ onMounted(load)
       <el-table-column prop="scope" label="适用范围" min-width="160" />
       <el-table-column prop="operator" label="操作人" width="100" />
       <el-table-column prop="importedAt" label="导入时间" width="170" />
-      <el-table-column prop="status" label="状态" width="90" />
+      <el-table-column label="状态" width="90">
+        <template #default="{ row }">{{ row.status === 'ACTIVE' ? '可用' : row.status }}</template>
+      </el-table-column>
     </el-table>
   </el-card>
 
