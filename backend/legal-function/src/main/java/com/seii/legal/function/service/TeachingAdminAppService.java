@@ -341,7 +341,9 @@ public class TeachingAdminAppService {
                 return AppResult.fail("账号已经存在，无法批准该申请");
             }
             List<Role> roles = List.of(new Role(identity.name(), identity.displayName(), SystemType.TEACHING));
-            approvedAccountId = accountRepository.save(new Account(null, loginCode, application.password(),
+            String initialPassword = application.password() == null || application.password().isBlank()
+                    ? "123456" : application.password();
+            approvedAccountId = accountRepository.save(new Account(null, loginCode, initialPassword,
                     application.name(), application.unit(), AccountStatus.ENABLED, roles));
             accountRepository.saveRoles(approvedAccountId, roles, operatorId, now);
         }
