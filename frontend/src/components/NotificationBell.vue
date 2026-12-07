@@ -68,6 +68,7 @@ async function onMarkOne(item) {
     await notificationApi.read(item.id)
     item.read = true
     unreadCount.value = Math.max(0, unreadCount.value - 1)
+    window.dispatchEvent(new Event('notifications-updated'))
   } catch (e) {
     /* 错误提示已由请求层统一处理 */
   }
@@ -79,6 +80,7 @@ async function onMarkAll() {
   try {
     const marked = await markAllNotificationsRead(notificationApi)
     await refreshAll()
+    window.dispatchEvent(new Event('notifications-updated'))
     if (marked > 0) ElMessage.success('已将全部通知标记为已读')
   } catch (e) {
     ElMessage.error('操作失败，请稍后重试')
@@ -97,11 +99,13 @@ onMounted(() => {
     if (!document.hidden) loadCount()
   }, POLL_INTERVAL)
   window.addEventListener('focus', onFocus)
+  window.addEventListener('notifications-updated', onFocus)
 })
 
 onBeforeUnmount(() => {
   if (timer) clearInterval(timer)
   window.removeEventListener('focus', onFocus)
+  window.removeEventListener('notifications-updated', onFocus)
 })
 </script>
 

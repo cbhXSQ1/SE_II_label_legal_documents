@@ -71,6 +71,7 @@ async function onMarkOne(item) {
     await notificationApi.read(item.id)
     item.read = true
     unreadCount.value = Math.max(0, unreadCount.value - 1)
+    window.dispatchEvent(new Event('notifications-updated'))
     if (filter.value === 'unread') {
       // 未读列表中移除后补齐当前页
       load()
@@ -93,6 +94,7 @@ async function onMarkAll() {
     }
     if (filter.value === 'unread') page.value = 1
     refresh()
+    window.dispatchEvent(new Event('notifications-updated'))
   } catch (e) {
     ElMessage.error('操作失败，请稍后重试')
   } finally {
