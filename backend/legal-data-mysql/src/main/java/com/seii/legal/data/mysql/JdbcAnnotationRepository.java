@@ -69,7 +69,6 @@ public class JdbcAnnotationRepository implements AnnotationRepository {
     }
 
     @Override
-    @Transactional
     public String saveSubmission(Submission submission, String requestId) {
         if (requestId == null || requestId.isBlank() || submission.status() != SubmissionStatus.SUBMITTED) {
             throw new IllegalArgumentException("正式提交需要请求标识及 SUBMITTED 状态");
