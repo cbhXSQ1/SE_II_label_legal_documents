@@ -35,8 +35,11 @@ class GuideFileTest {
     }
 
     private static GuideVersion guide(String id, String status, LocalDateTime time, String file) {
-        return new GuideVersion(id, "标注", time, "admin", status, List.of("甲,乙", "\"𠮷\"", "甲,乙"),
-                List.of(), "第一行\n第二行", file);
+        return new GuideVersion(id, "标注", time, "admin", status,
+                List.of("甲,乙", "\"𠮷\"", "甲,乙"),
+                List.of("事实命题", "评价命题"),
+                List.of("支持", "反驳"),
+                "第一行\n第二行", file);
     }
 
     @Test
@@ -91,8 +94,8 @@ class GuideFileTest {
         assertEquals(Optional.of("ref-b"), guides.findReference("TASK", "1"));
         assertEquals(Optional.of("ref-a"), guides.findReference("MATERIAL", "1"));
 
-        ReadingRecord first = new ReadingRecord("u1", "ref-a", TIME);
-        ReadingRecord later = new ReadingRecord("u1", "ref-a", TIME.plusDays(1));
+        ReadingRecord first = new ReadingRecord("u1", "ref-a", TIME, null, false);
+        ReadingRecord later = new ReadingRecord("u1", "ref-a", TIME.plusDays(1), TIME.plusDays(1), true);
         guides.saveReadingRecord(first);
         guides.saveReadingRecord(later);
         guides.saveReadingRecord(first);

@@ -15,13 +15,17 @@ import org.springframework.stereotype.Repository;
 @Repository
 public class JdbcGuideRepository implements GuideRepository {
     private static final String SELECT_VERSION = """
-            SELECT version, scope, imported_at, operator_id, status, tags, relation_types, diagram_rules, file_id
+            SELECT version, scope, imported_at, operator_id, status, non_proposition_types,
+                   proposition_types, relation_types, diagram_rules, file_id
             FROM guide_version
             """;
     private static final RowMapper<GuideVersion> VERSION_ROW = (rs, index) -> new GuideVersion(
             rs.getString("version"), rs.getString("scope"), rs.getObject("imported_at", LocalDateTime.class),
-            rs.getString("operator_id"), rs.getString("status"), JsonLists.decode(rs.getString("tags"), JsonLists.STRINGS),
-            JsonLists.decode(rs.getString("relation_types"), JsonLists.STRINGS), rs.getString("diagram_rules"), rs.getString("file_id"));
+            rs.getString("operator_id"), rs.getString("status"),
+            JsonLists.decode(rs.getString("non_proposition_types"), JsonLists.STRINGS),
+            JsonLists.decode(rs.getString("proposition_types"), JsonLists.STRINGS),
+            JsonLists.decode(rs.getString("relation_types"), JsonLists.STRINGS),
+            rs.getString("diagram_rules"), rs.getString("file_id"));
 
     private final JdbcTemplate jdbc;
 
@@ -45,12 +49,14 @@ public class JdbcGuideRepository implements GuideRepository {
         String fileId = version.fileId();
         try {
             jdbc.update("""
-                    INSERT INTO guide_version(version, scope, imported_at, operator_id, status, tags,
-                                              relation_types, diagram_rules, file_id)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    INSERT INTO guide_version(version, scope, imported_at, operator_id, status,
+                                              non_proposition_types, proposition_types, relation_types,
+                                              diagram_rules, file_id)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """, version.version(), version.scope(), version.importedAt(), version.operatorId(),
-                    version.status(), JsonLists.encode(version.tags()), JsonLists.encode(version.relationTypes()), version.diagramRules(),
-                    fileId == null || fileId.isBlank() ? null : fileId);
+                    version.status(), JsonLists.encode(version.nonPropositionTypes()),
+                    JsonLists.encode(version.propositionTypes()), JsonLists.encode(version.relationTypes()),
+                    version.diagramRules(), fileId == null || fileId.isBlank() ? null : fileId);
         } catch (DuplicateKeyException duplicate) {
             throw new DataConflictException("版本号已存在");
         }
@@ -74,16 +80,24 @@ public class JdbcGuideRepository implements GuideRepository {
     @Override
     public void saveReadingRecord(ReadingRecord record) {
         jdbc.update("""
-                INSERT INTO guide_reading(user_id, version, read_at) VALUES (?, ?, ?)
-                ON DUPLICATE KEY UPDATE read_at = GREATEST(read_at, ?)
-                """, record.userId(), record.version(), record.readAt(), record.readAt());
+                INSERT INTO guide_reading(user_id, version, read_at, confirmed_at, confirmed)
+                VALUES (?, ?, ?, ?, ?)
+                ON DUPLICATE KEY UPDATE
+                    read_at = GREATEST(read_at, VALUES(read_at)),
+                    confirmed_at = GREATEST(COALESCE(confirmed_at, VALUES(confirmed_at)),
+                                            COALESCE(VALUES(confirmed_at), confirmed_at)),
+                    confirmed = confirmed OR VALUES(confirmed)
+                """, record.userId(), record.version(), record.readAt(), record.confirmedAt(), record.confirmed());
     }
 
     @Override
     public Optional<ReadingRecord> findReadingRecord(String userId, String version) {
         return jdbc.query("""
-                SELECT user_id, version, read_at FROM guide_reading WHERE user_id = ? AND version = ?
+                SELECT user_id, version, read_at, confirmed_at, confirmed
+                FROM guide_reading WHERE user_id = ? AND version = ?
                 """, (rs, index) -> new ReadingRecord(rs.getString("user_id"), rs.getString("version"),
-                rs.getObject("read_at", LocalDateTime.class)), userId, version).stream().findFirst();
+                rs.getObject("read_at", LocalDateTime.class),
+                rs.getObject("confirmed_at", LocalDateTime.class), rs.getBoolean("confirmed")),
+                userId, version).stream().findFirst();
     }
 }

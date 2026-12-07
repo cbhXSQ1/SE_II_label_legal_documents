@@ -34,13 +34,14 @@ public class JdbcTeachingRepository implements TeachingRepository {
     private static final RowMapper<KnowledgePoint> KNOWLEDGE_POINT = (rs, index) -> new KnowledgePoint(
             rs.getString("point_id"), rs.getString("name"), rs.getString("description"),
             rs.getString("parent_id"), rs.getString("category"), rs.getString("teacher_id"),
-            rs.getObject("created_at", LocalDateTime.class));
+            rs.getObject("created_at", LocalDateTime.class), rs.getString("difficulty"));
 
     private static final RowMapper<LearningMaterial> LEARNING_MATERIAL = (rs, index) -> new LearningMaterial(
             rs.getString("material_id"), rs.getString("title"), rs.getString("content"),
             JsonLists.decode(rs.getString("point_ids"), JsonLists.STRINGS), rs.getString("file_id"),
             rs.getString("class_id"), rs.getString("status"), rs.getString("created_by"),
-            rs.getObject("created_at", LocalDateTime.class));
+            rs.getObject("created_at", LocalDateTime.class), rs.getString("type"),
+            rs.getString("guide_version"), rs.getObject("published_at", LocalDateTime.class));
 
     private static final RowMapper<LearningRecord> LEARNING_RECORD = (rs, index) -> new LearningRecord(
             rs.getString("student_id"), rs.getString("material_id"),
@@ -63,7 +64,9 @@ public class JdbcTeachingRepository implements TeachingRepository {
             rs.getString("exercise_id"), rs.getString("class_id"), rs.getString("teacher_id"),
             rs.getString("name"), JsonLists.decode(rs.getString("question_ids"), JsonLists.STRINGS),
             rs.getObject("deadline", LocalDateTime.class), rs.getString("status"),
-            rs.getObject("created_at", LocalDateTime.class));
+            rs.getObject("created_at", LocalDateTime.class), rs.getString("description"),
+            rs.getBoolean("allow_redo"), rs.getString("guide_version"),
+            rs.getObject("published_at", LocalDateTime.class));
 
     private static final RowMapper<AnswerRecord> ANSWER_RECORD = (rs, index) -> new AnswerRecord(
             rs.getString("answer_id"), rs.getString("exercise_id"), rs.getString("student_id"),
@@ -81,12 +84,13 @@ public class JdbcTeachingRepository implements TeachingRepository {
         String id = JdbcRows.id(point.pointId());
         try {
             if (point.pointId() != null && findKnowledgePoint(id).isPresent()) {
-                jdbc.update("UPDATE knowledge_point SET name=?, description=?, parent_id=?, category=?, teacher_id=? WHERE point_id=?",
-                        point.name(), point.description(), point.parentId(), point.category(), point.teacherId(), id);
+                jdbc.update("UPDATE knowledge_point SET name=?, description=?, parent_id=?, category=?, teacher_id=?, difficulty=? WHERE point_id=?",
+                        point.name(), point.description(), point.parentId(), point.category(), point.teacherId(),
+                        point.difficulty(), id);
             } else {
                 jdbc.update("""
-                    INSERT INTO knowledge_point (point_id, name, description, parent_id, category, teacher_id, created_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                    INSERT INTO knowledge_point (point_id, name, description, parent_id, category, teacher_id, created_at, difficulty)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                         id,
                         point.name(),
@@ -94,7 +98,8 @@ public class JdbcTeachingRepository implements TeachingRepository {
                         point.parentId(),
                         point.category(),
                         point.teacherId(),
-                        point.createdAt());
+                        point.createdAt(),
+                        point.difficulty());
             }
         } catch (DuplicateKeyException duplicate) {
             throw new DataConflictException("知识点名称已经存在");
@@ -152,8 +157,9 @@ public class JdbcTeachingRepository implements TeachingRepository {
         lockPoints(material.pointIds());
         String id = JdbcRows.id(material.materialId());
         jdbc.update("""
-            INSERT INTO learning_material (material_id, title, content, point_ids, file_id, class_id, status, created_by, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO learning_material (material_id, title, content, point_ids, file_id, class_id, status,
+                                           created_by, created_at, type, guide_version, published_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON DUPLICATE KEY UPDATE title = VALUES(title),
                                     content = VALUES(content),
                                     point_ids = VALUES(point_ids),
@@ -161,7 +167,10 @@ public class JdbcTeachingRepository implements TeachingRepository {
                                     class_id = VALUES(class_id),
                                     status = VALUES(status),
                                     created_by = VALUES(created_by),
-                                    created_at = VALUES(created_at)
+                                    created_at = VALUES(created_at),
+                                    type = VALUES(type),
+                                    guide_version = VALUES(guide_version),
+                                    published_at = VALUES(published_at)
             """,
                 id,
                 material.title(),
@@ -171,7 +180,10 @@ public class JdbcTeachingRepository implements TeachingRepository {
                 material.classId(),
                 material.status(),
                 material.createdBy(),
-                material.createdAt());
+                material.createdAt(),
+                material.type(),
+                material.guideVersion(),
+                material.publishedAt());
         return id;
     }
 
@@ -228,15 +240,20 @@ public class JdbcTeachingRepository implements TeachingRepository {
     public String saveExercise(Exercise exercise) {
         String id = JdbcRows.id(exercise.exerciseId());
         jdbc.update("""
-            INSERT INTO exercise (exercise_id, class_id, teacher_id, name, question_ids, deadline, status, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO exercise (exercise_id, class_id, teacher_id, name, question_ids, deadline, status,
+                                  created_at, description, allow_redo, guide_version, published_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON DUPLICATE KEY UPDATE class_id = VALUES(class_id),
                                     teacher_id = VALUES(teacher_id),
                                     name = VALUES(name),
                                     question_ids = VALUES(question_ids),
                                     deadline = VALUES(deadline),
                                     status = VALUES(status),
-                                    created_at = VALUES(created_at)
+                                    created_at = VALUES(created_at),
+                                    description = VALUES(description),
+                                    allow_redo = VALUES(allow_redo),
+                                    guide_version = VALUES(guide_version),
+                                    published_at = VALUES(published_at)
             """,
                 id,
                 exercise.classId(),
@@ -245,7 +262,11 @@ public class JdbcTeachingRepository implements TeachingRepository {
                 JsonLists.encode(exercise.questionIds()),
                 exercise.deadline(),
                 exercise.status(),
-                exercise.createdAt());
+                exercise.createdAt(),
+                exercise.description(),
+                exercise.allowRedo(),
+                exercise.guideVersion(),
+                exercise.publishedAt());
         return id;
     }
 

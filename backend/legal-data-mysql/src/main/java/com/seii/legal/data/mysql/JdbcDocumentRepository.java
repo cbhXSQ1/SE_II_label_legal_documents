@@ -22,11 +22,18 @@ public class JdbcDocumentRepository implements DocumentRepository {
             rs.getString("document_id"), rs.getString("title"), rs.getString("case_no"),
             rs.getString("document_type"), rs.getString("content"), rs.getString("file_id"),
             rs.getString("uploader_id"), rs.getObject("uploaded_at", LocalDateTime.class),
-            rs.getString("scope"), SystemType.valueOf(rs.getString("source_system")));
+            rs.getString("scope"), SystemType.valueOf(rs.getString("source_system")),
+            rs.getString("reason_text"), rs.getString("annotation_range"));
 
+    // Filled-by/filled-at reuse document_case.operator_id/updated_at, which already carry those semantics.
     private static final RowMapper<CaseInfo> CASE_INFO = (rs, index) -> new CaseInfo(
-            rs.getString("case_no"), rs.getString("case_name"), rs.getString("court"), rs.getString("judge"),
-            rs.getString("parties"), rs.getString("cause"), rs.getString("filing_date"), rs.getString("extra"));
+            rs.getString("document_id"), rs.getString("case_no"), rs.getString("court"),
+            rs.getString("court_level"), rs.getString("trial"), rs.getString("judgment_date"),
+            rs.getString("nature"), rs.getString("cause"), rs.getString("result_type"),
+            rs.getString("case_type"), rs.getString("case_name"), rs.getString("publish_date"),
+            rs.getString("storage_no"), rs.getString("related_laws"), rs.getString("judge_points"),
+            rs.getString("judge_gist"), rs.getBoolean("auto_parsed"), rs.getBoolean("manual_edited"),
+            rs.getString("operator_id"), rs.getObject("updated_at", LocalDateTime.class));
 
     private final JdbcTemplate jdbc;
 
@@ -41,12 +48,14 @@ public class JdbcDocumentRepository implements DocumentRepository {
             String id = JdbcRows.id(document.documentId());
             jdbc.update("""
                     INSERT INTO legal_document
-                        (document_id, title, case_no, document_type, content, file_id, uploader_id, uploaded_at, scope, source_system)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        (document_id, title, case_no, document_type, content, file_id, uploader_id, uploaded_at,
+                         scope, source_system, reason_text, annotation_range)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     id, document.title(), caseNo, document.documentType(), document.content(), document.fileId(),
                     document.uploaderId(), document.uploadedAt(), document.scope(),
-                    document.sourceSystem() == null ? null : document.sourceSystem().name());
+                    document.sourceSystem() == null ? null : document.sourceSystem().name(),
+                    document.reasonText(), document.annotationRange());
             return id;
         } catch (DuplicateKeyException duplicate) {
             var existing = jdbc.query("""
@@ -89,25 +98,38 @@ public class JdbcDocumentRepository implements DocumentRepository {
         } catch (DuplicateKeyException duplicate) {
             throw new DataConflictException("案号或案例名称已经存在");
         }
+        String filledBy = caseInfo.filledBy() == null ? operatorId : caseInfo.filledBy();
+        LocalDateTime filledAt = caseInfo.filledAt() == null ? time : caseInfo.filledAt();
         jdbc.update("""
                 INSERT INTO document_case
-                    (case_no, case_name, court, judge, parties, cause, filing_date, extra, document_id, auto_parsed, manual_edited, operator_id, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    (case_no, case_name, court, court_level, trial, judgment_date, nature, cause,
+                     result_type, case_type, publish_date, storage_no, related_laws, judge_points,
+                     judge_gist, document_id, auto_parsed, manual_edited, operator_id, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON DUPLICATE KEY UPDATE case_no=VALUES(case_no),
                     case_name=VALUES(case_name),
                     court=VALUES(court),
-                    judge=VALUES(judge),
-                    parties=VALUES(parties),
+                    court_level=VALUES(court_level),
+                    trial=VALUES(trial),
+                    judgment_date=VALUES(judgment_date),
+                    nature=VALUES(nature),
                     cause=VALUES(cause),
-                    filing_date=VALUES(filing_date),
-                    extra=VALUES(extra),
+                    result_type=VALUES(result_type),
+                    case_type=VALUES(case_type),
+                    publish_date=VALUES(publish_date),
+                    storage_no=VALUES(storage_no),
+                    related_laws=VALUES(related_laws),
+                    judge_points=VALUES(judge_points),
+                    judge_gist=VALUES(judge_gist),
                     auto_parsed=VALUES(auto_parsed),
                     manual_edited=VALUES(manual_edited),
                     operator_id=VALUES(operator_id),
                     updated_at=VALUES(updated_at)
                 """,
-                caseNo, caseInfo.caseName(), caseInfo.court(), caseInfo.judge(), caseInfo.parties(), caseInfo.cause(),
-                caseInfo.filingDate(), caseInfo.extra(), documentId, autoParsed, manualEdited, operatorId, time);
+                caseNo, caseInfo.caseName(), caseInfo.court(), caseInfo.level(), caseInfo.trial(), caseInfo.date(),
+                caseInfo.nature(), caseInfo.cause(), caseInfo.resultType(), caseInfo.caseType(),
+                caseInfo.publishDate(), caseInfo.storageNo(), caseInfo.relatedLaws(), caseInfo.judgePoints(),
+                caseInfo.judgeGist(), documentId, autoParsed, manualEdited, filledBy, filledAt);
     }
 
     @Override

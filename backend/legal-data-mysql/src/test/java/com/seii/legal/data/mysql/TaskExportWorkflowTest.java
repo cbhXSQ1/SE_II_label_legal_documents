@@ -71,7 +71,8 @@ class TaskExportWorkflowTest {
     @Test
     void exportReplayReturnsOneDownloadableFileAndPreviewCanBeReplaced() {
         ExportRepository exports = new JdbcExportRepository(jdbc);
-        ExportRecord record = new ExportRecord(null, "manager", NOW, "export-task", "g", "导出.json", "json");
+        ExportRecord record = new ExportRecord(null, "manager", NOW, "export-task", "g", "导出.json", "json",
+                "标注数据", "JSON", "PNG", null);
         String id = exports.saveRecord(record, "request");
         assertEquals(id, exports.saveRecord(record, "request"));
         var file = new ExportFile(null, id, "导出.json", "json", new byte[]{0, -1}, NOW);
@@ -79,6 +80,11 @@ class TaskExportWorkflowTest {
         assertEquals(fileId, tx.execute(status -> exports.saveFile(file, id)));
         assertArrayEquals(file.content(), new JdbcFileRepository(jdbc).find(fileId).orElseThrow().content());
         assertEquals(1, exports.findRecords("export-task").size());
+        var saved = exports.findRecords("export-task").get(0);
+        assertEquals("标注数据", saved.contentType());
+        assertEquals("JSON", saved.dataFormat());
+        assertEquals("PNG", saved.diagramFormat());
+        assertEquals(fileId, saved.fileId());
         var preview = new ImportPreviewRecord(null, "draft-task", fileId, "g", "{}", NOW);
         exports.saveImportPreview(preview);
         String latest = exports.saveImportPreview(preview);

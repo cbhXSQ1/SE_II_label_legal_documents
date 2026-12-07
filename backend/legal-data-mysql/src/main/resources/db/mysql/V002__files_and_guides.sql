@@ -15,6 +15,8 @@ CREATE TABLE guide_version (
     operator_id VARCHAR(64) NOT NULL,
     status VARCHAR(32) NOT NULL,
     tags JSON,
+    non_proposition_types JSON,
+    proposition_types JSON,
     relation_types JSON,
     diagram_rules LONGTEXT,
     file_id VARCHAR(64),
@@ -34,6 +36,8 @@ CREATE TABLE guide_reading (
     user_id VARCHAR(64) NOT NULL,
     version VARCHAR(128) NOT NULL,
     read_at DATETIME(6) NOT NULL,
+    confirmed_at DATETIME(6),
+    confirmed BOOLEAN NOT NULL DEFAULT FALSE,
     PRIMARY KEY (user_id, version),
     FOREIGN KEY (version) REFERENCES guide_version(version)
 ) ENGINE=InnoDB DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin;

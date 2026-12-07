@@ -123,21 +123,29 @@ class RepositoryWorkflowTest {
         assertTrue(classes.findClassMembers(a).isEmpty());
         assertEquals(id, classes.findClassMembers(b).get(0).studentId());
         var failures = List.of(new ImportRow(2, "A", null, null, null, List.of("缺少学号")));
-        String batch = classes.saveImportRecord(new ImportRecord(null, teacher, NOW, 2, 1, failures));
+        String batch = classes.saveImportRecord(new ImportRecord(null, teacher, NOW, 2, 1, failures,
+                "source-file", "result-file"));
         assertEquals(failures, classes.findImportRecord(batch).orElseThrow().failures());
+        assertEquals("source-file", classes.findImportRecord(batch).orElseThrow().fileId());
+        assertEquals("result-file", classes.findImportRecord(batch).orElseThrow().resultFileId());
     }
 
     @Test
     void documentDuplicatesReturnOriginalAndRangeHistoryRejectsStaleEdits() {
         var docs = context.getBean(DocumentRepository.class);
-        var document = new Document(null, "案例《甲》", "001", "判决", "正文", null, "manager", NOW, "全文", SystemType.ANNOTATION);
+        var document = new Document(null, "案例《甲》", "001", "判决", "正文", null, "manager", NOW,
+                "全文", SystemType.ANNOTATION, "本院认为", "10,20");
         String id = docs.save(document);
         assertEquals(id, assertThrows(DuplicateDocumentException.class, () -> docs.save(document)).existing().documentId());
         assertEquals("正文", docs.findById(id).orElseThrow().content());
+        assertEquals("本院认为", docs.findById(id).orElseThrow().reasonText());
+        assertEquals("10,20", docs.findById(id).orElseThrow().annotationRange());
         assertEquals(id, docs.findByCaseNo("001").orElseThrow().documentId());
         assertEquals(1, docs.search("《甲》", null, 1, 10).total());
         assertEquals(0, docs.search("《甲》", SystemType.TEACHING, 1, 10).total());
-        var info = new CaseInfo("001-修正", "案例甲", "法院", "法官", "当事人", "案由", "2026-12-01", "说明");
+        var info = new CaseInfo(id, "001-修正", "法院", "高级", "二审", "2026-12-01", "民事", "案由",
+                "判决", "民事案件", "案例甲", "2026-12-02", "存-1", "《民法典》", "争点", "要旨",
+                false, true, "manager", NOW);
         docs.saveCaseInfo(id, info, false, true, "manager", NOW);
         assertEquals(info, docs.findCaseInfo(id).orElseThrow());
         assertTrue(docs.findByCaseNo("001").isEmpty());

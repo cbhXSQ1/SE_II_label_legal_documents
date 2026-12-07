@@ -39,7 +39,8 @@ public class JdbcTeachingAdminRepository implements TeachingAdminRepository {
     private static final RowMapper<ImportRecord> IMPORT_RECORD = (rs, index) -> new ImportRecord(
             rs.getString("import_id"), rs.getString("operator_id"),
             rs.getObject("imported_at", LocalDateTime.class), rs.getInt("class_count"),
-            rs.getInt("student_count"), JsonLists.decode(rs.getString("failures"), IMPORT_ROWS));
+            rs.getInt("student_count"), JsonLists.decode(rs.getString("failures"), IMPORT_ROWS),
+            rs.getString("file_id"), rs.getString("result_file_id"));
 
     private final JdbcTemplate jdbc;
     private final AccountRepository accounts;
@@ -144,11 +145,12 @@ public class JdbcTeachingAdminRepository implements TeachingAdminRepository {
         String id = JdbcRows.id(record.importId());
         jdbc.update("""
                 INSERT INTO class_import
-                    (import_id, operator_id, imported_at, class_count, student_count, failures)
-                VALUES (?, ?, ?, ?, ?, ?)
+                    (import_id, operator_id, imported_at, class_count, student_count, failures,
+                     file_id, result_file_id)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 id, record.operatorId(), record.importedAt(), record.classCount(), record.studentCount(),
-                JsonLists.encode(record.failures()));
+                JsonLists.encode(record.failures()), record.fileId(), record.resultFileId());
         return id;
     }
 

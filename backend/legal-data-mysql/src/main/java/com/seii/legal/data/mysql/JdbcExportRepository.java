@@ -25,7 +25,9 @@ public class JdbcExportRepository implements ExportRepository {
     private static final RowMapper<ExportRecord> EXPORT_RECORD = (rs, index) -> new ExportRecord(
             rs.getString("export_id"), rs.getString("exporter_id"),
             rs.getObject("exported_at", LocalDateTime.class), rs.getString("task_id"),
-            rs.getString("guide_version"), rs.getString("file_name"), rs.getString("format"));
+            rs.getString("guide_version"), rs.getString("file_name"), rs.getString("format"),
+            rs.getString("content_type"), rs.getString("data_format"), rs.getString("diagram_format"),
+            rs.getString("file_id"));
 
     private static final RowMapper<ImportPreviewRecord> IMPORT_PREVIEW_RECORD = (rs, index) -> new ImportPreviewRecord(
             rs.getString("import_id"), rs.getString("task_id"), rs.getString("source_file_id"),
@@ -38,8 +40,9 @@ public class JdbcExportRepository implements ExportRepository {
         String id = JdbcRows.id(record.exportId());
         try {
             jdbc.update("""
-                INSERT INTO export_record (export_id, exporter_id, exported_at, task_id, guide_version, file_name, format, request_id)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO export_record (export_id, exporter_id, exported_at, task_id, guide_version, file_name, format,
+                                           content_type, data_format, diagram_format, file_id, request_id)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                     id,
                     record.exporterId(),
@@ -48,6 +51,10 @@ public class JdbcExportRepository implements ExportRepository {
                     record.guideVersion(),
                     record.fileName(),
                     record.format(),
+                    record.contentType(),
+                    record.dataFormat(),
+                    record.diagramFormat(),
+                    record.fileId(),
                     requestId);
             return id;
         } catch (DuplicateKeyException duplicate) {

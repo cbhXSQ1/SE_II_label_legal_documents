@@ -24,12 +24,14 @@ class TeachingWorkflowTest {
 
     @Test
     void catalogEditsPreserveQuestionHistoryAndRemoveOnlyDeletedPointLinks() {
-        var point = new KnowledgePoint(null, "事实", null, null, "法律", "teacher", NOW);
+        var point = new KnowledgePoint(null, "事实", null, null, "法律", "teacher", NOW, "简单");
         String id = teaching.saveKnowledgePoint(point);
         assertThrows(DataConflictException.class, () -> teaching.saveKnowledgePoint(point));
         assertEquals(id, teaching.findKnowledgePoints("teacher", "法律", 1, 5).records().get(0).pointId());
         assertEquals("事实", teaching.findKnowledgePoint(id).orElseThrow().name());
-        String mat = teaching.saveMaterial(new LearningMaterial(null, "案例", "正文", List.of(id), null, "class", "DRAFT", "teacher", NOW));
+        assertEquals("简单", teaching.findKnowledgePoint(id).orElseThrow().difficulty());
+        String mat = teaching.saveMaterial(new LearningMaterial(null, "案例", "正文", List.of(id), null, "class",
+                "DRAFT", "teacher", NOW, "讲义", "g1", null));
         teaching.updateMaterialStatus(mat, "PUBLISHED", "teacher", NOW);
         assertEquals(1, teaching.findMaterials("class", "PUBLISHED", 1, 2).total());
         var reading = new LearningRecord("student", mat, NOW, 15);
@@ -47,14 +49,19 @@ class TeachingWorkflowTest {
         assertEquals(List.of(), teaching.findMaterial(mat).orElseThrow().pointIds());
         assertEquals(List.of(), teaching.findQuestion(question).orElseThrow().pointIds());
         assertThrows(DataConflictException.class, () -> teaching.saveMaterial(
-                new LearningMaterial(null, "旧页面", "正文", List.of(id), null, "class", "DRAFT", "teacher", NOW)));
+                new LearningMaterial(null, "旧页面", "正文", List.of(id), null, "class", "DRAFT", "teacher", NOW,
+                        null, null, null)));
     }
 
     @Test
     void submissionReplayDraftFeedbackAndStatistics() {
-        String exercise = teaching.saveExercise(new Exercise(null, "class2", "teacher", "练习", List.of("q"), NOW, "DRAFT", NOW));
+        String exercise = teaching.saveExercise(new Exercise(null, "class2", "teacher", "练习", List.of("q"), NOW,
+                "DRAFT", NOW, "说明", true, "g1", null));
         teaching.updateExerciseStatus(exercise, "PUBLISHED", "teacher", NOW);
         assertEquals("PUBLISHED", teaching.findExercise(exercise).orElseThrow().status());
+        assertEquals("说明", teaching.findExercise(exercise).orElseThrow().description());
+        assertTrue(teaching.findExercise(exercise).orElseThrow().allowRedo());
+        assertEquals("g1", teaching.findExercise(exercise).orElseThrow().guideVersion());
         assertEquals(exercise, teaching.findExercises("class2", null, 1, 1).records().get(0).exerciseId());
         var answer = new AnswerRecord(null, exercise, "student", "q", "选 A", NOW, 88, "SUBMITTED", null, null);
         teaching.saveAnswerDraft(answer);
