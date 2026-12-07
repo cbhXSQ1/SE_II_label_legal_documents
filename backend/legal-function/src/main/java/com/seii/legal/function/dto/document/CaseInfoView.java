@@ -4,16 +4,43 @@ import com.seii.legal.data.entity.CaseInfo;
 
 public record CaseInfoView(
         String caseNo,
-        String caseName,
         String court,
-        String judge,
-        String parties,
+        String level,
+        String trial,
+        String date,
+        String nature,
         String cause,
-        String filingDate,
-        String extra
+        String resultType,
+        String caseType,
+        String caseName,
+        String publishDate,
+        String storageNo,
+        String relatedLaws,
+        String judgePoints,
+        String judgeGist
 ) {
     public CaseInfo toEntity() {
-        return new CaseInfo(caseNo, caseName, court, judge, parties, cause, filingDate, extra);
+        return new CaseInfo(
+                null,
+                caseNo,
+                court,
+                level,
+                trial,
+                date,
+                nature,
+                cause,
+                resultType,
+                caseType,
+                caseName,
+                publishDate,
+                storageNo,
+                relatedLaws,
+                judgePoints,
+                judgeGist,
+                false,
+                false,
+                null,
+                null);
     }
 
     public static CaseInfoView from(CaseInfo info) {
@@ -22,12 +49,19 @@ public record CaseInfoView(
         }
         return new CaseInfoView(
                 info.caseNo(),
-                info.caseName(),
                 info.court(),
-                info.judge(),
-                info.parties(),
+                info.level(),
+                info.trial(),
+                info.date(),
+                info.nature(),
                 info.cause(),
-                info.filingDate(),
-                info.extra());
+                info.resultType(),
+                info.caseType(),
+                info.caseName(),
+                info.publishDate(),
+                info.storageNo(),
+                info.relatedLaws(),
+                info.judgePoints(),
+                info.judgeGist());
     }
 }

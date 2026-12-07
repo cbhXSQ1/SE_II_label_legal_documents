@@ -41,12 +41,17 @@ import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class DocumentAppServiceTest {
 
     private static final String TEXT = "本院认为，依法成立的合同自成立时生效。判决如下：驳回上诉。";
+    private static final int REASON_START = TEXT.indexOf("本院认为");
+    private static final int REASON_END = TEXT.indexOf("判决如下");
+    private static final String REASON = TEXT.substring(REASON_START, REASON_END);
+    private static final String RANGE = REASON_START + "," + REASON_END;
     private static final LocalDateTime NOW = LocalDateTime.of(2026, 11, 28, 9, 30);
 
     private final FakeSessionRepository sessions = new FakeSessionRepository();
@@ -63,9 +68,28 @@ class DocumentAppServiceTest {
                 IdentityType.TASK_MANAGER, "cred-1", LocalDateTime.now().plusHours(1)));
         accounts.accounts.add(new Account("manager", "manager", "secret", "任务管理员", "课程组",
                 AccountStatus.ENABLED, List.of(new Role("TASK_MANAGER", "任务管理者", SystemType.ANNOTATION))));
-        tasks.range = new TaskRule.TextRange(TEXT.indexOf("本院认为"), TEXT.indexOf("判决如下"));
-        tasks.caseInfo = new CaseInfo("(2026)京01民终1号", "合同效力案", "北京市第一中级人民法院",
-                "张三", "甲、乙", "合同纠纷", "2026-01-01", "");
+        tasks.range = new TaskRule.TextRange(REASON_START, REASON_END);
+        tasks.caseInfo = new CaseInfo(
+                null,
+                "(2026)京01民终1号",
+                "北京市第一中级人民法院",
+                "二审",
+                "民事",
+                "2026-01-01",
+                "民事",
+                "合同纠纷",
+                "判决",
+                "民事案件",
+                "合同效力案",
+                "2026-02-01",
+                "存-1",
+                "《民法典》第502条",
+                "合同成立即生效",
+                "驳回上诉",
+                true,
+                false,
+                "manager",
+                NOW);
         documents.saveId = "doc-1";
         files.saveId = "file-1";
     }
@@ -88,10 +112,44 @@ class DocumentAppServiceTest {
         assertEquals("原始判决书", documents.saved.documentType());
         assertEquals("manager", documents.saved.uploaderId());
         assertEquals(SystemType.ANNOTATION, documents.saved.sourceSystem());
+        assertEquals(REASON, documents.saved.reasonText());
+        assertEquals(RANGE, documents.saved.annotationRange());
         assertEquals("(2026)京01民终1号", documents.savedCaseInfo.caseNo());
         assertTrue(documents.savedAutoParsed);
         assertFalse(documents.savedManualEdited);
         assertEquals("manager", documents.savedCaseInfoOperator);
+    }
+
+    @Test
+    void uploadRoundTripsStructuredCaseInfoAndReasonRange() {
+        AppResult<DocumentUploadResult> result = service.upload("cred-1",
+                new UploadDocumentCommand("判决书.pdf", "pdf", TEXT, "原始判决书"));
+
+        assertTrue(result.success());
+        CaseInfo saved = documents.savedCaseInfo;
+        assertEquals("doc-1", saved.documentId());
+        assertEquals("北京市第一中级人民法院", saved.court());
+        assertEquals("二审", saved.level());
+        assertEquals("民事", saved.trial());
+        assertEquals("2026-01-01", saved.date());
+        assertEquals("民事", saved.nature());
+        assertEquals("合同纠纷", saved.cause());
+        assertEquals("判决", saved.resultType());
+        assertEquals("民事案件", saved.caseType());
+        assertEquals("合同效力案", saved.caseName());
+        assertEquals("2026-02-01", saved.publishDate());
+        assertEquals("存-1", saved.storageNo());
+        assertEquals("《民法典》第502条", saved.relatedLaws());
+        assertEquals("合同成立即生效", saved.judgePoints());
+        assertEquals("驳回上诉", saved.judgeGist());
+        assertTrue(saved.autoParsed());
+        assertFalse(saved.manualEdited());
+        assertEquals("manager", saved.filledBy());
+        assertEquals(documents.saved.uploadedAt(), saved.filledAt());
+        assertEquals(REASON, result.data().reasonText());
+        assertEquals("北京市第一中级人民法院", result.data().caseInfo().court());
+        assertEquals("二审", result.data().caseInfo().level());
+        assertEquals("驳回上诉", result.data().caseInfo().judgeGist());
     }
 
     @Test
@@ -164,9 +222,28 @@ class DocumentAppServiceTest {
         assertEquals("doc-1", result.data().id());
         assertEquals("合同效力案", result.data().title());
         assertEquals("原始判决书", result.data().type());
-        assertEquals("本院认为，依法成立的合同自成立时生效。", result.data().reasonText());
+        assertEquals(REASON, result.data().reasonText());
         assertEquals("(2026)京01民终1号", result.data().caseInfo().caseNo());
+        assertEquals("北京市第一中级人民法院", result.data().caseInfo().court());
         assertEquals("manager", result.data().filledBy());
+        assertEquals(NOW, result.data().filledAt());
+    }
+
+    @Test
+    void detailReturnsStoredReasonAndCaseInfoFilledByInsteadOfUploader() {
+        documents.documents.put("doc-1", new Document("doc-1", "合同效力案", "(2026)京01民终1号",
+                "原始判决书", TEXT, "file-1", "uploader", NOW.minusDays(1), "全部", SystemType.ANNOTATION,
+                "人工修订后的理由", "3,12"));
+        documents.caseInfos.put("doc-1", new CaseInfo("doc-1", "(2026)京01民终1号",
+                "北京市第一中级人民法院", "二审", "民事", "2026-01-01", "民事", "合同纠纷",
+                "判决", "民事案件", "合同效力案", null, null, null, null, null,
+                false, true, "editor", NOW));
+
+        AppResult<DocumentDetailView> result = service.detail("cred-1", "doc-1");
+
+        assertTrue(result.success());
+        assertEquals("人工修订后的理由", result.data().reasonText());
+        assertEquals("editor", result.data().filledBy());
         assertEquals(NOW, result.data().filledAt());
     }
 
@@ -181,25 +258,43 @@ class DocumentAppServiceTest {
     @Test
     void saveCaseInfoChecksAndStoresManualEdits() {
         documents.documents.put("doc-1", document("doc-1", "合同效力案", "old", "原始判决书", TEXT));
-        CaseInfoView view = new CaseInfoView("(2026)京01民终1号", "合同效力案", "北京市第一中级人民法院",
-                "张三", "甲、乙", "合同纠纷", "2026-01-01", "备注");
+        CaseInfoView view = new CaseInfoView("(2026)京01民终1号", "北京市第一中级人民法院",
+                "二审", "民事", "2026-01-01", "民事", "合同纠纷", "判决", "民事案件", "合同效力案",
+                "2026-02-01", "存-1", "《民法典》第502条", "合同成立即生效", "驳回上诉");
 
         AppResult<Void> result = service.saveCaseInfo("cred-1", "doc-1", new SaveCaseInfoCommand(view));
 
         assertTrue(result.success());
         assertEquals(1, documents.caseInfoSaveCalls);
-        assertEquals("(2026)京01民终1号", documents.savedCaseInfo.caseNo());
-        assertEquals("备注", documents.savedCaseInfo.extra());
+        CaseInfo saved = documents.savedCaseInfo;
+        assertEquals("doc-1", saved.documentId());
+        assertEquals("(2026)京01民终1号", saved.caseNo());
+        assertEquals("北京市第一中级人民法院", saved.court());
+        assertEquals("二审", saved.level());
+        assertEquals("民事", saved.trial());
+        assertEquals("判决", saved.resultType());
+        assertEquals("民事案件", saved.caseType());
+        assertEquals("2026-02-01", saved.publishDate());
+        assertEquals("存-1", saved.storageNo());
+        assertEquals("《民法典》第502条", saved.relatedLaws());
+        assertEquals("合同成立即生效", saved.judgePoints());
+        assertEquals("驳回上诉", saved.judgeGist());
         assertFalse(documents.savedAutoParsed);
         assertTrue(documents.savedManualEdited);
+        assertFalse(saved.autoParsed());
+        assertTrue(saved.manualEdited());
+        assertEquals("manager", saved.filledBy());
         assertEquals("manager", documents.savedCaseInfoOperator);
+        assertEquals(documents.savedCaseInfoOperator, saved.filledBy());
+        assertNotNull(saved.filledAt());
     }
 
     @Test
     void saveCaseInfoReturnsMissingFields() {
         documents.documents.put("doc-1", document("doc-1", "合同效力案", "old", "原始判决书", TEXT));
         tasks.missingFields = List.of("案号", "裁判法院");
-        CaseInfoView view = new CaseInfoView(null, null, null, null, null, null, null, null);
+        CaseInfoView view = new CaseInfoView(null, null, null, null, null, null, null, null, null,
+                null, null, null, null, null, null);
 
         AppResult<Void> result = service.saveCaseInfo("cred-1", "doc-1", new SaveCaseInfoCommand(view));
 
@@ -218,6 +313,17 @@ class DocumentAppServiceTest {
         assertTrue(result.success());
         assertEquals("(2026)京01民终1号", result.data().caseNo());
         assertEquals("北京市第一中级人民法院", result.data().court());
+        assertEquals("二审", result.data().level());
+        assertEquals("民事", result.data().trial());
+        assertEquals("2026-01-01", result.data().date());
+        assertEquals("民事", result.data().nature());
+        assertEquals("判决", result.data().resultType());
+        assertEquals("民事案件", result.data().caseType());
+        assertEquals("2026-02-01", result.data().publishDate());
+        assertEquals("存-1", result.data().storageNo());
+        assertEquals("《民法典》第502条", result.data().relatedLaws());
+        assertEquals("合同成立即生效", result.data().judgePoints());
+        assertEquals("驳回上诉", result.data().judgeGist());
     }
 
     @Test
@@ -243,7 +349,7 @@ class DocumentAppServiceTest {
 
     private static Document document(String id, String title, String caseNo, String type, String content) {
         return new Document(id, title, caseNo, type, content, "file-1", "manager", NOW,
-                "全部", SystemType.ANNOTATION);
+                "全部", SystemType.ANNOTATION, REASON, RANGE);
     }
 
     private static final class FakeSessionRepository implements SessionRepository {
@@ -337,7 +443,7 @@ class DocumentAppServiceTest {
             String id = document.documentId() == null ? saveId : document.documentId();
             documents.put(id, new Document(id, document.title(), document.caseNo(), document.documentType(),
                     document.content(), document.fileId(), document.uploaderId(), document.uploadedAt(),
-                    document.scope(), document.sourceSystem()));
+                    document.scope(), document.sourceSystem(), document.reasonText(), document.annotationRange()));
             return id;
         }
 

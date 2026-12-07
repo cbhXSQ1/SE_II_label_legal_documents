@@ -9,6 +9,8 @@ public record ImportRecord(
         LocalDateTime importedAt,
         int classCount,
         int studentCount,
-        List<ImportRow> failures
+        List<ImportRow> failures,
+        String fileId,
+        String resultFileId
 ) {
 }

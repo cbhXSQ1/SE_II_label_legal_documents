@@ -79,8 +79,8 @@ public class AuthAppService {
                 account.unit(),
                 single ? only.system() : null,
                 single ? only.identity() : null,
-                single ? systemName(only.system()) : null,
-                single ? identityName(only.identity()) : null,
+                single ? only.system().displayName() : null,
+                single ? only.identity().displayName() : null,
                 single,
                 views),
                 single ? List.of("进入首页") : List.of("选择系统与身份"));
@@ -115,8 +115,8 @@ public class AuthAppService {
                 account.unit(),
                 command.system(),
                 command.identity(),
-                systemName(command.system()),
-                identityName(command.identity()),
+                command.system().displayName(),
+                command.identity().displayName(),
                 options.size() == 1,
                 views),
                 List.of("进入首页"));
@@ -171,35 +171,8 @@ public class AuthAppService {
         return new IdentityOptionView(
                 option.system(),
                 option.identity(),
-                systemName(option.system()),
-                identityName(option.identity()),
+                option.system().displayName(),
+                option.identity().displayName(),
                 option.description());
-    }
-
-    private static String systemName(SystemType system) {
-        if (system == null) {
-            return null;
-        }
-        return switch (system) {
-            case ADMIN -> "管理后台";
-            case ANNOTATION -> "普通标注系统";
-            case TEACHING -> "教学系统";
-        };
-    }
-
-    private static String identityName(IdentityType identity) {
-        if (identity == null) {
-            return null;
-        }
-        return switch (identity) {
-            case ADMIN -> "管理员";
-            case TEACHING_ADMIN -> "教学管理员";
-            case TASK_MANAGER -> "任务管理者";
-            case TEACHER -> "教师";
-            case ANNOTATOR -> "标注员";
-            case STUDENT -> "学生";
-            case ARBITER -> "仲裁员";
-            case EXPERT -> "领域专家";
-        };
     }
 }

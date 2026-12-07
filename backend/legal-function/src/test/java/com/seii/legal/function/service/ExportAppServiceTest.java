@@ -109,14 +109,39 @@ class ExportAppServiceTest {
 
         assertTrue(result.success());
         assertEquals("exp-1", result.data().exportId());
-        assertTrue(result.data().downloadUrl().contains("file-1"));
+        assertEquals("/app/file/file-1", result.data().downloadUrl());
         assertNotNull(exports.lastRecord);
         assertEquals("out.zip", exports.lastRecord.fileName());
+        assertEquals("标注数据", exports.lastRecord.contentType());
+        assertEquals("JSON", exports.lastRecord.dataFormat());
+        assertEquals("PNG", exports.lastRecord.diagramFormat());
+        assertEquals("file-1", exports.lastRecord.fileId());
         assertEquals("req-1", exports.lastRequestId);
         assertNotNull(exports.lastFile);
         assertEquals("exp-1", exports.lastFile.exportId());
+        assertEquals("file-1", exports.lastFile.fileId());
+        assertEquals("out.zip", files.lastSaved.fileName());
+        assertEquals("JSON", files.lastSaved.format());
+        assertEquals("EXPORT", files.lastSaved.type());
+        assertNotNull(files.lastSaved.content());
+        assertEquals(1, files.saveCalls);
         assertEquals(1, rule.assembleCalls);
         assertEquals(1, rule.toJsonCalls);
+    }
+
+    @Test
+    void createRejectsMissingRequestId() {
+        login("u-mgr", IdentityType.TASK_MANAGER);
+        task("t1", "u-mgr", TaskStatus.CONFIRMED, "d1");
+        adjudications.finalVersions.put("t1|d1", finalVersion("t1", "d1"));
+
+        AppResult<ExportResult> result = service.create("cred",
+                new ExportCommand("t1", "标注数据", "JSON", "PNG", "out.zip", " "));
+
+        assertFalse(result.success());
+        assertEquals("请求标识不能为空", result.message());
+        assertNull(exports.lastRecord);
+        assertEquals(0, files.saveCalls);
     }
 
     @Test
@@ -138,7 +163,8 @@ class ExportAppServiceTest {
         login("u-mgr", IdentityType.TASK_MANAGER);
         task("t1", "u-mgr", TaskStatus.CONFIRMED, "d1");
         adjudications.finalVersions.put("t1|d1", finalVersion("t1", "d1"));
-        exports.records = List.of(new ExportRecord("e1", "u-mgr", NOW, "t1", "v1", "out.zip", "JSON"));
+        exports.records = List.of(new ExportRecord("e1", "u-mgr", NOW, "t1", "v1", "out.zip", "JSON",
+                "标注数据", "JSON", "PNG", "file-old"));
 
         AppResult<ExportResult> result = service.create("cred",
                 new ExportCommand("t1", "标注数据", "JSON", "PNG", "out.zip", "req-3"));
@@ -496,11 +522,16 @@ class ExportAppServiceTest {
 
     private static final class FakeFileRepository implements FileRepository {
         private final Map<String, StoredFile> files = new HashMap<>();
+        private StoredFile lastSaved;
+        private int saveCalls;
 
         @Override
         public String save(String fileName, String format, byte[] content, String uploaderId,
                            LocalDateTime time, String type) {
-            throw new UnsupportedOperationException();
+            saveCalls++;
+            lastSaved = new StoredFile("file-1", fileName, format, content, uploaderId, time, type, null);
+            files.put("file-1", lastSaved);
+            return "file-1";
         }
 
         @Override

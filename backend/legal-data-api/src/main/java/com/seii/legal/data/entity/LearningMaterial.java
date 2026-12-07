@@ -12,6 +12,9 @@ public record LearningMaterial(
         String classId,
         String status,
         String createdBy,
-        LocalDateTime createdAt
+        LocalDateTime createdAt,
+        String type,
+        String guideVersion,
+        LocalDateTime publishedAt
 ) {
 }

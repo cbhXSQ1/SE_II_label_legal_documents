@@ -9,6 +9,10 @@ public record ExportRecord(
         String taskId,
         String guideVersion,
         String fileName,
-        String format
+        String format,
+        String contentType,
+        String dataFormat,
+        String diagramFormat,
+        String fileId
 ) {
 }

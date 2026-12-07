@@ -148,6 +148,8 @@ class TeachingAdminAppServiceTest {
         assertEquals(2, record.classCount());
         assertEquals(3, record.studentCount());
         assertEquals("ta1", record.operatorId());
+        assertEquals("f1", record.fileId());
+        assertEquals("f1", record.resultFileId());
     }
 
     @Test
@@ -200,7 +202,8 @@ class TeachingAdminAppServiceTest {
     @Test
     void importResultReturnsSummary() {
         teaching.importRecords.put("imp-1", new ImportRecord("imp-1", "ta1", NOW, 2, 3,
-                List.of(new ImportRow(5, "法学2501", "S009", "周八", "T001", List.of("缺少姓名")))));
+                List.of(new ImportRow(5, "法学2501", "S009", "周八", "T001", List.of("缺少姓名"))),
+                "f1", "rf1"));
 
         AppResult<ImportResultView> result = service.importResult("cred", "imp-1");
 
@@ -211,7 +214,18 @@ class TeachingAdminAppServiceTest {
         assertEquals(1, view.failedRows().size());
         assertEquals(5, view.failedRows().get(0).row());
         assertEquals("缺少姓名", view.failedRows().get(0).reason());
-        assertNull(view.downloadUrl());
+        assertEquals("/app/file/rf1", view.downloadUrl());
+    }
+
+    @Test
+    void importResultOmitsDownloadUrlWhenNoResultFile() {
+        teaching.importRecords.put("imp-2", new ImportRecord("imp-2", "ta1", NOW, 0, 0,
+                List.of(), "f1", null));
+
+        AppResult<ImportResultView> result = service.importResult("cred", "imp-2");
+
+        assertTrue(result.success());
+        assertNull(result.data().downloadUrl());
     }
 
     @Test
@@ -569,7 +583,8 @@ class TeachingAdminAppServiceTest {
         public String saveImportRecord(ImportRecord record) {
             String importId = record.importId() == null ? "imp-" + (importRecords.size() + 1) : record.importId();
             importRecords.put(importId, new ImportRecord(importId, record.operatorId(), record.importedAt(),
-                    record.classCount(), record.studentCount(), record.failures()));
+                    record.classCount(), record.studentCount(), record.failures(),
+                    record.fileId(), record.resultFileId()));
             return importId;
         }
 

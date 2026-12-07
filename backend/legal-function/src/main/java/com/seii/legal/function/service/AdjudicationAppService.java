@@ -44,6 +44,7 @@ import com.seii.legal.function.dto.adjudication.FinalConfirmCommand;
 import com.seii.legal.function.dto.adjudication.FinalContentView;
 import com.seii.legal.function.dto.adjudication.FinalQuery;
 import com.seii.legal.function.dto.adjudication.FinalVersionView;
+import com.seii.legal.function.support.AllowedActionResolver;
 import com.seii.legal.rule.adjudication.AdjudicationRule;
 import com.seii.legal.rule.annotation.DiagramRule;
 import com.seii.legal.rule.identity.IdentityRule;
@@ -61,6 +62,7 @@ public class AdjudicationAppService {
 
     private static final String ARBITER_FORBIDDEN = "只有本任务仲裁员可以裁定";
     private static final String EXPERT_FORBIDDEN = "只有领域专家可以回复问题";
+    private static final AllowedActionResolver ACTIONS = new AllowedActionResolver();
 
     private final SessionRepository sessionRepository;
     private final AccountRepository accountRepository;
@@ -373,7 +375,8 @@ public class AdjudicationAppService {
                 value.relationVersionId(),
                 value.diagramId());
         return AppResult.ok(new FinalVersionView(content, value.guideVersion(), value.confirmedBy(),
-                value.confirmedAt(), value.status()));
+                value.confirmedAt(), value.status()),
+                ACTIONS.resolve(task.status(), user.identity()));
     }
 
     @Transactional
@@ -427,7 +430,8 @@ public class AdjudicationAppService {
                 "CONFIRMED");
         adjudicationRepository.saveFinalVersion(version);
         adjudicationRepository.confirmTask(command.taskId(), auth.actor().user().accountId(), now);
-        return AppResult.ok(null, List.of("导出数据"));
+        return AppResult.ok(null,
+                ACTIONS.resolve(TaskStatus.CONFIRMED, IdentityType.ARBITER));
     }
 
     private AuthAttempt authenticate(String credential, IdentityType required, String forbidden) {

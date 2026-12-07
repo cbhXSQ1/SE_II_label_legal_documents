@@ -27,6 +27,7 @@ import com.seii.legal.function.dto.task.TaskListView;
 import com.seii.legal.function.dto.task.TaskProgressView;
 import com.seii.legal.function.dto.task.UpdateTaskCommand;
 import com.seii.legal.function.dto.task.WithdrawTaskCommand;
+import com.seii.legal.function.support.AllowedActionResolver;
 import com.seii.legal.function.support.AuthActionTemplate;
 import com.seii.legal.function.support.TaskDocumentAdapter;
 import com.seii.legal.function.support.TaskQueryDispatcher;
@@ -58,6 +59,7 @@ public class TaskAppService {
     private static final String NO_ROLE = "账号没有该身份";
     private static final String SUBMITTED = "已提交";
     private static final String NOT_SUBMITTED = "未提交";
+    private static final AllowedActionResolver ACTIONS = new AllowedActionResolver();
 
     private final AuthActionTemplate authTemplate;
     private final AccountRepository accountRepository;
@@ -130,7 +132,8 @@ public class TaskAppService {
                         taskRepository.saveRound(new TaskRound(null, taskId, documentIds.get(0),
                                 RoundType.CUTTING, 1, ROUND_OPEN, now, null));
                     }
-                    return AppResult.ok(new TaskIdView(taskId));
+                    return AppResult.ok(new TaskIdView(taskId),
+                            ACTIONS.resolve(status, IdentityType.TASK_MANAGER));
                 });
     }
 
@@ -158,7 +161,7 @@ public class TaskAppService {
                     }
                     taskRepository.updateStatus(taskId, next, ctx.user().accountId(),
                             LocalDateTime.now());
-                    return AppResult.ok(null);
+                    return AppResult.ok(null, ACTIONS.resolve(next, IdentityType.TASK_MANAGER));
                 });
     }
 
@@ -201,7 +204,7 @@ public class TaskAppService {
                     if (command.annotatorIds() != null || command.arbiterId() != null) {
                         taskRepository.saveAssignment(taskId, annotatorIds, arbiterId, now);
                     }
-                    return AppResult.ok(null);
+                    return AppResult.ok(null, ACTIONS.resolve(next, IdentityType.TASK_MANAGER));
                 });
     }
 
@@ -233,7 +236,7 @@ public class TaskAppService {
                     LocalDateTime now = LocalDateTime.now();
                     taskRepository.update(taskId, changes, ctx.user().accountId(), now);
                     taskRepository.updateStatus(taskId, next, ctx.user().accountId(), now);
-                    return AppResult.ok(null);
+                    return AppResult.ok(null, ACTIONS.resolve(next, IdentityType.TASK_MANAGER));
                 });
     }
 
@@ -270,7 +273,7 @@ public class TaskAppService {
                     taskRepository.saveRound(new TaskRound(null, taskId, documentId, type,
                             sequence, ROUND_OPEN, now, null));
                     taskRepository.updateStatus(taskId, next, ctx.user().accountId(), now);
-                    return AppResult.ok(null);
+                    return AppResult.ok(null, ACTIONS.resolve(next, IdentityType.TASK_MANAGER));
                 });
     }
 
@@ -318,7 +321,7 @@ public class TaskAppService {
                     documentAdapter.toDocumentId(task.documentIds()), annotators, arbiter,
                     task.status(), publisher, formatTime(task.publishedAt()),
                     task.withdrawReason());
-            return AppResult.ok(view);
+            return AppResult.ok(view, ACTIONS.resolve(task.status(), ctx.user().identity()));
         });
     }
 
@@ -332,30 +335,39 @@ public class TaskAppService {
             if (!canView(task, ctx.account())) {
                 return AppResult.fail(NO_ACCESS);
             }
-            TaskProgress progress = taskRepository.findProgress(taskId);
             TaskAssignment assignment = taskRepository.findAssignment(taskId).orElse(null);
             List<String> annotatorIds = assignment != null
                     ? assignment.annotatorIds() : task.annotatorIds();
+            if (annotatorIds == null) {
+                annotatorIds = List.of();
+            }
             List<Submission> submissions = progressRound(task)
                     .map(round -> annotationRepository.findSubmissionsByRound(
                             round.roundId(), null))
                     .orElseGet(List::of);
             Map<String, Submission> latest = latestSubmissions(submissions);
+            TaskProgress progress = taskRepository.findProgress(taskId);
+            if (progress == null) {
+                int due = annotatorIds.size();
+                int submittedCount = latest.size();
+                progress = new TaskProgress(due, submittedCount,
+                        Math.max(0, due - submittedCount), 0, 0, 0.0);
+            }
             List<AnnotatorProgress> annotators = new ArrayList<>();
-            if (annotatorIds != null) {
-                for (String annotatorId : annotatorIds) {
-                    String name = accountRepository.findById(annotatorId)
-                            .map(Account::name).orElse(annotatorId);
-                    Submission submission = latest.get(annotatorId);
-                    annotators.add(new AnnotatorProgress(annotatorId, name,
-                            submission != null ? formatTime(submission.submittedAt()) : null,
-                            submission != null ? SUBMITTED : NOT_SUBMITTED));
-                }
+            for (String annotatorId : annotatorIds) {
+                String name = accountRepository.findById(annotatorId)
+                        .map(Account::name).orElse(annotatorId);
+                Submission submission = latest.get(annotatorId);
+                String submittedAt = submission != null
+                        ? formatTime(submission.submittedAt()) : null;
+                annotators.add(new AnnotatorProgress(annotatorId, name,
+                        submittedAt != null ? submittedAt : "",
+                        submission != null ? SUBMITTED : NOT_SUBMITTED));
             }
             TaskProgressView view = new TaskProgressView(progress.expectedCount(),
                     progress.submittedCount(), progress.unsubmittedCount(),
                     progress.conflictCount(), progress.confirmedCount(), annotators);
-            return AppResult.ok(view);
+            return AppResult.ok(view, ACTIONS.resolve(task.status(), ctx.user().identity()));
         });
     }
 

@@ -1,7 +1,6 @@
 package com.seii.legal.data.entity;
 
 import com.seii.legal.common.enums.SystemType;
-import com.seii.legal.common.enums.TaskStatus;
 import java.time.LocalDateTime;
 
 public record Document(
@@ -14,6 +13,8 @@ public record Document(
         String uploaderId,
         LocalDateTime uploadedAt,
         String scope,
-        SystemType sourceSystem
+        SystemType sourceSystem,
+        String reasonText,
+        String annotationRange
 ) {
 }

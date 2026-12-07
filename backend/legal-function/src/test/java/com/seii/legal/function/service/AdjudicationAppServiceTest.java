@@ -325,6 +325,7 @@ class AdjudicationAppServiceTest {
         assertEquals("dg1", result.data().content().diagramId());
         assertEquals("v1", result.data().guideVersion());
         assertEquals("CONFIRMED", result.data().status());
+        assertEquals(List.of("查看最终版本"), result.allowedActions());
     }
 
     @Test
@@ -368,6 +369,7 @@ class AdjudicationAppServiceTest {
         assertEquals("u-arb", saved.confirmedBy());
         assertEquals("t1", adjudications.confirmedTaskId);
         assertEquals("u-arb", adjudications.confirmedBy);
+        assertEquals(List.of("查看最终版本"), result.allowedActions());
     }
 
     @Test

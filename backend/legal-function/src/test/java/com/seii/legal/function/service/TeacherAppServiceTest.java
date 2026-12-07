@@ -183,6 +183,29 @@ class TeacherAppServiceTest {
     }
 
     @Test
+    void pointsReturnDifficulty() {
+        teaching.points.put("kp1", new KnowledgePoint("kp1", "命题要素", "说明", null, "命题要素",
+                TEACHER_ID, LocalDateTime.now(), "难"));
+
+        AppResult<PageResult<KnowledgePoint>> result = service.points(CRED, null, 1, 20);
+
+        assertTrue(result.success());
+        assertEquals("难", result.data().records().get(0).difficulty());
+    }
+
+    @Test
+    void updatePointPreservesDifficultyWhenCommandOmitsIt() {
+        teaching.points.put("kp1", new KnowledgePoint("kp1", "命题要素", "说明", null, "命题要素",
+                TEACHER_ID, LocalDateTime.now(), "难"));
+
+        AppResult<IdResult> result = service.savePoint(CRED,
+                new KnowledgePointCommand("kp1", "命题要素", "命题要素", "新说明", null));
+
+        assertTrue(result.success());
+        assertEquals("难", teaching.points.get("kp1").difficulty());
+    }
+
+    @Test
     void deletePointRejectsForeignPoint() {
         teaching.points.put("kp9", point("kp9", "别人的点", "命题要素", "u9"));
 
@@ -215,6 +238,9 @@ class TeacherAppServiceTest {
         LearningMaterial saved = teaching.materials.get(result.data().id());
         assertEquals(TEACHER_ID, saved.createdBy());
         assertEquals("c1", saved.classId());
+        assertEquals("讲义", saved.type());
+        assertEquals("v1.2", saved.guideVersion());
+        assertTrue(saved.publishedAt() != null);
         assertEquals("MATERIAL", guides.savedReferences.get(0).get(0));
         assertEquals(saved.materialId(), guides.savedReferences.get(0).get(1));
         assertEquals("v1.2", guides.savedReferences.get(0).get(2));
@@ -233,7 +259,7 @@ class TeacherAppServiceTest {
     @Test
     void materialStatusRejectsForeignMaterial() {
         teaching.materials.put("m9", new LearningMaterial("m9", "别处材料", "内容", List.of(),
-                null, "c9", "已发布", "u9", LocalDateTime.now()));
+                null, "c9", "已发布", "u9", LocalDateTime.now(), "讲义", "v1.2", LocalDateTime.now()));
 
         AppResult<Void> result = service.updateMaterialStatus(CRED,
                 new MaterialStatusCommand("m9", "已下架"));
@@ -613,7 +639,8 @@ class TeacherAppServiceTest {
             String id = material.materialId() == null ? "m" + seq++ : material.materialId();
             materials.put(id, new LearningMaterial(id, material.title(), material.content(),
                     material.pointIds(), material.fileId(), material.classId(), material.status(),
-                    material.createdBy(), material.createdAt()));
+                    material.createdBy(), material.createdAt(), material.type(), material.guideVersion(),
+                    material.publishedAt()));
             savedMaterials.add(materials.get(id));
             return id;
         }
@@ -628,7 +655,8 @@ class TeacherAppServiceTest {
             LearningMaterial m = materials.get(materialId);
             if (m != null) {
                 materials.put(materialId, new LearningMaterial(m.materialId(), m.title(), m.content(),
-                        m.pointIds(), m.fileId(), m.classId(), status, m.createdBy(), m.createdAt()));
+                        m.pointIds(), m.fileId(), m.classId(), status, m.createdBy(), m.createdAt(),
+                        m.type(), m.guideVersion(), m.publishedAt()));
             }
         }
 

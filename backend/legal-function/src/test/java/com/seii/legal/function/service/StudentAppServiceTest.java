@@ -101,6 +101,9 @@ class StudentAppServiceTest {
         assertEquals("已发布", teaching.lastMaterialStatus);
         MaterialView first = result.data().materials().get(0);
         assertEquals("m1", first.id());
+        assertEquals("讲义", first.type());
+        assertEquals("v1.2", first.guideVersion());
+        assertEquals(now.minusHours(2), first.publishedAt());
         assertTrue(first.studied());
         assertEquals(120, first.durationSeconds());
         assertEquals("已学习", first.completionStatus());
@@ -215,6 +218,36 @@ class StudentAppServiceTest {
     }
 
     @Test
+    void submitRejectsSecondSubmissionWhenRedoDisallowed() {
+        teaching.exercise = new Exercise("e1", "c1", "t1", "练习e1", List.of("q1", "q2"),
+                now.plusDays(1), "已发布", now.minusDays(1), "练习说明", false, "v1.2", now.minusDays(1));
+        teaching.answersByStudent.put("e1",
+                List.of(answer("a1", "e1", "u1", 80, "已提交", now.minusDays(1))));
+
+        AppResult<SubmitAnswerResult> result = service.submit("cred",
+                new AnswerSubmitCommand("e1", List.of(), "req-2"));
+
+        assertFalse(result.success());
+        assertEquals("该练习不允许重做", result.message());
+        assertNull(teaching.savedAnswer);
+    }
+
+    @Test
+    void submitIgnoresDraftWhenRedoDisallowed() {
+        teaching.exercise = new Exercise("e1", "c1", "t1", "练习e1", List.of("q1", "q2"),
+                now.plusDays(1), "已发布", now.minusDays(1), "练习说明", false, "v1.2", now.minusDays(1));
+        teaching.questionPool = List.of(question("q1"), question("q2"));
+        teaching.answersByStudent.put("e1",
+                List.of(answer("d1", "e1", "u1", 0, "DRAFT", now.minusHours(1))));
+
+        AppResult<SubmitAnswerResult> result = service.submit("cred",
+                new AnswerSubmitCommand("e1", List.of(), "req-3"));
+
+        assertTrue(result.success());
+        assertNotNull(teaching.savedAnswer);
+    }
+
+    @Test
     void submitRequiresRequestId() {
         AppResult<SubmitAnswerResult> result = service.submit("cred",
                 new AnswerSubmitCommand("e1", List.of(), " "));
@@ -320,12 +353,12 @@ class StudentAppServiceTest {
 
     private LearningMaterial material(String id, String classId) {
         return new LearningMaterial(id, "材料" + id, "内容", List.of("kp1"), null, classId,
-                "已发布", "t1", now.minusDays(1));
+                "已发布", "t1", now.minusDays(1), "讲义", "v1.2", now.minusHours(2));
     }
 
     private Exercise exercise(String id, String classId, LocalDateTime deadline, String status) {
         return new Exercise(id, classId, "t1", "练习" + id, List.of("q1", "q2"), deadline, status,
-                now.minusDays(1), null, false, null, null);
+                now.minusDays(1), "练习说明", true, "v1.2", now.minusDays(1));
     }
 
     private Question question(String id) {

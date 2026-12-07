@@ -100,11 +100,15 @@ public class DocumentAppService {
         if (documentType == null || documentType.isBlank()) {
             documentType = command.type();
         }
-        CaseInfo caseInfo = taskRule.parseCaseInfo(content, documentType);
+        TaskRule.TextRange range = content == null || content.isBlank()
+                ? null : taskRule.locateReasoning(content, documentType);
+        String reasonText = extractReasonText(content, range);
+        String annotationRange = annotationRange(range);
+        CaseInfo parsedInfo = content == null || content.isBlank()
+                ? null : taskRule.parseCaseInfo(content, documentType);
         String caseNo = firstNonBlank(
-                caseInfo == null ? null : caseInfo.caseNo(),
+                parsedInfo == null ? null : parsedInfo.caseNo(),
                 command.caseNo());
-        caseInfo = withCaseNo(caseInfo, caseNo);
         if (caseNo != null) {
             Document existing = documentRepository.findByCaseNo(caseNo).orElse(null);
             if (existing != null) {
@@ -117,7 +121,7 @@ public class DocumentAppService {
             storedFileId = fileRepository.save(fileName, format, bytes, auth.user().accountId(), now, "DOCUMENT");
         }
         String title = firstNonBlank(
-                caseInfo == null ? null : caseInfo.caseName(),
+                parsedInfo == null ? null : parsedInfo.caseName(),
                 command.title(),
                 fileName);
         Document document = new Document(
@@ -130,14 +134,18 @@ public class DocumentAppService {
                 auth.user().accountId(),
                 now,
                 null,
-                auth.user().system());
+                auth.user().system(),
+                reasonText,
+                annotationRange);
         String documentId = documentRepository.save(document);
+        CaseInfo caseInfo = withMeta(
+                withCaseNo(parsedInfo, caseNo), documentId, true, false, auth.user().accountId(), now);
         documentRepository.saveCaseInfo(documentId, caseInfo, true, false, auth.user().accountId(), now);
         return AppResult.ok(new DocumentUploadResult(
                 documentId,
                 title,
                 caseNo,
-                reasonText(content, documentType),
+                reasonText,
                 CaseInfoView.from(caseInfo),
                 false,
                 null));
@@ -159,10 +167,10 @@ public class DocumentAppService {
                 document.title(),
                 document.caseNo(),
                 document.documentType(),
-                reasonText(document.content(), document.documentType()),
+                document.reasonText(),
                 CaseInfoView.from(caseInfo),
-                document.uploaderId(),
-                document.uploadedAt()));
+                caseInfo == null ? null : caseInfo.filledBy(),
+                caseInfo == null ? null : caseInfo.filledAt()));
     }
 
     @Transactional
@@ -178,12 +186,14 @@ public class DocumentAppService {
         if (document == null) {
             return AppResult.fail("文书不存在");
         }
-        CaseInfo caseInfo = command.caseInfo().toEntity();
+        LocalDateTime now = LocalDateTime.now();
+        CaseInfo caseInfo = withMeta(
+                command.caseInfo().toEntity(), documentId, false, true, auth.user().accountId(), now);
         List<String> missing = taskRule.checkCaseInfo(document.documentType(), caseInfo);
         if (missing != null && !missing.isEmpty()) {
             return AppResult.fail(String.join("、", missing));
         }
-        documentRepository.saveCaseInfo(documentId, caseInfo, false, true, auth.user().accountId(), LocalDateTime.now());
+        documentRepository.saveCaseInfo(documentId, caseInfo, false, true, auth.user().accountId(), now);
         return AppResult.ok(null);
     }
 
@@ -237,23 +247,23 @@ public class DocumentAppService {
                 existing.documentId(),
                 existing.title(),
                 existing.caseNo(),
-                reasonText(existing.content(), existing.documentType()),
+                existing.reasonText(),
                 CaseInfoView.from(caseInfo),
                 true,
                 existing.documentId());
     }
 
-    private String reasonText(String content, String documentType) {
-        if (content == null || content.isBlank()) {
-            return "";
-        }
-        TaskRule.TextRange range = taskRule.locateReasoning(content, documentType);
-        if (range == null) {
+    private static String extractReasonText(String content, TaskRule.TextRange range) {
+        if (content == null || content.isBlank() || range == null) {
             return "";
         }
         int start = Math.max(0, Math.min(content.length(), range.start()));
         int end = Math.max(start, Math.min(content.length(), range.end()));
         return content.substring(start, end);
+    }
+
+    private static String annotationRange(TaskRule.TextRange range) {
+        return range == null ? "0,0" : range.start() + "," + range.end();
     }
 
     private Auth authorize(String credential, Set<IdentityType> allowed, String forbiddenMessage) {
@@ -279,20 +289,69 @@ public class DocumentAppService {
 
     private static CaseInfo withCaseNo(CaseInfo caseInfo, String caseNo) {
         if (caseInfo == null) {
-            return new CaseInfo(caseNo, null, null, null, null, null, null, null);
+            return new CaseInfo(
+                    null, caseNo, null, null, null, null, null, null, null, null,
+                    null, null, null, null, null, null, false, false, null, null);
         }
         if (Objects.equals(caseInfo.caseNo(), caseNo)) {
             return caseInfo;
         }
         return new CaseInfo(
+                caseInfo.documentId(),
                 caseNo,
-                caseInfo.caseName(),
                 caseInfo.court(),
-                caseInfo.judge(),
-                caseInfo.parties(),
+                caseInfo.level(),
+                caseInfo.trial(),
+                caseInfo.date(),
+                caseInfo.nature(),
                 caseInfo.cause(),
-                caseInfo.filingDate(),
-                caseInfo.extra());
+                caseInfo.resultType(),
+                caseInfo.caseType(),
+                caseInfo.caseName(),
+                caseInfo.publishDate(),
+                caseInfo.storageNo(),
+                caseInfo.relatedLaws(),
+                caseInfo.judgePoints(),
+                caseInfo.judgeGist(),
+                caseInfo.autoParsed(),
+                caseInfo.manualEdited(),
+                caseInfo.filledBy(),
+                caseInfo.filledAt());
+    }
+
+    private static CaseInfo withMeta(
+            CaseInfo caseInfo,
+            String documentId,
+            boolean autoParsed,
+            boolean manualEdited,
+            String filledBy,
+            LocalDateTime filledAt) {
+        if (caseInfo == null) {
+            return new CaseInfo(
+                    documentId, null, null, null, null, null, null, null, null, null,
+                    null, null, null, null, null, null, autoParsed, manualEdited, filledBy, filledAt);
+        }
+        return new CaseInfo(
+                documentId,
+                caseInfo.caseNo(),
+                caseInfo.court(),
+                caseInfo.level(),
+                caseInfo.trial(),
+                caseInfo.date(),
+                caseInfo.nature(),
+                caseInfo.cause(),
+                caseInfo.resultType(),
+                caseInfo.caseType(),
+                caseInfo.caseName(),
+                caseInfo.publishDate(),
+                caseInfo.storageNo(),
+                caseInfo.relatedLaws(),
+                caseInfo.judgePoints(),
+                caseInfo.judgeGist(),
+                autoParsed,
+                manualEdited,
+                filledBy,
+                filledAt);
     }
 
     private static String firstNonBlank(String... values) {

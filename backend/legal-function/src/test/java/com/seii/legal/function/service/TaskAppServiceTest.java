@@ -65,7 +65,6 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -128,6 +127,8 @@ class TaskAppServiceTest {
         assertEquals(List.of("a1", "a2"), tasks.assignments.get(taskId).annotatorIds());
         assertEquals("v1.2", guides.references.get("TASK|" + taskId));
 
+        assertEquals(List.of("发布任务", "修改任务", "撤回任务"), result.allowedActions());
+
         assertEquals(1, tasks.rounds.size());
         TaskRound round = tasks.rounds.values().iterator().next();
         assertEquals(taskId, round.taskId());
@@ -147,6 +148,7 @@ class TaskAppServiceTest {
         assertEquals(TaskStatus.PUBLISHED, saved.status());
         assertEquals(TaskRule.TaskAction.PUBLISH, rules.lastAction);
         assertNotNull(saved.publishedAt());
+        assertEquals(List.of("修改任务", "查看进度", "撤回任务"), result.allowedActions());
     }
 
     @Test
@@ -194,6 +196,7 @@ class TaskAppServiceTest {
         assertEquals(TaskStatus.DRAFT, rules.lastCurrent);
         assertEquals(TaskRule.TaskAction.PUBLISH, rules.lastAction);
         assertEquals(TaskStatus.PUBLISHED, tasks.lastStatusUpdate);
+        assertEquals(List.of("修改任务", "查看进度", "撤回任务"), result.allowedActions());
     }
 
     @Test
@@ -223,6 +226,7 @@ class TaskAppServiceTest {
         assertEquals(List.of("a1", "a2", "a3"), tasks.assignments.get("t1").annotatorIds());
         assertEquals("arb2", tasks.assignments.get("t1").arbiterId());
         assertEquals(TaskRule.TaskAction.UPDATE, rules.lastAction);
+        assertEquals(List.of("修改任务", "查看进度", "撤回任务"), result.allowedActions());
     }
 
     @Test
@@ -245,6 +249,7 @@ class TaskAppServiceTest {
         assertEquals(TaskStatus.WITHDRAWN, tasks.tasks.get("t1").status());
         assertEquals("重复任务", tasks.tasks.get("t1").withdrawReason());
         assertEquals(TaskRule.TaskAction.WITHDRAW, rules.lastAction);
+        assertEquals(List.of("查看撤回原因"), result.allowedActions());
     }
 
     @Test
@@ -278,6 +283,7 @@ class TaskAppServiceTest {
         assertEquals(2, reopened.sequence());
         assertEquals(task("t1", TaskStatus.REOPENED).taskId(), reopened.taskId());
         assertEquals(TaskRule.TaskAction.REOPEN, rules.lastAction);
+        assertEquals(List.of("查看进度"), result.allowedActions());
     }
 
     @Test
@@ -357,6 +363,7 @@ class TaskAppServiceTest {
         assertEquals(TaskStatus.PUBLISHED, view.status());
         assertEquals("李管理", view.publisher());
         assertEquals("2030-01-01 10:00:00", view.deadline());
+        assertEquals(List.of("查看进度"), result.allowedActions());
     }
 
     @Test
@@ -410,7 +417,33 @@ class TaskAppServiceTest {
         AnnotatorProgress second = view.annotators().get(1);
         assertEquals("a2", second.id());
         assertEquals("未提交", second.status());
-        assertNull(second.submittedAt());
+        assertEquals("", second.submittedAt());
+        assertEquals(List.of("查看进度", "重开本轮"), result.allowedActions());
+    }
+
+    @Test
+    void progressFallsBackToAnnotatorIdsWhenRepositoryProgressMissing() {
+        tasks.put(task("t1", TaskStatus.PUBLISHED));
+        tasks.progress = null;
+        tasks.rounds.put("r1", new TaskRound("r1", "t1", "d1", RoundType.CUTTING, 1, "OPEN",
+                LocalDateTime.of(2026, 9, 1, 9, 0), null));
+        annotations.submissions.add(new Submission("s1", "t1", "d1", RoundType.CUTTING, "r1",
+                "a1", LocalDateTime.of(2026, 9, 28, 14, 20, 0), "v1.2", "{}",
+                SubmissionStatus.SUBMITTED, null));
+
+        AppResult<TaskProgressView> result = service.progress("cred-mgr", "t1");
+
+        assertTrue(result.success());
+        TaskProgressView view = result.data();
+        assertEquals(2, view.due());
+        assertEquals(1, view.submitted());
+        assertEquals(1, view.unsubmitted());
+        assertEquals(0, view.conflictCount());
+        assertEquals(0, view.confirmedCount());
+        assertEquals(2, view.annotators().size());
+        assertEquals("2026-09-28 14:20:00", view.annotators().get(0).submittedAt());
+        assertEquals("", view.annotators().get(1).submittedAt());
+        assertEquals(List.of("修改任务", "查看进度", "撤回任务"), result.allowedActions());
     }
 
     @Test

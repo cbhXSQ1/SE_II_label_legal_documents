@@ -194,6 +194,12 @@ public class TeacherAppService {
         LocalDateTime now = LocalDateTime.now();
         boolean publish = Boolean.TRUE.equals(command.publish());
         String status = publish ? "已发布" : existing == null ? "草稿" : existing.status();
+        String type = command.type() != null
+                ? command.type() : existing == null ? null : existing.type();
+        String guideVersion = command.guideVersion() != null
+                ? command.guideVersion() : existing == null ? null : existing.guideVersion();
+        LocalDateTime publishedAt = publish
+                ? now : existing == null ? null : existing.publishedAt();
         LearningMaterial material = new LearningMaterial(
                 command.id(),
                 command.title(),
@@ -203,9 +209,12 @@ public class TeacherAppService {
                 command.classId(),
                 status,
                 auth.accountId(),
-                existing == null ? now : existing.createdAt());
+                existing == null ? now : existing.createdAt(),
+                type,
+                guideVersion,
+                publishedAt);
         if (publish) {
-            List<String> missing = teachingRule.checkMaterialPublish(material, command.guideVersion(),
+            List<String> missing = teachingRule.checkMaterialPublish(material, guideVersion,
                     command.classId());
             if (missing != null && !missing.isEmpty()) {
                 return AppResult.fail("缺少发布条件：" + String.join("、", missing));

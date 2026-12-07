@@ -133,6 +133,9 @@ public class ExportAppService {
                 ? exportRule.toExcel(version)
                 : exportRule.toJson(version);
         LocalDateTime now = LocalDateTime.now();
+        byte[] bytes = payload == null ? new byte[0] : payload.getBytes(StandardCharsets.UTF_8);
+        String fileId = fileRepository.save(
+                command.fileName(), command.dataFormat(), bytes, managerId, now, "EXPORT");
         ExportRecord record = new ExportRecord(
                 null,
                 managerId,
@@ -140,17 +143,21 @@ public class ExportAppService {
                 command.taskId(),
                 task.guideVersion(),
                 command.fileName(),
-                command.dataFormat());
+                command.dataFormat(),
+                command.content(),
+                command.dataFormat(),
+                command.diagramFormat(),
+                fileId);
         String exportId = exportRepository.saveRecord(record, command.requestId());
         ExportFile file = new ExportFile(
-                null,
+                fileId,
                 exportId,
                 command.fileName(),
                 command.dataFormat(),
-                payload == null ? new byte[0] : payload.getBytes(StandardCharsets.UTF_8),
+                bytes,
                 now);
-        String fileId = exportRepository.saveFile(file, exportId);
-        return AppResult.ok(new ExportResult(exportId, "/app/export/files/" + fileId),
+        exportRepository.saveFile(file, exportId);
+        return AppResult.ok(new ExportResult(exportId, "/app/file/" + fileId),
                 List.of("下载导出文件", "查看导出历史"));
     }
 

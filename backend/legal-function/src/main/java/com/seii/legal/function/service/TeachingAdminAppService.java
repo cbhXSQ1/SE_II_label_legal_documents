@@ -171,7 +171,7 @@ public class TeachingAdminAppService {
         }
 
         ImportRecord record = new ImportRecord(null, auth.user().accountId(), now,
-                importedClasses.size(), studentCount, failures);
+                importedClasses.size(), studentCount, failures, command.fileId(), command.fileId());
         String importId = teachingAdminRepository.saveImportRecord(record);
         ImportResult result = new ImportResult(importId, importedClasses.size(), studentCount,
                 duplicateStudentNos, missingRows, unmatchedTeachers);
@@ -192,8 +192,10 @@ public class TeachingAdminAppService {
                 : record.get().failures().stream()
                 .map(row -> new ImportFailure(row.rowNo(), row.errors() == null ? "" : String.join("；", row.errors())))
                 .toList();
+        String downloadUrl = record.get().resultFileId() == null
+                ? null : "/app/file/" + record.get().resultFileId();
         return AppResult.ok(new ImportResultView(record.get().classCount(), record.get().studentCount(),
-                failedRows, null), List.of("查看班级"));
+                failedRows, downloadUrl), List.of("查看班级"));
     }
 
     @Transactional(readOnly = true)
@@ -296,7 +298,7 @@ public class TeachingAdminAppService {
         String operatorId = auth.user().accountId();
         ApplicationStatus nextStatus = accountRule.nextApplicationStatus(application.status(), action);
         if (action == AccountRule.ApprovalAction.APPROVE) {
-            List<Role> roles = List.of(new Role(identity.name(), identityName(identity), SystemType.TEACHING));
+            List<Role> roles = List.of(new Role(identity.name(), identity.displayName(), SystemType.TEACHING));
             String accountId = accountRepository.save(new Account(null, application.account(), application.password(),
                     application.name(), application.unit(), AccountStatus.ENABLED, roles));
             accountRepository.saveRoles(accountId, roles, operatorId, now);
@@ -369,13 +371,6 @@ public class TeachingAdminAppService {
         }
     }
 
-    private String identityName(IdentityType identity) {
-        return switch (identity) {
-            case TEACHER -> "教师";
-            case STUDENT -> "学生";
-            default -> identity.name();
-        };
-    }
 
     private String teacherName(String teacherId) {
         if (teacherId == null || teacherId.isBlank()) {

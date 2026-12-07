@@ -114,12 +114,14 @@ public class StudentAppService {
                         exercise.exerciseId(),
                         exercise.name(),
                         exercise.deadline(),
-                        allowRedo(exercise),
+                        exercise.allowRedo(),
                         exercise.status(),
                         teachingRule.completion(answers),
                         remainingSeconds,
                         overdue,
-                        exercise.createdAt()));
+                        exercise.createdAt(),
+                        exercise.description(),
+                        exercise.guideVersion()));
             }
             return AppResult.ok(new StudentExercisesView(exercises));
         });
@@ -140,9 +142,11 @@ public class StudentAppService {
                     exercise.exerciseId(),
                     exercise.name(),
                     exercise.deadline(),
-                    allowRedo(exercise),
+                    exercise.allowRedo(),
                     exercise.status(),
-                    questions));
+                    questions,
+                    exercise.description(),
+                    exercise.guideVersion()));
         });
     }
 
@@ -192,7 +196,9 @@ public class StudentAppService {
             }
             List<AnswerRecord> previousAnswers = teachingRepository.findAnswers(
                     context.user().accountId(), exercise.exerciseId());
-            if (!previousAnswers.isEmpty() && !allowRedo(exercise)) {
+            boolean alreadySubmitted = previousAnswers.stream()
+                    .anyMatch(answer -> !DRAFT.equals(answer.status()));
+            if (alreadySubmitted && !exercise.allowRedo()) {
                 return AppResult.fail("该练习不允许重做");
             }
             List<Question> questions = loadQuestions(exercise);
@@ -413,15 +419,15 @@ public class StudentAppService {
         return new MaterialView(
                 material.materialId(),
                 material.title(),
-                null,
+                material.type(),
                 material.content(),
-                null,
+                material.guideVersion(),
                 material.pointIds() == null ? List.of() : material.pointIds(),
                 material.fileId(),
                 material.classId(),
                 context.teachingClass() == null ? null : context.teachingClass().name(),
                 material.status(),
-                material.createdAt(),
+                material.publishedAt(),
                 studied,
                 studied ? "已学习" : "未学习",
                 record == null ? 0 : record.durationSeconds(),
@@ -468,12 +474,6 @@ public class StudentAppService {
             return "作答全部正确";
         }
         return "自动比对发现 " + differences.size() + " 项差异";
-    }
-
-    private boolean allowRedo(Exercise exercise) {
-        String status = exercise.status();
-        return status == null
-                || (!"已截止".equals(status) && !"已结束".equals(status) && !"已下架".equals(status));
     }
 
     private double round1(double value) {

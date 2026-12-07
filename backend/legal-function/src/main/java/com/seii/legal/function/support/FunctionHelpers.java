@@ -20,29 +20,10 @@ public final class FunctionHelpers {
     }
 
     public static String identityName(IdentityType identity) {
-        if (identity == null) {
-            return "";
-        }
-        return switch (identity) {
-            case ADMIN -> "系统管理员";
-            case TEACHING_ADMIN -> "教学系统管理员";
-            case TASK_MANAGER -> "任务管理者";
-            case TEACHER -> "教师";
-            case ANNOTATOR -> "标注员";
-            case STUDENT -> "学生";
-            case ARBITER -> "仲裁员";
-            case EXPERT -> "领域专家";
-        };
+        return identity == null ? "" : identity.displayName();
     }
 
     public static SystemType defaultSystem(IdentityType identity) {
-        if (identity == null) {
-            return SystemType.ANNOTATION;
-        }
-        return switch (identity) {
-            case ADMIN -> SystemType.ADMIN;
-            case TEACHING_ADMIN, TEACHER, STUDENT -> SystemType.TEACHING;
-            case TASK_MANAGER, ANNOTATOR, ARBITER, EXPERT -> SystemType.ANNOTATION;
-        };
+        return identity == null ? SystemType.ANNOTATION : identity.defaultSystem();
     }
 }

@@ -10,6 +10,8 @@ public record StudentExerciseDetailView(
         LocalDateTime deadline,
         boolean allowRedo,
         String status,
-        List<Question> questions
+        List<Question> questions,
+        String description,
+        String guideVersion
 ) {
 }

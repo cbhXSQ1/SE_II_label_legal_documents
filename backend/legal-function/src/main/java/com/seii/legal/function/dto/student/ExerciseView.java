@@ -11,6 +11,8 @@ public record ExerciseView(
         String completionStatus,
         long remainingSeconds,
         boolean overdue,
-        LocalDateTime createdAt
+        LocalDateTime createdAt,
+        String description,
+        String guideVersion
 ) {
 }
