@@ -131,11 +131,15 @@ function exerciseCompletionOf(db, studentId, exerciseId) {
 
 function expertQuestionView(q) {
   const content = q.content || [q.conflictLabel, q.guideClause, q.annotatorResults].filter(Boolean).join('；')
+  const replyContent = q.replyContent
+    || [q.conclusion, q.reason].filter((v) => v != null && String(v).trim() !== '').join('；')
+    || ''
   return {
     ...q,
     id: q.id,
     questionId: q.id,
     content,
+    replyContent,
     askedAt: q.askedAt || q.submittedAt || '',
     repliedAt: q.repliedAt || null
   }
@@ -275,6 +279,10 @@ function loadAnnotation(ctx) {
   } else {
     data = ctx.db.buildAnnotation(ctx.db.docSegmentsOf(documentId))
   }
+  // 仲裁员查看他人标注时，若没有图示则补充一份可审查的示例图示；标注员工作台保持原始空数据。
+  if (r.session.identity !== 'ANNOTATOR' && (!data.diagram || data.diagram.length === 0)) {
+    data = ctx.db.derivedAnnotation(data, documentId)
+  }
   const content = JSON.parse(JSON.stringify(data))
   const task = ctx.db.tasks.find((t) => t.id === taskId)
   return ok(
@@ -368,6 +376,11 @@ function confirmGuide(ctx) {
 function compare(ctx) {
   const r = requireSession(ctx)
   if (r.fail) return fail(r.message)
+  const { taskId, annotatorA, annotatorB } = ctx.body || {}
+  const task = ctx.db.tasks.find((t) => t.id === taskId)
+  if (!task) return fail('任务不存在')
+  if (!annotatorA || !annotatorB) return fail('请选择两个标注员')
+  if (annotatorA === annotatorB) return fail('请选择两个不同的标注员')
   const diff = ctx.db.adjudication
   const items = diff.diffs.map((d) => ({ type: d.kind, object: d.target, valueA: d.a, valueB: d.b, note: d.desc }))
   return ok({
@@ -382,14 +395,18 @@ function compare(ctx) {
 function decide(ctx) {
   const r = requireSession(ctx)
   if (r.fail) return fail(r.message)
-  const { conflictId, method, result } = ctx.body || {}
+  const { taskId, conflictId, method, result } = ctx.body || {}
+  const task = ctx.db.tasks.find((t) => t.id === taskId)
+  if (!task) return fail('任务不存在')
+  if (task.status === 'CONFIRMED') return fail('任务已确认，当前为只读状态，不能继续裁定冲突')
+  if (!conflictId) return fail('缺少冲突编号')
   const diff = (ctx.db.adjudication.diffs || []).find((d) => d.id === conflictId)
-  if (diff) {
-    diff.resolved = true
-    diff.method = method || ''
-    diff.result = result || ''
-    diff.decidedAt = now()
-  }
+  if (!diff) return fail('冲突不存在')
+  if (diff.resolved) return fail('该冲突已经裁定')
+  diff.resolved = true
+  diff.method = method || ''
+  diff.result = result || ''
+  diff.decidedAt = now()
   return ok(null, ['继续裁定', '查看未裁定项'])
 }
 
@@ -615,7 +632,17 @@ function conflicts(ctx) {
   const r = requireSession(ctx)
   if (r.fail) return fail(r.message)
   const diffs = ctx.db.adjudication.diffs
-  const conflicts = diffs.map((d) => ({ conflictId: d.id, differenceType: d.kind, differenceObject: d.target, valueA: d.a, valueB: d.b, note: d.desc, decided: !!d.resolved }))
+  const conflicts = diffs.map((d) => ({
+    conflictId: d.id,
+    differenceType: d.kind,
+    differenceObject: d.target,
+    valueA: d.a,
+    valueB: d.b,
+    note: d.desc,
+    method: d.method || '',
+    result: d.result || '',
+    decided: !!d.resolved
+  }))
   return ok({ conflicts, decidedCount: conflicts.filter((c) => c.decided).length, undecidedCount: conflicts.filter((c) => !c.decided).length })
 }
 
@@ -641,6 +668,11 @@ function expertQuestion(ctx) {
   if (!expertId) return fail('请选择领域专家')
   const task = ctx.db.tasks.find((t) => t.id === taskId)
   if (!task) return fail('任务不存在')
+  if (task.status === 'CONFIRMED') return fail('任务已确认，当前为只读状态，不能提交领域专家')
+  if (!conflictId) return fail('缺少冲突编号')
+  if (!String(guideClause || '').trim() && !String(conflictLabel || '').trim()) {
+    return fail('请填写指南条款或冲突标签后再提交领域专家')
+  }
   const id = 'q' + ((ctx.db.expertQuestions || []).length + 1) + Date.now().toString().slice(-4)
   ctx.db.expertQuestions = ctx.db.expertQuestions || []
   ctx.db.expertQuestions.push({
@@ -670,9 +702,12 @@ function expertReply(ctx) {
   const q = (ctx.db.expertQuestions || []).find((x) => x.id === qid || x.questionId === qid)
   if (!q) return fail('问题不存在')
   if (q.expertId !== r.session.accountId) return fail('只有被指定的专家可以回复')
+  if (q.status !== 'PENDING') return fail('该问题已回复，请勿重复提交')
+  if (!String(conclusion || '').trim() && !String(reason || '').trim()) return fail('请填写回复内容')
   q.status = unanswerable ? 'UNANSWERABLE' : needMore ? 'NEED_MORE' : 'REPLIED'
-  q.conclusion = conclusion || ''
-  q.reason = reason || ''
+  q.conclusion = String(conclusion || '').trim()
+  q.reason = String(reason || '').trim()
+  q.replyContent = [q.conclusion, q.reason].filter(Boolean).join('；')
   q.repliedAt = now()
   return ok(null, ['查看待回复问题'])
 }
@@ -680,6 +715,11 @@ function expertReply(ctx) {
 function diagramReview(ctx) {
   const r = requireSession(ctx)
   if (r.fail) return fail(r.message)
+  const { taskId, diagramId } = ctx.body || {}
+  const task = ctx.db.tasks.find((t) => t.id === taskId)
+  if (!task) return fail('任务不存在')
+  if (task.status === 'CONFIRMED') return fail('任务已确认，当前为只读状态，不能继续审查图示')
+  if (!diagramId) return fail('图示不存在，无法审查')
   return ok(null)
 }
 
@@ -705,6 +745,7 @@ function finalConfirm(ctx) {
   if (!taskId || !documentId) return fail('任务或文书不能为空')
   const task = ctx.db.tasks.find((t) => t.id === taskId)
   if (!task) return fail('任务不存在')
+  if (task.status === 'CONFIRMED') return fail('任务已确认，当前为只读状态')
   const confirmedAt = now()
   const list = ctx.db.finalVersions || (ctx.db.finalVersions = [])
   let fv = list.find((v) => v.taskId === taskId && v.documentId === documentId && (v.versionType || 'FINAL') === 'FINAL')

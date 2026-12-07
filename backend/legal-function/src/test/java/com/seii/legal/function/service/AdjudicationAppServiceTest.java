@@ -29,6 +29,7 @@ import com.seii.legal.data.entity.TaskRound;
 import com.seii.legal.data.repository.AccountRepository;
 import com.seii.legal.data.repository.AdjudicationRepository;
 import com.seii.legal.data.repository.AnnotationRepository;
+import com.seii.legal.data.repository.DataConflictException;
 import com.seii.legal.data.repository.SessionRepository;
 import com.seii.legal.data.repository.TaskRepository;
 import com.seii.legal.function.dto.adjudication.CompareCommand;
@@ -119,6 +120,19 @@ class AdjudicationAppServiceTest {
     }
 
     @Test
+    void compareRejectsSameAnnotator() {
+        login("u-arb", IdentityType.ARBITER);
+        task("t1", "u-arb", TaskStatus.STRUCTURED_PENDING, "d1");
+        round("r1", "t1", "d1", RoundType.STRUCTURED);
+
+        AppResult<CompareResult> result = service.compare("cred",
+                new CompareCommand("t1", "d1", RoundType.STRUCTURED, "a1", "a1"));
+
+        assertFalse(result.success());
+        assertEquals("请选择两个不同的标注员", result.message());
+    }
+
+    @Test
     void compareRequiresCurrentRound() {
         login("u-arb", IdentityType.ARBITER);
         task("t1", "u-arb", TaskStatus.STRUCTURED_PENDING, "d1");
@@ -203,6 +217,54 @@ class AdjudicationAppServiceTest {
     }
 
     @Test
+    void decideRejectsDuplicateConflictInSameRound() {
+        login("u-arb", IdentityType.ARBITER);
+        task("t1", "u-arb", TaskStatus.STRUCTURED_PENDING, "d1");
+        round("r1", "t1", "d1", RoundType.STRUCTURED);
+        adjudications.decisionsByRound = List.of(decision("d1", "t1", "d1", "r1", "u-arb"));
+
+        AppResult<Void> result = service.decide("cred", new DecideCommand(
+                "t1", "d1", RoundType.STRUCTURED, "d1", "标签选择", "P4",
+                "SM", "SF", "认可甲", "SM", null));
+
+        assertFalse(result.success());
+        assertEquals("该冲突已经裁定", result.message());
+        assertNull(adjudications.lastDecision);
+    }
+
+    @Test
+    void decideMapsConcurrentDuplicateToClearMessage() {
+        login("u-arb", IdentityType.ARBITER);
+        task("t1", "u-arb", TaskStatus.STRUCTURED_PENDING, "d1");
+        round("r1", "t1", "d1", RoundType.STRUCTURED);
+        adjudications.saveDecisionError = new DataConflictException("该冲突已经裁定");
+
+        AppResult<Void> result = service.decide("cred", new DecideCommand(
+                "t1", "d1", RoundType.STRUCTURED, "d1", "标签选择", "P4",
+                "SM", "SF", "认可甲", "SM", null));
+
+        assertFalse(result.success());
+        assertEquals("该冲突已经裁定", result.message());
+        assertNull(adjudications.lastDecision);
+    }
+
+    @Test
+    void decideRejectsConfirmedTaskAsReadOnly() {
+        login("u-arb", IdentityType.ARBITER);
+        task("t1", "u-arb", TaskStatus.CONFIRMED, "d1");
+        round("r1", "t1", "d1", RoundType.STRUCTURED);
+
+        AppResult<Void> result = service.decide("cred", new DecideCommand(
+                "t1", "d1", RoundType.STRUCTURED, "d1", "标签选择", "P4",
+                "SM", "SF", "认可甲", "SM", null));
+
+        assertFalse(result.success());
+        assertTrue(result.message().contains("任务已确认"));
+        assertTrue(result.message().contains("只读"));
+        assertNull(adjudications.lastDecision);
+    }
+
+    @Test
     void askExpertSavesQuestion() {
         login("u-arb", IdentityType.ARBITER);
         task("t1", "u-arb", TaskStatus.STRUCTURED_PENDING, "d1");
@@ -220,6 +282,34 @@ class AdjudicationAppServiceTest {
         assertEquals("u-exp", saved.expertId());
         assertEquals(QuestionStatus.PENDING, saved.status());
         assertTrue(saved.content().contains("指南3.2"));
+    }
+
+    @Test
+    void askExpertRequiresGuideClauseOrConflictLabel() {
+        login("u-arb", IdentityType.ARBITER);
+        task("t1", "u-arb", TaskStatus.STRUCTURED_PENDING, "d1");
+        round("r1", "t1", "d1", RoundType.STRUCTURED);
+
+        AppResult<ExpertQuestionCreated> result = service.askExpert("cred",
+                new ExpertQuestionCommand("t1", "d1", "  ", "", "甲SM/乙SF", "u-exp", null));
+
+        assertFalse(result.success());
+        assertTrue(result.message().contains("指南条款或冲突标签"));
+        assertNull(adjudications.lastQuestion);
+    }
+
+    @Test
+    void askExpertRejectsConfirmedTask() {
+        login("u-arb", IdentityType.ARBITER);
+        task("t1", "u-arb", TaskStatus.CONFIRMED, "d1");
+        round("r1", "t1", "d1", RoundType.STRUCTURED);
+
+        AppResult<ExpertQuestionCreated> result = service.askExpert("cred",
+                new ExpertQuestionCommand("t1", "d1", "指南3.2", "标签选择", "甲SM/乙SF", "u-exp", "疑难"));
+
+        assertFalse(result.success());
+        assertTrue(result.message().contains("只读"));
+        assertNull(adjudications.lastQuestion);
     }
 
     @Test
@@ -265,6 +355,48 @@ class AdjudicationAppServiceTest {
     }
 
     @Test
+    void replyExpertRejectsBlankContent() {
+        login("u-exp", IdentityType.EXPERT);
+        adjudications.questions.put("q1", question("q1", "u-exp"));
+
+        AppResult<Void> result = service.replyExpert("cred",
+                new ExpertReplyCommand("q1", "   ", "", false, false));
+
+        assertFalse(result.success());
+        assertEquals("请填写回复内容", result.message());
+        assertNull(adjudications.lastReply);
+    }
+
+    @Test
+    void replyExpertRejectsAlreadyRepliedQuestion() {
+        login("u-exp", IdentityType.EXPERT);
+        adjudications.questions.put("q1",
+                new ExpertQuestion("q1", "t1", "d1", "d1", "u-exp", "问题",
+                        QuestionStatus.REPLIED, NOW, NOW));
+
+        AppResult<Void> result = service.replyExpert("cred",
+                new ExpertReplyCommand("q1", "应为SM", "依据指南", false, false));
+
+        assertFalse(result.success());
+        assertTrue(result.message().contains("请勿重复提交"));
+        assertNull(adjudications.lastReply);
+    }
+
+    @Test
+    void replyExpertMapsConcurrentDuplicateToClearMessage() {
+        login("u-exp", IdentityType.EXPERT);
+        adjudications.questions.put("q1", question("q1", "u-exp"));
+        adjudications.saveExpertReplyError =
+                new DataConflictException("该问题已回复或专家不匹配，请勿重复提交");
+
+        AppResult<Void> result = service.replyExpert("cred",
+                new ExpertReplyCommand("q1", "应为SM", "依据指南", false, false));
+
+        assertFalse(result.success());
+        assertTrue(result.message().contains("请勿重复提交"));
+    }
+
+    @Test
     void replyExpertRejectsOtherExpert() {
         login("u-exp", IdentityType.EXPERT);
         adjudications.questions.put("q1", question("q1", "u-other"));
@@ -292,6 +424,33 @@ class AdjudicationAppServiceTest {
         assertEquals("通过", review.result());
         assertEquals("u-arb", review.reviewerId());
         assertEquals(1, diagramRule.checkCalls);
+    }
+
+    @Test
+    void reviewDiagramRejectsConfirmedTaskAsReadOnly() {
+        login("u-arb", IdentityType.ARBITER);
+        task("t1", "u-arb", TaskStatus.CONFIRMED, "d1");
+        annotations.diagrams.put("dg1", new Diagram("dg1", "rel1", List.of(), List.of(), "{}", 1, null, "u", NOW));
+
+        AppResult<Void> result = service.reviewDiagram("cred",
+                new DiagramReviewCommand("t1", "d1", "dg1", true, List.of()));
+
+        assertFalse(result.success());
+        assertTrue(result.message().contains("只读"));
+        assertNull(adjudications.lastReview);
+    }
+
+    @Test
+    void reviewDiagramRequiresDiagram() {
+        login("u-arb", IdentityType.ARBITER);
+        task("t1", "u-arb", TaskStatus.STRUCTURED_PENDING, "d1");
+
+        AppResult<Void> result = service.reviewDiagram("cred",
+                new DiagramReviewCommand("t1", "d1", "", true, List.of()));
+
+        assertFalse(result.success());
+        assertEquals("图示不存在", result.message());
+        assertNull(adjudications.lastReview);
     }
 
     @Test
@@ -769,9 +928,14 @@ class AdjudicationAppServiceTest {
         private QuestionStatus lastExpertQuestionStatus;
         private int lastExpertQuestionPage;
         private int lastExpertQuestionSize;
+        private DataConflictException saveDecisionError;
+        private DataConflictException saveExpertReplyError;
 
         @Override
         public String saveDecision(AdjudicationRecord record) {
+            if (saveDecisionError != null) {
+                throw saveDecisionError;
+            }
             lastDecision = record;
             return "dec-1";
         }
@@ -809,8 +973,19 @@ class AdjudicationAppServiceTest {
 
         @Override
         public String saveExpertReply(ExpertReply reply) {
+            if (saveExpertReplyError != null) {
+                throw saveExpertReplyError;
+            }
             lastReply = reply;
             return "rep-1";
+        }
+
+        @Override
+        public Optional<ExpertReply> findLatestExpertReply(String questionId) {
+            if (lastReply == null || !questionId.equals(lastReply.questionId())) {
+                return Optional.empty();
+            }
+            return Optional.of(lastReply);
         }
 
         @Override

@@ -28,6 +28,8 @@ public interface AdjudicationRepository {
 
     String saveExpertReply(ExpertReply reply);
 
+    Optional<ExpertReply> findLatestExpertReply(String questionId);
+
     void updateQuestionStatus(String questionId, QuestionStatus status);
 
     List<DiagramReview> findDiagramReviews(String taskId, String documentId);

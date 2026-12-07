@@ -164,6 +164,31 @@ function buildAnnotation(segPairs) {
   return { pieces, segments, relations: [], diagram: null }
 }
 
+// 仲裁员查看非 D1 文书时，根据段落推导一份可审查的示例关系与图示，
+// 避免图示审查页拿到空数据。标注员的工作台仍使用原始空关系/图示。
+function derivedAnnotation(data, docId) {
+  const segments = data.segments || []
+  const propositions = segments.filter((s) => ['SF', 'GF', 'SM', 'SM-C', 'GM-L', 'GM-I', 'GM-U', 'GM-M', 'GM-O'].includes(s.type))
+  const relations = propositions.length >= 2
+    ? [{ id: 'R1', type: 'S', members: [propositions[0].id, propositions[1].id], formal: `S(${propositions[0].id}, ${propositions[1].id})` }]
+    : []
+  const nodes = propositions.map((s, i) => ({ id: s.id, x: 150 + (i % 3) * 220, y: 110 + Math.floor(i / 3) * 150 }))
+  const pos = Object.fromEntries(nodes.map((n) => [n.id, n]))
+  const relNodes = []
+  const edges = []
+  relations.forEach((r, i) => {
+    const members = r.members.filter((m) => pos[m])
+    if (members.length < 2) return
+    const rid = 'rn' + (i + 1)
+    relNodes.push({ id: rid, kind: 'support', x: Math.round((pos[members[0]].x + pos[members[1]].x) / 2), y: Math.round((pos[members[0]].y + pos[members[1]].y) / 2) - 40 })
+    edges.push({ from: members[0], to: rid }, { from: rid, to: members[1], arrow: true })
+  })
+  const diagram = nodes.length
+    ? [{ id: 'dg-' + (docId || 'auto'), title: '论证图示', nodes, relNodes, edges }]
+    : []
+  return { ...data, relations, diagram }
+}
+
 const seed = {
   accounts: [
     { id: 'u1', account: 'admin', password: '123456', name: '李管理', unit: '课程组', status: 'ENABLED', roles: ['ADMIN', 'TEACHING_ADMIN'] },
@@ -251,11 +276,11 @@ const seed = {
     { id: 'q1', taskId: 'T1', documentId: 'D1', conflictId: 'd3', guideClause: '指南 8.2.4（关系方向判定）', conflictLabel: '关系方向', annotatorResults: '甲 A(P11, P10)；乙 A(P10, P11)', expertId: 'u7', status: 'PENDING', submittedAt: '2026-09-28 10:12' }
   ],
   finalVersion: {
-    taskId: 'T3', documentId: 'D6', guideVersion: 'v1.1', confirmedBy: '王仲裁', confirmedAt: '2026-09-12 16:00', status: 'CONFIRMED'
+    taskId: 'T3', documentId: 'D6', guideVersion: 'v1.1', confirmedBy: '王仲裁', confirmedAt: '2026-09-12T10:00:00', status: 'CONFIRMED'
   },
   // 按任务 + 文书隔离的最终版本（对齐后端 findFinalVersion(taskId, documentId, versionType)）
   finalVersions: [
-    { taskId: 'T3', documentId: 'D6', guideVersion: 'v1.1', versionType: 'FINAL', confirmedBy: '王仲裁', confirmedAt: '2026-09-12 16:00', status: 'CONFIRMED' }
+    { taskId: 'T3', documentId: 'D6', guideVersion: 'v1.1', versionType: 'FINAL', confirmedBy: '王仲裁', confirmedAt: '2026-09-12T10:00:00', status: 'CONFIRMED' }
   ],
   applications: [
     { id: 'ap1', name: '周同学', unit: '法学院', system: 'ANNOTATION', identity: 'ANNOTATOR', note: '申请成为标注员，参与课程标注', submittedAt: '2026-09-25 09:00', status: 'PENDING' },
@@ -323,7 +348,8 @@ const db = {
   materialReadings: {},
   session: getSession() || null,
   docSegmentsOf,
-  buildAnnotation
+  buildAnnotation,
+  derivedAnnotation
 }
 
 // —— 身份与会话辅助 ——

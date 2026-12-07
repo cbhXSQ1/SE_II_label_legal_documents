@@ -3,16 +3,27 @@ import { ref, reactive, computed, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { taskApi, adjudicationApi, userApi } from '@/api'
+import {
+  actionableTasks,
+  CONFLICT_STAGE_STATUSES,
+  defaultRound,
+  matchesDocument
+} from '@/utils/tasks'
 
 const route = useRoute()
 const router = useRouter()
 const taskId = computed(() => route.query.taskId || '')
 const documentId = computed(() => route.query.documentId || '')
+const hasParams = computed(() => !!taskId.value && !!documentId.value)
+const hasPartialParams = computed(() => !!taskId.value !== !!documentId.value)
+const needsPicker = computed(() => !taskId.value && !documentId.value)
 
 const pickerTasks = ref([])
 const loading = ref(false)
 const data = ref({ conflicts: [], decidedCount: 0, undecidedCount: 0 })
-const round = ref('STRUCTURED')
+const round = ref('CUTTING')
+const taskInfo = ref(null)
+const loadError = ref('')
 
 const decideVisible = ref(false)
 const current = ref(null)
@@ -27,6 +38,27 @@ const expertForm = reactive({
   note: ''
 })
 
+const readOnly = computed(() => taskInfo.value?.status === 'CONFIRMED')
+const stageReady = computed(() => CONFLICT_STAGE_STATUSES.includes(taskInfo.value?.status))
+const statusHint = computed(() => {
+  if (loadError.value) return loadError.value
+  if (!taskInfo.value) return '正在加载任务信息…'
+  if (readOnly.value) return '任务已确认，当前为只读状态，不能继续裁定冲突'
+  if (!stageReady.value) return '任务尚未进入裁定阶段，暂无可裁定冲突'
+  return ''
+})
+
+// 深链校验：参数缺失/任务不存在/文书不匹配时给出明确提示，而不是空白页。
+function invalid(message) {
+  loadError.value = message || '任务/文书不存在或缺少参数'
+  taskInfo.value = null
+  data.value = { conflicts: [], decidedCount: 0, undecidedCount: 0 }
+}
+
+function goPicker() {
+  router.push({ path: '/arbiter/decide' })
+}
+
 async function loadExperts() {
   try {
     const res = await userApi.list({ identity: 'EXPERT' })
@@ -36,17 +68,92 @@ async function loadExperts() {
   }
 }
 
+let taskEpoch = 0
+let conflictSeq = 0
+
 async function load() {
-  if (!taskId.value || !documentId.value) {
+  loadError.value = ''
+  if (needsPicker.value) {
     loading.value = true
-    try { pickerTasks.value = (await taskApi.myTasks()).tasks } catch (e) { /* ignore */ } finally { loading.value = false }
+    try {
+      pickerTasks.value = actionableTasks((await taskApi.myTasks()).tasks)
+    } catch (e) {
+      pickerTasks.value = []
+    } finally {
+      loading.value = false
+    }
     return
   }
+  if (hasPartialParams.value) {
+    invalid('任务/文书不存在或缺少参数')
+    return
+  }
+
+  const epoch = ++taskEpoch
+  conflictSeq++
   loading.value = true
-  try { data.value = await adjudicationApi.conflicts({ taskId: taskId.value, documentId: documentId.value, round: round.value }) } catch (e) { /* ignore */ } finally { loading.value = false }
+  try {
+    const task = await taskApi.detail(taskId.value)
+    if (epoch !== taskEpoch) return
+    if (!task || task.id !== taskId.value) {
+      invalid('任务/文书不存在或缺少参数')
+      return
+    }
+    if (!matchesDocument(task, documentId.value)) {
+      invalid('任务/文书不存在或缺少参数')
+      return
+    }
+    taskInfo.value = task
+    // 与 CompareView 一致：根据任务状态选中真实存在的轮次，避免默认 STRUCTURED 触发“当前轮次不存在”。
+    round.value = defaultRound(task.status)
+    data.value = { conflicts: [], decidedCount: 0, undecidedCount: 0 }
+    await loadConflicts(epoch)
+  } catch (e) {
+    if (epoch !== taskEpoch) return
+    invalid('任务/文书不存在或缺少参数')
+  } finally {
+    if (epoch === taskEpoch) loading.value = false
+  }
+}
+
+async function loadConflicts(epoch = taskEpoch) {
+  if (!hasParams.value) return
+  const seq = ++conflictSeq
+  if (!stageReady.value) {
+    data.value = { conflicts: [], decidedCount: 0, undecidedCount: 0 }
+    return
+  }
+  data.value = { conflicts: [], decidedCount: 0, undecidedCount: 0 }
+  try {
+    const res = await adjudicationApi.conflicts({
+      taskId: taskId.value,
+      documentId: documentId.value,
+      round: round.value
+    })
+    // 只接受当前任务 + 最后一次请求的响应，防止快速切换轮次时旧数据覆盖新数据。
+    if (seq !== conflictSeq || epoch !== taskEpoch) return
+    data.value = {
+      conflicts: res?.conflicts || [],
+      decidedCount: res?.decidedCount || 0,
+      undecidedCount: res?.undecidedCount || 0
+    }
+  } catch (e) {
+    if (seq !== conflictSeq || epoch !== taskEpoch) return
+    data.value = { conflicts: [], decidedCount: 0, undecidedCount: 0 }
+  }
+}
+
+function onRoundChange() {
+  // 先清空旧轮次的行，再发请求，避免旧行短暂出现在新轮次下。
+  data.value = { conflicts: [], decidedCount: 0, undecidedCount: 0 }
+  loadConflicts()
 }
 
 function openDecide(row) {
+  if (readOnly.value) {
+    ElMessage.warning('任务已确认，当前为只读状态，不能继续裁定冲突')
+    return
+  }
   current.value = row
   method.value = '认可甲'
   Object.assign(expertForm, {
@@ -59,34 +166,92 @@ function openDecide(row) {
   decideVisible.value = true
 }
 
+function decidePayload(extra = {}) {
+  return {
+    taskId: taskId.value,
+    documentId: documentId.value,
+    round: round.value,
+    conflictId: current.value.conflictId,
+    differenceType: current.value.differenceType,
+    differenceObject: current.value.differenceObject,
+    valueA: current.value.valueA,
+    valueB: current.value.valueB,
+    ...extra
+  }
+}
+
 async function onDecide() {
-  if (method.value === '提交领域专家') {
+  if (submitting.value) return
+  if (!current.value) return
+  if (readOnly.value) {
+    ElMessage.warning('任务已确认，当前为只读状态，不能继续裁定冲突')
+    return
+  }
+  // 单选项的值是“提交专家”，历史代码误写成“提交领域专家”，导致直接走 decide 且不创建专家问题。
+  if (method.value === '提交专家') {
     return onAskExpert()
   }
-  await adjudicationApi.decide({ taskId: taskId.value, documentId: documentId.value, round: round.value, conflictId: current.value.conflictId, differenceType: current.value.differenceType, differenceObject: current.value.differenceObject, valueA: current.value.valueA, valueB: current.value.valueB, method: method.value, result: method.value === '认可甲' ? current.value.valueA : method.value === '认可乙' ? current.value.valueB : method.value })
-  current.value.decided = true
-  decideVisible.value = false
-  data.value.decidedCount++
-  data.value.undecidedCount--
-  ElMessage.success('已裁定')
+  submitting.value = true
+  try {
+    const result = method.value === '认可甲'
+      ? current.value.valueA
+      : method.value === '认可乙'
+        ? current.value.valueB
+        : method.value
+    await adjudicationApi.decide(decidePayload({ method: method.value, result }))
+    decideVisible.value = false
+    ElMessage.success('已裁定')
+    await loadConflicts()
+  } catch (e) {
+    // 拦截器已提示（如“该冲突已经裁定”）
+  } finally {
+    submitting.value = false
+  }
 }
 
 async function onAskExpert() {
-  if (!expertForm.expertId) { ElMessage.warning('请选择领域专家'); return }
-  if (!expertForm.guideClause.trim()) { ElMessage.warning('请填写指南条款'); return }
+  if (submitting.value) return
+  if (!current.value) return
+  if (readOnly.value) {
+    ElMessage.warning('任务已确认，当前为只读状态，不能提交领域专家')
+    return
+  }
+  if (!expertForm.expertId) {
+    ElMessage.warning('请选择领域专家')
+    return
+  }
+  const guideClause = expertForm.guideClause.trim()
+  const conflictLabel = expertForm.conflictLabel.trim()
+  // 指南条款与冲突标签至少填写一项，绝不静默变成一条“提交专家”的裁定记录。
+  if (!guideClause && !conflictLabel) {
+    ElMessage.warning('请填写指南条款或冲突标签后再提交领域专家')
+    return
+  }
   submitting.value = true
   try {
     await adjudicationApi.expertQuestion({
       taskId: taskId.value,
       conflictId: current.value.conflictId,
-      guideClause: expertForm.guideClause,
-      conflictLabel: expertForm.conflictLabel,
+      guideClause,
+      conflictLabel,
       annotatorResults: expertForm.annotatorResults,
       expertId: expertForm.expertId,
       note: expertForm.note
     })
+    // 问题创建成功后，再把冲突标记为“提交专家”，保证不会出现没有专家问题的裁定记录。
+    try {
+      await adjudicationApi.decide(decidePayload({
+        method: '提交专家',
+        result: '已提交领域专家',
+        differenceType: current.value.differenceType,
+        differenceObject: conflictLabel || current.value.differenceObject
+      }))
+    } catch (decideError) {
+      ElMessage.warning('专家问题已创建，但冲突状态更新失败，请刷新后确认')
+    }
     decideVisible.value = false
     ElMessage.success('已提交领域专家')
+    await loadConflicts()
   } catch (e) {
     // 拦截器已提示
   } finally {
@@ -102,10 +267,11 @@ watch([taskId, documentId], load)
 </script>
 
 <template>
-  <el-card v-if="!taskId" shadow="never" v-loading="loading">
+  <el-card v-if="needsPicker" shadow="never" v-loading="loading">
     <template #header><span class="title">选择任务裁定冲突</span></template>
-    <el-table :data="pickerTasks" empty-text="暂无任务">
+    <el-table :data="pickerTasks" empty-text="暂无可裁定任务">
       <el-table-column prop="name" label="任务名称" min-width="220" />
+      <el-table-column prop="status" label="状态" width="120" />
       <el-table-column label="操作" width="120">
         <template #default="{ row }">
           <el-button type="primary" size="small" @click="router.push({ path: '/arbiter/decide', query: { taskId: row.id, documentId: row.documentId } })">裁定</el-button>
@@ -114,12 +280,20 @@ watch([taskId, documentId], load)
     </el-table>
   </el-card>
 
+  <el-card v-else-if="loadError" shadow="never">
+    <el-result icon="warning" title="无法打开裁定页面" :sub-title="loadError">
+      <template #extra>
+        <el-button type="primary" @click="goPicker">返回任务列表</el-button>
+      </template>
+    </el-result>
+  </el-card>
+
   <el-card v-else shadow="never" v-loading="loading">
     <template #header>
       <div class="head">
         <span class="title">
           裁定冲突
-          <el-radio-group v-model="round" size="small" style="margin-left: 12px;" @change="load">
+          <el-radio-group v-model="round" size="small" style="margin-left: 12px;" :disabled="!stageReady" @change="onRoundChange">
             <el-radio-button value="CUTTING">切分轮</el-radio-button>
             <el-radio-button value="STRUCTURED">结构化轮</el-radio-button>
           </el-radio-group>
@@ -127,15 +301,31 @@ watch([taskId, documentId], load)
         <span class="stat">已裁定 <b class="green">{{ data.decidedCount }}</b>　未裁定 <b class="red">{{ data.undecidedCount }}</b></span>
       </div>
     </template>
+    <el-alert
+      v-if="statusHint"
+      :type="readOnly ? 'info' : 'warning'"
+      :closable="false"
+      show-icon
+      :title="statusHint"
+      class="mb"
+    />
     <el-table :data="data.conflicts" empty-text="暂无待裁定冲突">
       <el-table-column prop="differenceType" label="差异类型" width="110" />
       <el-table-column prop="differenceObject" label="差异对象" width="90" />
       <el-table-column prop="valueA" label="甲的值" width="160" />
       <el-table-column prop="valueB" label="乙的值" width="160" />
       <el-table-column prop="note" label="判定说明" min-width="200" />
+      <el-table-column prop="method" label="裁定方式" width="110">
+        <template #default="{ row }">{{ row.method || '—' }}</template>
+      </el-table-column>
+      <el-table-column prop="result" label="裁定结果" min-width="140">
+        <template #default="{ row }">{{ row.result || '—' }}</template>
+      </el-table-column>
       <el-table-column label="操作" width="100">
         <template #default="{ row }">
-          <el-button type="primary" size="small" :disabled="row.decided" @click="openDecide(row)">{{ row.decided ? '已裁定' : '裁定' }}</el-button>
+          <el-button type="primary" size="small" :disabled="row.decided || readOnly || !stageReady" @click="openDecide(row)">
+            {{ row.decided ? '已裁定' : '裁定' }}
+          </el-button>
         </template>
       </el-table-column>
     </el-table>
@@ -164,6 +354,7 @@ watch([taskId, documentId], load)
           </el-form-item>
           <el-form-item label="指南条款" required>
             <el-input v-model="expertForm.guideClause" placeholder="如：指南 8.2.4 关系类型判定" />
+            <div class="hint">指南条款与冲突标签至少填写一项</div>
           </el-form-item>
           <el-form-item label="冲突标签">
             <el-input v-model="expertForm.conflictLabel" placeholder="冲突差异标签" />
@@ -178,7 +369,7 @@ watch([taskId, documentId], load)
       </el-form>
     </template>
     <template #footer>
-      <el-button @click="decideVisible = false">取消</el-button>
+      <el-button :disabled="submitting" @click="decideVisible = false">取消</el-button>
       <el-button type="primary" :loading="submitting" @click="onDecide">{{ method === '提交专家' ? '提交专家' : '确认裁定' }}</el-button>
     </template>
   </el-dialog>
@@ -191,4 +382,5 @@ watch([taskId, documentId], load)
 .green { color: #67c23a; }
 .red { color: #f56c6c; }
 .hint { color: #e6a23c; font-size: 12px; }
+.mb { margin-bottom: 12px; }
 </style>
