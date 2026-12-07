@@ -1,4 +1,4 @@
-﻿package com.seii.legal.data.mysql;
+package com.seii.legal.data.mysql;
 
 import java.sql.ResultSet;
 import java.sql.Statement;
