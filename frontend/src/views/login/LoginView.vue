@@ -34,7 +34,7 @@ async function onLogin() {
 }
 
 const applyVisible = ref(false)
-const applyForm = reactive({ name: '', unit: '', system: '', identity: '', studentNo: '', teacherNo: '', note: '' })
+const applyForm = reactive({ name: '', unit: '', account: '', system: '', identity: '', studentNo: '', teacherNo: '', note: '' })
 const availableIdentities = computed(() => Object.keys(IDENTITY_SYSTEM).filter((id) => !applyForm.system || IDENTITY_SYSTEM[id] === applyForm.system))
 const applying = ref(false)
 async function onSubmitApply() {
@@ -75,6 +75,9 @@ async function onSubmitApply() {
       <el-form label-width="90px">
         <el-form-item label="姓名"><el-input v-model="applyForm.name" /></el-form-item>
         <el-form-item label="单位"><el-input v-model="applyForm.unit" /></el-form-item>
+        <el-form-item label="登录账号">
+          <el-input v-model="applyForm.account" placeholder="可选，留空则按学号/工号生成" />
+        </el-form-item>
         <el-form-item label="申请系统">
           <el-select v-model="applyForm.system" style="width: 100%;" @change="applyForm.identity = ''">
             <el-option v-for="(name, key) in SYSTEMS" :key="key" :label="name" :value="key" />
