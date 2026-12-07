@@ -3,36 +3,83 @@ import { ref, computed, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { taskApi, adjudicationApi } from '@/api'
+import { fmtDateTime } from '@/utils/format'
+import { actionableTasks, matchesDocument } from '@/utils/tasks'
 
 const route = useRoute()
 const router = useRouter()
 const taskId = computed(() => route.query.taskId || '')
 const documentId = computed(() => route.query.documentId || '')
-const missingDocument = computed(() => !!taskId.value && !documentId.value)
+const needsPicker = computed(() => !taskId.value && !documentId.value)
+const hasPartialParams = computed(() => !!taskId.value !== !!documentId.value)
 
 const pickerTasks = ref([])
 const loading = ref(false)
+const confirming = ref(false)
 const final = ref(null)
+const taskInfo = ref(null)
+const loadError = ref('')
+
+const readOnly = computed(() => final.value?.status === 'CONFIRMED' || taskInfo.value?.status === 'CONFIRMED')
+
+function invalid(message) {
+  loadError.value = message || '任务/文书不存在或缺少参数'
+  taskInfo.value = null
+  final.value = null
+}
+
+function goPicker() {
+  router.push({ path: '/arbiter/final' })
+}
 
 async function load() {
-  if (!taskId.value) {
+  loadError.value = ''
+  if (needsPicker.value) {
     loading.value = true
-    try { pickerTasks.value = (await taskApi.myTasks()).tasks } catch (e) { /* ignore */ } finally { loading.value = false }
+    try { pickerTasks.value = actionableTasks((await taskApi.myTasks()).tasks) } catch (e) { pickerTasks.value = [] } finally { loading.value = false }
     return
   }
-  if (!documentId.value) {
-    loading.value = false
+  if (hasPartialParams.value) {
+    invalid('任务/文书不存在或缺少参数')
     return
   }
+
   loading.value = true
-  try { final.value = await adjudicationApi.final({ taskId: taskId.value, documentId: documentId.value }) } catch (e) { /* ignore */ } finally { loading.value = false }
+  try {
+    const task = await taskApi.detail(taskId.value)
+    if (!task || task.id !== taskId.value || !matchesDocument(task, documentId.value)) {
+      invalid('任务/文书不存在或缺少参数')
+      return
+    }
+    taskInfo.value = task
+    // 尚无最终版本是正常空状态，静默请求避免弹出误导性的红色错误提示。
+    final.value = await adjudicationApi
+      .final({ taskId: taskId.value, documentId: documentId.value }, { silent: true })
+      .catch(() => null)
+  } catch (e) {
+    invalid('任务/文书不存在或缺少参数')
+  } finally {
+    loading.value = false
+  }
 }
 
 async function onConfirm() {
-  try { await ElMessageBox.confirm('确认最终版本后保持只读，是否继续？', '确认最终版本', { type: 'warning' }) } catch (e) { return }
-  await adjudicationApi.finalConfirm({ taskId: taskId.value, documentId: documentId.value })
-  ElMessage.success('已确认最终版本')
-  load()
+  if (confirming.value || readOnly.value) return
+  try {
+    await ElMessageBox.confirm('确认最终版本后保持只读，是否继续？', '确认最终版本', { type: 'warning' })
+  } catch (e) {
+    return
+  }
+  confirming.value = true
+  try {
+    await adjudicationApi.finalConfirm({ taskId: taskId.value, documentId: documentId.value })
+    ElMessage.success('已确认最终版本')
+    await load()
+  } catch (e) {
+    // 拦截器已提示
+  } finally {
+    confirming.value = false
+  }
 }
 
 onMounted(load)
@@ -40,10 +87,11 @@ watch([taskId, documentId], load)
 </script>
 
 <template>
-  <el-card v-if="!taskId" shadow="never" v-loading="loading">
+  <el-card v-if="needsPicker" shadow="never" v-loading="loading">
     <template #header><span class="title">选择任务确认最终版本</span></template>
-    <el-table :data="pickerTasks" empty-text="暂无任务">
+    <el-table :data="pickerTasks" empty-text="暂无可确认任务">
       <el-table-column prop="name" label="任务名称" min-width="220" />
+      <el-table-column prop="status" label="状态" width="120" />
       <el-table-column label="操作" width="140">
         <template #default="{ row }">
           <el-button type="primary" size="small" @click="router.push({ path: '/arbiter/final', query: { taskId: row.id, documentId: row.documentId } })">查看最终版本</el-button>
@@ -52,27 +100,31 @@ watch([taskId, documentId], load)
     </el-table>
   </el-card>
 
-  <el-card v-else-if="missingDocument" shadow="never">
-    <el-empty description="请选择文书">
-      <el-button type="primary" @click="router.push('/arbiter/final')">返回任务列表</el-button>
-    </el-empty>
+  <el-card v-else-if="loadError" shadow="never">
+    <el-result icon="warning" title="无法查看最终版本" :sub-title="loadError">
+      <template #extra>
+        <el-button type="primary" @click="goPicker">返回任务列表</el-button>
+      </template>
+    </el-result>
   </el-card>
 
   <el-card v-else shadow="never" v-loading="loading">
     <template #header>
       <div class="head">
         <span class="title">确认最终标注版本</span>
-        <el-button type="success" :disabled="!final || final.status === 'CONFIRMED'" @click="onConfirm">{{ final?.status === 'CONFIRMED' ? '已确认（只读）' : '确认最终版本' }}</el-button>
+        <el-button type="success" :disabled="!final || readOnly || confirming" :loading="confirming" @click="onConfirm">
+          {{ readOnly ? '已确认（只读）' : '确认最终版本' }}
+        </el-button>
       </div>
     </template>
     <template v-if="final">
       <el-descriptions :column="2" border>
-        <el-descriptions-item label="任务">{{ taskId }}</el-descriptions-item>
+        <el-descriptions-item label="任务">{{ taskInfo?.name || taskId }}</el-descriptions-item>
         <el-descriptions-item label="文书">{{ documentId }}</el-descriptions-item>
         <el-descriptions-item label="指南版本">{{ final.guideVersion }}</el-descriptions-item>
         <el-descriptions-item label="状态">{{ final.status === 'CONFIRMED' ? '已确认' : '待确认' }}</el-descriptions-item>
         <el-descriptions-item label="确认人">{{ final.confirmedBy || '—' }}</el-descriptions-item>
-        <el-descriptions-item label="确认时间">{{ final.confirmedAt || '—' }}</el-descriptions-item>
+        <el-descriptions-item label="确认时间">{{ fmtDateTime(final.confirmedAt) || '—' }}</el-descriptions-item>
       </el-descriptions>
       <p class="hint">确认前请确保：所有冲突已裁定、图示审查已通过、统一切分版本已确认。</p>
     </template>

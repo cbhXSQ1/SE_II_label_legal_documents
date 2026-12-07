@@ -38,6 +38,10 @@ public class JdbcAdjudicationRepository implements AdjudicationRepository {
             QuestionStatus.valueOf(rs.getString("status")), rs.getObject("asked_at", LocalDateTime.class),
             rs.getObject("replied_at", LocalDateTime.class));
 
+    private static final RowMapper<ExpertReply> EXPERT_REPLY = (rs, index) -> new ExpertReply(
+            rs.getString("reply_id"), rs.getString("question_id"), rs.getString("expert_id"),
+            rs.getString("content"), rs.getObject("replied_at", LocalDateTime.class));
+
     private static final RowMapper<DiagramReview> DIAGRAM_REVIEW = (rs, index) -> new DiagramReview(
             rs.getString("review_id"), rs.getString("task_id"), rs.getString("document_id"),
             rs.getString("diagram_id"), rs.getString("reviewer_id"),
@@ -59,9 +63,10 @@ public class JdbcAdjudicationRepository implements AdjudicationRepository {
     }
 
     private void requireOpenRound(String roundId, String taskId, String documentId, RoundType type) {
+        // FOR UPDATE 让同一轮次内的裁定/确认串行化，配合下面的重复检查实现并发幂等。
         var rounds = jdbc.queryForList("""
                 SELECT round_type FROM task_round WHERE round_id=? AND task_id=? AND document_id=?
-                    AND closed_at IS NULL FOR SHARE
+                    AND closed_at IS NULL FOR UPDATE
                 """, String.class, roundId, taskId, documentId);
         if (rounds.isEmpty() || (type != null && !type.name().equals(rounds.get(0)))) {
             throw new DataConflictException("轮次不匹配或已关闭");
@@ -72,17 +77,27 @@ public class JdbcAdjudicationRepository implements AdjudicationRepository {
     @Transactional
     public String saveDecision(AdjudicationRecord record) {
         requireOpenRound(record.roundId(), record.taskId(), record.documentId(), record.round());
+        Long existing = jdbc.queryForObject("""
+                SELECT COUNT(*) FROM adjudication_decision WHERE round_id=? AND conflict_id=?
+                """, Long.class, record.roundId(), record.conflictId());
+        if (existing != null && existing > 0) {
+            throw new DataConflictException("该冲突已经裁定");
+        }
         String id = JdbcRows.id(record.decisionId());
-        jdbc.update("""
-                INSERT INTO adjudication_decision
-                    (decision_id, task_id, document_id, round_type, round_id, conflict_id, difference_type, difference_object, value_a, value_b, decision_method, outcome, arbiter_id, decided_at, element_version_id, relation_version_id, diagram_id, expert_reply_id)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                id, record.taskId(), record.documentId(), record.round() == null ? null : record.round().name(),
-                record.roundId(), record.conflictId(), record.differenceType(), record.differenceObject(),
-                record.valueA(), record.valueB(), record.method(), record.result(), record.arbiterId(),
-                record.decidedAt(), record.elementVersionId(), record.relationVersionId(), record.diagramId(),
-                record.expertReplyId());
+        try {
+            jdbc.update("""
+                    INSERT INTO adjudication_decision
+                        (decision_id, task_id, document_id, round_type, round_id, conflict_id, difference_type, difference_object, value_a, value_b, decision_method, outcome, arbiter_id, decided_at, element_version_id, relation_version_id, diagram_id, expert_reply_id)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    id, record.taskId(), record.documentId(), record.round() == null ? null : record.round().name(),
+                    record.roundId(), record.conflictId(), record.differenceType(), record.differenceObject(),
+                    record.valueA(), record.valueB(), record.method(), record.result(), record.arbiterId(),
+                    record.decidedAt(), record.elementVersionId(), record.relationVersionId(), record.diagramId(),
+                    record.expertReplyId());
+        } catch (DuplicateKeyException duplicate) {
+            throw new DataConflictException("该冲突已经裁定");
+        }
         return id;
     }
 
@@ -132,10 +147,12 @@ public class JdbcAdjudicationRepository implements AdjudicationRepository {
     @Override
     @Transactional
     public String saveExpertReply(ExpertReply reply) {
+        // 只有待回复状态的问题可以写入回复：既避免重复点击产生两条回复，也避免并发覆盖。
         int changed = jdbc.update("""
-                UPDATE expert_question SET status='REPLIED', replied_at=? WHERE question_id=? AND expert_id=?
+                UPDATE expert_question SET status='REPLIED', replied_at=?
+                WHERE question_id=? AND expert_id=? AND status='PENDING'
                 """, reply.repliedAt(), reply.questionId(), reply.expertId());
-        if (changed == 0) throw new DataConflictException("问题不存在或专家不匹配");
+        if (changed == 0) throw new DataConflictException("该问题已回复或专家不匹配，请勿重复提交");
         String id = JdbcRows.id(reply.replyId());
         jdbc.update("""
                 INSERT INTO expert_reply
@@ -144,6 +161,14 @@ public class JdbcAdjudicationRepository implements AdjudicationRepository {
                 """,
                 id, reply.questionId(), reply.expertId(), reply.content(), reply.repliedAt());
         return id;
+    }
+
+    @Override
+    public Optional<ExpertReply> findLatestExpertReply(String questionId) {
+        return jdbc.query("""
+                SELECT * FROM expert_reply WHERE question_id=?
+                ORDER BY replied_at DESC, reply_id DESC LIMIT 1
+                """, EXPERT_REPLY, questionId).stream().findFirst();
     }
 
     @Override

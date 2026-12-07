@@ -44,7 +44,8 @@ class BackendFlowIntegrationTest {
             "V007__learning_record_first_read.sql",
             "V008__exercise_answers_published.sql",
             "V009__import_fingerprint.sql",
-            "V010__backfill_task_published_at.sql"
+            "V010__backfill_task_published_at.sql",
+            "V011__adjudication_decision_unique.sql"
     };
 
     @Autowired

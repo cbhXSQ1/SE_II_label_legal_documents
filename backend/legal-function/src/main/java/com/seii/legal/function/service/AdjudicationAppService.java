@@ -25,6 +25,7 @@ import com.seii.legal.data.entity.TaskRound;
 import com.seii.legal.data.repository.AccountRepository;
 import com.seii.legal.data.repository.AdjudicationRepository;
 import com.seii.legal.data.repository.AnnotationRepository;
+import com.seii.legal.data.repository.DataConflictException;
 import com.seii.legal.data.repository.SessionRepository;
 import com.seii.legal.data.repository.TaskRepository;
 import com.seii.legal.function.dto.adjudication.CompareCommand;
@@ -62,6 +63,8 @@ public class AdjudicationAppService {
 
     private static final String ARBITER_FORBIDDEN = "只有本任务仲裁员可以裁定";
     private static final String EXPERT_FORBIDDEN = "只有领域专家可以回复问题";
+    private static final String CONFIRMED_READONLY = "任务已确认，当前为只读状态";
+    private static final String DUPLICATE_DECISION = "该冲突已经裁定";
     private static final AllowedActionResolver ACTIONS = new AllowedActionResolver();
 
     private final SessionRepository sessionRepository;
@@ -101,6 +104,12 @@ public class AdjudicationAppService {
         TaskAccess access = arbiterTask(command.taskId(), auth.actor().user().accountId());
         if (access.error() != null) {
             return AppResult.fail(access.error());
+        }
+        if (isBlank(command.annotatorA()) || isBlank(command.annotatorB())) {
+            return AppResult.fail("请选择两个标注员");
+        }
+        if (command.annotatorA().equals(command.annotatorB())) {
+            return AppResult.fail("请选择两个不同的标注员");
         }
         TaskRound round = currentRound(command.taskId(), command.documentId(), command.round());
         if (round == null) {
@@ -190,9 +199,21 @@ public class AdjudicationAppService {
         if (access.error() != null) {
             return AppResult.fail(access.error());
         }
+        if (access.task().status() == TaskStatus.CONFIRMED) {
+            return AppResult.fail(CONFIRMED_READONLY + "，不能继续裁定冲突");
+        }
+        if (isBlank(command.conflictId())) {
+            return AppResult.fail("缺少冲突编号");
+        }
         TaskRound round = currentRound(command.taskId(), command.documentId(), command.round());
         if (round == null) {
             return AppResult.fail("当前轮次不存在");
+        }
+        // 幂等保护：同一轮次内同一冲突只允许裁定一次，避免重复点击生成多条记录。
+        for (AdjudicationRecord existing : adjudicationRepository.findDecisionsByRound(round.roundId())) {
+            if (command.conflictId().equals(existing.conflictId())) {
+                return AppResult.fail(DUPLICATE_DECISION);
+            }
         }
         AdjudicationRecord record = new AdjudicationRecord(
                 null,
@@ -213,7 +234,11 @@ public class AdjudicationAppService {
                 null,
                 null,
                 command.expertReplyId());
-        adjudicationRepository.saveDecision(record);
+        try {
+            adjudicationRepository.saveDecision(record);
+        } catch (DataConflictException conflict) {
+            return AppResult.fail(conflict.getMessage());
+        }
         return AppResult.ok(null, List.of("继续裁定", "查看未裁定项"));
     }
 
@@ -227,8 +252,18 @@ public class AdjudicationAppService {
         if (access.error() != null) {
             return AppResult.fail(access.error());
         }
-        if (command.expertId() == null || command.expertId().isBlank()) {
+        if (access.task().status() == TaskStatus.CONFIRMED) {
+            return AppResult.fail(CONFIRMED_READONLY + "，不能提交领域专家");
+        }
+        if (isBlank(command.expertId())) {
             return AppResult.fail("请选择领域专家");
+        }
+        if (isBlank(command.conflictId())) {
+            return AppResult.fail("缺少冲突编号");
+        }
+        // 指南条款与冲突标签至少要有一项，避免提交一个没有任何依据的空问题。
+        if (isBlank(command.guideClause()) && isBlank(command.conflictLabel())) {
+            return AppResult.fail("请填写指南条款或冲突标签后再提交领域专家");
         }
         AnnotationTask task = access.task();
         String documentId = task.documentIds() == null || task.documentIds().isEmpty()
@@ -285,6 +320,12 @@ public class AdjudicationAppService {
         if (!auth.actor().user().accountId().equals(question.expertId())) {
             return AppResult.fail("只有被指定的专家可以回复");
         }
+        if (question.status() != QuestionStatus.PENDING) {
+            return AppResult.fail("该问题已回复，请勿重复提交");
+        }
+        if (isBlank(command.conclusion()) && isBlank(command.reason())) {
+            return AppResult.fail("请填写回复内容");
+        }
         QuestionStatus status = replyStatus(command);
         ExpertReply reply = new ExpertReply(
                 null,
@@ -292,8 +333,12 @@ public class AdjudicationAppService {
                 auth.actor().user().accountId(),
                 replyContent(command),
                 LocalDateTime.now());
-        adjudicationRepository.saveExpertReply(reply);
-        adjudicationRepository.updateQuestionStatus(command.questionId(), status);
+        try {
+            adjudicationRepository.saveExpertReply(reply);
+            adjudicationRepository.updateQuestionStatus(command.questionId(), status);
+        } catch (DataConflictException conflict) {
+            return AppResult.fail(conflict.getMessage());
+        }
         return AppResult.ok(null, List.of("查看待回复问题"));
     }
 
@@ -307,7 +352,15 @@ public class AdjudicationAppService {
         if (access.error() != null) {
             return AppResult.fail(access.error());
         }
-        Diagram diagram = annotationRepository.findDiagram(command.diagramId()).orElse(null);
+        if (access.task().status() == TaskStatus.CONFIRMED) {
+            return AppResult.fail(CONFIRMED_READONLY + "，不能继续审查图示");
+        }
+        if (isBlank(command.diagramId())) {
+            return AppResult.fail("图示不存在");
+        }
+        // 前端展示的图示编号来自标注内容，不一定等于持久化图示主键；
+        // 优先按编号查找，找不到时回退到当前轮次最新关系版本关联的图示。
+        Diagram diagram = resolveDiagram(command);
         if (diagram == null) {
             return AppResult.fail("图示不存在");
         }
@@ -329,7 +382,7 @@ public class AdjudicationAppService {
                 null,
                 command.taskId(),
                 command.documentId(),
-                command.diagramId(),
+                diagram.diagramId(),
                 auth.actor().user().accountId(),
                 LocalDateTime.now(),
                 Boolean.TRUE.equals(command.passed()) ? "通过" : "不通过",
@@ -474,6 +527,33 @@ public class AdjudicationAppService {
         return taskRepository.findCurrentRound(taskId, documentId, round).orElse(null);
     }
 
+    private Diagram resolveDiagram(DiagramReviewCommand command) {
+        Diagram diagram = annotationRepository.findDiagram(command.diagramId()).orElse(null);
+        if (diagram != null) {
+            return diagram;
+        }
+        TaskRound round = currentRound(command.taskId(), command.documentId(), RoundType.STRUCTURED);
+        if (round == null) {
+            round = currentRound(command.taskId(), command.documentId(), RoundType.CUTTING);
+        }
+        if (round == null) {
+            return null;
+        }
+        CutVersion cut = annotationRepository.findCutVersionByRound(round.roundId(), null).orElse(null);
+        if (cut == null) {
+            return null;
+        }
+        String elementVersion = annotationRepository.findLatestElementVersion(cut.versionId()).orElse(null);
+        if (elementVersion == null) {
+            return null;
+        }
+        String relationVersion = annotationRepository.findLatestRelationVersion(elementVersion).orElse(null);
+        if (relationVersion == null) {
+            return null;
+        }
+        return annotationRepository.findDiagramByRelationVersion(relationVersion).orElse(null);
+    }
+
     private TaskRound finalRound(String taskId, String documentId) {
         TaskRound structured = taskRepository.findCurrentRound(taskId, documentId, RoundType.STRUCTURED)
                 .orElse(null);
@@ -550,11 +630,14 @@ public class AdjudicationAppService {
         String conflictLabel = contentPart(question.content(), "冲突标签");
         String guideClause = contentPart(question.content(), "指南条款");
         String annotatorResults = contentPart(question.content(), "标注结果");
+        String replyContent = question.repliedAt() == null ? null
+                : adjudicationRepository.findLatestExpertReply(question.questionId())
+                        .map(ExpertReply::content).orElse(null);
         return new ExpertQuestionView(question.questionId(), question.taskId(), question.documentId(),
                 question.conflictId(), question.expertId(), question.content(), question.status(),
                 question.askedAt(), question.repliedAt(), question.questionId(),
                 conflictLabel != null ? conflictLabel : question.conflictId(),
-                guideClause, annotatorResults);
+                guideClause, annotatorResults, replyContent);
     }
 
     private static String contentPart(String content, String label) {
@@ -569,6 +652,10 @@ public class AdjudicationAppService {
             }
         }
         return null;
+    }
+
+    private static boolean isBlank(String value) {
+        return value == null || value.isBlank();
     }
 
     private static double round1(double value) {

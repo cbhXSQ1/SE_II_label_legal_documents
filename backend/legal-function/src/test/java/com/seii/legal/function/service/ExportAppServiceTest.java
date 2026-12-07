@@ -939,6 +939,11 @@ class ExportAppServiceTest {
         }
 
         @Override
+        public Optional<ExpertReply> findLatestExpertReply(String questionId) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
         public void updateQuestionStatus(String questionId, com.seii.legal.common.enums.QuestionStatus status) {
             throw new UnsupportedOperationException();
         }
