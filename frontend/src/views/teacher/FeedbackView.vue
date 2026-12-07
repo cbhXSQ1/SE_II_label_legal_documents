@@ -28,6 +28,9 @@ function formatAnswer(value) {
   try {
     const parsed = JSON.parse(text)
     if (Array.isArray(parsed)) return parsed.join('、')
+    if (parsed && typeof parsed === 'object' && Object.keys(parsed).length === 1 && 'answer' in parsed) {
+      return String(parsed.answer)
+    }
     return Object.entries(parsed)
       .map(([key, item]) => `${SECTION_LABELS[key] || key}：${Array.isArray(item) ? item.join('、') : item}`)
       .join('；')
