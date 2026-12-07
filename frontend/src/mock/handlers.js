@@ -32,6 +32,41 @@ function annotationKey(session, taskId, documentId) {
   return `${session.accountId}:${taskId}:${documentId}`
 }
 
+// 与后端 AllowedActionResolver 保持一致的标注员动作
+const ANNOTATOR_ACTIONS = {
+  DRAFT: [],
+  PUBLISHED: ['阅读指南', '保存草稿', '提交切分'],
+  CUTTING_PENDING: ['查看已提交切分'],
+  CUTTING_CONFIRMED: ['保存草稿', '提交结构化标注'],
+  STRUCTURED_PENDING: ['查看已提交标注'],
+  REOPENED: ['继续修改并重新提交'],
+  CONFIRMED: ['查看最终版本'],
+  WITHDRAWN: []
+}
+const ARBITER_ACTIONS = {
+  DRAFT: [],
+  PUBLISHED: ['查看进度'],
+  CUTTING_PENDING: ['比对标注', '裁定冲突', '确认统一切分'],
+  CUTTING_CONFIRMED: ['查看统一切分'],
+  STRUCTURED_PENDING: ['比对标注', '裁定冲突', '图示审查', '确认最终版本'],
+  REOPENED: ['查看历史裁定'],
+  CONFIRMED: ['查看最终版本'],
+  WITHDRAWN: []
+}
+function actionsFor(identity, status) {
+  if (identity === 'ANNOTATOR') return ANNOTATOR_ACTIONS[status] || []
+  if (identity === 'ARBITER') return ARBITER_ACTIONS[status] || []
+  return []
+}
+// 与后端 roundOrder/当前轮次推导一致：切分完成后进入结构化轮
+function roundTypeOf(status) {
+  return ['CUTTING_CONFIRMED', 'STRUCTURED_PENDING', 'CONFIRMED'].includes(status)
+    ? 'STRUCTURED' : 'CUTTING'
+}
+function writableStatus(status) {
+  return status === 'PUBLISHED' || status === 'CUTTING_CONFIRMED'
+}
+
 function taskAnnotationRows(db, taskId) {
   const rows = []
   for (const [key, value] of Object.entries(db.annotations || {})) {
@@ -238,15 +273,23 @@ function loadAnnotation(ctx) {
     data = ctx.db.buildAnnotation(ctx.db.docSegmentsOf(documentId))
   }
   const content = JSON.parse(JSON.stringify(data))
-  return ok({ content, submitted: !!(data && data.submitted), round: 'STRUCTURED' })
+  const task = ctx.db.tasks.find((t) => t.id === taskId)
+  return ok(
+    { content, submitted: !!(data && data.submitted), round: roundTypeOf(task?.status) },
+    actionsFor(r.session.identity, task?.status)
+  )
 }
 
 function saveDraft(ctx) {
   const r = requireSession(ctx)
   if (r.fail) return fail(r.message)
   const { taskId, documentId, pieces, segments, relations, diagram } = ctx.body || {}
+  const task = ctx.db.tasks.find((t) => t.id === taskId)
+  if (!task) return fail('任务不存在')
+  if (!writableStatus(task.status)) return fail('当前任务状态不能保存草稿')
   const key = annotationKey(r.session, taskId, documentId)
-  const prev = ctx.db.annotations[key] || {}
+  const prev = ctx.db.annotations[key] || ctx.db.annotations[taskId + ':' + documentId] || {}
+  if (prev.submitted) return fail('本轮已经提交')
   ctx.db.annotations[key] = {
     ...prev, pieces, segments, relations, diagram,
     annotatorId: r.session.accountId, updatedAt: now()
@@ -257,16 +300,24 @@ function saveDraft(ctx) {
 function submit(ctx) {
   const r = requireSession(ctx)
   if (r.fail) return fail(r.message)
-  const { taskId, documentId, pieces, segments, relations, diagram } = ctx.body || {}
+  const { taskId, documentId, pieces, segments, relations, diagram, round } = ctx.body || {}
+  const task = ctx.db.tasks.find((t) => t.id === taskId)
+  if (!task) return fail('任务不存在')
+  if (!writableStatus(task.status)) return fail('当前任务状态不能提交')
+  if (!Array.isArray(segments) || segments.length === 0) return fail('未完成项：尚未切分')
   const key = annotationKey(r.session, taskId, documentId)
   const prev = ctx.db.annotations[key] || {}
   const submittedAt = now()
+  const roundType = round === 'STRUCTURED' ? 'STRUCTURED' : 'CUTTING'
   ctx.db.annotations[key] = {
     ...prev, pieces, segments, relations, diagram,
     annotatorId: r.session.accountId,
-    submitted: true, submittedAt, submissionId: 'sub' + Date.now()
+    submitted: true, submittedAt, round: roundType, submissionId: 'sub' + Date.now()
   }
-  return ok({ submissionId: ctx.db.annotations[key].submissionId, submittedAt }, ['查看最终版本'])
+  return ok(
+    { submissionId: ctx.db.annotations[key].submissionId, submittedAt, round: roundType },
+    roundType === 'CUTTING' ? ['查看已提交切分'] : ['查看已提交标注']
+  )
 }
 
 // —— 标注指南确认（ANNO-01 / ANNO-02）——

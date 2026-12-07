@@ -23,7 +23,9 @@ const relations = ref([])
 const diagram = ref([])
 const origDiagram = ref([])
 const activeTab = ref('cut')
-const round = ref('STRUCTURED')
+// 先按切分轮兜底，加载后以 annotationApi.load 返回的 round 为准
+const round = ref('CUTTING')
+const allowedActions = ref([])
 const activeCollapse = ref(['origin'])
 const submitted = ref(false)
 const taskInfo = ref(null)
@@ -35,12 +37,45 @@ const guideChecked = ref(false)
 const taskConfirmed = computed(() => taskInfo.value?.status === 'CONFIRMED' || !!finalInfo.value)
 const readOnly = computed(() => submitted.value || taskConfirmed.value)
 const readOnlyReason = computed(() => {
-  if (submitted.value) return '结构化标注已提交，当前为只读状态'
+  if (submitted.value) {
+    return round.value === 'CUTTING'
+      ? '切分已提交，当前为只读状态'
+      : '结构化标注已提交，当前为只读状态'
+  }
   if (finalInfo.value) {
     const at = finalInfo.value.confirmedAt ? `（${finalInfo.value.confirmedAt}）` : ''
     return `最终版本已确认${at}，当前为只读状态`
   }
   if (taskConfirmed.value) return '任务已确认，当前为只读状态'
+  return ''
+})
+
+// —— 后端 allowedActions ——
+const actionsKnown = computed(() => allowedActions.value.length > 0)
+function allows(action) {
+  // 后端未返回动作列表时退回“非只读即可用”的兼容逻辑
+  return !actionsKnown.value || allowedActions.value.includes(action)
+}
+const roundSubmitLabel = computed(() => (round.value === 'CUTTING' ? '提交切分' : '提交结构化标注'))
+const canSaveDraft = computed(() => !readOnly.value && allows('保存草稿'))
+function canSubmitRound(value) {
+  if (readOnly.value) return false
+  if (!actionsKnown.value) return round.value === value
+  const label = value === 'CUTTING' ? '提交切分' : '提交结构化标注'
+  return allowedActions.value.includes(label)
+    || allowedActions.value.includes('继续修改并重新提交')
+}
+const canSubmit = computed(() => canSubmitRound(round.value))
+const canEdit = computed(() => {
+  if (readOnly.value) return false
+  if (!actionsKnown.value) return true
+  return allowedActions.value.some((action) =>
+    ['保存草稿', '提交切分', '提交结构化标注', '继续修改并重新提交'].includes(action)
+  )
+})
+const actionBlockedReason = computed(() => {
+  if (readOnly.value || !actionsKnown.value) return ''
+  if (!canEdit.value) return '当前任务状态不可编辑，仅供查看'
   return ''
 })
 
@@ -94,6 +129,10 @@ async function load() {
     diagram.value = content.diagram || []
     origDiagram.value = JSON.parse(JSON.stringify(content.diagram || []))
     submitted.value = !!annRes.submitted
+    if (annRes.round === 'CUTTING' || annRes.round === 'STRUCTURED') {
+      round.value = annRes.round
+    }
+    allowedActions.value = Array.isArray(annRes.allowedActions) ? [...annRes.allowedActions] : []
 
     taskInfo.value = taskRes || null
     if (guideRes) {
@@ -134,7 +173,7 @@ function enterTask(task) {
 // —— 切分 ——
 const selected = ref([])
 function toggleSelect(id) {
-  if (readOnly.value) return
+  if (!canEdit.value) return
   const i = selected.value.indexOf(id)
   if (i >= 0) selected.value.splice(i, 1)
   else selected.value.push(id)
@@ -152,8 +191,52 @@ function splitClauses(text) {
   if (cur) out.push(cur)
   return out
 }
+const SENTENCE_END = new Set(['。', '！', '？', '；', '!', '?', ';', '…'])
+function splitSentences(text) {
+  const source = String(text || '').replace(/\r\n?/g, '\n')
+  const parts = []
+  let current = ''
+  const flush = () => {
+    const value = current.trim()
+    if (value) parts.push(value)
+    current = ''
+  }
+  for (let i = 0; i < source.length; i++) {
+    const ch = source[i]
+    if (ch === '\n') { flush(); continue }
+    current += ch
+    // 连续标点（如“？！”）作为整体，在最后一个标点后切分
+    if (SENTENCE_END.has(ch) && !SENTENCE_END.has(source[i + 1] || '')) flush()
+  }
+  flush()
+  return parts
+}
+// 空文书（尤其切分轮）没有段落时，按原文标点自动生成段落
+function autoSegment() {
+  if (!canEdit.value) return
+  if (segments.value.length) {
+    ElMessage.info('已有段落，可通过拆分或合并继续调整')
+    return
+  }
+  const source = doc.value?.reasonText || doc.value?.content || ''
+  const parts = splitSentences(source)
+  if (parts.length === 0) {
+    ElMessage.warning('原文为空或没有可切分的内容，无法自动生成段落')
+    return
+  }
+  const hadRelations = relations.value.length > 0 || diagram.value.length > 0
+  segments.value = parts.map((text, index) => ({ id: 'P' + (index + 1), text, type: '' }))
+  // pieces 与段落使用同一份文本，保证切分点与原文长度一致
+  pieces.value = parts.map((text, index) => ({ id: 's' + (index + 1), text }))
+  relations.value = []
+  diagram.value = []
+  selected.value = []
+  ElMessage.success(hadRelations
+    ? `已生成 ${parts.length} 个段落，原有关系与图示已清空`
+    : `已生成 ${parts.length} 个段落，可继续拆分或合并`)
+}
 function mergeSegments() {
-  if (readOnly.value) return
+  if (!canEdit.value) return
   if (selected.value.length !== 2) { ElMessage.warning('请选择两个相邻段落进行合并'); return }
   const idx = selected.value.map((id) => segments.value.findIndex((s) => s.id === id)).sort((a, b) => a - b)
   if (idx[1] - idx[0] !== 1) { ElMessage.warning('请选择相邻的两个段落'); return }
@@ -167,7 +250,7 @@ function mergeSegments() {
   ElMessage.warning('段落已重排，请检查已建立的关系是否受影响')
 }
 function splitSegment() {
-  if (readOnly.value) return
+  if (!canEdit.value) return
   if (selected.value.length !== 1) { ElMessage.warning('请选择一个段落进行拆分'); return }
   const seg = segments.value.find((s) => s.id === selected.value[0])
   const parts = splitClauses(seg.text)
@@ -182,7 +265,7 @@ function splitSegment() {
 
 // —— 要素 ——
 function onBaseChange(seg, base) {
-  if (readOnly.value) return
+  if (!canEdit.value) return
   if (!base) { seg.type = ''; return }
   if (base === 'GM') seg.type = 'GM-L'
   else if (base === 'SM') seg.type = 'SM'
@@ -200,7 +283,7 @@ function buildFormal() {
   return `${f.type}(${sorted.join(', ')})`
 }
 function addRelation() {
-  if (readOnly.value) return
+  if (!canEdit.value) return
   const f = relForm
   if (['S', 'A', 'M'].includes(f.type) && (!f.src || !f.dst)) { ElMessage.warning('请选择两个命题'); return }
   if (['J', 'I'].includes(f.type) && f.multi.length < 2) { ElMessage.warning('请至少选择两个命题'); return }
@@ -209,7 +292,7 @@ function addRelation() {
   relForm.src = ''; relForm.dst = ''; relForm.multi = []
 }
 function deleteRelation(id) {
-  if (readOnly.value) return
+  if (!canEdit.value) return
   relations.value = relations.value.filter((r) => r.id !== id)
   relations.value.forEach((r, i) => { r.id = 'R' + (i + 1) })
   ElMessage.warning('已删除并重新编号，请检查嵌套关系的影响')
@@ -245,7 +328,7 @@ function autoLayout(rels, segs) {
   return [{ id: 'auto', title: '论证图示（自动布局）', nodes, relNodes, edges }]
 }
 async function regenerate() {
-  if (readOnly.value) return
+  if (!canEdit.value) return
   try {
     await ElMessageBox.confirm('重新生成会覆盖当前手工布局，是否继续？', '提示', { type: 'warning' })
   } catch (e) { return }
@@ -254,19 +337,67 @@ async function regenerate() {
 }
 
 // —— 提交 / 保存 ——
+function validateBeforeSubmit(target) {
+  if (segments.value.length === 0) {
+    return '尚未切分：请先点击「按标点自动生成段落」，或拆分/合并出至少一个段落'
+  }
+  const blank = segments.value
+    .filter((s) => !String(s.text || '').trim())
+    .map((s) => s.id)
+  if (blank.length) return `存在空段落：${blank.join('、')}，请先合并或拆分调整`
+  if (target === 'CUTTING') return ''
+  const untyped = segments.value.filter((s) => !s.type).map((s) => s.id)
+  if (untyped.length) return `存在未标注要素类型的段落：${untyped.join('、')}`
+  if (propositions.value.length === 0) return '请至少将一个段落标注为命题要素'
+  if (relations.value.length === 0) return '存在命题但尚未建立关系，请先在「关系」页添加关系'
+  if (diagram.value.length === 0) return '请先在「图示」页点击「重新生成」生成论证图示'
+  return ''
+}
 async function saveDraft() {
   if (readOnly.value) { ElMessage.warning('当前为只读状态，不能保存草稿'); return }
-  await annotationApi.saveDraft({ taskId: taskId.value, documentId: documentId.value, round: round.value, pieces: pieces.value, segments: segments.value, relations: relations.value, diagram: diagram.value })
-  ElMessage.success('草稿已保存')
-}
-async function submit() {
-  if (readOnly.value) { ElMessage.warning('当前为只读状态，不能重复提交'); return }
+  if (!canSaveDraft.value) { ElMessage.warning('当前任务状态不能保存草稿'); return }
   try {
-    await ElMessageBox.confirm('提交后保持只读，是否继续提交？', '提交结构化标注', { type: 'warning' })
+    await annotationApi.saveDraft({ taskId: taskId.value, documentId: documentId.value, round: round.value, pieces: pieces.value, segments: segments.value, relations: relations.value, diagram: diagram.value })
+    ElMessage.success('草稿已保存')
+  } catch (e) {
+    // 拦截器已提示错误，保留当前页面可编辑状态
+  }
+}
+async function submit(targetRound) {
+  const target = targetRound === 'CUTTING' || targetRound === 'STRUCTURED' ? targetRound : round.value
+  if (readOnly.value) { ElMessage.warning('当前为只读状态，不能重复提交'); return }
+  if (!canSubmitRound(target)) {
+    ElMessage.warning(target === 'CUTTING' ? '当前任务状态不能提交切分' : '当前任务状态不能提交结构化标注')
+    return
+  }
+  const problem = validateBeforeSubmit(target)
+  if (problem) { ElMessage.warning(problem); return }
+  const title = target === 'CUTTING' ? '提交切分' : '提交结构化标注'
+  try {
+    await ElMessageBox.confirm(
+      target === 'CUTTING' ? '提交后将进入切分汇总，是否继续？' : '提交后保持只读，是否继续提交？',
+      title,
+      { type: 'warning' }
+    )
   } catch (e) { return }
-  await annotationApi.submit({ taskId: taskId.value, documentId: documentId.value, round: round.value, requestId: 'req-' + Date.now(), pieces: pieces.value, segments: segments.value, relations: relations.value, diagram: diagram.value })
-  submitted.value = true
-  ElMessage.success('已提交')
+  try {
+    await annotationApi.submit({
+      taskId: taskId.value,
+      documentId: documentId.value,
+      round: target,
+      requestId: 'req-' + Date.now(),
+      pieces: pieces.value,
+      segments: segments.value,
+      relations: relations.value,
+      diagram: diagram.value
+    })
+    submitted.value = true
+    ElMessage.success(target === 'CUTTING' ? '切分已提交，当前为只读状态' : '结构化标注已提交，当前为只读状态')
+    // 重新拉取提交后的权威内容与 allowedActions
+    await load()
+  } catch (e) {
+    // 拦截器已提示错误；保持页面可编辑，避免未捕获的 Promise 异常
+  }
 }
 
 // —— 指南 ——
@@ -316,18 +447,18 @@ async function onConfirmGuide() {
       </div>
       <div class="actions">
         <el-button @click="openGuide">指南 {{ guideInfo.version }}{{ guideInfo.confirmed ? '（已确认）' : '' }}</el-button>
-        <el-button :disabled="readOnly" @click="saveDraft">保存草稿</el-button>
-        <el-button type="primary" :disabled="readOnly" @click="submit">{{ readOnly ? (submitted ? '已提交（只读）' : '任务已确认（只读）') : '提交结构化标注' }}</el-button>
+        <el-button :disabled="!canSaveDraft" @click="saveDraft">保存草稿</el-button>
+        <el-button type="primary" :disabled="readOnly || !canSubmit" @click="submit()">{{ readOnly ? (submitted ? '已提交（只读）' : '任务已确认（只读）') : roundSubmitLabel }}</el-button>
       </div>
     </div>
 
     <el-alert
-      v-if="readOnly"
+      v-if="readOnly || actionBlockedReason"
       class="readonly-tip"
       type="info"
       :closable="false"
       show-icon
-      :title="readOnlyReason"
+      :title="readOnlyReason || actionBlockedReason"
     >
       <template v-if="finalInfo" #default>
         <span>指南版本：{{ finalInfo.guideVersion || guideInfo.version }}；确认人：{{ finalInfo.confirmedBy || '-' }}</span>
@@ -359,6 +490,10 @@ async function onConfirmGuide() {
           <!-- 切分 -->
           <el-tab-pane label="切分" name="cut">
             <div class="tab-tip">已按原文顺序编号，可合并相邻段落或按逗号/分号拆分；点击段落选中。</div>
+            <div v-if="!segments.length" class="empty-cut">
+              <div>当前文书还没有段落。可按原文标点自动生成段落，再继续拆分或合并。</div>
+              <el-button v-if="canEdit" type="primary" size="small" @click="autoSegment">按标点自动生成段落</el-button>
+            </div>
             <div class="seg-list scroll" style="max-height: 60vh;">
               <div v-for="s in segments" :key="s.id" class="cut-row"
                    :class="{ selected: selected.includes(s.id) }" @click="toggleSelect(s.id)">
@@ -368,9 +503,9 @@ async function onConfirmGuide() {
               </div>
             </div>
             <div class="bar">
-              <el-button size="small" :disabled="readOnly" @click="mergeSegments">合并相邻</el-button>
-              <el-button size="small" :disabled="readOnly" @click="splitSegment">拆分</el-button>
-              <el-button size="small" type="primary" :disabled="readOnly" @click="ElMessage.success('切分已提交（演示）')">提交切分</el-button>
+              <el-button size="small" :disabled="!canEdit" @click="mergeSegments">合并相邻</el-button>
+              <el-button size="small" :disabled="!canEdit" @click="splitSegment">拆分</el-button>
+              <el-button size="small" type="primary" :disabled="readOnly || !canSubmitRound('CUTTING')" @click="submit('CUTTING')">提交切分</el-button>
             </div>
           </el-tab-pane>
 
@@ -381,7 +516,7 @@ async function onConfirmGuide() {
               <div v-for="s in segments" :key="s.id" class="elem-row">
                 <span class="seg-id">{{ s.id }}</span>
                 <span class="seg-text">{{ s.text }}</span>
-                <el-select :model-value="baseType(s.type)" placeholder="类型" size="small" style="width: 120px;" :disabled="readOnly" @change="(v) => onBaseChange(s, v)">
+                <el-select :model-value="baseType(s.type)" placeholder="类型" size="small" style="width: 120px;" :disabled="!canEdit" @change="(v) => onBaseChange(s, v)">
                   <el-option-group label="非命题要素">
                     <el-option v-for="t in NON_PROP_TYPES" :key="t.code" :label="t.code + ' ' + t.name" :value="t.code" />
                   </el-option-group>
@@ -389,8 +524,8 @@ async function onConfirmGuide() {
                     <el-option v-for="t in PROP_TYPES" :key="t.code" :label="t.code + ' ' + t.name" :value="t.code" />
                   </el-option-group>
                 </el-select>
-                <el-select v-if="subtypeOptions(s.type).length" :model-value="s.type" size="small" style="width: 160px;" :disabled="readOnly"
-                           @change="(v) => { if (!readOnly) s.type = v }">
+                <el-select v-if="subtypeOptions(s.type).length" :model-value="s.type" size="small" style="width: 160px;" :disabled="!canEdit"
+                           @change="(v) => { if (canEdit) s.type = v }">
                   <el-option v-for="st in subtypeOptions(s.type)" :key="st" :label="st + ' ' + (SUBTYPE_NAME[st] || '')" :value="st" />
                 </el-select>
               </div>
@@ -401,21 +536,21 @@ async function onConfirmGuide() {
           <el-tab-pane v-if="round === 'STRUCTURED'" label="关系" name="relations">
             <div class="tab-tip">按支持 → 组合 → 匹配，同时标同一与反对的顺序建立关系。</div>
             <div class="rel-form">
-              <el-radio-group v-model="relForm.type" size="small" :disabled="readOnly">
+              <el-radio-group v-model="relForm.type" size="small" :disabled="!canEdit">
                 <el-radio-button v-for="r in REL_TYPES" :key="r.code" :value="r.code">{{ r.code }}</el-radio-button>
               </el-radio-group>
               <template v-if="['S', 'A', 'M'].includes(relForm.type)">
-                <el-select v-model="relForm.src" placeholder="命题一" size="small" style="width: 120px;" :disabled="readOnly">
+                <el-select v-model="relForm.src" placeholder="命题一" size="small" style="width: 120px;" :disabled="!canEdit">
                   <el-option v-for="p in propositions" :key="p.id" :label="p.id" :value="p.id" />
                 </el-select>
-                <el-select v-model="relForm.dst" placeholder="命题二" size="small" style="width: 120px;" :disabled="readOnly">
+                <el-select v-model="relForm.dst" placeholder="命题二" size="small" style="width: 120px;" :disabled="!canEdit">
                   <el-option v-for="p in propositions" :key="p.id" :label="p.id" :value="p.id" />
                 </el-select>
               </template>
-              <el-select v-else v-model="relForm.multi" multiple collapse-tags placeholder="选择命题（≥2）" size="small" style="width: 260px;" :disabled="readOnly">
+              <el-select v-else v-model="relForm.multi" multiple collapse-tags placeholder="选择命题（≥2）" size="small" style="width: 260px;" :disabled="!canEdit">
                 <el-option v-for="p in propositions" :key="p.id" :label="p.id" :value="p.id" />
               </el-select>
-              <el-button type="primary" size="small" :disabled="readOnly" @click="addRelation">添加关系</el-button>
+              <el-button type="primary" size="small" :disabled="!canEdit" @click="addRelation">添加关系</el-button>
             </div>
             <div v-if="propositions.length === 0" class="hint">暂无命题：请先在「要素」页把段落标为命题类型。</div>
             <div class="rel-list scroll" style="max-height: 48vh;">
@@ -423,7 +558,7 @@ async function onConfirmGuide() {
                 <span class="rid">{{ r.id }}</span>
                 <code>{{ r.formal }}</code>
                 <el-tag size="small">{{ r.type }}</el-tag>
-                <el-button link type="danger" size="small" :disabled="readOnly" @click="deleteRelation(r.id)">删除</el-button>
+                <el-button link type="danger" size="small" :disabled="!canEdit" @click="deleteRelation(r.id)">删除</el-button>
               </div>
             </div>
           </el-tab-pane>
@@ -431,8 +566,8 @@ async function onConfirmGuide() {
           <!-- 图示 -->
           <el-tab-pane v-if="round === 'STRUCTURED'" label="图示" name="diagram">
             <div class="tab-tip">按关系区生成论证图示，支持拖动节点与缩放。</div>
-            <el-button size="small" type="primary" style="margin-bottom:8px;" :disabled="readOnly" @click="regenerate">重新生成</el-button>
-            <ArgumentDiagram :diagrams="diagram" :readonly="readOnly" />
+            <el-button size="small" type="primary" style="margin-bottom:8px;" :disabled="!canEdit" @click="regenerate">重新生成</el-button>
+            <ArgumentDiagram :diagrams="diagram" :readonly="!canEdit" />
           </el-tab-pane>
         </el-tabs>
       </div>
@@ -440,7 +575,7 @@ async function onConfirmGuide() {
       <!-- 右：论证图示 -->
       <div class="col right">
         <div class="seg-title">论证图示</div>
-        <ArgumentDiagram :diagrams="diagram" :readonly="readOnly" />
+        <ArgumentDiagram :diagrams="diagram" :readonly="!canEdit" />
       </div>
     </div>
 
@@ -482,6 +617,7 @@ async function onConfirmGuide() {
 .count { color: #c0c4cc; font-size: 12px; white-space: nowrap; }
 .tab-tip { color: #909399; font-size: 12px; margin-bottom: 8px; }
 .bar { display: flex; gap: 8px; margin-top: 10px; }
+.empty-cut { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 12px; margin-bottom: 10px; border: 1px dashed #dcdfe6; border-radius: 6px; color: #909399; font-size: 13px; }
 .rel-form { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 10px; }
 .rel-row { display: flex; align-items: center; gap: 8px; padding: 4px 0; border-bottom: 1px dashed #f0f0f0; }
 .rid { font-weight: 700; color: #e6a23c; }

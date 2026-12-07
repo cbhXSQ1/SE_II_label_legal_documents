@@ -152,6 +152,11 @@ public class AnnotationAppService {
                     if (!existing.isEmpty()) {
                         return AppResult.fail("本轮已经提交");
                     }
+                    // 与 submit 保持一致：只有当前任务状态允许提交时才能写草稿，
+                    // 避免撤回/已确认/汇总中的任务继续被修改。
+                    if (taskRule.nextStatus(task.status(), TaskRule.TaskAction.SUBMIT) == null) {
+                        return AppResult.fail("当前任务状态不能保存草稿");
+                    }
                     AnnotationContent content = payloadAdapter.merge(
                             command.content(),
                             new AnnotationContent(command.pieces(), command.segments(),
@@ -279,6 +284,17 @@ public class AnnotationAppService {
 
     private List<String> unfinished(TaskRound round, AnnotationContent content) {
         List<String> problems = new ArrayList<>();
+        List<String> blankSegments = new ArrayList<>();
+        for (Map<String, Object> segment : content.segments()) {
+            if (stringOf(segment.get("text")).isBlank()) {
+                String id = stringOf(segment.get("id"));
+                blankSegments.add(id.isBlank() ? "未编号段落" : id);
+            }
+        }
+        if (!blankSegments.isEmpty()) {
+            problems.add("存在空段落：" + String.join(",", blankSegments));
+            return problems;
+        }
         if (round.type() == RoundType.CUTTING) {
             if (content.segments().isEmpty()) {
                 problems.add("尚未切分");

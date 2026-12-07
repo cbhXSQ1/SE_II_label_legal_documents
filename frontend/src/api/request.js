@@ -35,6 +35,16 @@ instance.interceptors.response.use(
         ElMessage.error(r.message || '操作失败')
         return Promise.reject(new Error(r.message || '操作失败'))
       }
+      // 保留后端 allowedActions 供页面判断按钮可用性；设为不可枚举，
+      // 避免参与 JSON 序列化或混入业务数据。
+      if (r.data && typeof r.data === 'object' && Array.isArray(r.allowedActions) && r.allowedActions.length) {
+        Object.defineProperty(r.data, 'allowedActions', {
+          value: r.allowedActions,
+          enumerable: false,
+          configurable: true,
+          writable: true
+        })
+      }
       return r.data
     }
     return res.data
