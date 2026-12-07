@@ -82,11 +82,13 @@ public class AdminAppService {
         return authTemplate.execute(credential, ADMIN_ONLY, null, null, "仅管理员可查看账号申请", ctx -> {
             int p = FunctionHelpers.normalizePage(page);
             int s = FunctionHelpers.normalizeSize(size);
-            PageResult<AccountApplication> raw = applicationRepository.findPending(IdentityType.ADMIN, null, p, s);
+            ApplicationStatus statusFilter = parseApplicationStatus(status);
+            PageResult<AccountApplication> raw = applicationRepository.findApplications(
+                    IdentityType.ADMIN, null, statusFilter, p, s);
             List<AdminDtos.ApplicationItem> items = raw.records().stream()
-                    .filter(a -> status == null || status.isBlank() || a.status().name().equalsIgnoreCase(status))
                     .map(a -> new AdminDtos.ApplicationItem(
                             a.applicationId(),
+                            a.account(),
                             a.name(),
                             a.unit(),
                             a.system(),
@@ -113,46 +115,113 @@ public class AdminAppService {
             }
             AccountApplication app = applicationRepository.findById(request.applicationId())
                     .orElseThrow(() -> new BusinessException("账号申请不存在"));
+            if (app.status() != ApplicationStatus.PENDING) {
+                return AppResult.fail("这条申请已经审批");
+            }
             ApplicationStatus nextStatus = accountRule.nextApplicationStatus(app.status(), request.action());
+            if (nextStatus == null) {
+                return AppResult.fail("这条申请已经审批");
+            }
             LocalDateTime now = TimeFormats.now();
+            String reviewNote = trimToNull(request.note());
+            String receiverId = null;
 
-            applicationRepository.updateStatus(app.applicationId(), nextStatus, ctx.user().accountId(), now, request.note());
-            applicationRepository.saveApproval(new ApprovalRecord(
-                    null, app.applicationId(), nextStatus.name(), ctx.user().accountId(), now, request.note()));
-
-            String receiverId = app.applicationId();
             if (nextStatus == ApplicationStatus.APPROVED) {
                 List<IdentityType> granted = (request.roles() != null && !request.roles().isEmpty())
                         ? request.roles()
-                        : List.of(app.identity());
+                        : (app.identity() == null ? null : List.of(app.identity()));
+                if (granted == null) {
+                    return AppResult.fail("申请缺少身份信息，无法批准");
+                }
+                String roleError = accountRule.checkRoleCombination(granted);
+                if (roleError != null) {
+                    return AppResult.fail(roleError);
+                }
+                if (app.system() != null) {
+                    boolean mismatched = granted.stream().anyMatch(role -> role == null || !role.belongsTo(app.system()));
+                    if (mismatched) {
+                        return AppResult.fail("所选身份不属于申请的系统");
+                    }
+                }
+                String loginCode = resolveAccountLogin(app);
+                if (loginCode == null) {
+                    return AppResult.fail("申请缺少登录账号，无法批准");
+                }
+                if (accountRepository.findByAccount(loginCode).isPresent()) {
+                    return AppResult.fail("账号已经存在，无法批准该申请");
+                }
                 List<Role> roleEntities = granted.stream()
                         .map(r -> new Role(r.name(), FunctionHelpers.identityName(r), FunctionHelpers.defaultSystem(r)))
                         .toList();
-                String loginCode = resolveAccountLogin(app);
                 String newAccountId = accountRepository.save(new Account(
                         null, loginCode, "123456", app.name(), app.unit(), AccountStatus.ENABLED, roleEntities));
                 accountRepository.saveRoles(newAccountId, roleEntities, ctx.user().accountId(), now);
                 receiverId = newAccountId;
+            } else {
+                receiverId = accountRepository.findByAccount(app.account())
+                        .map(Account::accountId)
+                        .orElse(null);
             }
 
-            eventPublisher.publishEvent(new DomainNotificationEvent(
-                    List.of(receiverId),
-                    "APPROVAL_RESULT",
-                    "账号申请审批结果通知",
-                    "您的账号申请处理结果：" + nextStatus.name() + (request.note() == null ? "" : "，说明：" + request.note()),
-                    true
-            ));
+            applicationRepository.updateStatus(app.applicationId(), nextStatus, ctx.user().accountId(), now, reviewNote);
+            applicationRepository.saveApproval(new ApprovalRecord(
+                    null, app.applicationId(), nextStatus.name(), ctx.user().accountId(), now, reviewNote));
+
+            if (receiverId != null) {
+                eventPublisher.publishEvent(new DomainNotificationEvent(
+                        List.of(receiverId),
+                        "APPROVAL_RESULT",
+                        "账号申请审批结果通知",
+                        "您的账号申请处理结果：" + applicationStatusLabel(nextStatus)
+                                + (reviewNote == null ? "" : "，说明：" + reviewNote),
+                        true
+                ));
+            }
             return AppResult.ok(null, List.of("查看待审批申请"));
         });
     }
 
+    private static ApplicationStatus parseApplicationStatus(String status) {
+        if (status == null || status.isBlank()) {
+            return ApplicationStatus.PENDING;
+        }
+        if ("ALL".equalsIgnoreCase(status.trim())) {
+            return null;
+        }
+        try {
+            return ApplicationStatus.valueOf(status.trim().toUpperCase(java.util.Locale.ROOT));
+        } catch (IllegalArgumentException exception) {
+            return ApplicationStatus.PENDING;
+        }
+    }
+
+    private static String applicationStatusLabel(ApplicationStatus status) {
+        if (status == null) {
+            return "";
+        }
+        return switch (status) {
+            case PENDING -> "待审批";
+            case APPROVED -> "已通过";
+            case RETURNED -> "已退回补充";
+            case REJECTED -> "已拒绝";
+        };
+    }
+
+    private static String trimToNull(String value) {
+        if (value == null) {
+            return null;
+        }
+        String trimmed = value.trim();
+        return trimmed.isEmpty() ? null : trimmed;
+    }
+
     @Transactional(readOnly = true)
     public AppResult<PageResult<AdminDtos.AccountItem>> listAccounts(
-            String credential, String keyword, Integer page, Integer size) {
+            String credential, String keyword, String status, Integer page, Integer size) {
         return authTemplate.execute(credential, ADMIN_ONLY, null, null, "仅管理员可查看账号列表", ctx -> {
             int p = FunctionHelpers.normalizePage(page);
             int s = FunctionHelpers.normalizeSize(size);
-            PageResult<Account> raw = accountRepository.search(keyword, p, s);
+            PageResult<Account> raw = accountRepository.search(keyword, parseAccountStatus(status), p, s);
             List<AdminDtos.AccountItem> items = raw.records().stream()
                     .map(a -> new AdminDtos.AccountItem(
                             a.accountId(),
@@ -167,6 +236,17 @@ public class AdminAppService {
         });
     }
 
+    private static AccountStatus parseAccountStatus(String status) {
+        if (status == null || status.isBlank()) {
+            return null;
+        }
+        try {
+            return AccountStatus.valueOf(status.trim().toUpperCase(java.util.Locale.ROOT));
+        } catch (IllegalArgumentException exception) {
+            return null;
+        }
+    }
+
     @Transactional
     public AppResult<Void> updateAccountRoles(String credential, AdminDtos.UpdateAccountRolesRequest request) {
         return authTemplate.execute(credential, ADMIN_ONLY, null, null, "仅管理员可修改账号角色与状态", ctx -> {
@@ -175,6 +255,12 @@ public class AdminAppService {
             }
             if (!accountRule.canModifyOtherRole(ctx.user().accountId(), request.accountId())) {
                 return AppResult.fail("自己的角色由其他管理员修改");
+            }
+            if (request.roles() != null) {
+                String roleError = accountRule.checkRoleCombination(request.roles());
+                if (roleError != null) {
+                    return AppResult.fail(roleError);
+                }
             }
             Account target = accountRepository.findById(request.accountId())
                     .orElseThrow(() -> new BusinessException("账号不存在"));

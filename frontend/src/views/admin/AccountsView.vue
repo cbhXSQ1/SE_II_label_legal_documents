@@ -1,31 +1,96 @@
 <script setup>
-import { ref, reactive, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import { adminApi } from '@/api'
 import { IDENTITIES } from '@/utils/dict'
+import { roleCombinationError, roleDisabled } from '@/utils/roles'
 
 const loading = ref(false)
+const saving = ref(false)
 const list = ref([])
+const total = ref(0)
+const page = ref(1)
+const size = ref(10)
+const keyword = ref('')
+const statusFilter = ref('')
 const roleVisible = ref(false)
 const form = reactive({ accountId: '', name: '', roles: [], status: 'ENABLED' })
 const ALL_ROLES = Object.keys(IDENTITIES)
 
+const roleError = computed(() => roleCombinationError(form.roles))
+
 async function load() {
   loading.value = true
-  try { list.value = (await adminApi.accounts()).records || [] } catch (e) { /* ignore */ } finally { loading.value = false }
+  try {
+    const data = await adminApi.accounts({
+      keyword: keyword.value.trim(),
+      status: statusFilter.value,
+      page: page.value,
+      size: size.value
+    })
+    list.value = data.records || []
+    total.value = data.total || 0
+  } catch (e) {
+    list.value = []
+    total.value = 0
+  } finally {
+    loading.value = false
+  }
+}
+
+function onSearch() {
+  page.value = 1
+  load()
+}
+
+function onStatusChange() {
+  page.value = 1
+  load()
+}
+
+function onSizeChange(value) {
+  size.value = value
+  page.value = 1
+  load()
 }
 
 function openRole(row) {
-  Object.assign(form, { accountId: row.id, name: row.name, roles: [...row.roles], status: row.status })
+  if (saving.value) return
+  Object.assign(form, { accountId: row.id, name: row.name, roles: [...(row.roles || [])], status: row.status })
   roleVisible.value = true
 }
 
+function isRoleDisabled(role) {
+  return roleDisabled(role, form.roles)
+}
+
 async function onSave() {
-  if (form.roles.length === 0) { ElMessage.warning('账号至少要有一个角色'); return }
-  await adminApi.updateRoles({ accountId: form.accountId, roles: form.roles, status: form.status, reason: '手动调整' })
-  roleVisible.value = false
-  ElMessage.success('已保存')
-  load()
+  if (saving.value) return
+  if (form.roles.length === 0) {
+    ElMessage.warning('账号至少要有一个角色')
+    return
+  }
+  if (roleError.value) {
+    ElMessage.warning(roleError.value)
+    return
+  }
+  saving.value = true
+  try {
+    await adminApi.updateRoles({
+      accountId: form.accountId,
+      roles: form.roles,
+      status: form.status,
+      reason: '手动调整'
+    })
+    roleVisible.value = false
+    ElMessage.success('已保存')
+    page.value = 1
+    await load()
+  } catch (e) {
+    // 错误已由拦截器提示，保留弹窗方便修改后重试
+  } finally {
+    saving.value = false
+  }
 }
 
 onMounted(load)
@@ -33,8 +98,30 @@ onMounted(load)
 
 <template>
   <el-card shadow="never" v-loading="loading">
-    <template #header><span class="title">账号列表</span></template>
-    <el-table :data="list">
+    <template #header>
+      <div class="header">
+        <span class="title">账号列表</span>
+        <div class="tools">
+          <el-input
+            v-model="keyword"
+            size="small"
+            clearable
+            placeholder="账号 / 姓名"
+            style="width: 170px;"
+            @keyup.enter="onSearch"
+            @clear="onSearch"
+          />
+          <el-select v-model="statusFilter" size="small" style="width: 110px;" @change="onStatusChange">
+            <el-option label="全部状态" value="" />
+            <el-option label="启用" value="ENABLED" />
+            <el-option label="停用" value="DISABLED" />
+          </el-select>
+          <el-button size="small" @click="onSearch">搜索</el-button>
+          <el-button size="small" @click="load">刷新</el-button>
+        </div>
+      </div>
+    </template>
+    <el-table :data="list" empty-text="暂无账号">
       <el-table-column prop="account" label="账号" width="140" />
       <el-table-column prop="name" label="姓名" width="100" />
       <el-table-column prop="unit" label="单位" width="120" />
@@ -50,18 +137,38 @@ onMounted(load)
       </el-table-column>
       <el-table-column label="操作" width="130">
         <template #default="{ row }">
-          <el-button type="primary" size="small" @click="openRole(row)">角色和状态</el-button>
+          <el-button type="primary" size="small" :disabled="saving" @click="openRole(row)">角色和状态</el-button>
         </template>
       </el-table-column>
     </el-table>
+    <div class="pager">
+      <el-pagination
+        v-model:current-page="page"
+        v-model:page-size="size"
+        :total="total"
+        :page-sizes="[10, 20, 50]"
+        layout="total, sizes, prev, pager, next"
+        background
+        @current-change="load"
+        @size-change="onSizeChange"
+      />
+    </div>
   </el-card>
 
-  <el-dialog v-model="roleVisible" :title="'角色和状态：' + form.name" width="480px">
+  <el-dialog
+    v-model="roleVisible"
+    :title="'角色和状态：' + form.name"
+    width="min(480px, 94vw)"
+    :close-on-click-modal="!saving"
+  >
     <el-form label-width="90px">
       <el-form-item label="角色">
         <el-checkbox-group v-model="form.roles">
-          <el-checkbox v-for="r in ALL_ROLES" :key="r" :value="r">{{ IDENTITIES[r] }}</el-checkbox>
+          <el-checkbox v-for="r in ALL_ROLES" :key="r" :value="r" :disabled="isRoleDisabled(r)">
+            {{ IDENTITIES[r] }}
+          </el-checkbox>
         </el-checkbox-group>
+        <el-alert v-if="roleError" :title="roleError" type="warning" :closable="false" show-icon class="role-alert" />
       </el-form-item>
       <el-form-item label="状态">
         <el-radio-group v-model="form.status">
@@ -71,10 +178,21 @@ onMounted(load)
       </el-form-item>
     </el-form>
     <template #footer>
-      <el-button @click="roleVisible = false">取消</el-button>
-      <el-button type="primary" @click="onSave">保存</el-button>
+      <div class="dialog-actions">
+        <el-button :disabled="saving" @click="roleVisible = false">取消</el-button>
+        <el-button type="primary" :loading="saving" @click="onSave">保存</el-button>
+      </div>
     </template>
   </el-dialog>
 </template>
 
-<style scoped>.title { font-weight: 600; } .mr { margin-right: 6px; }</style>
+<style scoped>
+.title { font-weight: 600; }
+.header { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.mr { margin-right: 6px; }
+.role-alert { margin-top: 8px; }
+.pager { display: flex; justify-content: flex-end; margin-top: 12px; overflow-x: auto; }
+.dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.dialog-actions :deep(.el-button + .el-button) { margin-left: 0; }
+</style>

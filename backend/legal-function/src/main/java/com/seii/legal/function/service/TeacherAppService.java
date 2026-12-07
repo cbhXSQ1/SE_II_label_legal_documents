@@ -618,13 +618,18 @@ public class TeacherAppService {
         if (command.score() != null) {
             teachingRepository.updateAnswerScore(command.answerId(), command.score());
         }
+        TeacherFeedback previous = teachingRepository.findTeacherFeedback(command.answerId()).orElse(null);
+        boolean duplicateContent = previous != null && previous.content() != null
+                && previous.content().trim().equals(content.trim());
         LocalDateTime now = LocalDateTime.now();
         teachingRepository.updateAnswerStatus(command.answerId(), "已批改", content, auth.accountId(), now);
         teachingRepository.saveTeacherFeedback(command.answerId(), auth.accountId(), content, now);
-        String notice = command.score() == null
-                ? "教师反馈：" + content
-                : "教师反馈：" + content + "，得分：" + command.score();
-        notificationService.sendInApp(answer.studentId(), notice, "TEACHER_FEEDBACK");
+        if (!duplicateContent) {
+            String notice = command.score() == null
+                    ? "教师反馈：" + content
+                    : "教师反馈：" + content + "，得分：" + command.score();
+            notificationService.sendInApp(answer.studentId(), notice, "TEACHER_FEEDBACK");
+        }
         return AppResult.ok(null);
     }
 

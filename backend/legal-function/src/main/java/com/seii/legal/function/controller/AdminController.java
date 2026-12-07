@@ -46,9 +46,10 @@ public class AdminController {
     public AppResult<PageResult<AdminDtos.AccountItem>> accounts(
             @RequestHeader("Authorization") String credential,
             @RequestParam(required = false) String keyword,
+            @RequestParam(required = false) String status,
             @RequestParam(required = false) Integer page,
             @RequestParam(required = false) Integer size) {
-        return adminAppService.listAccounts(credential, keyword, page, size);
+        return adminAppService.listAccounts(credential, keyword, status, page, size);
     }
 
     @PostMapping("/accounts/roles")

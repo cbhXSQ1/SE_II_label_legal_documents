@@ -258,9 +258,9 @@ const seed = {
     { taskId: 'T3', documentId: 'D6', guideVersion: 'v1.1', versionType: 'FINAL', confirmedBy: '王仲裁', confirmedAt: '2026-09-12 16:00', status: 'CONFIRMED' }
   ],
   applications: [
-    { id: 'ap1', name: '周同学', unit: '法学院', system: 'ANNOTATION', identity: 'ANNOTATOR', note: '申请成为标注员，参与课程标注', submittedAt: '2026-09-25 09:00', status: 'PENDING' },
-    { id: 'ap2', name: '吴老师', unit: '法学院', system: 'TEACHING', identity: 'TEACHER', note: '申请教师账号', submittedAt: '2026-09-25 10:30', status: 'PENDING' },
-    { id: 'ap3', name: '郑管理', unit: '课程组', system: 'TEACHING', identity: 'TEACHING_ADMIN', note: '申请教学系统管理员账号', submittedAt: '2026-09-24 14:00', status: 'PENDING' }
+    { id: 'ap1', account: 'zhou_annotator', name: '周同学', unit: '法学院', system: 'ANNOTATION', identity: 'ANNOTATOR', studentNo: '', teacherNo: '', note: '申请成为标注员，参与课程标注', submittedAt: '2026-09-25 09:00', status: 'PENDING' },
+    { id: 'ap2', account: 'T002', name: '吴老师', unit: '法学院', system: 'TEACHING', identity: 'TEACHER', studentNo: '', teacherNo: 'T002', note: '申请教师账号', submittedAt: '2026-09-25 10:30', status: 'PENDING' },
+    { id: 'ap3', account: 'zheng_admin', name: '郑管理', unit: '课程组', system: 'TEACHING', identity: 'TEACHING_ADMIN', studentNo: '', teacherNo: '', note: '申请教学系统管理员账号', submittedAt: '2026-09-24 14:00', status: 'PENDING' }
   ],
   notifications: [
     { id: 'n1', receiverId: 'u1', content: '周同学申请成为标注员，等待审批', type: '审批', time: '2026-09-25 09:00', read: false }

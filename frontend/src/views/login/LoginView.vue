@@ -34,17 +34,78 @@ async function onLogin() {
 }
 
 const applyVisible = ref(false)
-const applyForm = reactive({ name: '', unit: '', account: '', system: '', identity: '', studentNo: '', teacherNo: '', note: '' })
+const emptyApplyForm = () => ({ name: '', unit: '', account: '', system: '', identity: '', studentNo: '', teacherNo: '', note: '' })
+const applyForm = reactive(emptyApplyForm())
 const availableIdentities = computed(() => Object.keys(IDENTITY_SYSTEM).filter((id) => !applyForm.system || IDENTITY_SYSTEM[id] === applyForm.system))
 const applying = ref(false)
+
+function openApply() {
+  Object.assign(applyForm, emptyApplyForm())
+  applyVisible.value = true
+}
+
+function onApplySystemChange() {
+  applyForm.identity = ''
+  applyForm.studentNo = ''
+  applyForm.teacherNo = ''
+}
+
+function onApplyIdentityChange() {
+  if (applyForm.identity !== 'STUDENT') applyForm.studentNo = ''
+  if (applyForm.identity !== 'TEACHER') applyForm.teacherNo = ''
+}
+
+const ACCOUNT_PATTERN = /^[A-Za-z0-9_.-]{3,64}$/
+
+function validateApply() {
+  const name = (applyForm.name || '').trim()
+  const unit = (applyForm.unit || '').trim()
+  const account = (applyForm.account || '').trim()
+  const studentNo = (applyForm.studentNo || '').trim()
+  const teacherNo = (applyForm.teacherNo || '').trim()
+  const note = (applyForm.note || '').trim()
+  if (!name) return '请填写姓名'
+  if (name.length > 50) return '姓名不能超过 50 个字符'
+  if (!unit) return '请填写单位'
+  if (unit.length > 100) return '单位不能超过 100 个字符'
+  if (note.length > 500) return '说明不能超过 500 个字符'
+  if (!applyForm.system) return '请选择申请系统'
+  if (!applyForm.identity) return '请选择申请身份'
+  if (IDENTITY_SYSTEM[applyForm.identity] !== applyForm.system) return '所选身份不属于申请的系统'
+  if (account && !ACCOUNT_PATTERN.test(account)) return '登录账号需为 3-64 位字母、数字、下划线、点或短横线'
+  if (studentNo && !/^[A-Za-z0-9_-]{1,64}$/.test(studentNo)) return '学号格式不正确'
+  if (teacherNo && !/^[A-Za-z0-9_-]{1,64}$/.test(teacherNo)) return '工号格式不正确'
+  if (!account) {
+    if (applyForm.identity === 'STUDENT' && !studentNo) return '请填写学号或登录账号'
+    if (applyForm.identity === 'TEACHER' && !teacherNo) return '请填写工号或登录账号'
+    if (applyForm.identity !== 'STUDENT' && applyForm.identity !== 'TEACHER') return '请填写登录账号'
+  }
+  return ''
+}
+
 async function onSubmitApply() {
+  if (applying.value) return
+  const error = validateApply()
+  if (error) {
+    ElMessage.warning(error)
+    return
+  }
   applying.value = true
   try {
-    await authApi.apply(applyForm)
+    Object.assign(applyForm, {
+      name: applyForm.name.trim(),
+      unit: applyForm.unit.trim(),
+      account: (applyForm.account || '').trim(),
+      studentNo: (applyForm.studentNo || '').trim(),
+      teacherNo: (applyForm.teacherNo || '').trim(),
+      note: (applyForm.note || '').trim()
+    })
+    await authApi.apply({ ...applyForm })
     ElMessage.success('申请已提交，等待审批')
     applyVisible.value = false
+    Object.assign(applyForm, emptyApplyForm())
   } catch (e) {
-    // 拦截器已提示
+    // 拦截器已提示，保留弹窗便于修改后重新提交
   } finally {
     applying.value = false
   }
@@ -66,35 +127,43 @@ async function onSubmitApply() {
         <el-button type="primary" class="w-full" :loading="loading" @click="onLogin">登录</el-button>
       </el-form>
       <div class="foot">
-        <el-link type="primary" underline="never" @click="applyVisible = true">申请账号</el-link>
+        <el-link type="primary" underline="never" @click="openApply">申请账号</el-link>
         <span class="hint">演示账号：admin / liu / qian / wang 等，密码均为 123456</span>
       </div>
     </el-card>
 
-    <el-dialog v-model="applyVisible" title="申请账号" width="460px">
+    <el-dialog v-model="applyVisible" title="申请账号" width="min(460px, 94vw)" :close-on-click-modal="!applying">
       <el-form label-width="90px">
-        <el-form-item label="姓名"><el-input v-model="applyForm.name" /></el-form-item>
-        <el-form-item label="单位"><el-input v-model="applyForm.unit" /></el-form-item>
+        <el-form-item label="姓名"><el-input v-model="applyForm.name" maxlength="50" show-word-limit /></el-form-item>
+        <el-form-item label="单位"><el-input v-model="applyForm.unit" maxlength="100" show-word-limit /></el-form-item>
         <el-form-item label="登录账号">
-          <el-input v-model="applyForm.account" placeholder="可选，留空则按学号/工号生成" />
+          <el-input v-model="applyForm.account" maxlength="64" show-word-limit placeholder="可选，留空则按学号/工号生成" />
         </el-form-item>
         <el-form-item label="申请系统">
-          <el-select v-model="applyForm.system" style="width: 100%;" @change="applyForm.identity = ''">
+          <el-select v-model="applyForm.system" style="width: 100%;" @change="onApplySystemChange">
             <el-option v-for="(name, key) in SYSTEMS" :key="key" :label="name" :value="key" />
           </el-select>
         </el-form-item>
         <el-form-item label="申请身份">
-          <el-select v-model="applyForm.identity" style="width: 100%;" placeholder="选择身份">
+          <el-select v-model="applyForm.identity" style="width: 100%;" placeholder="选择身份" @change="onApplyIdentityChange">
             <el-option v-for="id in availableIdentities" :key="id" :label="IDENTITIES[id]" :value="id" />
           </el-select>
         </el-form-item>
-        <el-form-item v-if="applyForm.identity === 'STUDENT'" label="学号"><el-input v-model="applyForm.studentNo" /></el-form-item>
-        <el-form-item v-if="applyForm.identity === 'TEACHER'" label="工号"><el-input v-model="applyForm.teacherNo" /></el-form-item>
-        <el-form-item label="说明"><el-input v-model="applyForm.note" type="textarea" /></el-form-item>
+        <el-form-item v-if="applyForm.identity === 'STUDENT'" label="学号">
+          <el-input v-model="applyForm.studentNo" maxlength="64" placeholder="学号或登录账号至少填写一项" />
+        </el-form-item>
+        <el-form-item v-if="applyForm.identity === 'TEACHER'" label="工号">
+          <el-input v-model="applyForm.teacherNo" maxlength="64" placeholder="工号或登录账号至少填写一项" />
+        </el-form-item>
+        <el-form-item label="说明">
+          <el-input v-model="applyForm.note" type="textarea" maxlength="500" show-word-limit :rows="3" />
+        </el-form-item>
       </el-form>
       <template #footer>
-        <el-button @click="applyVisible = false">取消</el-button>
-        <el-button type="primary" :loading="applying" @click="onSubmitApply">提交</el-button>
+        <div class="dialog-actions">
+          <el-button :disabled="applying" @click="applyVisible = false">取消</el-button>
+          <el-button type="primary" :loading="applying" @click="onSubmitApply">提交</el-button>
+        </div>
       </template>
     </el-dialog>
   </div>
@@ -112,4 +181,6 @@ async function onSubmitApply() {
 .foot { margin-top: 14px; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px 12px; }
 .foot :deep(.el-link) { white-space: nowrap; }
 .hint { flex: 1 1 100%; font-size: 12px; color: #c0c4cc; }
+.dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.dialog-actions :deep(.el-button + .el-button) { margin-left: 0; }
 </style>

@@ -19,6 +19,13 @@ public interface AccountRepository {
 
     PageResult<Account> search(String keyword, IdentityType identity, int page, int size);
 
+    /**
+     * 按关键词与账号状态分页查询；{@code status} 为 {@code null} 时返回全部状态。
+     */
+    default PageResult<Account> search(String keyword, AccountStatus status, int page, int size) {
+        return search(keyword, page, size);
+    }
+
     String save(Account account);
 
     void updateStatus(String accountId, AccountStatus status, String operatorId, LocalDateTime time);

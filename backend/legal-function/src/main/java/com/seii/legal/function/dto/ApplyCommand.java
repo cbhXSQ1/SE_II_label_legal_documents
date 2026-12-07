@@ -6,6 +6,7 @@ import com.seii.legal.common.enums.SystemType;
 public record ApplyCommand(
         String name,
         String unit,
+        String account,
         SystemType system,
         IdentityType identity,
         String studentNo,

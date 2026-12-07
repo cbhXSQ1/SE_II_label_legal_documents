@@ -25,4 +25,9 @@ public enum IdentityType {
     public SystemType defaultSystem() {
         return defaultSystem;
     }
+
+    /** 身份是否属于指定系统（IDENTITY_SYSTEM 映射）。 */
+    public boolean belongsTo(SystemType system) {
+        return system != null && defaultSystem == system;
+    }
 }
