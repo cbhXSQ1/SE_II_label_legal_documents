@@ -4,6 +4,7 @@ import com.seii.legal.common.page.PageResult;
 import com.seii.legal.data.entity.Notification;
 import com.seii.legal.data.repository.NotificationRepository;
 import java.time.LocalDateTime;
+import java.util.Optional;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Repository;
@@ -35,6 +36,12 @@ public class JdbcNotificationRepository implements NotificationRepository {
                 notification.sentAt(),
                 notification.read());
         return id;
+    }
+
+    @Override
+    public Optional<Notification> findById(String notificationId) {
+        return jdbc.query("SELECT * FROM inbox_notification WHERE notification_id = ?",
+                NOTIFICATION, notificationId).stream().findFirst();
     }
 
     @Override

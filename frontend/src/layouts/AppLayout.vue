@@ -3,6 +3,7 @@ import { computed } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useAuthStore } from '@/store/auth'
 import { navFor } from '@/utils/nav'
+import NotificationBell from '@/components/NotificationBell.vue'
 
 const auth = useAuthStore()
 const router = useRouter()
@@ -52,18 +53,21 @@ async function onLogout() {
           <el-tag size="small" type="primary" effect="dark">{{ auth.systemName }}</el-tag>
           <span class="id-name">{{ auth.identityName }}</span>
         </div>
-        <el-dropdown trigger="click">
-          <span class="user-name">
-            <el-icon><UserFilled /></el-icon>{{ auth.name }}
-            <el-icon><ArrowDown /></el-icon>
-          </span>
-          <template #dropdown>
-            <el-dropdown-menu>
-              <el-dropdown-item @click="onReSelect">重新选择身份</el-dropdown-item>
-              <el-dropdown-item divided @click="onLogout">退出登录</el-dropdown-item>
-            </el-dropdown-menu>
-          </template>
-        </el-dropdown>
+        <div class="header-actions">
+          <NotificationBell />
+          <el-dropdown trigger="click">
+            <span class="user-name">
+              <el-icon><UserFilled /></el-icon><span class="user-text">{{ auth.name }}</span>
+              <el-icon><ArrowDown /></el-icon>
+            </span>
+            <template #dropdown>
+              <el-dropdown-menu>
+                <el-dropdown-item @click="onReSelect">重新选择身份</el-dropdown-item>
+                <el-dropdown-item divided @click="onLogout">退出登录</el-dropdown-item>
+              </el-dropdown-menu>
+            </template>
+          </el-dropdown>
+        </div>
       </el-header>
       <el-main class="main">
         <router-view />
@@ -79,9 +83,26 @@ async function onLogout() {
 .menu :deep(.el-menu-item) { color: #b8c0cc; height: 48px; line-height: 48px; }
 .menu :deep(.el-menu-item:hover) { background: rgba(255,255,255,.06); color: #fff; }
 .menu :deep(.el-menu-item.is-active) { color: #fff; background: linear-gradient(90deg, #409eff, #2f7fd8); }
-.header { display: flex; align-items: center; justify-content: space-between; background: #fff; border-bottom: 1px solid #ebeef5; box-shadow: 0 1px 4px rgba(0,21,41,.04); }
-.sys-name { display: flex; align-items: center; gap: 8px; font-size: 14px; }
-.id-name { font-weight: 600; }
-.user-name { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; color: #303133; }
+.header { display: flex; align-items: center; justify-content: space-between; gap: 8px; background: #fff; border-bottom: 1px solid #ebeef5; box-shadow: 0 1px 4px rgba(0,21,41,.04); }
+.sys-name { display: flex; align-items: center; gap: 8px; font-size: 14px; min-width: 0; }
+.id-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.header-actions { display: flex; align-items: center; gap: 6px; flex: none; }
+.user-name { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; color: #303133; max-width: 180px; }
+.user-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .main { background: #f0f2f5; padding: 16px; overflow: auto; }
+
+@media (max-width: 768px) {
+  .aside { width: 68px !important; }
+  .logo { display: none; }
+  .menu :deep(.el-menu-item) { padding: 0 !important; justify-content: center; }
+  .menu :deep(.el-menu-item span) { display: none; }
+  .header { padding: 0 10px; }
+  .sys-name .el-tag { display: none; }
+  .id-name { font-size: 13px; }
+  .main { padding: 10px; }
+}
+@media (max-width: 480px) {
+  .id-name, .user-text { display: none; }
+  .user-name { max-width: none; }
+}
 </style>

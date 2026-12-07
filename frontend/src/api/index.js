@@ -129,6 +129,7 @@ export const fileApi = {
   upload: (formData) => request.post('/file/upload', formData, { headers: { 'Content-Type': 'multipart/form-data' } })
 }
 export const notificationApi = {
-  list: (params) => request.get('/notification', { params }),
-  read: (notificationId) => request.post('/notification/read', { notificationId })
+  // config 可传 { silent: true }，用于轮询等不希望弹出错误提示的场景
+  list: (params, config = {}) => request.get('/notification', { params, ...config }),
+  read: (notificationId, config = {}) => request.post('/notification/read', { notificationId }, config)
 }

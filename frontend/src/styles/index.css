@@ -43,3 +43,8 @@ a { text-decoration: none; color: inherit; }
 .piece:hover { background: #ecf5ff; }
 .piece.selected { background: #d9ecff; }
 .piece.cut-before { border-top: 2px solid #e6a23c; }
+
+/* 顶栏通知气泡：小屏不超出视口 */
+@media (max-width: 480px) {
+  .notification-popper.el-popover { max-width: calc(100vw - 20px); }
+}
