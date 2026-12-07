@@ -19,7 +19,9 @@ import com.seii.legal.function.dto.SelectCommand;
 import com.seii.legal.function.dto.SessionView;
 import com.seii.legal.rule.identity.IdentityRule;
 import java.time.LocalDateTime;
+import java.util.Arrays;
 import java.util.List;
+import java.util.UUID;
 import com.seii.legal.common.security.AccountPasswords;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -28,6 +30,12 @@ import org.springframework.transaction.annotation.Transactional;
 public class AuthAppService {
 
     private static final int SESSION_HOURS = 8;
+    private static final int MAX_NAME_LENGTH = 50;
+    private static final int MAX_UNIT_LENGTH = 100;
+    private static final int MAX_NOTE_LENGTH = 500;
+    private static final int MAX_ACCOUNT_LENGTH = 64;
+    private static final String ACCOUNT_PATTERN = "[A-Za-z0-9_.-]{3," + MAX_ACCOUNT_LENGTH + "}";
+    private static final String NUMBER_PATTERN = "[A-Za-z0-9_-]{1," + MAX_ACCOUNT_LENGTH + "}";
 
     private final SessionRepository sessionRepository;
     private final AccountRepository accountRepository;
@@ -130,24 +138,95 @@ public class AuthAppService {
 
     @Transactional
     public AppResult<ApplyResult> apply(ApplyCommand command) {
-        String account = command.studentNo() != null && !command.studentNo().isBlank()
-                ? command.studentNo()
-                : command.teacherNo();
+        if (command == null) {
+            return AppResult.fail("请填写申请信息");
+        }
+        String name = trimToNull(command.name());
+        String unit = trimToNull(command.unit());
+        String requestedAccount = trimToNull(command.account());
+        String studentNo = trimToNull(command.studentNo());
+        String teacherNo = trimToNull(command.teacherNo());
+        String note = trimToNull(command.note());
+
+        if (name == null) {
+            return AppResult.fail("请填写姓名");
+        }
+        if (name.length() > MAX_NAME_LENGTH) {
+            return AppResult.fail("姓名不能超过 " + MAX_NAME_LENGTH + " 个字符");
+        }
+        if (unit == null) {
+            return AppResult.fail("请填写单位");
+        }
+        if (unit.length() > MAX_UNIT_LENGTH) {
+            return AppResult.fail("单位不能超过 " + MAX_UNIT_LENGTH + " 个字符");
+        }
+        if (note != null && note.length() > MAX_NOTE_LENGTH) {
+            return AppResult.fail("说明不能超过 " + MAX_NOTE_LENGTH + " 个字符");
+        }
+        if (command.system() == null) {
+            return AppResult.fail("请选择申请系统");
+        }
+        if (command.identity() == null) {
+            return AppResult.fail("请选择申请身份");
+        }
+        if (!command.identity().belongsTo(command.system())) {
+            return AppResult.fail("所选身份不属于申请的系统");
+        }
+        if (requestedAccount != null && !requestedAccount.matches(ACCOUNT_PATTERN)) {
+            return AppResult.fail("登录账号格式不正确，需为 3-" + MAX_ACCOUNT_LENGTH + " 位字母、数字、下划线、点或短横线");
+        }
+        if (studentNo != null && !studentNo.matches(NUMBER_PATTERN)) {
+            return AppResult.fail("学号格式不正确，只能包含字母、数字、下划线或短横线");
+        }
+        if (teacherNo != null && !teacherNo.matches(NUMBER_PATTERN)) {
+            return AppResult.fail("工号格式不正确，只能包含字母、数字、下划线或短横线");
+        }
+        if (requestedAccount == null) {
+            if (command.identity() == IdentityType.STUDENT && studentNo == null) {
+                return AppResult.fail("请填写学号或登录账号");
+            }
+            if (command.identity() == IdentityType.TEACHER && teacherNo == null) {
+                return AppResult.fail("请填写工号或登录账号");
+            }
+        }
+
+        String login = requestedAccount != null ? requestedAccount
+                : studentNo != null ? studentNo
+                : teacherNo != null ? teacherNo
+                : "u_" + UUID.randomUUID().toString().substring(0, 8);
+
+        if (accountRepository.findByAccount(login).isPresent()) {
+            return AppResult.fail("账号已经存在");
+        }
+        for (String candidate : Arrays.asList(requestedAccount, studentNo, teacherNo, login)) {
+            if (candidate != null && applicationRepository.findPendingByAccount(candidate).isPresent()) {
+                return AppResult.fail("已有待审批申请，请勿重复提交");
+            }
+        }
+
         AccountApplication application = new AccountApplication(
                 null,
-                account,
+                login,
                 null,
-                command.name(),
-                command.unit(),
+                name,
+                unit,
                 command.system(),
                 command.identity(),
                 ApplicationStatus.PENDING,
                 LocalDateTime.now(),
                 null,
                 null,
-                command.note());
+                note);
         String applicationId = applicationRepository.save(application);
         return AppResult.ok(new ApplyResult(applicationId));
+    }
+
+    private static String trimToNull(String value) {
+        if (value == null) {
+            return null;
+        }
+        String trimmed = value.trim();
+        return trimmed.isEmpty() ? null : trimmed;
     }
 
     @Transactional(readOnly = true)

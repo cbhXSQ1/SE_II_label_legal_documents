@@ -7,6 +7,7 @@ import com.seii.legal.common.page.PageResult;
 import com.seii.legal.data.entity.AccountApplication;
 import com.seii.legal.data.entity.ApprovalRecord;
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.Optional;
 
 public interface ApplicationRepository {
@@ -15,6 +16,22 @@ public interface ApplicationRepository {
     Optional<AccountApplication> findById(String applicationId);
 
     PageResult<AccountApplication> findPending(IdentityType approverIdentity, SystemType system, int page, int size);
+
+    /**
+     * 按状态读取账号申请；{@code status} 为 {@code null} 时返回全部状态。
+     */
+    default PageResult<AccountApplication> findApplications(IdentityType approverIdentity, SystemType system,
+                                                             ApplicationStatus status, int page, int size) {
+        if (status == null || status == ApplicationStatus.PENDING) {
+            return findPending(approverIdentity, system, page, size);
+        }
+        return new PageResult<>(List.of(), 0L, page, size);
+    }
+
+    /**
+     * 查询同一登录名是否已有待审批申请，用于阻止重复提交。
+     */
+    Optional<AccountApplication> findPendingByAccount(String account);
 
     void updateStatus(String applicationId, ApplicationStatus status, String approverId, LocalDateTime time, String note);
 

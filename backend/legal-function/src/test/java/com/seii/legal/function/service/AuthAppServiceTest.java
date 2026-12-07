@@ -145,13 +145,71 @@ class AuthAppServiceTest {
     @Test
     void applySavesApplication() {
         AppResult<ApplyResult> result = service.apply(new ApplyCommand(
-                "张老师", "课程组", SystemType.TEACHING, IdentityType.TEACHER, null, "T001", "申请教师账号"));
+                "张老师", "课程组", null, SystemType.TEACHING, IdentityType.TEACHER, null, "T001", "申请教师账号"));
 
         assertTrue(result.success());
         assertNotNull(result.data().applicationId());
         assertEquals("张老师", applications.saved.name());
         assertEquals(SystemType.TEACHING, applications.saved.system());
         assertEquals(IdentityType.TEACHER, applications.saved.identity());
+        assertEquals("T001", applications.saved.account());
+    }
+
+    @Test
+    void applyUsesRequestedLoginAccount() {
+        AppResult<ApplyResult> result = service.apply(new ApplyCommand(
+                "张三", "法学院", "zhangsan_login", SystemType.TEACHING, IdentityType.STUDENT,
+                "20250001", null, "申请学习"));
+
+        assertTrue(result.success());
+        assertEquals("zhangsan_login", applications.saved.account());
+    }
+
+    @Test
+    void applyRejectsIdentityNotBelongingToSystem() {
+        AppResult<ApplyResult> result = service.apply(new ApplyCommand(
+                "张三", "法学院", "zhangsan_login", SystemType.TEACHING, IdentityType.ADMIN,
+                null, null, null));
+
+        assertFalse(result.success());
+        assertEquals("所选身份不属于申请的系统", result.message());
+    }
+
+    @Test
+    void applyRejectsDuplicatePendingApplication() {
+        applications.pendingLogin = "20250001";
+
+        AppResult<ApplyResult> result = service.apply(new ApplyCommand(
+                "张三", "法学院", null, SystemType.TEACHING, IdentityType.STUDENT,
+                "20250001", null, null));
+
+        assertFalse(result.success());
+        assertEquals("已有待审批申请，请勿重复提交", result.message());
+    }
+
+    @Test
+    void applyRejectsExistingAccount() {
+        AppResult<ApplyResult> result = service.apply(new ApplyCommand(
+                "Alice", "课程组", "alice", SystemType.ANNOTATION, IdentityType.ANNOTATOR,
+                null, null, null));
+
+        assertFalse(result.success());
+        assertEquals("账号已经存在", result.message());
+    }
+
+    @Test
+    void applyValidatesRequiredFields() {
+        AppResult<ApplyResult> missingName = service.apply(new ApplyCommand(
+                "   ", "法学院", "zhangsan_login", SystemType.TEACHING, IdentityType.STUDENT,
+                "20250001", null, null));
+        assertFalse(missingName.success());
+        assertEquals("请填写姓名", missingName.message());
+
+        AppResult<ApplyResult> missingUnit = service.apply(new ApplyCommand(
+                "张三", null, "zhangsan_login", SystemType.TEACHING, IdentityType.STUDENT,
+                "20250001", null, null));
+        assertFalse(missingUnit.success());
+        assertEquals("请填写单位", missingUnit.message());
     }
 
     @Test
@@ -198,6 +256,7 @@ class AuthAppServiceTest {
 
     private static final class FakeApplicationRepository implements ApplicationRepository {
         private AccountApplication saved;
+        private String pendingLogin;
 
         @Override
         public String save(AccountApplication application) {
@@ -213,6 +272,17 @@ class AuthAppServiceTest {
         @Override
         public PageResult<AccountApplication> findPending(IdentityType approverIdentity, SystemType system, int page, int size) {
             throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public Optional<AccountApplication> findPendingByAccount(String account) {
+            if (pendingLogin != null && pendingLogin.equals(account)) {
+                return Optional.of(new AccountApplication(
+                        "app-pending", account, null, "李四", "法学院", SystemType.TEACHING,
+                        IdentityType.STUDENT, com.seii.legal.common.enums.ApplicationStatus.PENDING,
+                        LocalDateTime.now(), null, null, null));
+            }
+            return Optional.empty();
         }
 
         @Override

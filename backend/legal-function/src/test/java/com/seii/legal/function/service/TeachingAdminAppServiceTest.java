@@ -626,6 +626,14 @@ class TeachingAdminAppServiceTest {
         }
 
         @Override
+        public Optional<AccountApplication> findPendingByAccount(String account) {
+            return applications.values().stream()
+                    .filter(item -> item.status() == ApplicationStatus.PENDING)
+                    .filter(item -> account != null && account.equals(item.account()))
+                    .findFirst();
+        }
+
+        @Override
         public void updateStatus(String applicationId, ApplicationStatus status, String approverId,
                                  LocalDateTime time, String note) {
             lastStatus = status;
@@ -798,6 +806,11 @@ class TeachingAdminAppServiceTest {
         @Override
         public ApplicationStatus nextApplicationStatus(ApplicationStatus current, ApprovalAction action) {
             return next.get(action);
+        }
+
+        @Override
+        public String checkRoleCombination(List<com.seii.legal.common.enums.IdentityType> roles) {
+            return null;
         }
 
         @Override

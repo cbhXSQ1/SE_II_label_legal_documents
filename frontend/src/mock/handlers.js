@@ -7,6 +7,7 @@ import {
   MATERIAL_UNSUPPORTED,
   extensionOf
 } from '@/utils/uploadRules'
+import { roleCombinationError } from '@/utils/roles'
 import { describeIdentity, accountOptions, makeSession, requireSession } from './db'
 
 const ok = (data, allowedActions = []) => ({ success: true, message: '成功', data, allowedActions })
@@ -212,7 +213,56 @@ function logout(ctx) {
 }
 
 function apply(ctx) {
-  return ok({ applicationId: 'a' + Date.now() })
+  const body = ctx.body || {}
+  const trim = (value) => (typeof value === 'string' ? value.trim() : '')
+  const name = trim(body.name)
+  const unit = trim(body.unit)
+  const account = trim(body.account)
+  const studentNo = trim(body.studentNo)
+  const teacherNo = trim(body.teacherNo)
+  const note = trim(body.note)
+  const { system, identity } = body
+  if (!name) return fail('请填写姓名')
+  if (name.length > 50) return fail('姓名不能超过 50 个字符')
+  if (!unit) return fail('请填写单位')
+  if (unit.length > 100) return fail('单位不能超过 100 个字符')
+  if (note.length > 500) return fail('说明不能超过 500 个字符')
+  if (!system) return fail('请选择申请系统')
+  if (!identity) return fail('请选择申请身份')
+  if (IDENTITY_SYSTEM[identity] !== system) return fail('所选身份不属于申请的系统')
+  if (account && !/^[A-Za-z0-9_.-]{3,64}$/.test(account)) {
+    return fail('登录账号格式不正确，需为 3-64 位字母、数字、下划线、点或短横线')
+  }
+  if (studentNo && !/^[A-Za-z0-9_-]{1,64}$/.test(studentNo)) return fail('学号格式不正确')
+  if (teacherNo && !/^[A-Za-z0-9_-]{1,64}$/.test(teacherNo)) return fail('工号格式不正确')
+  if (!account) {
+    if (identity === 'STUDENT' && !studentNo) return fail('请填写学号或登录账号')
+    if (identity === 'TEACHER' && !teacherNo) return fail('请填写工号或登录账号')
+    if (identity !== 'STUDENT' && identity !== 'TEACHER') return fail('请填写登录账号')
+  }
+  const login = account || studentNo || teacherNo || ('u_' + Math.random().toString(36).slice(2, 10))
+  if (ctx.db.accounts.some((a) => a.account === login)) return fail('账号已经存在')
+  const pendingLogin = (ctx.db.applications || [])
+    .filter((a) => a.status === 'PENDING')
+    .map((a) => a.account)
+  if ([account, studentNo, teacherNo, login].some((value) => value && pendingLogin.includes(value))) {
+    return fail('已有待审批申请，请勿重复提交')
+  }
+  const id = 'a' + Date.now()
+  ctx.db.applications.push({
+    id,
+    account: login,
+    name,
+    unit,
+    system,
+    identity,
+    studentNo,
+    teacherNo,
+    note,
+    submittedAt: now(),
+    status: 'PENDING'
+  })
+  return ok({ applicationId: id })
 }
 
 function options(ctx) {
@@ -849,28 +899,86 @@ function page(list, pageNum = 1, size = 20) {
 function adminApplications(ctx) {
   const r = requireSession(ctx)
   if (r.fail) return fail(r.message)
-  return ok(page(ctx.db.applications.filter((a) => a.status === 'PENDING'), Number(ctx.params.page) || 1))
+  const status = ctx.params.status || 'PENDING'
+  const rows = ctx.db.applications.filter((a) => status === 'ALL' || a.status === status)
+  return ok(page(rows, Number(ctx.params.page) || 1))
+}
+function pushNotification(ctx, receiverId, content, type) {
+  if (!receiverId) return
+  if (!Array.isArray(ctx.db.notifications)) ctx.db.notifications = []
+  ctx.db.notifications.unshift({
+    id: 'n' + Date.now() + Math.random().toString(36).slice(2, 6),
+    receiverId,
+    content,
+    type,
+    time: now(),
+    read: false
+  })
+}
+function applicationStatusLabel(status) {
+  return { PENDING: '待审批', APPROVED: '已通过', RETURNED: '已退回补充', REJECTED: '已拒绝' }[status] || status
 }
 function adminReview(ctx) {
   const r = requireSession(ctx)
   if (r.fail) return fail(r.message)
   const { applicationId, action, note } = ctx.body || {}
   const app = ctx.db.applications.find((x) => x.id === applicationId)
-  if (app) app.status = action === 'APPROVE' ? 'APPROVED' : action === 'REJECT' ? 'REJECTED' : 'RETURNED'
+  if (!app) return fail('账号申请不存在')
+  if (app.status !== 'PENDING') return fail('这条申请已经审批')
+  if (!['APPROVE', 'RETURN', 'REJECT'].includes(action)) return fail('审批动作不合法')
+  const reviewNote = typeof note === 'string' ? note.trim() : ''
+  let receiverId = null
+  if (action === 'APPROVE') {
+    const roles = Array.isArray(ctx.body.roles) && ctx.body.roles.length ? ctx.body.roles : [app.identity]
+    const roleError = roleCombinationError(roles)
+    if (roleError) return fail(roleError)
+    if (app.system && roles.some((role) => IDENTITY_SYSTEM[role] !== app.system)) {
+      return fail('所选身份不属于申请的系统')
+    }
+    const login = (app.account || '').trim()
+    if (!login) return fail('申请缺少登录账号，无法批准')
+    if (ctx.db.accounts.some((a) => a.account === login)) return fail('账号已经存在，无法批准该申请')
+    const id = 'u' + Date.now()
+    ctx.db.accounts.push({ id, account: login, password: '123456', name: app.name, unit: app.unit, status: 'ENABLED', roles })
+    receiverId = id
+    app.status = 'APPROVED'
+  } else {
+    const existing = ctx.db.accounts.find((a) => a.account === app.account)
+    receiverId = existing ? existing.id : null
+    app.status = action === 'REJECT' ? 'REJECTED' : 'RETURNED'
+  }
+  app.note = reviewNote
+  pushNotification(ctx, receiverId,
+    '您的账号申请处理结果：' + applicationStatusLabel(app.status) + (reviewNote ? '，说明：' + reviewNote : ''),
+    'APPROVAL_RESULT')
   return ok(null)
 }
 function adminAccounts(ctx) {
   const r = requireSession(ctx)
   if (r.fail) return fail(r.message)
-  const list = ctx.db.accounts.map((a) => ({ id: a.id, account: a.account, name: a.name, unit: a.unit, status: a.status, roles: a.roles }))
-  return ok(page(list, Number(ctx.params.page) || 1))
+  const keyword = String(ctx.params.keyword || '').trim().toLowerCase()
+  const status = String(ctx.params.status || '').trim()
+  const rows = ctx.db.accounts
+    .filter((a) => !status || a.status === status)
+    .filter((a) => !keyword
+      || String(a.account || '').toLowerCase().includes(keyword)
+      || String(a.name || '').toLowerCase().includes(keyword))
+    .map((a) => ({ id: a.id, account: a.account, name: a.name, unit: a.unit, status: a.status, roles: a.roles }))
+  return ok(page(rows, Number(ctx.params.page) || 1, Number(ctx.params.size) || 10))
 }
 function adminUpdateRoles(ctx) {
   const r = requireSession(ctx)
   if (r.fail) return fail(r.message)
   const { accountId, roles, status } = ctx.body || {}
+  if (Array.isArray(roles)) {
+    if (!roles.length) return fail('账号至少要有一个角色')
+    const roleError = roleCombinationError(roles)
+    if (roleError) return fail(roleError)
+  }
   const acc = ctx.db.accounts.find((x) => x.id === accountId)
-  if (acc) { if (roles) acc.roles = roles; if (status) acc.status = status }
+  if (!acc) return fail('账号不存在')
+  if (roles) acc.roles = roles
+  if (status) acc.status = status
   return ok(null)
 }
 function adminGuide(ctx) {
@@ -1367,9 +1475,35 @@ function teachingAdminApplications(ctx) {
 function teachingAdminReview(ctx) {
   const r = requireSession(ctx)
   if (r.fail) return fail(r.message)
-  const { applicationId, action } = ctx.body || {}
+  const { applicationId, action, identity, note } = ctx.body || {}
   const app = ctx.db.applications.find((x) => x.id === applicationId)
-  if (app) app.status = action === 'APPROVE' ? 'APPROVED' : action === 'REJECT' ? 'REJECTED' : 'RETURNED'
+  if (!app) return fail('账号申请不存在')
+  if (app.status !== 'PENDING') return fail('这条申请已经审批')
+  if (!['APPROVE', 'RETURN', 'REJECT'].includes(action)) return fail('审批动作不合法')
+  const reviewNote = typeof note === 'string' ? note.trim() : ''
+  let receiverId = null
+  if (action === 'APPROVE') {
+    const targetIdentity = identity || app.identity
+    if (!['TEACHER', 'STUDENT'].includes(targetIdentity)) return fail('教学账号身份只能是教师或学生')
+    const login = (app.account || '').trim()
+    if (!login) return fail('申请缺少登录账号，无法批准')
+    if (ctx.db.accounts.some((a) => a.account === login)) return fail('账号已经存在，无法批准该申请')
+    const id = 'u' + Date.now()
+    ctx.db.accounts.push({
+      id, account: login, password: '123456', name: app.name, unit: app.unit,
+      status: 'ENABLED', roles: [targetIdentity]
+    })
+    receiverId = id
+    app.status = 'APPROVED'
+  } else {
+    const existing = ctx.db.accounts.find((a) => a.account === app.account)
+    receiverId = existing ? existing.id : null
+    app.status = action === 'REJECT' ? 'REJECTED' : 'RETURNED'
+  }
+  app.note = reviewNote
+  pushNotification(ctx, receiverId,
+    '您的教学系统账号申请处理结果：' + applicationStatusLabel(app.status) + (reviewNote ? '，说明：' + reviewNote : ''),
+    'APPROVAL_RESULT')
   return ok(null)
 }
 

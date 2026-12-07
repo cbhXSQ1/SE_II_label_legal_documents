@@ -328,14 +328,27 @@ public class TeachingAdminAppService {
         LocalDateTime now = LocalDateTime.now();
         String operatorId = auth.user().accountId();
         ApplicationStatus nextStatus = accountRule.nextApplicationStatus(application.status(), action);
+        if (nextStatus == null) {
+            return AppResult.fail("这条申请已经审批");
+        }
+        String approvedAccountId = null;
         if (action == AccountRule.ApprovalAction.APPROVE) {
+            String loginCode = application.account() == null ? null : application.account().trim();
+            if (loginCode == null || loginCode.isEmpty()) {
+                return AppResult.fail("申请缺少登录账号，无法批准");
+            }
+            if (accountRepository.findByAccount(loginCode).isPresent()) {
+                return AppResult.fail("账号已经存在，无法批准该申请");
+            }
             List<Role> roles = List.of(new Role(identity.name(), identity.displayName(), SystemType.TEACHING));
-            String accountId = accountRepository.save(new Account(null, application.account(), application.password(),
+            approvedAccountId = accountRepository.save(new Account(null, loginCode, application.password(),
                     application.name(), application.unit(), AccountStatus.ENABLED, roles));
-            accountRepository.saveRoles(accountId, roles, operatorId, now);
-            notifyApproved(accountId);
+            accountRepository.saveRoles(approvedAccountId, roles, operatorId, now);
         }
         applicationRepository.updateStatus(application.applicationId(), nextStatus, operatorId, now, command.note());
+        if (approvedAccountId != null) {
+            notifyApproved(approvedAccountId);
+        }
         applicationRepository.saveApproval(new ApprovalRecord(null, application.applicationId(), action.name(),
                 operatorId, now, command.note()));
         return AppResult.ok(null, List.of("查看教学账号"));

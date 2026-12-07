@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -95,6 +96,87 @@ class AdminAppServiceTest {
         verify(eventPublisher).publishEvent(captor.capture());
         assertEquals(List.of("acc-new"), captor.getValue().receiverIds());
         assertTrue(captor.getValue().sendMail());
+    }
+
+    @Test
+    void reviewApplicationRejectsAlreadyReviewedApplication() {
+        stubAdminSession();
+        AccountApplication app = new AccountApplication(
+                "app-1", "20260001", null, "张三", "法学院",
+                SystemType.TEACHING, IdentityType.STUDENT, ApplicationStatus.APPROVED,
+                LocalDateTime.now(), null, null, "已处理");
+        when(applicationRepository.findById("app-1")).thenReturn(Optional.of(app));
+
+        AppResult<Void> res = service.reviewApplication(
+                "cred-admin",
+                new AdminDtos.ReviewApplicationRequest("app-1", AccountRule.ApprovalAction.APPROVE, null, null));
+
+        assertFalse(res.success());
+        assertEquals("这条申请已经审批", res.message());
+        verify(accountRepository, never()).save(any(Account.class));
+    }
+
+    @Test
+    void reviewApplicationRejectsCrossRoleCombination() {
+        stubAdminSession();
+        AccountApplication app = new AccountApplication(
+                "app-1", "20260001", null, "张三", "法学院",
+                SystemType.TEACHING, IdentityType.STUDENT, ApplicationStatus.PENDING,
+                LocalDateTime.now(), null, null, "申请学习");
+        when(applicationRepository.findById("app-1")).thenReturn(Optional.of(app));
+        when(accountRule.nextApplicationStatus(ApplicationStatus.PENDING, AccountRule.ApprovalAction.APPROVE))
+                .thenReturn(ApplicationStatus.APPROVED);
+        when(accountRule.checkRoleCombination(List.of(IdentityType.ADMIN, IdentityType.STUDENT)))
+                .thenReturn("管理员不能与学生、教师、标注员等业务身份同时授予");
+
+        AppResult<Void> res = service.reviewApplication(
+                "cred-admin",
+                new AdminDtos.ReviewApplicationRequest("app-1", AccountRule.ApprovalAction.APPROVE,
+                        List.of(IdentityType.ADMIN, IdentityType.STUDENT), "同意"));
+
+        assertFalse(res.success());
+        assertEquals("管理员不能与学生、教师、标注员等业务身份同时授予", res.message());
+        verify(accountRepository, never()).save(any(Account.class));
+    }
+
+    @Test
+    void reviewApplicationRejectsExistingLogin() {
+        stubAdminSession();
+        AccountApplication app = new AccountApplication(
+                "app-1", "20260001", null, "张三", "法学院",
+                SystemType.TEACHING, IdentityType.STUDENT, ApplicationStatus.PENDING,
+                LocalDateTime.now(), null, null, "申请学习");
+        when(applicationRepository.findById("app-1")).thenReturn(Optional.of(app));
+        when(accountRule.nextApplicationStatus(ApplicationStatus.PENDING, AccountRule.ApprovalAction.APPROVE))
+                .thenReturn(ApplicationStatus.APPROVED);
+        when(accountRepository.findByAccount("20260001")).thenReturn(Optional.of(new Account(
+                "u9", "20260001", "123456", "张三", "法学院", AccountStatus.ENABLED,
+                List.of(new Role("STUDENT", "学生", SystemType.TEACHING)))));
+
+        AppResult<Void> res = service.reviewApplication(
+                "cred-admin",
+                new AdminDtos.ReviewApplicationRequest("app-1", AccountRule.ApprovalAction.APPROVE, null, "同意"));
+
+        assertFalse(res.success());
+        assertEquals("账号已经存在，无法批准该申请", res.message());
+        verify(applicationRepository, never()).updateStatus(any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void updateAccountRolesRejectsCrossRoleCombination() {
+        stubAdminSession();
+        when(accountRule.canModifyOtherRole("u1", "u2")).thenReturn(true);
+        when(accountRule.checkRoleCombination(List.of(IdentityType.ADMIN, IdentityType.STUDENT)))
+                .thenReturn("管理员不能与学生、教师、标注员等业务身份同时授予");
+
+        AppResult<Void> res = service.updateAccountRoles(
+                "cred-admin",
+                new AdminDtos.UpdateAccountRolesRequest("u2",
+                        List.of(IdentityType.ADMIN, IdentityType.STUDENT), AccountStatus.ENABLED, "调整"));
+
+        assertFalse(res.success());
+        assertEquals("管理员不能与学生、教师、标注员等业务身份同时授予", res.message());
+        verify(accountRepository, never()).saveRoles(any(), any(), any(), any());
     }
 
     @Test

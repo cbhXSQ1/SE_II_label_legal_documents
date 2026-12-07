@@ -17,6 +17,7 @@ public final class AdminDtos {
 
     public record ApplicationItem(
             String id,
+            String account,
             String name,
             String unit,
             SystemType system,

@@ -93,6 +93,21 @@ export const QUESTION_TYPES = [
 export function identityName(v) { return IDENTITIES[v] || v }
 export function systemName(v) { return SYSTEMS[v] || v }
 
+// 账号申请状态
+export const APPLICATION_STATUS = {
+  PENDING: '待审批',
+  APPROVED: '已通过',
+  RETURNED: '已退回',
+  REJECTED: '已拒绝'
+}
+
+export const APPLICATION_STATUS_TAG = {
+  PENDING: 'warning',
+  APPROVED: 'success',
+  RETURNED: 'info',
+  REJECTED: 'danger'
+}
+
 // 任务状态（与 SRS 3.2.0 表一致）
 export const TASK_STATUS = {
   DRAFT: '草稿',

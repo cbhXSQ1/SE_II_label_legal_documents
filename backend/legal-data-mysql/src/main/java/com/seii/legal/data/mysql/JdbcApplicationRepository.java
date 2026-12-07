@@ -60,14 +60,36 @@ public class JdbcApplicationRepository implements ApplicationRepository {
 
     @Override
     public PageResult<AccountApplication> findPending(IdentityType approverIdentity, SystemType system, int page, int size) {
+        return findApplications(approverIdentity, system, ApplicationStatus.PENDING, page, size);
+    }
+
+    @Override
+    public PageResult<AccountApplication> findApplications(IdentityType approverIdentity, SystemType system,
+                                                           ApplicationStatus status, int page, int size) {
         if (approverIdentity != IdentityType.ADMIN && approverIdentity != IdentityType.TEACHING_ADMIN) {
             return new PageResult<>(List.of(), 0, page, size);
         }
-        String filter = system == null ? null : system.name();
+        String statusFilter = status == null ? null : status.name();
+        String systemFilter = system == null ? null : system.name();
         return JdbcRows.page(jdbc, applicationRow(false), """
-                account_application WHERE status='PENDING' AND (? IS NULL OR system_type=?)
+                account_application WHERE (? IS NULL OR status=?)
+                AND (? IS NULL OR system_type=?)
                 AND (?='ADMIN' OR system_type='TEACHING')
-                """, "applied_at, application_id", page, size, filter, filter, approverIdentity.name());
+                """, "applied_at, application_id", page, size,
+                statusFilter, statusFilter, systemFilter, systemFilter, approverIdentity.name());
+    }
+
+    @Override
+    public Optional<AccountApplication> findPendingByAccount(String account) {
+        if (account == null || account.isBlank()) {
+            return Optional.empty();
+        }
+        return jdbc.query("""
+                        SELECT * FROM account_application
+                        WHERE status='PENDING' AND login_name=?
+                        ORDER BY applied_at DESC, application_id DESC LIMIT 1
+                        """,
+                applicationRow(false), account.trim()).stream().findFirst();
     }
 
     @Override
