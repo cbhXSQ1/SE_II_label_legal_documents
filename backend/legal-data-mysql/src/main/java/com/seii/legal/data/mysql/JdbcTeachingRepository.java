@@ -70,7 +70,7 @@ public class JdbcTeachingRepository implements TeachingRepository {
             rs.getObject("deadline", LocalDateTime.class), rs.getString("status"),
             rs.getObject("created_at", LocalDateTime.class), rs.getString("description"),
             rs.getBoolean("allow_redo"), rs.getString("guide_version"),
-            rs.getObject("published_at", LocalDateTime.class));
+            rs.getObject("published_at", LocalDateTime.class), rs.getBoolean("answers_published"));
 
     private static final RowMapper<AnswerRecord> ANSWER_RECORD = (rs, index) -> new AnswerRecord(
             rs.getString("answer_id"), rs.getString("exercise_id"), rs.getString("student_id"),
@@ -84,7 +84,8 @@ public class JdbcTeachingRepository implements TeachingRepository {
     private static final RowMapper<AnswerItem> ANSWER_ITEM = (rs, index) -> new AnswerItem(
             rs.getString("item_id"), rs.getString("answer_id"), rs.getString("question_id"),
             rs.getString("answer"), rs.getDouble("score"),
-            JsonLists.decode(rs.getString("differences"), DIFFERENCES));
+            JsonLists.decode(rs.getString("differences"), DIFFERENCES),
+            rs.getInt("question_version"));
 
     private static final RowMapper<AnswerTiming> ANSWER_TIMING = (rs, index) -> new AnswerTiming(
             rs.getString("answer_id"), rs.getObject("started_at", LocalDateTime.class),
@@ -261,8 +262,9 @@ public class JdbcTeachingRepository implements TeachingRepository {
         String id = JdbcRows.id(exercise.exerciseId());
         jdbc.update("""
             INSERT INTO exercise (exercise_id, class_id, teacher_id, name, question_ids, deadline, status,
-                                  created_at, description, allow_redo, guide_version, published_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                  created_at, description, allow_redo, guide_version, published_at,
+                                  answers_published)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON DUPLICATE KEY UPDATE class_id = VALUES(class_id),
                                     teacher_id = VALUES(teacher_id),
                                     name = VALUES(name),
@@ -273,7 +275,8 @@ public class JdbcTeachingRepository implements TeachingRepository {
                                     description = VALUES(description),
                                     allow_redo = VALUES(allow_redo),
                                     guide_version = VALUES(guide_version),
-                                    published_at = VALUES(published_at)
+                                    published_at = VALUES(published_at),
+                                    answers_published = VALUES(answers_published)
             """,
                 id,
                 exercise.classId(),
@@ -286,7 +289,8 @@ public class JdbcTeachingRepository implements TeachingRepository {
                 exercise.description(),
                 exercise.allowRedo(),
                 exercise.guideVersion(),
-                exercise.publishedAt());
+                exercise.publishedAt(),
+                exercise.answersPublished());
         return id;
     }
 
@@ -311,6 +315,13 @@ public class JdbcTeachingRepository implements TeachingRepository {
     public void updateExerciseStatus(String exerciseId, String status, String operatorId, LocalDateTime time) {
         jdbc.update("UPDATE exercise SET status = ?, updated_by = ?, updated_at = ? WHERE exercise_id = ?",
                 status, operatorId, time, exerciseId);
+    }
+
+    @Override
+    public void updateExerciseAnswersPublished(String exerciseId, boolean published, String operatorId,
+            LocalDateTime time) {
+        jdbc.update("UPDATE exercise SET answers_published = ?, updated_by = ?, updated_at = ? WHERE exercise_id = ?",
+                published, operatorId, time, exerciseId);
     }
 
     @Override
@@ -446,17 +457,19 @@ public class JdbcTeachingRepository implements TeachingRepository {
         }
         for (AnswerItem item : items) {
             jdbc.update("""
-                    INSERT INTO exercise_answer_item (item_id, answer_id, question_id, answer, score, differences)
-                    VALUES (?, ?, ?, ?, ?, ?)
+                    INSERT INTO exercise_answer_item (item_id, answer_id, question_id, answer, score, differences,
+                                                      question_version)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
                     ON DUPLICATE KEY UPDATE answer=VALUES(answer), score=VALUES(score),
-                        differences=VALUES(differences)
+                        differences=VALUES(differences), question_version=VALUES(question_version)
                     """,
                     JdbcRows.id(item.itemId()),
                     answerId,
                     item.questionId(),
                     item.answer(),
                     item.score(),
-                    JsonLists.encode(item.differences() == null ? List.of() : item.differences()));
+                    JsonLists.encode(item.differences() == null ? List.of() : item.differences()),
+                    item.questionVersion());
         }
     }
 

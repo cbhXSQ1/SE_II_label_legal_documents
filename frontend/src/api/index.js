@@ -91,6 +91,7 @@ export const teacherApi = {
   saveQuestion: (payload) => request.post('/teacher/questions', payload),
   exercises: (params) => request.get('/teacher/exercises', { params }),
   saveExercise: (payload) => request.post('/teacher/exercises', payload),
+  publishAnswers: (payload) => request.post('/teacher/exercises/answers', payload),
   classLearning: (params) => request.get('/teacher/class-learning', { params }),
   saveThreshold: (payload) => request.post('/teacher/threshold', payload),
   targeted: (params) => request.get('/teacher/targeted', { params }),

@@ -8,6 +8,12 @@ public record AnswerItem(
         String questionId,
         String answer,
         double score,
-        List<DifferenceItem> differences
+        List<DifferenceItem> differences,
+        int questionVersion
 ) {
+
+    public AnswerItem(String itemId, String answerId, String questionId, String answer,
+            double score, List<DifferenceItem> differences) {
+        this(itemId, answerId, questionId, answer, score, differences, 0);
+    }
 }
