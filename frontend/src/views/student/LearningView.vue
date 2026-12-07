@@ -1,5 +1,6 @@
 <script setup>
-import { ref, reactive, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted } from 'vue'
+import { ElMessage } from 'element-plus'
 import { studentApi } from '@/api'
 
 const loading = ref(false)
@@ -8,6 +9,16 @@ const answers = ref([])
 const points = ref([])
 const exerciseOptions = ref([])
 const filters = reactive({ pointId: '', exerciseId: '', from: '', to: '' })
+
+const exerciseNames = computed(() => {
+  const names = {}
+  for (const exercise of exerciseOptions.value) names[exercise.id] = exercise.name
+  return names
+})
+
+function taskName(row) {
+  return exerciseNames.value[row.exerciseId] || row.exerciseId || '—'
+}
 
 function formatTime(value) {
   if (!value) return '—'
@@ -19,7 +30,16 @@ function formatDuration(seconds) {
   return minutes > 0 ? `${minutes} 分 ${total % 60} 秒` : `${total} 秒`
 }
 
+function validRange() {
+  if (filters.from && filters.to && filters.from > filters.to) {
+    ElMessage.warning('开始时间不能晚于结束时间，请调整筛选条件')
+    return false
+  }
+  return true
+}
+
 async function load() {
+  if (!validRange()) return
   loading.value = true
   try {
     const params = {}
@@ -107,7 +127,9 @@ onMounted(load)
     <el-card shadow="never">
       <template #header><span class="title">作答记录</span></template>
       <el-table :data="answers" empty-text="还没有作答记录">
-        <el-table-column prop="exerciseId" label="任务" min-width="160" />
+        <el-table-column label="任务" min-width="160">
+          <template #default="{ row }">{{ taskName(row) }}</template>
+        </el-table-column>
         <el-table-column label="提交时间" width="170">
           <template #default="{ row }">{{ formatTime(row.submittedAt) }}</template>
         </el-table-column>

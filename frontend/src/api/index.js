@@ -110,7 +110,7 @@ export const studentApi = {
   answerDraft: (exerciseId) => request.get('/student/answer/draft', { params: { exerciseId } }),
   answerDraftSave: (payload) => request.post('/student/answer/draft', payload),
   answerSubmit: (payload) => request.post('/student/answer/submit', payload),
-  answers: (params) => request.get('/student/answers', { params }),
+  answers: (params, config = {}) => request.get('/student/answers', { params, ...config }),
   answerDetail: (answerId) => request.get(`/student/answer/${answerId}`),
   learning: (params) => request.get('/student/learning', { params })
 }

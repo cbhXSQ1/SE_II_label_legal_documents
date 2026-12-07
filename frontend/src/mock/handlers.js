@@ -977,6 +977,27 @@ function studentMaterials(ctx) {
     })
   return ok({ materials })
 }
+function studentConfirmMaterialRead(ctx) {
+  const r = requireSession(ctx)
+  if (r.fail) return fail(r.message)
+  const body = ctx.body || {}
+  if (!body.materialId) return fail('学习材料不能为空')
+  const material = ctx.db.materials.find((m) => m.id === body.materialId)
+  if (!material) return fail('学习材料不存在')
+  if (material.classId && material.classId !== 'c1') return fail('只能学习本班发布的学习材料')
+  if (material.status !== '已发布') return fail('学习材料尚未发布')
+  ctx.db.materialReadings = ctx.db.materialReadings || {}
+  const key = r.session.accountId + ':' + material.id
+  const prev = ctx.db.materialReadings[key]
+  const readAt = now()
+  ctx.db.materialReadings[key] = {
+    studied: true,
+    readAt,
+    firstReadAt: (prev && prev.firstReadAt) || readAt,
+    durationSeconds: ((prev && prev.durationSeconds) || 0) + Math.max(0, Number(body.durationSeconds) || 0)
+  }
+  return ok(null)
+}
 function studentExercises(ctx) {
   const r = requireSession(ctx)
   if (r.fail) return fail(r.message)
@@ -1081,9 +1102,35 @@ function studentAnswerDetail(ctx, path) {
 function studentLearning(ctx) {
   const r = requireSession(ctx)
   if (r.fail) return fail(r.message)
+  const studentId = r.session.accountId
+  const query = ctx.query || {}
   const answers = ctx.db.answers.filter((a) => a.studentId === r.session.accountId)
+  const readings = ctx.db.materialReadings || {}
+  const inRange = (value) => {
+    if (!query.from && !query.to) return true
+    if (!value) return false
+    if (query.from && String(value) < String(query.from)) return false
+    if (query.to && String(value) > String(query.to)) return false
+    return true
+  }
+  const materials = ctx.db.materials
+    .filter((m) => m.status === '已发布')
+    .map((m) => {
+      const reading = readings[studentId + ':' + m.id]
+      if (!reading) return null
+      return {
+        id: m.id,
+        title: m.title,
+        type: m.type,
+        firstReadAt: reading.firstReadAt || reading.readAt,
+        readAt: reading.readAt,
+        durationSeconds: reading.durationSeconds || 0,
+        completionStatus: '已学习'
+      }
+    })
+    .filter((m) => m && inRange(m.readAt))
   return ok({
-    materials: [],
+    materials,
     answers,
     stats: [{ practiceCount: answers.length, bestScore: 90, latestScore: 87.5, completionStatus: '已提交' }],
     points: [{ pointId: 'kp1', pointName: '支持关系', practiceCount: answers.length, bestScore: 90, latestScore: 87.5, completionStatus: '已提交' }]
@@ -1217,6 +1264,7 @@ const routes = [
   ['get', '/teacher/answers', teacherAnswers],
   ['get', '/teacher/answer/:id', studentAnswerDetail],
   ['get', '/student/materials', studentMaterials],
+  ['post', '/student/material/read', studentConfirmMaterialRead],
   ['get', '/student/exercises', studentExercises],
   ['get', '/student/exercise/:id', studentExerciseDetail],
   ['get', '/student/answer/draft', studentAnswerDraftGet],

@@ -24,7 +24,7 @@ async function onLogin() {
     if (data.single) {
       router.push(route.query.redirect || '/')
     } else {
-      router.push('/select')
+      router.push({ path: '/select', query: route.query.redirect ? { redirect: route.query.redirect } : {} })
     }
   } catch (e) {
     // 错误信息已由拦截器提示

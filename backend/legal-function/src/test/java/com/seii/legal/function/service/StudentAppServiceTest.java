@@ -380,6 +380,20 @@ class StudentAppServiceTest {
     }
 
     @Test
+    void learningFiltersMaterialsByReadWindow() {
+        identity.scope = DataScope.OWN_ANSWERS;
+        teaching.materials = List.of(material("m1", "c1"), material("m2", "c1"));
+        teaching.learningRecords.put("m1", new LearningRecord("u1", "m1", now.minusDays(5), 60));
+        teaching.learningRecords.put("m2", new LearningRecord("u1", "m2", now.minusHours(1), 30));
+
+        AppResult<LearningView> result = service.learning("cred", null, null, now.minusDays(1), now);
+
+        assertTrue(result.success());
+        assertEquals(List.of("m2"),
+                result.data().materials().stream().map(MaterialView::id).toList());
+    }
+
+    @Test
     void learningRequiresOwnAnswersScope() {
         identity.scope = DataScope.OWN_CLASS;
 

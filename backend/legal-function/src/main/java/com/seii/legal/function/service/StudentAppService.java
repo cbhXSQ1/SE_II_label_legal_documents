@@ -440,10 +440,16 @@ public class StudentAppService {
                 PageResult<LearningMaterial> page = teachingRepository.findMaterials(
                         context.classId(), PUBLISHED, 1, PAGE_SIZE);
                 for (LearningMaterial material : records(page)) {
-                    if (pointId == null || (material.pointIds() != null
-                            && material.pointIds().contains(pointId))) {
-                        materials.add(toMaterialView(context, material));
+                    if (pointId != null && (material.pointIds() == null
+                            || !material.pointIds().contains(pointId))) {
+                        continue;
                     }
+                    MaterialView view = toMaterialView(context, material);
+                    // 学习材料记录同样受时间区间筛选约束（按最后学习时间）
+                    if (!withinRange(view.readAt(), from, to)) {
+                        continue;
+                    }
+                    materials.add(view);
                 }
             }
             List<AnswerRecord> answers = new ArrayList<>();
@@ -672,6 +678,19 @@ public class StudentAppService {
 
     private double round1(double value) {
         return Math.round(value * 10.0) / 10.0;
+    }
+
+    private boolean withinRange(LocalDateTime value, LocalDateTime from, LocalDateTime to) {
+        if (from == null && to == null) {
+            return true;
+        }
+        if (value == null) {
+            return false;
+        }
+        if (from != null && value.isBefore(from)) {
+            return false;
+        }
+        return to == null || !value.isAfter(to);
     }
 
     private boolean isBlank(String value) {
