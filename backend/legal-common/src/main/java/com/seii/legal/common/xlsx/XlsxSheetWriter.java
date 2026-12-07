@@ -1,4 +1,4 @@
-package com.seii.legal.function.support;
+package com.seii.legal.common.xlsx;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -8,7 +8,7 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
 /**
- * 生成最小可用的 XLSX 文件，用于下载导入模板和单元测试。
+ * 生成最小可用的 XLSX 文件，用于下载导入模板、导出标注数据和单元测试。
  */
 public final class XlsxSheetWriter {
 
