@@ -9,10 +9,17 @@ import com.seii.legal.function.dto.teachingadmin.ApplicationQuery;
 import com.seii.legal.function.dto.teachingadmin.ClassQuery;
 import com.seii.legal.function.dto.teachingadmin.ClassView;
 import com.seii.legal.function.dto.teachingadmin.ImportCommand;
+import com.seii.legal.function.dto.teachingadmin.ImportPreviewResult;
 import com.seii.legal.function.dto.teachingadmin.ImportResult;
 import com.seii.legal.function.dto.teachingadmin.ImportResultView;
 import com.seii.legal.function.dto.teachingadmin.ReviewCommand;
 import com.seii.legal.function.service.TeachingAdminAppService;
+import com.seii.legal.function.support.TeachingImportTemplate;
+import java.nio.charset.StandardCharsets;
+import org.springframework.http.ContentDisposition;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -37,6 +44,26 @@ public class TeachingAdminController {
             @RequestHeader("Authorization") String credential,
             @RequestBody ImportCommand command) {
         return teachingAdminAppService.importClasses(credential, command);
+    }
+
+    @PostMapping("/import/preview")
+    public AppResult<ImportPreviewResult> previewImport(
+            @RequestHeader("Authorization") String credential,
+            @RequestBody ImportCommand command) {
+        return teachingAdminAppService.previewImport(credential, command);
+    }
+
+    @GetMapping("/import/template")
+    public ResponseEntity<byte[]> importTemplate() {
+        byte[] content = teachingAdminAppService.importTemplate();
+        return ResponseEntity.ok()
+                .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment()
+                        .filename(TeachingImportTemplate.FILE_NAME, StandardCharsets.UTF_8)
+                        .build()
+                        .toString())
+                .contentType(MediaType.parseMediaType(
+                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
+                .body(content);
     }
 
     @GetMapping("/import/{id}/result")

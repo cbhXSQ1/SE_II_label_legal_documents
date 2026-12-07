@@ -30,9 +30,11 @@ import com.seii.legal.function.dto.teachingadmin.ApplicationQuery;
 import com.seii.legal.function.dto.teachingadmin.ClassQuery;
 import com.seii.legal.function.dto.teachingadmin.ClassView;
 import com.seii.legal.function.dto.teachingadmin.ImportCommand;
+import com.seii.legal.function.dto.teachingadmin.ImportPreviewResult;
 import com.seii.legal.function.dto.teachingadmin.ImportResult;
 import com.seii.legal.function.dto.teachingadmin.ImportResultView;
 import com.seii.legal.function.dto.teachingadmin.ReviewCommand;
+import com.seii.legal.function.support.XlsxSheetWriter;
 import com.seii.legal.rule.identity.AccountRule;
 import com.seii.legal.rule.identity.IdentityRule;
 import com.seii.legal.rule.notification.NotificationService;
@@ -94,7 +96,7 @@ class TeachingAdminAppServiceTest {
     void importRejectsNonTeachingAdmin() {
         sessions.saved.put("cred", new LoginUser("ta1", SystemType.TEACHING, IdentityType.TEACHER,
                 "cred", NOW.plusHours(1)));
-        files.files.put("f1", storedFile("classes.csv", "法学2501,S001,张三,T001"));
+        files.files.put("f1", xlsxFile("classes.xlsx", "法学2501,法学2501班,2026秋,T001,S001,张三"));
 
         AppResult<ImportResult> result = service.importClasses("cred", new ImportCommand("f1"));
 
@@ -106,7 +108,7 @@ class TeachingAdminAppServiceTest {
     @Test
     void importRejectsOutsideTeachingAccountsScope() {
         identities.scope = DataScope.ALL_TASKS;
-        files.files.put("f1", storedFile("classes.csv", "法学2501,S001,张三,T001"));
+        files.files.put("f1", xlsxFile("classes.xlsx", "法学2501,法学2501班,2026秋,T001,S001,张三"));
 
         AppResult<ImportResult> result = service.importClasses("cred", new ImportCommand("f1"));
 
@@ -117,11 +119,10 @@ class TeachingAdminAppServiceTest {
 
     @Test
     void importCreatesClassesAccountsAndMembers() {
-        files.files.put("f1", storedFile("classes.csv",
-                "班级编号,学号,姓名,工号\n"
-                        + "法学2501,S001,张三,T001\n"
-                        + "法学2501,S002,李四,T001\n"
-                        + "法学2502,S003,王五,T002"));
+        files.files.put("f1", xlsxFile("classes.xlsx",
+                "法学2501,法学2501班,2026秋,T001,S001,张三",
+                "法学2501,法学2501班,2026秋,T001,S002,李四",
+                "法学2502,法学2502班,2026秋,T002,S003,王五"));
         accounts.accounts.put("teacher1", account("teacher1", "t001", "赵老师", AccountStatus.ENABLED,
                 new Role("TEACHER", "教师", SystemType.TEACHING)));
         accounts.teachersByNo.put("T001", accounts.accounts.get("teacher1"));
@@ -140,6 +141,9 @@ class TeachingAdminAppServiceTest {
         assertTrue(view.duplicateStudentNos().isEmpty());
         assertTrue(view.unmatchedTeachers().isEmpty());
         assertEquals(2, teaching.savedClasses.size());
+        assertEquals("法学2501", teaching.savedClasses.get(0).classCode());
+        assertEquals("法学2501班", teaching.savedClasses.get(0).name());
+        assertEquals("2026秋", teaching.savedClasses.get(0).term());
         assertEquals(3, teaching.createdStudents.size());
         assertEquals(3, teaching.members.size());
         assertEquals(List.of("S001", "S002", "S003"), teaching.createdStudents);
@@ -154,10 +158,10 @@ class TeachingAdminAppServiceTest {
 
     @Test
     void importReportsMissingAndDuplicateRowsButImportsValidOnes() {
-        files.files.put("f1", storedFile("classes.csv",
-                "法学2501,S001,张三,T001\n"
-                        + "法学2501,,李四,T001\n"
-                        + "法学2501,S001,王五,T001"));
+        files.files.put("f1", xlsxFile("classes.xlsx",
+                "法学2501,法学2501班,2026秋,T001,S001,张三",
+                "法学2501,法学2501班,2026秋,T001,,李四",
+                "法学2501,法学2501班,2026秋,T001,S001,王五"));
         accounts.teachersByNo.put("T001", account("teacher1", "t001", "赵老师", AccountStatus.ENABLED,
                 new Role("TEACHER", "教师", SystemType.TEACHING)));
         teachingRule.teacherIds.put("T001", "teacher1");
@@ -170,7 +174,7 @@ class TeachingAdminAppServiceTest {
         assertEquals(1, view.studentCount());
         assertEquals(1, view.classCount());
         assertEquals(1, view.missingRows().size());
-        assertEquals(2, view.missingRows().get(0).row());
+        assertEquals(3, view.missingRows().get(0).row());
         assertEquals(List.of("S001"), view.duplicateStudentNos());
         assertEquals(List.of("S001"), teaching.createdStudents);
         assertEquals(1, teaching.members.size());
@@ -178,7 +182,7 @@ class TeachingAdminAppServiceTest {
 
     @Test
     void importReportsUnmatchedTeachers() {
-        files.files.put("f1", storedFile("classes.csv", "法学2501,S001,张三,T999"));
+        files.files.put("f1", xlsxFile("classes.xlsx", "法学2501,法学2501班,2026秋,T999,S001,张三"));
         accounts.teachersByNo.put("T999", account("teacher9", "t999", "孙老师", AccountStatus.ENABLED,
                 new Role("TEACHER", "教师", SystemType.TEACHING)));
 
@@ -188,6 +192,119 @@ class TeachingAdminAppServiceTest {
         assertEquals(List.of("T999"), result.data().unmatchedTeachers());
         assertEquals(1, result.data().studentCount());
         assertNull(teaching.savedClasses.get(0).teacherId());
+    }
+
+    @Test
+    void importUsesClassNameAndTermFromWorkbook() {
+        files.files.put("f1", xlsxFile("classes.xlsx", "测试2601,测试2601班,2026-2027-1,T001,2026001,张三"));
+        accounts.teachersByNo.put("T001", account("teacher1", "t001", "赵老师", AccountStatus.ENABLED,
+                new Role("TEACHER", "教师", SystemType.TEACHING)));
+        teachingRule.teacherIds.put("T001", "teacher1");
+
+        AppResult<ImportResult> result = service.importClasses("cred", new ImportCommand("f1"));
+
+        assertTrue(result.success());
+        assertEquals(1, teaching.savedClasses.size());
+        TeachingClass saved = teaching.savedClasses.get(0);
+        assertEquals("测试2601", saved.classCode());
+        assertEquals("测试2601班", saved.name());
+        assertEquals("2026-2027-1", saved.term());
+        assertEquals("teacher1", saved.teacherId());
+        assertEquals(List.of("2026001"), teaching.createdStudents);
+    }
+
+    @Test
+    void importUpdatesExistingClassMetadataFromWorkbook() {
+        teaching.classes.put("c1", new TeachingClass("c1", "测试2601", "测试2601", "teacher9", null, NOW));
+        files.files.put("f1", xlsxFile("classes.xlsx", "测试2601,测试2601班,2026-2027-1,,2026001,张三"));
+
+        AppResult<ImportResult> result = service.importClasses("cred", new ImportCommand("f1"));
+
+        assertTrue(result.success());
+        TeachingClass saved = teaching.savedClasses.get(0);
+        assertEquals("c1", saved.classId());
+        assertEquals("测试2601班", saved.name());
+        assertEquals("2026-2027-1", saved.term());
+        assertEquals("teacher9", saved.teacherId());
+    }
+
+    @Test
+    void previewReportsCountsAndRowsWithoutWriting() {
+        files.files.put("f1", xlsxFile("classes.xlsx",
+                "测试2601,测试2601班,2026-2027-1,T001,2026001,张三",
+                "测试2601,测试2601班,2026-2027-1,T001,2026001,李四",
+                "测试2601,测试2601班,2026-2027-1,T001,,李四",
+                "测试2601,测试2601班,2026-2027-1,T999,2026003,王五"));
+        teachingRule.teacherIds.put("T001", "teacher1");
+        teachingRule.rejectBlankStudentNo = true;
+
+        AppResult<ImportPreviewResult> result = service.previewImport("cred", new ImportCommand("f1"));
+
+        assertTrue(result.success());
+        ImportPreviewResult preview = result.data();
+        assertEquals(1, preview.classCount());
+        assertEquals(2, preview.studentCount());
+        assertEquals(2, preview.failedRowCount());
+        assertEquals(List.of("2026001"), preview.duplicateStudentNos());
+        assertEquals(1, preview.missingRows().size());
+        assertEquals(4, preview.missingRows().get(0).row());
+        assertEquals(List.of("T999"), preview.unmatchedTeachers());
+        assertEquals(1, preview.unmatchedTeacherRows().size());
+        assertEquals(5, preview.unmatchedTeacherRows().get(0).row());
+        assertEquals(4, preview.rows().size());
+        assertTrue(preview.rows().get(0).valid());
+        assertFalse(preview.rows().get(1).valid());
+        assertEquals("学号重复", preview.rows().get(1).reason());
+        assertTrue(preview.rows().get(3).valid());
+        assertTrue(teaching.savedClasses.isEmpty());
+        assertTrue(teaching.createdStudents.isEmpty());
+        assertTrue(teaching.importRecords.isEmpty());
+    }
+
+    @Test
+    void importRejectsPlainTextFileWithBusinessMessage() {
+        files.files.put("f1", new StoredFile("f1", "classes.csv", "csv",
+                "班级编号,班级名称,学期,学生学号,学生姓名\n测试2601,测试2601班,2026-2027-1,2026001,张三"
+                        .getBytes(StandardCharsets.UTF_8), "ta1", NOW, "CLASS_IMPORT", null));
+
+        AppResult<ImportResult> result = service.importClasses("cred", new ImportCommand("f1"));
+
+        assertFalse(result.success());
+        assertTrue(result.message().contains(".xlsx"));
+        assertTrue(teaching.savedClasses.isEmpty());
+    }
+
+    @Test
+    void importReportsMissingColumnsWithBusinessMessage() {
+        files.files.put("f1", new StoredFile("f1", "classes.xlsx", "xlsx",
+                XlsxSheetWriter.write("名单", List.of(
+                        List.of("班级编号", "学生学号", "学生姓名"),
+                        List.of("测试2601", "2026001", "张三"))),
+                "ta1", NOW, "CLASS_IMPORT", null));
+
+        AppResult<ImportResult> result = service.importClasses("cred", new ImportCommand("f1"));
+
+        assertFalse(result.success());
+        assertTrue(result.message().startsWith("Excel 缺少必要列："));
+        assertTrue(result.message().contains("班级名称"));
+        assertTrue(result.message().contains("学期"));
+        assertTrue(teaching.savedClasses.isEmpty());
+    }
+
+    @Test
+    void importReportsMissingClassNameAndTermPerRow() {
+        files.files.put("f1", xlsxFile("classes.xlsx", "测试2601,,,T001,2026001,张三"));
+
+        AppResult<ImportResult> result = service.importClasses("cred", new ImportCommand("f1"));
+
+        assertTrue(result.success());
+        assertEquals(0, result.data().classCount());
+        assertEquals(0, result.data().studentCount());
+        assertEquals(1, result.data().missingRows().size());
+        assertTrue(result.data().missingRows().get(0).reason().contains("缺少班级名称"));
+        assertTrue(result.data().missingRows().get(0).reason().contains("缺少学期"));
+        assertTrue(teaching.savedClasses.isEmpty());
+        assertTrue(teaching.createdStudents.isEmpty());
     }
 
     @Test
@@ -387,8 +504,13 @@ class TeachingAdminAppServiceTest {
                 NOW.minusDays(1), null, null, "申请");
     }
 
-    private static StoredFile storedFile(String fileName, String content) {
-        return new StoredFile("f1", fileName, "csv", content.getBytes(StandardCharsets.UTF_8),
+    private static StoredFile xlsxFile(String fileName, String... rows) {
+        List<List<String>> cells = new ArrayList<>();
+        cells.add(List.of("班级编号", "班级名称", "学期", "负责教师工号", "学生学号", "学生姓名"));
+        for (String row : rows) {
+            cells.add(List.of(row.split(",", -1)));
+        }
+        return new StoredFile("f1", fileName, "xlsx", XlsxSheetWriter.write("名单", cells),
                 "ta1", NOW, "CLASS_IMPORT", null);
     }
 
@@ -534,6 +656,7 @@ class TeachingAdminAppServiceTest {
                     ? "class-" + (savedClasses.size() + 1) : teachingClass.classId();
             TeachingClass stored = new TeachingClass(classId, teachingClass.classCode(), teachingClass.name(),
                     teachingClass.teacherId(), teachingClass.term(), teachingClass.createdAt());
+            savedClasses.removeIf(item -> item.classId().equals(classId));
             savedClasses.add(stored);
             classes.put(classId, stored);
             return classId;

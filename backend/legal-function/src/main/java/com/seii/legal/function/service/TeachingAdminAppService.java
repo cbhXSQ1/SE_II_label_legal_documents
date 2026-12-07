@@ -30,18 +30,25 @@ import com.seii.legal.function.dto.teachingadmin.ClassQuery;
 import com.seii.legal.function.dto.teachingadmin.ClassView;
 import com.seii.legal.function.dto.teachingadmin.ImportCommand;
 import com.seii.legal.function.dto.teachingadmin.ImportFailure;
+import com.seii.legal.function.dto.teachingadmin.ImportPreviewResult;
+import com.seii.legal.function.dto.teachingadmin.ImportPreviewRow;
 import com.seii.legal.function.dto.teachingadmin.ImportResult;
 import com.seii.legal.function.dto.teachingadmin.ImportResultView;
 import com.seii.legal.function.dto.teachingadmin.ReviewCommand;
+import com.seii.legal.function.support.ImportFormatException;
+import com.seii.legal.function.support.TeachingImportTemplate;
+import com.seii.legal.function.support.XlsxSheetReader;
 import com.seii.legal.rule.identity.AccountRule;
 import com.seii.legal.rule.identity.IdentityRule;
 import com.seii.legal.rule.notification.NotificationService;
 import com.seii.legal.rule.teaching.TeachingAdminRule;
-import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -56,6 +63,16 @@ public class TeachingAdminAppService {
     private static final String ACCOUNT_FORBIDDEN = "只有教学管理员可以查看教学账号";
     private static final String REVIEW_FORBIDDEN = "只有教学管理员可以审批教学账号申请";
     private static final String SCOPE_FORBIDDEN = "当前身份不能查看教学账号";
+    private static final String COLUMN_CLASS_NO = "班级编号";
+    private static final String COLUMN_CLASS_NAME = "班级名称";
+    private static final String COLUMN_TERM = "学期";
+    private static final String COLUMN_TEACHER_NO = "负责教师工号";
+    private static final String COLUMN_STUDENT_NO = "学生学号";
+    private static final String COLUMN_STUDENT_NAME = "学生姓名";
+    private static final List<String> REQUIRED_COLUMNS = List.of(
+            COLUMN_CLASS_NO, COLUMN_CLASS_NAME, COLUMN_TERM, COLUMN_TEACHER_NO, COLUMN_STUDENT_NO,
+            COLUMN_STUDENT_NAME);
+    private static final Map<String, String> HEADER_ALIASES = headerAliases();
 
     private final SessionRepository sessionRepository;
     private final AccountRepository accountRepository;
@@ -88,61 +105,78 @@ public class TeachingAdminAppService {
         this.notificationService = notificationService;
     }
 
+    public byte[] importTemplate() {
+        return TeachingImportTemplate.create();
+    }
+
+    @Transactional(readOnly = true)
+    public AppResult<ImportPreviewResult> previewImport(String credential, ImportCommand command) {
+        AuthOutcome auth = authorize(credential, IMPORT_FORBIDDEN, null);
+        if (!auth.ok()) {
+            return AppResult.fail(auth.message());
+        }
+        Optional<StoredFile> found = findImportFile(command);
+        if (found.isEmpty()) {
+            return AppResult.fail("导入文件不存在");
+        }
+        List<ParsedRow> rows;
+        try {
+            rows = parseRows(found.get());
+        } catch (ImportFormatException exception) {
+            return AppResult.fail(exception.getMessage());
+        }
+        if (rows.isEmpty()) {
+            return AppResult.fail("导入文件没有数据行，请填写后再上传");
+        }
+        Analysis analysis = analyze(rows);
+        Map<Integer, String> reasons = analysis.reasons();
+        List<ImportPreviewRow> previewRows = rows.stream()
+                .map(row -> new ImportPreviewRow(row.rowNo(), row.classNo(), row.className(), row.term(),
+                        row.teacherNo(), row.studentNo(), row.name(), !reasons.containsKey(row.rowNo()),
+                        reasons.get(row.rowNo())))
+                .toList();
+        return AppResult.ok(new ImportPreviewResult(analysis.classCodes().size(), analysis.validRows().size(),
+                analysis.failures().size(), analysis.duplicateStudentNos(), analysis.missingRows(),
+                analysis.unmatchedTeachers(), analysis.unmatchedTeacherRows(), previewRows), List.of("开始导入"));
+    }
+
     @Transactional
     public AppResult<ImportResult> importClasses(String credential, ImportCommand command) {
         AuthOutcome auth = authorize(credential, IMPORT_FORBIDDEN, null);
         if (!auth.ok()) {
             return AppResult.fail(auth.message());
         }
-        Optional<StoredFile> found = command == null || command.fileId() == null
-                ? Optional.empty()
-                : fileRepository.find(command.fileId());
+        Optional<StoredFile> found = findImportFile(command);
         if (found.isEmpty()) {
             return AppResult.fail("导入文件不存在");
         }
-        List<ParsedRow> rows = parseRows(found.get());
+        List<ParsedRow> rows;
+        try {
+            rows = parseRows(found.get());
+        } catch (ImportFormatException exception) {
+            return AppResult.fail(exception.getMessage());
+        }
         if (rows.isEmpty()) {
-            return AppResult.fail("导入文件格式不正确");
+            return AppResult.fail("导入文件没有数据行，请填写后再上传");
         }
 
+        Analysis analysis = analyze(rows);
         LocalDateTime now = LocalDateTime.now();
-        List<Account> existingStudents = new ArrayList<>();
-        List<String> duplicateStudentNos = new ArrayList<>();
-        List<ImportFailure> missingRows = new ArrayList<>();
-        List<String> unmatchedTeachers = new ArrayList<>();
-        List<ImportRow> failures = new ArrayList<>();
         Set<String> importedClasses = new LinkedHashSet<>();
         int studentCount = 0;
 
-        for (ParsedRow row : rows) {
-            ImportRow checked = teachingAdminRule.checkRow(new ImportRow(
-                    row.rowNo(), row.classNo(), row.studentNo(), row.name(), row.teacherNo(), List.of()));
-            if (checked.errors() != null && !checked.errors().isEmpty()) {
-                missingRows.add(new ImportFailure(row.rowNo(), String.join("；", checked.errors())));
-                failures.add(checked);
-                continue;
-            }
-            if (!teachingAdminRule.uniqueStudentNo(row.studentNo(), existingStudents)) {
-                duplicateStudentNos.add(row.studentNo());
-                failures.add(new ImportRow(row.rowNo(), row.classNo(), row.studentNo(), row.name(),
-                        row.teacherNo(), List.of("学号重复")));
-                continue;
-            }
-
-            Optional<String> teacherId = teachingAdminRule.matchTeacher(row.teacherNo(),
-                    teachingAdminRepository.findByTeacherNo(row.teacherNo()).map(List::of).orElse(List.of()));
-            if (teacherId.isEmpty() && row.teacherNo() != null && !unmatchedTeachers.contains(row.teacherNo())) {
-                unmatchedTeachers.add(row.teacherNo());
-            }
-
+        for (ParsedRow row : analysis.validRows()) {
+            Optional<String> teacherId = matchTeacher(row.teacherNo());
             Optional<TeachingClass> existingClass = teachingAdminRepository.findClassByCode(row.classNo());
             teachingAdminRule.classAction(row.classNo(), existingClass.map(List::of).orElse(List.of()));
             String classId;
             if (existingClass.isPresent()) {
-                classId = existingClass.get().classId();
+                TeachingClass existing = existingClass.get();
+                classId = teachingAdminRepository.saveClass(new TeachingClass(existing.classId(), row.classNo(),
+                        row.className(), teacherId.orElse(existing.teacherId()), row.term(), existing.createdAt()));
             } else {
-                classId = teachingAdminRepository.saveClass(new TeachingClass(null, row.classNo(), row.classNo(),
-                        teacherId.orElse(null), null, now));
+                classId = teachingAdminRepository.saveClass(new TeachingClass(null, row.classNo(), row.className(),
+                        teacherId.orElse(null), row.term(), now));
             }
             importedClasses.add(row.classNo());
 
@@ -150,13 +184,10 @@ public class TeachingAdminAppService {
             String studentId;
             if (existingAccount.isPresent()) {
                 studentId = existingAccount.get().accountId();
-                existingStudents.add(existingAccount.get());
             } else {
                 StudentAccountResult created = teachingAdminRepository.createStudentAccount(
                         row.studentNo(), row.name(), classId);
                 studentId = created.accountId();
-                existingStudents.add(new Account(studentId, row.studentNo(), null, row.name(), null,
-                        AccountStatus.ENABLED, List.of()));
             }
 
             List<ClassMember> members = teachingAdminRepository.findClassMembers(classId);
@@ -171,10 +202,10 @@ public class TeachingAdminAppService {
         }
 
         ImportRecord record = new ImportRecord(null, auth.user().accountId(), now,
-                importedClasses.size(), studentCount, failures, command.fileId(), command.fileId());
+                importedClasses.size(), studentCount, analysis.failures(), command.fileId(), command.fileId());
         String importId = teachingAdminRepository.saveImportRecord(record);
         ImportResult result = new ImportResult(importId, importedClasses.size(), studentCount,
-                duplicateStudentNos, missingRows, unmatchedTeachers);
+                analysis.duplicateStudentNos(), analysis.missingRows(), analysis.unmatchedTeachers());
         return AppResult.ok(result, List.of("查看导入结果"));
     }
 
@@ -406,45 +437,196 @@ public class TeachingAdminAppService {
         return size == null || size <= 0 ? 20 : size;
     }
 
-    private List<ParsedRow> parseRows(StoredFile file) {
-        String content = file.content() == null ? "" : new String(file.content(), StandardCharsets.UTF_8);
-        String[] lines = content.split("\\r?\\n");
-        List<ParsedRow> rows = new ArrayList<>();
-        boolean headerChecked = false;
-        for (int index = 0; index < lines.length; index++) {
-            String line = lines[index].trim();
-            if (line.isEmpty()) {
+    private Optional<StoredFile> findImportFile(ImportCommand command) {
+        return command == null || command.fileId() == null
+                ? Optional.empty()
+                : fileRepository.find(command.fileId());
+    }
+
+    private Analysis analyze(List<ParsedRow> rows) {
+        List<Account> knownStudents = new ArrayList<>();
+        List<ImportFailure> missingRows = new ArrayList<>();
+        List<String> duplicateStudentNos = new ArrayList<>();
+        List<String> unmatchedTeachers = new ArrayList<>();
+        List<ImportFailure> unmatchedTeacherRows = new ArrayList<>();
+        List<ImportRow> failures = new ArrayList<>();
+        List<ParsedRow> validRows = new ArrayList<>();
+        Set<String> classCodes = new LinkedHashSet<>();
+
+        for (ParsedRow row : rows) {
+            List<String> errors = new ArrayList<>();
+            if (isBlank(row.className())) {
+                addError(errors, "缺少班级名称");
+            }
+            if (isBlank(row.term())) {
+                addError(errors, "缺少学期");
+            }
+            ImportRow checked = teachingAdminRule.checkRow(new ImportRow(
+                    row.rowNo(), row.classNo(), row.studentNo(), row.name(), row.teacherNo(), errors));
+            if (checked.errors() != null && !checked.errors().isEmpty()) {
+                missingRows.add(new ImportFailure(row.rowNo(), String.join("；", checked.errors())));
+                failures.add(checked);
                 continue;
             }
-            String[] cells = line.split(",", -1);
-            if (!headerChecked) {
-                headerChecked = true;
-                if (isHeader(cells)) {
-                    continue;
+            if (!teachingAdminRule.uniqueStudentNo(row.studentNo(), knownStudents)) {
+                duplicateStudentNos.add(row.studentNo());
+                failures.add(new ImportRow(row.rowNo(), row.classNo(), row.studentNo(), row.name(),
+                        row.teacherNo(), List.of("学号重复")));
+                continue;
+            }
+            if (!isBlank(row.teacherNo())) {
+                Optional<String> teacherId = matchTeacher(row.teacherNo());
+                if (teacherId.isEmpty()) {
+                    if (!unmatchedTeachers.contains(row.teacherNo())) {
+                        unmatchedTeachers.add(row.teacherNo());
+                    }
+                    unmatchedTeacherRows.add(new ImportFailure(row.rowNo(),
+                            "教师工号未匹配：" + row.teacherNo()));
                 }
             }
-            rows.add(new ParsedRow(index + 1, cell(cells, 0), cell(cells, 1), cell(cells, 2), cell(cells, 3)));
+            knownStudents.add(new Account(null, row.studentNo(), null, row.name(), null,
+                    AccountStatus.ENABLED, List.of()));
+            validRows.add(row);
+            classCodes.add(row.classNo());
+        }
+        return new Analysis(validRows, missingRows, duplicateStudentNos, unmatchedTeachers,
+                unmatchedTeacherRows, failures, classCodes);
+    }
+
+    private Optional<String> matchTeacher(String teacherNo) {
+        if (isBlank(teacherNo)) {
+            return Optional.empty();
+        }
+        return teachingAdminRule.matchTeacher(teacherNo,
+                teachingAdminRepository.findByTeacherNo(teacherNo).map(List::of).orElse(List.of()));
+    }
+
+    private List<ParsedRow> parseRows(StoredFile file) {
+        List<XlsxSheetReader.SheetRow> sheetRows = XlsxSheetReader.readFirstSheet(file.content());
+        int headerIndex = -1;
+        Map<String, Integer> columns = Map.of();
+        for (int index = 0; index < sheetRows.size(); index++) {
+            List<String> cells = sheetRows.get(index).cells();
+            if (isBlankRow(cells)) {
+                continue;
+            }
+            headerIndex = index;
+            columns = mapHeader(cells);
+            break;
+        }
+        if (headerIndex < 0) {
+            throw new ImportFormatException("Excel 文件没有内容，请下载模板填写后再上传");
+        }
+        Map<String, Integer> headerColumns = columns;
+        List<String> missingColumns = REQUIRED_COLUMNS.stream()
+                .filter(column -> !headerColumns.containsKey(column))
+                .toList();
+        if (!missingColumns.isEmpty()) {
+            throw new ImportFormatException("Excel 缺少必要列：" + String.join("、", missingColumns)
+                    + "，请下载最新模板");
+        }
+
+        List<ParsedRow> rows = new ArrayList<>();
+        for (int index = headerIndex + 1; index < sheetRows.size(); index++) {
+            XlsxSheetReader.SheetRow sheetRow = sheetRows.get(index);
+            if (isBlankRow(sheetRow.cells())) {
+                continue;
+            }
+            rows.add(new ParsedRow(sheetRow.rowNumber(),
+                    cell(sheetRow.cells(), columns.get(COLUMN_CLASS_NO)),
+                    cell(sheetRow.cells(), columns.get(COLUMN_CLASS_NAME)),
+                    cell(sheetRow.cells(), columns.get(COLUMN_TERM)),
+                    cell(sheetRow.cells(), columns.get(COLUMN_STUDENT_NO)),
+                    cell(sheetRow.cells(), columns.get(COLUMN_STUDENT_NAME)),
+                    cell(sheetRow.cells(), columns.get(COLUMN_TEACHER_NO))));
         }
         return rows;
     }
 
-    private boolean isHeader(String[] cells) {
-        if (cells.length == 0) {
-            return false;
+    private static Map<String, Integer> mapHeader(List<String> cells) {
+        Map<String, Integer> columns = new HashMap<>();
+        for (int index = 0; index < cells.size(); index++) {
+            String canonical = canonicalHeader(cells.get(index));
+            if (canonical != null) {
+                columns.putIfAbsent(canonical, index);
+            }
         }
-        String first = cells[0].trim();
-        return first.equals("班级编号") || first.equalsIgnoreCase("classNo");
+        return columns;
     }
 
-    private String cell(String[] cells, int index) {
-        if (index >= cells.length) {
+    private static String canonicalHeader(String value) {
+        if (value == null) {
             return null;
         }
-        String value = cells[index].trim();
-        return value.isEmpty() ? null : value;
+        String normalized = value.replace("\uFEFF", "").replaceAll("\\s+", "").toLowerCase(Locale.ROOT);
+        return HEADER_ALIASES.get(normalized);
     }
 
-    private record ParsedRow(int rowNo, String classNo, String studentNo, String name, String teacherNo) {
+    private static Map<String, String> headerAliases() {
+        Map<String, String> aliases = new HashMap<>();
+        alias(aliases, COLUMN_CLASS_NO, "班级编号", "班级代码", "班级号", "classno", "classcode");
+        alias(aliases, COLUMN_CLASS_NAME, "班级名称", "班级名", "classname");
+        alias(aliases, COLUMN_TERM, "学期", "学年学期", "开课学期", "term");
+        alias(aliases, COLUMN_TEACHER_NO, "负责教师工号", "教师工号", "工号", "负责教师", "teacherno");
+        alias(aliases, COLUMN_STUDENT_NO, "学生学号", "学号", "studentno");
+        alias(aliases, COLUMN_STUDENT_NAME, "学生姓名", "姓名", "studentname");
+        return aliases;
+    }
+
+    private static void alias(Map<String, String> aliases, String canonical, String... names) {
+        for (String name : names) {
+            aliases.put(name.toLowerCase(Locale.ROOT), canonical);
+        }
+    }
+
+    private static boolean isBlankRow(List<String> cells) {
+        return cells == null || cells.stream().allMatch(value -> value == null || value.isBlank());
+    }
+
+    private static String cell(List<String> cells, Integer index) {
+        if (index == null || index < 0 || index >= cells.size()) {
+            return null;
+        }
+        String value = cells.get(index);
+        if (value == null) {
+            return null;
+        }
+        String trimmed = value.trim();
+        return trimmed.isEmpty() ? null : trimmed;
+    }
+
+    private static boolean isBlank(String value) {
+        return value == null || value.isBlank();
+    }
+
+    private static void addError(List<String> errors, String error) {
+        if (!errors.contains(error)) {
+            errors.add(error);
+        }
+    }
+
+    private record ParsedRow(int rowNo, String classNo, String className, String term,
+                             String studentNo, String name, String teacherNo) {
+    }
+
+    private record Analysis(
+            List<ParsedRow> validRows,
+            List<ImportFailure> missingRows,
+            List<String> duplicateStudentNos,
+            List<String> unmatchedTeachers,
+            List<ImportFailure> unmatchedTeacherRows,
+            List<ImportRow> failures,
+            Set<String> classCodes) {
+
+        private Map<Integer, String> reasons() {
+            Map<Integer, String> result = new HashMap<>();
+            for (ImportRow failure : failures) {
+                if (failure.errors() != null && !failure.errors().isEmpty()) {
+                    result.put(failure.rowNo(), String.join("；", failure.errors()));
+                }
+            }
+            return result;
+        }
     }
 
     private record AuthOutcome(boolean ok, String message, LoginUser user) {
