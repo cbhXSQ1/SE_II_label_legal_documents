@@ -8,6 +8,18 @@ import { validateUploadFile } from '@/utils/uploadRules'
 const router = useRouter()
 const loading = ref(false)
 const tasks = ref([])
+const taskKeyword = ref('')
+const page = ref(1)
+const size = ref(10)
+const filteredTasks = computed(() => {
+  const q = taskKeyword.value.trim()
+  if (!q) return tasks.value
+  return tasks.value.filter((t) => String(t.name || '').includes(q) || String(t.guideVersion || '').includes(q))
+})
+const pagedTasks = computed(() => {
+  const start = (page.value - 1) * size.value
+  return filteredTasks.value.slice(start, start + size.value)
+})
 
 const exportVisible = ref(false)
 const exportForm = reactive({ taskId: '', content: '标注数据', dataFormat: 'Excel', diagramFormat: 'PNG', fileName: '' })
@@ -29,6 +41,15 @@ async function load() {
 }
 
 const importWarnings = computed(() => importResult.value?.preview?.warnings || [])
+
+function onSearchTasks() {
+  page.value = 1
+}
+
+function onResetSearch() {
+  taskKeyword.value = ''
+  page.value = 1
+}
 
 function openExport(t) {
   Object.assign(exportForm, { taskId: t.id, content: '标注数据', dataFormat: 'Excel', diagramFormat: 'PNG', fileName: t.id + '_标注导出.zip' })
@@ -109,8 +130,9 @@ async function onImport() {
     const formData = new FormData()
     formData.append('file', importFile.value)
     formData.append('type', 'EXPORT_IMPORT')
-    const uploaded = await fileApi.upload(formData)
-    importResult.value = await exportApi.import({ fileId: uploaded.fileId })
+    // 失败信息用弹窗内联提示展示，避免同时再弹出全局 toast（D14）
+    const uploaded = await fileApi.upload(formData, { silent: true })
+    importResult.value = await exportApi.import({ fileId: uploaded.fileId }, { silent: true })
     ElMessage.success('导入完成，已生成任务草稿')
     load()
   } catch (e) {
@@ -136,7 +158,19 @@ onMounted(load)
         <el-button @click="openImport">ZIP 再导入</el-button>
       </div>
     </template>
-    <el-table :data="tasks" empty-text="没有可导出的任务（需先确认最终版本）">
+    <div class="toolbar">
+      <el-input
+        v-model="taskKeyword"
+        placeholder="按任务名称/指南版本搜索"
+        clearable
+        style="width: 260px;"
+        @keyup.enter="onSearchTasks"
+        @clear="onResetSearch"
+      />
+      <el-button type="primary" @click="onSearchTasks">查询</el-button>
+      <el-button @click="onResetSearch">重置</el-button>
+    </div>
+    <el-table :data="pagedTasks" empty-text="没有可导出的任务（需先确认最终版本）">
       <el-table-column prop="name" label="任务名称" min-width="220" />
       <el-table-column prop="guideVersion" label="指南版本" width="100" />
       <el-table-column prop="confirmedAt" label="确认时间" width="170" />
@@ -147,6 +181,16 @@ onMounted(load)
         </template>
       </el-table-column>
     </el-table>
+    <div class="pager">
+      <el-pagination
+        v-model:current-page="page"
+        v-model:page-size="size"
+        :total="filteredTasks.length"
+        :page-sizes="[10, 20, 50]"
+        layout="total, sizes, prev, pager, next"
+        @size-change="onSearchTasks"
+      />
+    </div>
   </el-card>
 
   <el-dialog v-model="exportVisible" title="导出标注数据与图示" width="520px">
@@ -267,6 +311,8 @@ onMounted(load)
 <style scoped>
 .head { display: flex; justify-content: space-between; align-items: center; }
 .title { font-weight: 600; }
+.toolbar { display: flex; gap: 8px; margin-bottom: 12px; }
+.pager { display: flex; justify-content: flex-end; margin-top: 12px; }
 .mb { margin-bottom: 16px; }
 .mt { margin-top: 16px; }
 .form-tip { color: #909399; font-size: 12px; line-height: 18px; }

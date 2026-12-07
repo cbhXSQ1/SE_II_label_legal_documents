@@ -44,9 +44,9 @@ export const taskApi = {
   update: (taskId, payload) => request.post(`/task/${taskId}/update`, payload),
   withdraw: (taskId, payload) => request.post(`/task/${taskId}/withdraw`, payload),
   reopen: (taskId, payload) => request.post(`/task/${taskId}/reopen`, payload),
-  myTasks: () => request.get('/task/my'),
+  myTasks: (params) => request.get('/task/my', { params }),
   detail: (taskId) => request.get(`/task/${taskId}`),
-  progress: (taskId) => request.get(`/task/${taskId}/progress`)
+  progress: (taskId, config = {}) => request.get(`/task/${taskId}/progress`, config)
 }
 
 // ==================== 标注 ====================
@@ -75,7 +75,7 @@ export const adjudicationApi = {
 export const exportApi = {
   tasks: () => request.get('/export/tasks'),
   create: (payload) => request.post('/export/create', payload),
-  import: (payload) => request.post('/export/import', payload)
+  import: (payload, config = {}) => request.post('/export/import', payload, config)
 }
 
 // ==================== 教师 ====================
@@ -129,7 +129,8 @@ export const teachingAdminApi = {
 
 // ==================== 文件 / 通知（公共） ====================
 export const fileApi = {
-  upload: (formData) => request.post('/file/upload', formData, { headers: { 'Content-Type': 'multipart/form-data' } })
+  upload: (formData, config = {}) => request.post('/file/upload', formData,
+    { headers: { 'Content-Type': 'multipart/form-data' }, ...config })
 }
 export const notificationApi = {
   // config 可传 { silent: true }，用于轮询等不希望弹出错误提示的场景

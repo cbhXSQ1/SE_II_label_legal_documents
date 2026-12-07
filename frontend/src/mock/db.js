@@ -196,10 +196,10 @@ const seed = {
     ]
   },
   tasks: [
-    { id: 'T1', name: '劳务合同纠纷标注（第一期）', guide: 'v1.2', documentId: 'D1', annotators: ['刘标注', '陈标注'], annotatorIds: ['u3', 'u4'], arbiter: '王仲裁', arbiterId: 'u6', managerId: 'u8', due: '2026-10-15', status: 'PUBLISHED', teaching: false },
-    { id: 'T2', name: '买卖合同纠纷标注', guide: 'v1.2', documentId: 'D4', annotators: ['刘标注', '陈标注'], annotatorIds: ['u3', 'u4'], arbiter: '王仲裁', arbiterId: 'u6', managerId: 'u8', due: '2026-09-30', status: 'STRUCTURED_PENDING', teaching: false },
-    { id: 'T3', name: '租赁合同纠纷标注', guide: 'v1.1', documentId: 'D6', annotators: ['刘标注', '陈标注'], annotatorIds: ['u3', 'u4'], arbiter: '王仲裁', arbiterId: 'u6', managerId: 'u8', due: '2026-09-10', status: 'CONFIRMED', teaching: false },
-    { id: 'T4', name: '教学练习：文书一标准样例', guide: 'v1.2', documentId: 'D10', annotators: ['张三'], annotatorIds: ['u5'], arbiter: '赵老师', arbiterId: 'u2', managerId: 'u2', due: '', status: 'PUBLISHED', teaching: true }
+    { id: 'T1', name: '劳务合同纠纷标注（第一期）', guide: 'v1.2', documentId: 'D1', annotators: ['刘标注', '陈标注'], annotatorIds: ['u3', 'u4'], arbiter: '王仲裁', arbiterId: 'u6', managerId: 'u8', due: '2026-10-15', status: 'PUBLISHED', teaching: false, publishedAt: '2026-09-20 09:30:00' },
+    { id: 'T2', name: '买卖合同纠纷标注', guide: 'v1.2', documentId: 'D4', annotators: ['刘标注', '陈标注'], annotatorIds: ['u3', 'u4'], arbiter: '王仲裁', arbiterId: 'u6', managerId: 'u8', due: '2026-09-30', status: 'STRUCTURED_PENDING', teaching: false, publishedAt: '2026-09-15 10:00:00' },
+    { id: 'T3', name: '租赁合同纠纷标注', guide: 'v1.1', documentId: 'D6', annotators: ['刘标注', '陈标注'], annotatorIds: ['u3', 'u4'], arbiter: '王仲裁', arbiterId: 'u6', managerId: 'u8', due: '2026-09-10', status: 'CONFIRMED', teaching: false, publishedAt: '2026-09-01 08:45:00' },
+    { id: 'T4', name: '教学练习：文书一标准样例', guide: 'v1.2', documentId: 'D10', annotators: ['张三'], annotatorIds: ['u5'], arbiter: '赵老师', arbiterId: 'u2', managerId: 'u2', due: '', status: 'PUBLISHED', teaching: true, publishedAt: '2026-09-18 14:00:00' }
   ],
   documents: [
     { id: 'D1', taskId: 'T1', title: '余某、徐某劳务合同纠纷民事一审民事判决书', caseNo: '(2023)苏0106民初18909号', type: '原始判决书' },
@@ -211,7 +211,8 @@ const seed = {
     { id: 'D7', taskId: 'T3', title: '某地产公司与某餐饮公司房屋租赁合同纠纷民事一审民事判决书', caseNo: '(2023)苏0106民初30015号', type: '原始判决书' },
     { id: 'D8', taskId: 'T3', title: '孙某与某物业公司房屋租赁合同纠纷民事一审民事判决书', caseNo: '(2023)苏0106民初30028号', type: '原始判决书' },
     { id: 'D9', taskId: 'T3', title: '李某与某某公司房屋租赁合同纠纷民事一审民事判决书', caseNo: '(2023)苏0106民初30044号', type: '原始判决书' },
-    { id: 'D10', taskId: 'T4', title: '教学练习：文书一标准样例', caseNo: '教学样例', type: '原始判决书' }
+    { id: 'D10', taskId: 'T4', title: '教学练习：文书一标准样例', caseNo: '教学样例', type: '原始判决书' },
+    { id: 'D11', taskId: '', title: '教学示例：买卖合同纠纷民事一审判决书', caseNo: '(2024)苏0106民初10001号', type: '原始判决书', system: 'TEACHING' }
   ],
   D1: {
     reasonText: D1_REASON,

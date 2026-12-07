@@ -9,19 +9,31 @@ const taskId = computed(() => route.query.taskId || '')
 const loading = ref(false)
 const progress = ref(null)
 const tasks = ref([])
+const loadError = ref('')
 
 async function load() {
+  loadError.value = ''
+  progress.value = null
   if (!taskId.value) {
     loading.value = true
-    try { tasks.value = (await taskApi.myTasks()).tasks } catch (e) { /* 拦截器已提示 */ } finally { loading.value = false }
+    try { tasks.value = (await taskApi.myTasks()).tasks || [] } catch (e) { /* 拦截器已提示 */ } finally { loading.value = false }
     return
   }
   loading.value = true
-  try { progress.value = await taskApi.progress(taskId.value) } catch (e) { /* 拦截器已提示 */ } finally { loading.value = false }
+  try {
+    progress.value = await taskApi.progress(taskId.value, { silent: true })
+  } catch (e) {
+    progress.value = null
+    loadError.value = e?.message || '任务不存在或无权查看'
+  } finally { loading.value = false }
 }
 
 function pick(t) {
   router.push({ path: '/task/progress', query: { taskId: t.id } })
+}
+
+function backToSelect() {
+  router.push({ path: '/task/progress' })
 }
 
 onMounted(load)
@@ -47,29 +59,37 @@ watch(taskId, load)
 
     <!-- 进度 -->
     <div v-else v-loading="loading">
-      <el-card shadow="never" class="mb">
-        <template #header><span class="title">任务进度</span></template>
-        <div class="stat-row">
-          <div class="stat"><div class="num">{{ progress?.due ?? 0 }}</div><div class="lbl">应完成人数</div></div>
-          <div class="stat"><div class="num green">{{ progress?.submitted ?? 0 }}</div><div class="lbl">已提交</div></div>
-          <div class="stat"><div class="num red">{{ progress?.unsubmitted ?? 0 }}</div><div class="lbl">未提交</div></div>
-          <div class="stat"><div class="num red">{{ progress?.conflictCount ?? 0 }}</div><div class="lbl">冲突条数</div></div>
-          <div class="stat"><div class="num">{{ progress?.confirmedCount ?? 0 }}</div><div class="lbl">已确认</div></div>
-        </div>
+      <el-card v-if="loadError" shadow="never">
+        <el-empty :description="loadError" :image-size="80">
+          <el-button type="primary" @click="backToSelect">返回选择任务</el-button>
+        </el-empty>
       </el-card>
 
-      <el-card shadow="never">
-        <template #header><span class="title">标注员提交情况</span></template>
-        <el-table :data="progress?.annotators || []">
-          <el-table-column prop="name" label="标注员" width="120" />
-          <el-table-column prop="status" label="提交状态" width="120">
-            <template #default="{ row }">
-              <el-tag :type="row.status === '已提交' ? 'success' : 'info'" size="small">{{ row.status }}</el-tag>
-            </template>
-          </el-table-column>
-          <el-table-column prop="submittedAt" label="提交时间" min-width="160" />
-        </el-table>
-      </el-card>
+      <template v-else-if="progress">
+        <el-card shadow="never" class="mb">
+          <template #header><span class="title">任务进度</span></template>
+          <div class="stat-row">
+            <div class="stat"><div class="num">{{ progress.due ?? 0 }}</div><div class="lbl">应完成人数</div></div>
+            <div class="stat"><div class="num green">{{ progress.submitted ?? 0 }}</div><div class="lbl">已提交</div></div>
+            <div class="stat"><div class="num red">{{ progress.unsubmitted ?? 0 }}</div><div class="lbl">未提交</div></div>
+            <div class="stat"><div class="num red">{{ progress.conflictCount ?? 0 }}</div><div class="lbl">冲突条数</div></div>
+            <div class="stat"><div class="num">{{ progress.confirmedCount ?? 0 }}</div><div class="lbl">已确认</div></div>
+          </div>
+        </el-card>
+
+        <el-card shadow="never">
+          <template #header><span class="title">标注员提交情况</span></template>
+          <el-table :data="progress.annotators || []">
+            <el-table-column prop="name" label="标注员" width="120" />
+            <el-table-column prop="status" label="提交状态" width="120">
+              <template #default="{ row }">
+                <el-tag :type="row.status === '已提交' ? 'success' : 'info'" size="small">{{ row.status }}</el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column prop="submittedAt" label="提交时间" min-width="160" />
+          </el-table>
+        </el-card>
+      </template>
     </div>
   </div>
 </template>

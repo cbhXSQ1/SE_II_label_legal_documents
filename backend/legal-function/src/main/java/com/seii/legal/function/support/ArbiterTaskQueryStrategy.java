@@ -25,4 +25,10 @@ public class ArbiterTaskQueryStrategy implements TaskQueryStrategy {
     public PageResult<AnnotationTask> queryMyTasks(String accountId, SystemType system, int page, int size) {
         return taskRepository.findByArbiter(accountId, page, size);
     }
+
+    @Override
+    public PageResult<AnnotationTask> queryMyTasks(String accountId, SystemType system, String keyword,
+                                                   int page, int size) {
+        return taskRepository.findByArbiter(accountId, keyword, page, size);
+    }
 }

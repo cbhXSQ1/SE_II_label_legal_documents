@@ -22,6 +22,11 @@ public class TaskQueryDispatcher {
 
     public PageResult<AnnotationTask> dispatch(IdentityType identity, String accountId, SystemType system,
                                                int page, int size) {
+        return dispatch(identity, accountId, system, null, page, size);
+    }
+
+    public PageResult<AnnotationTask> dispatch(IdentityType identity, String accountId, SystemType system,
+                                               String keyword, int page, int size) {
         if (identity == null) {
             return new PageResult<>(List.of(), 0, page, size);
         }
@@ -29,6 +34,6 @@ public class TaskQueryDispatcher {
         if (strategy == null) {
             return new PageResult<>(List.of(), 0, page, size);
         }
-        return strategy.queryMyTasks(accountId, system, page, size);
+        return strategy.queryMyTasks(accountId, system, keyword, page, size);
     }
 }

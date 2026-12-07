@@ -60,6 +60,15 @@ public class TaskAppService {
     private static final String NO_ROLE = "账号没有该身份";
     private static final String SUBMITTED = "已提交";
     private static final String NOT_SUBMITTED = "未提交";
+    private static final String DEADLINE_PAST = "截止时间不能早于当前时间";
+    private static final String DEADLINE_MISSING = "缺少：截止时间";
+    private static final String NAME_MISSING = "任务名称不能为空";
+    private static final String PROGRESS_FORBIDDEN = "当前身份不能查看任务进度";
+    private static final Set<IdentityType> PROGRESS_IDENTITIES = Set.of(
+            IdentityType.TASK_MANAGER,
+            IdentityType.ANNOTATOR,
+            IdentityType.ARBITER,
+            IdentityType.ADMIN);
     private static final AllowedActionResolver ACTIONS = new AllowedActionResolver();
 
     private final AuthActionTemplate authTemplate;
@@ -101,6 +110,9 @@ public class TaskAppService {
                         return AppResult.fail("请选择一名仲裁员");
                     }
                     LocalDateTime deadline = parseTime(command.deadline());
+                    if (deadline != null && !deadline.isAfter(LocalDateTime.now())) {
+                        return AppResult.fail(DEADLINE_PAST);
+                    }
                     List<String> documentIds = documentAdapter.toDocumentIds(command.documentId());
                     SystemType system = user.system() != null ? user.system() : SystemType.ANNOTATION;
 
@@ -188,10 +200,28 @@ public class TaskAppService {
                     if (next == null) {
                         return AppResult.fail("当前状态不能修改");
                     }
+                    String name = task.name();
+                    if (command.name() != null) {
+                        if (command.name().isBlank()) {
+                            return AppResult.fail(NAME_MISSING);
+                        }
+                        name = command.name().trim();
+                    }
                     String description = command.description() != null
                             ? command.description() : task.description();
-                    LocalDateTime deadline = command.deadline() != null
-                            ? parseTime(command.deadline()) : task.deadline();
+                    LocalDateTime deadline = task.deadline();
+                    if (command.deadline() != null) {
+                        if (command.deadline().isBlank()) {
+                            return AppResult.fail(DEADLINE_MISSING);
+                        }
+                        deadline = parseTime(command.deadline());
+                        if (deadline == null) {
+                            return AppResult.fail(DEADLINE_MISSING);
+                        }
+                        if (!deadline.isAfter(LocalDateTime.now())) {
+                            return AppResult.fail(DEADLINE_PAST);
+                        }
+                    }
                     List<String> annotatorIds = new ArrayList<>(command.annotatorIds() != null
                             ? safeList(command.annotatorIds()) : safeList(task.annotatorIds()));
                     if (command.removeAnnotatorIds() != null && !command.removeAnnotatorIds().isEmpty()) {
@@ -202,7 +232,7 @@ public class TaskAppService {
                     boolean draftAllowed = command.stopReceiving() != null
                             ? !command.stopReceiving() : task.draftAllowed();
                     AnnotationTask changes = new AnnotationTask(task.taskId(), task.system(),
-                            task.name(), description, deadline, task.guideVersion(),
+                            name, description, deadline, task.guideVersion(),
                             task.documentIds(), annotatorIds, arbiterId, next, draftAllowed,
                             task.publisherId(), task.publishedAt(), task.withdrawReason());
                     LocalDateTime now = LocalDateTime.now();
@@ -292,6 +322,12 @@ public class TaskAppService {
 
     @Transactional(readOnly = true)
     public AppResult<TaskListView> myTasks(String credential, SystemType system, int page, int size) {
+        return myTasks(credential, system, null, page, size);
+    }
+
+    @Transactional(readOnly = true)
+    public AppResult<TaskListView> myTasks(String credential, SystemType system, String keyword,
+                                           int page, int size) {
         return authTemplate.execute(credential, null, null, null, null, ctx -> {
             LoginUser user = ctx.user();
             IdentityType identity = user.identity();
@@ -304,11 +340,12 @@ public class TaskAppService {
             SystemType targetSystem = system != null
                     ? system
                     : (user.system() != null ? user.system() : SystemType.ANNOTATION);
+            String safeKeyword = keyword == null || keyword.isBlank() ? null : keyword.trim();
             PageResult<AnnotationTask> result = queryDispatcher.dispatch(
-                    identity, user.accountId(), targetSystem,
+                    identity, user.accountId(), targetSystem, safeKeyword,
                     normalizePage(page), normalizeSize(size));
             List<TaskListItem> items = result.records().stream().map(this::toListItem).toList();
-            return AppResult.ok(new TaskListView(items));
+            return AppResult.ok(new TaskListView(items, result.total(), result.page(), result.size()));
         });
     }
 
@@ -344,6 +381,10 @@ public class TaskAppService {
             AnnotationTask task = taskRepository.findById(taskId).orElse(null);
             if (task == null) {
                 return AppResult.fail(TASK_MISSING);
+            }
+            IdentityType identity = ctx.user().identity();
+            if (identity == null || !PROGRESS_IDENTITIES.contains(identity)) {
+                return AppResult.fail(PROGRESS_FORBIDDEN);
             }
             if (!canView(task, ctx.account())) {
                 return AppResult.fail(NO_ACCESS);

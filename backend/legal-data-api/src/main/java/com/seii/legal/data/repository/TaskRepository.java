@@ -44,6 +44,23 @@ public interface TaskRepository {
 
     PageResult<AnnotationTask> findAll(SystemType system, int page, int size);
 
+    /** 带关键字（任务名称/说明）过滤的分页查询，默认实现忽略关键字以兼容既有仓储。 */
+    default PageResult<AnnotationTask> findByManager(String managerId, String keyword, int page, int size) {
+        return findByManager(managerId, page, size);
+    }
+
+    default PageResult<AnnotationTask> findByArbiter(String arbiterId, String keyword, int page, int size) {
+        return findByArbiter(arbiterId, page, size);
+    }
+
+    default PageResult<AnnotationTask> findByAnnotator(String annotatorId, String keyword, int page, int size) {
+        return findByAnnotator(annotatorId, page, size);
+    }
+
+    default PageResult<AnnotationTask> findAll(SystemType system, String keyword, int page, int size) {
+        return findAll(system, page, size);
+    }
+
     TaskProgress findProgress(String taskId);
 
     void saveChangeLog(TaskChangeLog log);

@@ -8,6 +8,10 @@ import { TASK_STATUS, TASK_STATUS_TAG } from '@/utils/dict'
 const router = useRouter()
 const loading = ref(false)
 const tasks = ref([])
+const keyword = ref('')
+const page = ref(1)
+const size = ref(10)
+const total = ref(0)
 
 const createVisible = ref(false)
 const createForm = reactive({ name: '', description: '', deadline: '', guideVersion: '', documentId: '', annotatorIds: [], arbiterId: '', draft: false })
@@ -18,7 +22,8 @@ const arbiters = ref([])
 const creating = ref(false)
 
 const editVisible = ref(false)
-const editForm = reactive({ id: '', description: '', deadline: '', annotatorIds: [], arbiterId: '', arbiterReason: '' })
+const editForm = reactive({ id: '', name: '', description: '', deadline: '', annotatorIds: [], arbiterId: '', arbiterReason: '' })
+const editOriginalDeadline = ref('')
 const editHint = ref('')
 const editing = ref(false)
 
@@ -32,9 +37,34 @@ const REOPENABLE = ['CUTTING_PENDING', 'CUTTING_CONFIRMED', 'STRUCTURED_PENDING'
 function canUpdate(status) { return UPDATABLE.includes(status) }
 function canReopen(status) { return REOPENABLE.includes(status) }
 
+function isPastDeadline(value) {
+  if (!value) return false
+  const ts = new Date(String(value).replace(' ', 'T')).getTime()
+  return !Number.isNaN(ts) && ts <= Date.now()
+}
+
 async function load() {
   loading.value = true
-  try { tasks.value = (await taskApi.myTasks()).tasks } catch (e) { /* 拦截器已提示 */ } finally { loading.value = false }
+  try {
+    const r = await taskApi.myTasks({
+      keyword: keyword.value.trim() || undefined,
+      page: page.value,
+      size: size.value
+    })
+    tasks.value = r.tasks || []
+    total.value = r.total ?? tasks.value.length
+  } catch (e) { /* 拦截器已提示 */ } finally { loading.value = false }
+}
+
+function onSearch() {
+  page.value = 1
+  load()
+}
+
+function onResetSearch() {
+  keyword.value = ''
+  page.value = 1
+  load()
 }
 
 async function loadPeople() {
@@ -62,8 +92,17 @@ async function openCreate() {
 }
 
 async function onCreate() {
+  if (creating.value) return
   if (!createForm.name || !createForm.guideVersion || !createForm.documentId || createForm.annotatorIds.length < 2 || !createForm.arbiterId) {
     ElMessage.warning('请填写任务名称，并选择指南版本、文书、至少两名标注员和一名仲裁员')
+    return
+  }
+  if (!createForm.deadline) {
+    ElMessage.warning('请选择截止时间')
+    return
+  }
+  if (isPastDeadline(createForm.deadline)) {
+    ElMessage.warning('截止时间不能早于当前时间')
     return
   }
   creating.value = true
@@ -71,6 +110,7 @@ async function onCreate() {
     await taskApi.create(createForm)
     ElMessage.success(createForm.draft ? '草稿已保存' : '任务已发布')
     createVisible.value = false
+    page.value = 1
     load()
   } catch (e) { /* 拦截器已提示 */ } finally { creating.value = false }
 }
@@ -105,12 +145,14 @@ async function openEdit(t) {
     const arbiter = arbiters.value.find((u) => u.name === d.arbiter)
     Object.assign(editForm, {
       id: t.id,
+      name: d.name || '',
       description: d.description || '',
       deadline: d.deadline || '',
       annotatorIds: matched,
       arbiterId: arbiter ? arbiter.id : '',
       arbiterReason: ''
     })
+    editOriginalDeadline.value = d.deadline || ''
     editHint.value = unmatched.length
       ? `未匹配到账号的标注员：${unmatched.join('、')}，请重新选择`
       : ''
@@ -119,6 +161,11 @@ async function openEdit(t) {
 }
 
 async function onEdit() {
+  if (editing.value) return
+  if (!editForm.name || !editForm.name.trim()) {
+    ElMessage.warning('请填写任务名称')
+    return
+  }
   if (editForm.annotatorIds.length < 2) {
     ElMessage.warning('请至少选择两名标注员')
     return
@@ -127,20 +174,35 @@ async function onEdit() {
     ElMessage.warning('请选择一名仲裁员')
     return
   }
+  if (editForm.deadline && editForm.deadline !== editOriginalDeadline.value && isPastDeadline(editForm.deadline)) {
+    ElMessage.warning('截止时间不能早于当前时间')
+    return
+  }
   editing.value = true
   try {
     const payload = {
+      name: editForm.name.trim(),
       description: editForm.description,
       annotatorIds: editForm.annotatorIds,
       arbiterId: editForm.arbiterId
     }
-    if (editForm.deadline) payload.deadline = editForm.deadline
+    if (editForm.deadline && editForm.deadline !== editOriginalDeadline.value) payload.deadline = editForm.deadline
     if (editForm.arbiterReason) payload.arbiterReason = editForm.arbiterReason
     await taskApi.update(editForm.id, payload)
     ElMessage.success('任务已修改')
     editVisible.value = false
     load()
   } catch (e) { /* 拦截器已提示 */ } finally { editing.value = false }
+}
+
+// D16：撤回任务在 allowedActions 中包含“查看撤回原因”，这里提供对应入口
+async function onViewWithdrawReason(t) {
+  try {
+    const d = await taskApi.detail(t.id)
+    await ElMessageBox.alert(d.withdrawReason || '未填写撤回原因', '撤回原因', {
+      confirmButtonText: '知道了'
+    })
+  } catch (e) { /* 拦截器已提示 */ }
 }
 
 async function onReopen(t) {
@@ -184,6 +246,19 @@ onMounted(load)
         <el-button type="primary" @click="openCreate">新建任务</el-button>
       </div>
     </template>
+    <div class="toolbar">
+      <el-input
+        v-model="keyword"
+        placeholder="按任务名称/说明搜索"
+        clearable
+        style="width: 260px;"
+        @keyup.enter="onSearch"
+        @clear="onSearch"
+      />
+      <el-button type="primary" @click="onSearch">查询</el-button>
+      <el-button @click="onResetSearch">重置</el-button>
+    </div>
+    <div class="mobile-hint">表格较宽，左右滑动可查看完整内容与操作按钮</div>
     <el-table :data="tasks" empty-text="暂无任务">
       <el-table-column prop="name" label="任务名称" min-width="200" />
       <el-table-column prop="guide" label="指南版本" width="100" />
@@ -201,6 +276,7 @@ onMounted(load)
         <template #default="{ row }">
           <el-button v-if="row.status === 'DRAFT'" type="primary" size="small" @click="onPublish(row)">发布</el-button>
           <el-button v-if="row.status === 'PUBLISHED'" type="danger" size="small" @click="onWithdraw(row)">撤回</el-button>
+          <el-button v-if="row.status === 'WITHDRAWN'" size="small" @click="onViewWithdrawReason(row)">查看撤回原因</el-button>
           <el-button v-if="canUpdate(row.status)" size="small" @click="openEdit(row)">修改任务</el-button>
           <el-button v-if="canReopen(row.status)" size="small" type="warning" @click="onReopen(row)">重开本轮</el-button>
           <el-button size="small" @click="openTaskDetail(row)">任务详情</el-button>
@@ -208,31 +284,42 @@ onMounted(load)
         </template>
       </el-table-column>
     </el-table>
+    <div class="pager">
+      <el-pagination
+        v-model:current-page="page"
+        v-model:page-size="size"
+        :total="total"
+        :page-sizes="[10, 20, 50]"
+        layout="total, sizes, prev, pager, next"
+        @current-change="load"
+        @size-change="onSearch"
+      />
+    </div>
   </el-card>
 
   <el-dialog v-model="createVisible" title="新建任务" width="620px">
     <el-form label-width="100px">
-      <el-form-item label="任务名称"><el-input v-model="createForm.name" /></el-form-item>
+      <el-form-item label="任务名称" required><el-input v-model="createForm.name" /></el-form-item>
       <el-form-item label="任务说明"><el-input v-model="createForm.description" type="textarea" /></el-form-item>
-      <el-form-item label="截止时间">
+      <el-form-item label="截止时间" required>
         <el-date-picker v-model="createForm.deadline" type="datetime" placeholder="选择截止时间" value-format="YYYY-MM-DD HH:mm:ss" style="width: 100%;" />
       </el-form-item>
-      <el-form-item label="指南版本">
+      <el-form-item label="指南版本" required>
         <el-select v-model="createForm.guideVersion" style="width: 100%;">
           <el-option v-for="g in guides" :key="g.version" :label="g.version + '（' + g.scope + '）'" :value="g.version" />
         </el-select>
       </el-form-item>
-      <el-form-item label="文书">
+      <el-form-item label="文书" required>
         <el-select v-model="createForm.documentId" filterable style="width: 100%;" placeholder="选择一份文书">
           <el-option v-for="d in documents" :key="d.id" :label="d.title" :value="d.id" />
         </el-select>
       </el-form-item>
-      <el-form-item label="标注员">
+      <el-form-item label="标注员" required>
         <el-select v-model="createForm.annotatorIds" multiple collapse-tags style="width: 100%;" placeholder="至少选择两名标注员">
           <el-option v-for="a in annotators" :key="a.id" :label="a.name" :value="a.id" />
         </el-select>
       </el-form-item>
-      <el-form-item label="仲裁员">
+      <el-form-item label="仲裁员" required>
         <el-select v-model="createForm.arbiterId" style="width: 100%;" placeholder="选择一名仲裁员">
           <el-option v-for="a in arbiters" :key="a.id" :label="a.name" :value="a.id" />
         </el-select>
@@ -241,12 +328,15 @@ onMounted(load)
     </el-form>
     <template #footer>
       <el-button @click="createVisible = false">取消</el-button>
-      <el-button type="primary" :loading="creating" @click="onCreate">保存</el-button>
+      <el-button type="primary" :loading="creating" :disabled="creating" @click="onCreate">保存</el-button>
     </template>
   </el-dialog>
 
   <el-dialog v-model="editVisible" title="修改任务" width="620px">
     <el-form label-width="110px">
+      <el-form-item label="任务名称" required>
+        <el-input v-model="editForm.name" placeholder="任务名称" />
+      </el-form-item>
       <el-form-item label="任务说明">
         <el-input v-model="editForm.description" type="textarea" :rows="3" placeholder="任务说明" />
       </el-form-item>
@@ -270,7 +360,7 @@ onMounted(load)
     </el-form>
     <template #footer>
       <el-button @click="editVisible = false">取消</el-button>
-      <el-button type="primary" :loading="editing" @click="onEdit">保存修改</el-button>
+      <el-button type="primary" :loading="editing" :disabled="editing" @click="onEdit">保存修改</el-button>
     </template>
   </el-dialog>
 
@@ -299,5 +389,13 @@ onMounted(load)
 <style scoped>
 .head { display: flex; justify-content: space-between; align-items: center; }
 .title { font-weight: 600; }
+.toolbar { display: flex; gap: 8px; margin-bottom: 12px; }
+.pager { display: flex; justify-content: flex-end; margin-top: 12px; }
+.mobile-hint { display: none; }
 .form-hint { color: #e6a23c; font-size: 12px; line-height: 1.4; margin-top: 4px; }
+@media (max-width: 600px) {
+  .toolbar { flex-wrap: wrap; }
+  .mobile-hint { display: block; margin-bottom: 8px; color: #909399; font-size: 12px; }
+  .pager { justify-content: center; }
+}
 </style>

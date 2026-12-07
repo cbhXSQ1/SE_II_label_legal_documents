@@ -212,7 +212,11 @@ public class DocumentAppService {
                 command.caseInfo().toEntity(), documentId, false, true, auth.user().accountId(), now);
         List<String> missing = taskRule.checkCaseInfo(document.documentType(), caseInfo);
         if (missing != null && !missing.isEmpty()) {
-            return AppResult.fail(String.join("、", missing));
+            String message = missing.stream()
+                    .map(item -> item + "不能为空")
+                    .reduce((left, right) -> left + "、" + right)
+                    .orElse("案件信息不能为空");
+            return AppResult.fail(message);
         }
         documentRepository.saveCaseInfo(documentId, caseInfo, false, true, auth.user().accountId(), now);
         return AppResult.ok(null);
@@ -247,7 +251,11 @@ public class DocumentAppService {
         }
         int safePage = page <= 0 ? 1 : page;
         int safeSize = size <= 0 ? 20 : size;
-        PageResult<Document> found = documentRepository.search(keyword, system, safePage, safeSize);
+        // 教师只管理教学系统文书，避免把标注系统文书混入教师端列表
+        SystemType scope = auth.user().identity() == IdentityType.TEACHER
+                ? SystemType.TEACHING
+                : system;
+        PageResult<Document> found = documentRepository.search(keyword, scope, safePage, safeSize);
         if (found == null) {
             return AppResult.ok(new PageResult<>(List.of(), 0, safePage, safeSize));
         }

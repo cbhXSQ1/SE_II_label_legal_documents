@@ -76,6 +76,7 @@ class TaskAppServiceTest {
             account("a1", "annot1", "张标注", IdentityType.ANNOTATOR),
             account("a2", "annot2", "王标注", IdentityType.ANNOTATOR),
             account("arb", "arbiter", "赵仲裁", IdentityType.ARBITER),
+            account("tea", "teacher", "李老师", IdentityType.TEACHER),
             account("root", "admin", "钱管理", IdentityType.ADMIN)));
     private final FakeIdentityRule identities = new FakeIdentityRule();
     private final FakeTaskRepository tasks = new FakeTaskRepository();
@@ -100,6 +101,8 @@ class TaskAppServiceTest {
                 IdentityType.ANNOTATOR, "cred-a1", LocalDateTime.now().plusHours(1)));
         sessions.saved.put("cred-arb", new LoginUser("arb", SystemType.ANNOTATION,
                 IdentityType.ARBITER, "cred-arb", LocalDateTime.now().plusHours(1)));
+        sessions.saved.put("cred-tea", new LoginUser("tea", SystemType.TEACHING,
+                IdentityType.TEACHER, "cred-tea", LocalDateTime.now().plusHours(1)));
         sessions.saved.put("cred-root", new LoginUser("root", SystemType.ANNOTATION,
                 IdentityType.ADMIN, "cred-root", LocalDateTime.now().plusHours(1)));
         sessions.saved.put("cred-noid", new LoginUser("mgr", SystemType.ANNOTATION,
@@ -196,6 +199,7 @@ class TaskAppServiceTest {
         assertEquals(TaskStatus.DRAFT, rules.lastCurrent);
         assertEquals(TaskRule.TaskAction.PUBLISH, rules.lastAction);
         assertEquals(TaskStatus.PUBLISHED, tasks.lastStatusUpdate);
+        assertNotNull(tasks.tasks.get("t1").publishedAt());
         assertEquals(List.of("修改任务", "查看进度", "撤回任务"), result.allowedActions());
     }
 
@@ -227,6 +231,78 @@ class TaskAppServiceTest {
         assertEquals("arb2", tasks.assignments.get("t1").arbiterId());
         assertEquals(TaskRule.TaskAction.UPDATE, rules.lastAction);
         assertEquals(List.of("修改任务", "查看进度", "撤回任务"), result.allowedActions());
+    }
+
+    @Test
+    void updateChangesTaskName() {
+        tasks.put(task("t1", TaskStatus.PUBLISHED));
+
+        AppResult<Void> result = service.update("cred-mgr", "t1", new UpdateTaskCommand(
+                "改名后的任务", "新说明", null, null, null, null, null, null));
+
+        assertTrue(result.success());
+        assertEquals("改名后的任务", tasks.tasks.get("t1").name());
+        assertEquals("新说明", tasks.tasks.get("t1").description());
+    }
+
+    @Test
+    void updateRejectsBlankName() {
+        tasks.put(task("t1", TaskStatus.PUBLISHED));
+
+        AppResult<Void> result = service.update("cred-mgr", "t1", new UpdateTaskCommand(
+                "  ", null, null, null, null, null, null, null));
+
+        assertFalse(result.success());
+        assertEquals("任务名称不能为空", result.message());
+        assertEquals("合同标注", tasks.tasks.get("t1").name());
+    }
+
+    @Test
+    void updateRejectsPastDeadline() {
+        tasks.put(task("t1", TaskStatus.PUBLISHED));
+
+        AppResult<Void> result = service.update("cred-mgr", "t1", new UpdateTaskCommand(
+                null, null, "2020-01-01 10:00:00", null, null, null, null, null));
+
+        assertFalse(result.success());
+        assertEquals("截止时间不能早于当前时间", result.message());
+    }
+
+    @Test
+    void updateRejectsBlankDeadline() {
+        tasks.put(task("t1", TaskStatus.PUBLISHED));
+
+        AppResult<Void> result = service.update("cred-mgr", "t1", new UpdateTaskCommand(
+                null, null, " ", null, null, null, null, null));
+
+        assertFalse(result.success());
+        assertEquals("缺少：截止时间", result.message());
+    }
+
+    @Test
+    void createRejectsPastDeadline() {
+        AppResult<TaskIdView> result = service.create("cred-mgr", new CreateTaskCommand(
+                "合同标注", "说明", "2020-01-01 10:00:00", "v1.2", "d1",
+                List.of("a1", "a2"), "arb", false));
+
+        assertFalse(result.success());
+        assertEquals("截止时间不能早于当前时间", result.message());
+        assertTrue(tasks.tasks.isEmpty());
+    }
+
+    @Test
+    void myTasksReturnsPaginationMetadata() {
+        tasks.put(task("t1", TaskStatus.PUBLISHED));
+        tasks.put(new AnnotationTask("t2", SystemType.ANNOTATION, "其他任务", "", null, "v1.2",
+                List.of("d2"), List.of("a1"), "arb", TaskStatus.DRAFT, true, "mgr", null, null));
+
+        AppResult<TaskListView> result = service.myTasks("cred-mgr", SystemType.ANNOTATION, "其他", 1, 10);
+
+        assertTrue(result.success());
+        assertEquals(1, result.data().total());
+        assertEquals(1, result.data().page());
+        assertEquals(10, result.data().size());
+        assertEquals("t2", result.data().tasks().get(0).id());
     }
 
     @Test
@@ -447,6 +523,44 @@ class TaskAppServiceTest {
     }
 
     @Test
+    void progressRejectsUnsupportedIdentity() {
+        tasks.put(task("t1", TaskStatus.PUBLISHED));
+
+        AppResult<TaskProgressView> result = service.progress("cred-tea", "t1");
+
+        assertFalse(result.success());
+        assertEquals("当前身份不能查看任务进度", result.message());
+    }
+
+    @Test
+    void progressAllowsInvolvedAnnotatorAndRejectsUnrelatedOne() {
+        tasks.put(task("t1", TaskStatus.PUBLISHED));
+
+        AppResult<TaskProgressView> involved = service.progress("cred-a1", "t1");
+        assertTrue(involved.success());
+
+        tasks.put(new AnnotationTask("t1", SystemType.ANNOTATION, "合同标注", "说明",
+                LocalDateTime.of(2030, 1, 1, 10, 0), "v1.2", List.of("d1"),
+                List.of("a2"), "arb", TaskStatus.PUBLISHED, true, "mgr", null, null));
+        AppResult<TaskProgressView> unrelated = service.progress("cred-a1", "t1");
+        assertFalse(unrelated.success());
+        assertEquals("无权查看该任务", unrelated.message());
+    }
+
+    @Test
+    void myTasksHidesDraftFromAnnotatorButNotManager() {
+        tasks.put(task("t1", TaskStatus.DRAFT));
+
+        AppResult<TaskListView> annotator = service.myTasks("cred-a1", SystemType.ANNOTATION, 1, 20);
+        assertTrue(annotator.success());
+        assertTrue(annotator.data().tasks().isEmpty());
+
+        AppResult<TaskListView> manager = service.myTasks("cred-mgr", SystemType.ANNOTATION, 1, 20);
+        assertTrue(manager.success());
+        assertEquals(1, manager.data().tasks().size());
+    }
+
+    @Test
     void rejectsDisabledAccount() {
         identities.enabled = false;
 
@@ -624,10 +738,12 @@ class TaskAppServiceTest {
         public void updateStatus(String taskId, TaskStatus status, String operatorId, LocalDateTime time) {
             AnnotationTask old = tasks.get(taskId);
             lastStatusUpdate = status;
+            LocalDateTime publishedAt = status == TaskStatus.PUBLISHED && old.publishedAt() == null
+                    ? time : old.publishedAt();
             tasks.put(taskId, new AnnotationTask(taskId, old.system(), old.name(), old.description(),
                     old.deadline(), old.guideVersion(), old.documentIds(), old.annotatorIds(),
                     old.arbiterId(), status, old.draftAllowed(), old.publisherId(),
-                    old.publishedAt(), old.withdrawReason()));
+                    publishedAt, old.withdrawReason()));
         }
 
         @Override
@@ -690,6 +806,20 @@ class TaskAppServiceTest {
         }
 
         @Override
+        public PageResult<AnnotationTask> findByManager(String managerId, String keyword, int page, int size) {
+            managerQueried = true;
+            String query = keyword == null ? "" : keyword;
+            return page(tasks.values().stream()
+                    .filter(t -> managerId.equals(t.publisherId()))
+                    .filter(t -> contains(t.name(), query) || contains(t.description(), query))
+                    .toList(), page, size);
+        }
+
+        private static boolean contains(String value, String query) {
+            return value != null && value.contains(query);
+        }
+
+        @Override
         public PageResult<AnnotationTask> findByArbiter(String arbiterId, int page, int size) {
             arbiterQueried = true;
             return page(tasks.values().stream().filter(t -> arbiterId.equals(t.arbiterId())).toList(), page, size);
@@ -699,6 +829,7 @@ class TaskAppServiceTest {
         public PageResult<AnnotationTask> findByAnnotator(String annotatorId, int page, int size) {
             annotatorQueried = true;
             return page(tasks.values().stream()
+                    .filter(t -> t.status() != TaskStatus.DRAFT)
                     .filter(t -> t.annotatorIds().contains(annotatorId)).toList(), page, size);
         }
 
