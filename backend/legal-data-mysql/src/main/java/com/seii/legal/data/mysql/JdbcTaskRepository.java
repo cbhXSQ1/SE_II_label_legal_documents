@@ -141,8 +141,13 @@ public class JdbcTaskRepository implements TaskRepository {
 
     @Override
     public void updateStatus(String taskId, TaskStatus status, String operatorId, LocalDateTime time) {
-        jdbc.update("UPDATE annotation_task SET status=?, updated_by=?, updated_at=? WHERE task_id=?",
-                status.name(), operatorId, time, taskId);
+        // 发布状态首次落库时补写发布时间，其它状态流转保持原发布时间不变
+        jdbc.update("""
+                UPDATE annotation_task
+                SET status=?, updated_by=?, updated_at=?,
+                    published_at = CASE WHEN ? = 'PUBLISHED' AND published_at IS NULL THEN ? ELSE published_at END
+                WHERE task_id=?
+                """, status.name(), operatorId, time, status.name(), time, taskId);
     }
 
     @Override
@@ -166,9 +171,31 @@ public class JdbcTaskRepository implements TaskRepository {
     }
 
     @Override
+    public PageResult<AnnotationTask> findByManager(String managerId, String keyword, int page, int size) {
+        String query = keyword == null ? "" : keyword.strip();
+        if (query.isEmpty()) {
+            return findByManager(managerId, page, size);
+        }
+        return JdbcRows.page(jdbc, ANNOTATION_TASK,
+                "annotation_task WHERE publisher_id=? AND (INSTR(name,?)>0 OR INSTR(description,?)>0)",
+                "published_at DESC, task_id", page, size, managerId, query, query);
+    }
+
+    @Override
     public PageResult<AnnotationTask> findByArbiter(String arbiterId, int page, int size) {
         return JdbcRows.page(jdbc, ANNOTATION_TASK, "annotation_task WHERE arbiter_id=?",
                 "published_at DESC, task_id", page, size, arbiterId);
+    }
+
+    @Override
+    public PageResult<AnnotationTask> findByArbiter(String arbiterId, String keyword, int page, int size) {
+        String query = keyword == null ? "" : keyword.strip();
+        if (query.isEmpty()) {
+            return findByArbiter(arbiterId, page, size);
+        }
+        return JdbcRows.page(jdbc, ANNOTATION_TASK,
+                "annotation_task WHERE arbiter_id=? AND (INSTR(name,?)>0 OR INSTR(description,?)>0)",
+                "published_at DESC, task_id", page, size, arbiterId, query, query);
     }
 
     @Override
@@ -178,9 +205,33 @@ public class JdbcTaskRepository implements TaskRepository {
     }
 
     @Override
+    public PageResult<AnnotationTask> findByAnnotator(String annotatorId, String keyword, int page, int size) {
+        String query = keyword == null ? "" : keyword.strip();
+        if (query.isEmpty()) {
+            return findByAnnotator(annotatorId, page, size);
+        }
+        return JdbcRows.page(jdbc, ANNOTATION_TASK,
+                "annotation_task WHERE JSON_CONTAINS(annotator_ids, JSON_QUOTE(?))"
+                        + " AND (INSTR(name,?)>0 OR INSTR(description,?)>0)",
+                "published_at DESC, task_id", page, size, annotatorId, query, query);
+    }
+
+    @Override
     public PageResult<AnnotationTask> findAll(SystemType system, int page, int size) {
         return JdbcRows.page(jdbc, ANNOTATION_TASK, "annotation_task WHERE (? IS NULL OR source_system=?)",
                 "published_at DESC, task_id", page, size, system == null ? null : system.name(), system == null ? null : system.name());
+    }
+
+    @Override
+    public PageResult<AnnotationTask> findAll(SystemType system, String keyword, int page, int size) {
+        String query = keyword == null ? "" : keyword.strip();
+        if (query.isEmpty()) {
+            return findAll(system, page, size);
+        }
+        String source = system == null ? null : system.name();
+        return JdbcRows.page(jdbc, ANNOTATION_TASK,
+                "annotation_task WHERE (? IS NULL OR source_system=?) AND (INSTR(name,?)>0 OR INSTR(description,?)>0)",
+                "published_at DESC, task_id", page, size, source, source, query, query);
     }
 
     @Override

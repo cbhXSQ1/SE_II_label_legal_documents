@@ -5,6 +5,10 @@ import { documentApi, fileApi } from '@/api'
 
 const loading = ref(false)
 const docs = ref([])
+const keyword = ref('')
+const page = ref(1)
+const size = ref(10)
+const total = ref(0)
 
 const uploadVisible = ref(false)
 const uploadForm = reactive({ title: '', caseNo: '', type: '原始判决书' })
@@ -17,15 +21,16 @@ const detail = ref(null)
 const caseEditVisible = ref(false)
 const caseSaving = ref(false)
 const caseForm = reactive({})
+const caseErrors = reactive({})
 const CASE_FIELDS = [
-  { key: 'caseNo', label: '案号' },
-  { key: 'court', label: '法院' },
+  { key: 'caseNo', label: '案号', required: true },
+  { key: 'court', label: '法院', required: true },
   { key: 'level', label: '法院层级' },
   { key: 'trial', label: '审理程序' },
-  { key: 'date', label: '裁判日期' },
+  { key: 'date', label: '裁判日期', required: true },
   { key: 'nature', label: '案件性质' },
-  { key: 'cause', label: '案由' },
-  { key: 'resultType', label: '结果类型' },
+  { key: 'cause', label: '案由', required: true },
+  { key: 'resultType', label: '结果类型', required: true },
   { key: 'caseType', label: '案例类型' },
   { key: 'caseName', label: '案例名称' },
   { key: 'publishDate', label: '发布日期' },
@@ -39,9 +44,25 @@ for (const f of CASE_FIELDS) caseForm[f.key] = ''
 async function load() {
   loading.value = true
   try {
-    const r = await documentApi.list()
+    const r = await documentApi.list({
+      keyword: keyword.value.trim() || undefined,
+      page: page.value,
+      size: size.value
+    })
     docs.value = r.records || []
+    total.value = r.total ?? docs.value.length
   } catch (e) { /* 拦截器已提示 */ } finally { loading.value = false }
+}
+
+function onSearch() {
+  page.value = 1
+  load()
+}
+
+function onResetSearch() {
+  keyword.value = ''
+  page.value = 1
+  load()
 }
 
 function openUpload() {
@@ -52,6 +73,12 @@ function openUpload() {
 }
 
 function onFileChange(file, files) {
+  if (!file.raw || file.raw.size === 0) {
+    ElMessage.warning('文件内容为空')
+    uploadFile.value = null
+    uploadFileList.value = []
+    return
+  }
   uploadFile.value = file.raw || null
   uploadFileList.value = files.slice(-1)
 }
@@ -67,6 +94,7 @@ function onFileExceed() {
 
 async function onUpload() {
   if (!uploadFile.value) { ElMessage.warning('请选择文书文件'); return }
+  if (uploadFile.value.size === 0) { ElMessage.warning('文件内容为空'); return }
   uploading.value = true
   try {
     const formData = new FormData()
@@ -95,13 +123,28 @@ async function openDetail(row) {
 
 function openCaseEdit() {
   const info = detail.value?.caseInfo || {}
-  for (const f of CASE_FIELDS) caseForm[f.key] = info[f.key] || ''
+  for (const f of CASE_FIELDS) {
+    caseForm[f.key] = info[f.key] || ''
+    caseErrors[f.key] = ''
+  }
   caseEditVisible.value = true
 }
 
 async function onSaveCaseInfo() {
   if (!detail.value) return
-  if (!caseForm.caseNo) { ElMessage.warning('请填写案号'); return }
+  const errors = {}
+  for (const f of CASE_FIELDS) {
+    if (f.required && !String(caseForm[f.key] || '').trim()) {
+      errors[f.key] = `${f.label}不能为空`
+    }
+  }
+  for (const f of CASE_FIELDS) {
+    caseErrors[f.key] = errors[f.key] || ''
+  }
+  if (Object.keys(errors).length) {
+    ElMessage.warning(Object.values(errors).join('、'))
+    return
+  }
   caseSaving.value = true
   try {
     await documentApi.saveCaseInfo(detail.value.id, { caseInfo: { ...caseForm } })
@@ -122,6 +165,18 @@ onMounted(load)
         <el-button type="primary" @click="openUpload">上传文书</el-button>
       </div>
     </template>
+    <div class="toolbar">
+      <el-input
+        v-model="keyword"
+        placeholder="按标题/案号搜索"
+        clearable
+        style="width: 260px;"
+        @keyup.enter="onSearch"
+        @clear="onSearch"
+      />
+      <el-button type="primary" @click="onSearch">查询</el-button>
+      <el-button @click="onResetSearch">重置</el-button>
+    </div>
     <el-table :data="docs" empty-text="暂无文书">
       <el-table-column prop="title" label="文书标题" min-width="260" />
       <el-table-column prop="caseNo" label="案号 / 名称" min-width="180" />
@@ -132,6 +187,17 @@ onMounted(load)
         </template>
       </el-table-column>
     </el-table>
+    <div class="pager">
+      <el-pagination
+        v-model:current-page="page"
+        v-model:page-size="size"
+        :total="total"
+        :page-sizes="[10, 20, 50]"
+        layout="total, sizes, prev, pager, next"
+        @current-change="load"
+        @size-change="onSearch"
+      />
+    </div>
   </el-card>
 
   <el-dialog v-model="uploadVisible" title="上传文书" width="520px">
@@ -207,12 +273,19 @@ onMounted(load)
 
   <el-dialog v-model="caseEditVisible" title="编辑案件信息" width="720px">
     <el-form label-width="100px">
-      <el-form-item v-for="f in CASE_FIELDS" :key="f.key" :label="f.label">
+      <el-form-item
+        v-for="f in CASE_FIELDS"
+        :key="f.key"
+        :label="f.label"
+        :required="f.required"
+        :error="caseErrors[f.key]"
+      >
         <el-input
           v-model="caseForm[f.key]"
           :type="f.textarea ? 'textarea' : 'text'"
           :rows="f.textarea ? 3 : undefined"
           :placeholder="f.label"
+          @input="caseErrors[f.key] = ''"
         />
       </el-form-item>
     </el-form>
@@ -226,6 +299,8 @@ onMounted(load)
 <style scoped>
 .head { display: flex; justify-content: space-between; align-items: center; }
 .title { font-weight: 600; }
+.toolbar { display: flex; gap: 8px; margin-bottom: 12px; }
+.pager { display: flex; justify-content: flex-end; margin-top: 12px; }
 .reason-text { white-space: pre-wrap; line-height: 1.7; max-height: 280px; overflow: auto; }
 .pre-text { white-space: pre-wrap; line-height: 1.6; }
 .divider-btn { margin-left: 8px; }

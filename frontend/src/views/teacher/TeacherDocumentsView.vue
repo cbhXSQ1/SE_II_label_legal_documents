@@ -24,6 +24,12 @@ function openUpload() {
 }
 
 function onFileChange(file, files) {
+  if (!file.raw || file.raw.size === 0) {
+    ElMessage.warning('文件内容为空')
+    uploadFile.value = null
+    uploadFileList.value = []
+    return
+  }
   uploadFile.value = file.raw || null
   uploadFileList.value = files.slice(-1)
 }
@@ -39,6 +45,7 @@ function onFileExceed() {
 
 async function onUpload() {
   if (!uploadFile.value) { ElMessage.warning('请选择文书文件'); return }
+  if (uploadFile.value.size === 0) { ElMessage.warning('文件内容为空'); return }
   uploading.value = true
   try {
     const formData = new FormData()

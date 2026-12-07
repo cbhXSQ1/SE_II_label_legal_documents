@@ -25,4 +25,10 @@ public class ManagerTaskQueryStrategy implements TaskQueryStrategy {
     public PageResult<AnnotationTask> queryMyTasks(String accountId, SystemType system, int page, int size) {
         return taskRepository.findByManager(accountId, page, size);
     }
+
+    @Override
+    public PageResult<AnnotationTask> queryMyTasks(String accountId, SystemType system, String keyword,
+                                                   int page, int size) {
+        return taskRepository.findByManager(accountId, keyword, page, size);
+    }
 }

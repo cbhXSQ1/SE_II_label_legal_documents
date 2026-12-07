@@ -196,6 +196,7 @@ class TaskAppServiceTest {
         assertEquals(TaskStatus.DRAFT, rules.lastCurrent);
         assertEquals(TaskRule.TaskAction.PUBLISH, rules.lastAction);
         assertEquals(TaskStatus.PUBLISHED, tasks.lastStatusUpdate);
+        assertNotNull(tasks.tasks.get("t1").publishedAt());
         assertEquals(List.of("修改任务", "查看进度", "撤回任务"), result.allowedActions());
     }
 
@@ -227,6 +228,78 @@ class TaskAppServiceTest {
         assertEquals("arb2", tasks.assignments.get("t1").arbiterId());
         assertEquals(TaskRule.TaskAction.UPDATE, rules.lastAction);
         assertEquals(List.of("修改任务", "查看进度", "撤回任务"), result.allowedActions());
+    }
+
+    @Test
+    void updateChangesTaskName() {
+        tasks.put(task("t1", TaskStatus.PUBLISHED));
+
+        AppResult<Void> result = service.update("cred-mgr", "t1", new UpdateTaskCommand(
+                "改名后的任务", "新说明", null, null, null, null, null, null));
+
+        assertTrue(result.success());
+        assertEquals("改名后的任务", tasks.tasks.get("t1").name());
+        assertEquals("新说明", tasks.tasks.get("t1").description());
+    }
+
+    @Test
+    void updateRejectsBlankName() {
+        tasks.put(task("t1", TaskStatus.PUBLISHED));
+
+        AppResult<Void> result = service.update("cred-mgr", "t1", new UpdateTaskCommand(
+                "  ", null, null, null, null, null, null, null));
+
+        assertFalse(result.success());
+        assertEquals("任务名称不能为空", result.message());
+        assertEquals("合同标注", tasks.tasks.get("t1").name());
+    }
+
+    @Test
+    void updateRejectsPastDeadline() {
+        tasks.put(task("t1", TaskStatus.PUBLISHED));
+
+        AppResult<Void> result = service.update("cred-mgr", "t1", new UpdateTaskCommand(
+                null, null, "2020-01-01 10:00:00", null, null, null, null, null));
+
+        assertFalse(result.success());
+        assertEquals("截止时间不能早于当前时间", result.message());
+    }
+
+    @Test
+    void updateRejectsBlankDeadline() {
+        tasks.put(task("t1", TaskStatus.PUBLISHED));
+
+        AppResult<Void> result = service.update("cred-mgr", "t1", new UpdateTaskCommand(
+                null, null, " ", null, null, null, null, null));
+
+        assertFalse(result.success());
+        assertEquals("缺少：截止时间", result.message());
+    }
+
+    @Test
+    void createRejectsPastDeadline() {
+        AppResult<TaskIdView> result = service.create("cred-mgr", new CreateTaskCommand(
+                "合同标注", "说明", "2020-01-01 10:00:00", "v1.2", "d1",
+                List.of("a1", "a2"), "arb", false));
+
+        assertFalse(result.success());
+        assertEquals("截止时间不能早于当前时间", result.message());
+        assertTrue(tasks.tasks.isEmpty());
+    }
+
+    @Test
+    void myTasksReturnsPaginationMetadata() {
+        tasks.put(task("t1", TaskStatus.PUBLISHED));
+        tasks.put(new AnnotationTask("t2", SystemType.ANNOTATION, "其他任务", "", null, "v1.2",
+                List.of("d2"), List.of("a1"), "arb", TaskStatus.DRAFT, true, "mgr", null, null));
+
+        AppResult<TaskListView> result = service.myTasks("cred-mgr", SystemType.ANNOTATION, "其他", 1, 10);
+
+        assertTrue(result.success());
+        assertEquals(1, result.data().total());
+        assertEquals(1, result.data().page());
+        assertEquals(10, result.data().size());
+        assertEquals("t2", result.data().tasks().get(0).id());
     }
 
     @Test
@@ -624,10 +697,12 @@ class TaskAppServiceTest {
         public void updateStatus(String taskId, TaskStatus status, String operatorId, LocalDateTime time) {
             AnnotationTask old = tasks.get(taskId);
             lastStatusUpdate = status;
+            LocalDateTime publishedAt = status == TaskStatus.PUBLISHED && old.publishedAt() == null
+                    ? time : old.publishedAt();
             tasks.put(taskId, new AnnotationTask(taskId, old.system(), old.name(), old.description(),
                     old.deadline(), old.guideVersion(), old.documentIds(), old.annotatorIds(),
                     old.arbiterId(), status, old.draftAllowed(), old.publisherId(),
-                    old.publishedAt(), old.withdrawReason()));
+                    publishedAt, old.withdrawReason()));
         }
 
         @Override
@@ -687,6 +762,20 @@ class TaskAppServiceTest {
         public PageResult<AnnotationTask> findByManager(String managerId, int page, int size) {
             managerQueried = true;
             return page(tasks.values().stream().filter(t -> managerId.equals(t.publisherId())).toList(), page, size);
+        }
+
+        @Override
+        public PageResult<AnnotationTask> findByManager(String managerId, String keyword, int page, int size) {
+            managerQueried = true;
+            String query = keyword == null ? "" : keyword;
+            return page(tasks.values().stream()
+                    .filter(t -> managerId.equals(t.publisherId()))
+                    .filter(t -> contains(t.name(), query) || contains(t.description(), query))
+                    .toList(), page, size);
+        }
+
+        private static boolean contains(String value, String query) {
+            return value != null && value.contains(query);
         }
 
         @Override

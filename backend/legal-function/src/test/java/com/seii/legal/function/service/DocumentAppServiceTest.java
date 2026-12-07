@@ -299,7 +299,7 @@ class DocumentAppServiceTest {
         AppResult<Void> result = service.saveCaseInfo("cred-1", "doc-1", new SaveCaseInfoCommand(view));
 
         assertFalse(result.success());
-        assertEquals("案号、裁判法院", result.message());
+        assertEquals("案号不能为空、裁判法院不能为空", result.message());
         assertEquals(0, documents.caseInfoSaveCalls);
     }
 

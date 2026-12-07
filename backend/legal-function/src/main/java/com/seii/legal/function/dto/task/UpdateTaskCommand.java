@@ -3,6 +3,7 @@ package com.seii.legal.function.dto.task;
 import java.util.List;
 
 public record UpdateTaskCommand(
+        String name,
         String description,
         String deadline,
         List<String> annotatorIds,
@@ -17,6 +18,6 @@ public record UpdateTaskCommand(
             String deadline,
             List<String> annotatorIds,
             String arbiterId) {
-        this(description, deadline, annotatorIds, arbiterId, null, null, null);
+        this(null, description, deadline, annotatorIds, arbiterId, null, null, null);
     }
 }

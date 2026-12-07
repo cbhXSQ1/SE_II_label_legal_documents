@@ -199,7 +199,11 @@ public class DocumentAppService {
                 command.caseInfo().toEntity(), documentId, false, true, auth.user().accountId(), now);
         List<String> missing = taskRule.checkCaseInfo(document.documentType(), caseInfo);
         if (missing != null && !missing.isEmpty()) {
-            return AppResult.fail(String.join("、", missing));
+            String message = missing.stream()
+                    .map(item -> item + "不能为空")
+                    .reduce((left, right) -> left + "、" + right)
+                    .orElse("案件信息不能为空");
+            return AppResult.fail(message);
         }
         documentRepository.saveCaseInfo(documentId, caseInfo, false, true, auth.user().accountId(), now);
         return AppResult.ok(null);

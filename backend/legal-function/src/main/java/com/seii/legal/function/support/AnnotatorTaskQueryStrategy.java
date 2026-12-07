@@ -25,4 +25,10 @@ public class AnnotatorTaskQueryStrategy implements TaskQueryStrategy {
     public PageResult<AnnotationTask> queryMyTasks(String accountId, SystemType system, int page, int size) {
         return taskRepository.findByAnnotator(accountId, page, size);
     }
+
+    @Override
+    public PageResult<AnnotationTask> queryMyTasks(String accountId, SystemType system, String keyword,
+                                                   int page, int size) {
+        return taskRepository.findByAnnotator(accountId, keyword, page, size);
+    }
 }

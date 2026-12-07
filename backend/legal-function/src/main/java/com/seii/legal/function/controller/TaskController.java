@@ -66,9 +66,10 @@ public class TaskController {
     @GetMapping("/my")
     public AppResult<TaskListView> myTasks(@RequestHeader("Authorization") String credential,
                                           @RequestParam(value = "system", required = false) SystemType system,
+                                          @RequestParam(value = "keyword", required = false) String keyword,
                                           @RequestParam(value = "page", defaultValue = "1") int page,
                                           @RequestParam(value = "size", defaultValue = "20") int size) {
-        return taskAppService.myTasks(credential, system, page, size);
+        return taskAppService.myTasks(credential, system, keyword, page, size);
     }
 
     @GetMapping("/{id}")

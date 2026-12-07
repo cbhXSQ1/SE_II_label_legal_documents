@@ -38,8 +38,11 @@ public class FileController {
             @RequestParam(value = "type", required = false) String type,
             @RequestParam(value = "uploaderId", required = false) String uploaderId,
             @RequestHeader(value = "X-Account-Id", required = false) String accountIdHeader) {
-        if (file == null || file.isEmpty()) {
+        if (file == null) {
             return AppResult.fail("请选择要上传的文件");
+        }
+        if (file.isEmpty()) {
+            return AppResult.fail("文件内容为空");
         }
         String fileName = fileName(file.getOriginalFilename());
         String format = format(fileName, file.getContentType());
