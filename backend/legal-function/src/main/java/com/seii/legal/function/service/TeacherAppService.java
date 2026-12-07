@@ -636,10 +636,21 @@ public class TeacherAppService {
         if (command.score() == null && answer.score() <= 0) {
             return AppResult.fail("请先录入得分");
         }
+        if (command.score() != null && (command.score() < 0 || command.score() > 100)) {
+            return AppResult.fail("得分应在0-100之间");
+        }
         if (blank(command.feedback())) {
             return AppResult.fail("请填写反馈内容");
         }
-        String content = command.feedback();
+        String content = command.feedback().trim();
+        double effectiveScore = command.score() == null ? answer.score() : command.score();
+        // 重复提交同样的反馈（内容与得分都未变化）时保持幂等：
+        // 不重复更新状态，也不重复发送 TEACHER_FEEDBACK 通知。
+        TeacherFeedback previous = teachingRepository.findTeacherFeedback(command.answerId()).orElse(null);
+        if (previous != null && content.equals(previous.content())
+                && Double.compare(effectiveScore, answer.score()) == 0) {
+            return AppResult.ok(null);
+        }
         if (command.score() != null) {
             teachingRepository.updateAnswerScore(command.answerId(), command.score());
         }
