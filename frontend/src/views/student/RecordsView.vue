@@ -85,7 +85,7 @@ onMounted(load)
     </el-table>
   </el-card>
 
-  <el-dialog v-model="detailVisible" title="作答差异与反馈" width="920px">
+  <el-dialog v-model="detailVisible" title="作答差异与反馈" width="min(920px, 94vw)" class="records-detail-dialog">
     <template v-if="detail">
       <p><b>系统反馈：</b>{{ detail.systemFeedback || '—' }}</p>
       <p><b>教师反馈：</b>{{ detail.teacherFeedback?.content || '教师还没有填写反馈' }}</p>
@@ -93,30 +93,38 @@ onMounted(load)
         <b>用时：</b>{{ formatDuration(detail.timing.durationSeconds) }}
         <span v-if="detail.timing.startedAt">（开始 {{ formatTime(detail.timing.startedAt) }}，完成 {{ formatTime(detail.timing.completedAt) }}）</span>
       </p>
-      <el-table v-if="detail.items?.length" :data="detail.items" size="small" class="mb">
+      <el-table v-if="detail.items?.length" :data="detail.items" size="small" :max-height="360" border class="mb">
         <el-table-column prop="stem" label="题目" min-width="180" />
         <el-table-column prop="type" label="题型" width="90" />
-        <el-table-column label="作答" width="140">
-          <template #default="{ row }">{{ formatAnswer(row.answer) }}</template>
+        <el-table-column label="作答" min-width="180">
+          <template #default="{ row }">
+            <div class="answer-cell">{{ formatAnswer(row.answer) }}</div>
+          </template>
         </el-table-column>
         <el-table-column prop="score" label="得分" width="70" />
         <el-table-column prop="questionVersion" label="题目版本" width="90" />
-        <el-table-column label="差异" min-width="180">
+        <el-table-column label="差异" min-width="200">
           <template #default="{ row }">
-            <div v-for="(d, i) in row.differences || []" :key="i">
-              {{ d.type }}：{{ d.object }}（标准 {{ d.valueA }} / 学生 {{ d.valueB }}）
+            <div class="answer-cell">
+              <div v-for="(d, i) in row.differences || []" :key="i">
+                {{ d.type }}：{{ d.object }}（标准 {{ d.valueA }} / 学生 {{ d.valueB }}）
+              </div>
+              <span v-if="!(row.differences || []).length">无</span>
             </div>
-            <span v-if="!(row.differences || []).length">无</span>
           </template>
         </el-table-column>
-        <el-table-column label="标准答案" min-width="140">
-          <template #default="{ row }">{{ row.standardAnswer ? formatAnswer(row.standardAnswer) : '截止后显示' }}</template>
+        <el-table-column label="标准答案" min-width="180">
+          <template #default="{ row }">
+            <div class="answer-cell">{{ row.standardAnswer ? formatAnswer(row.standardAnswer) : '截止后显示' }}</div>
+          </template>
         </el-table-column>
       </el-table>
       <template v-if="!detail.items?.length">
         <p><b>差异明细：</b></p>
         <div v-if="detail.differences?.length">
-          <div v-for="(d, i) in detail.differences" :key="i" class="diff">{{ d.type }}：{{ d.object }}（标准 {{ d.valueA }} / 学生 {{ d.valueB }}）{{ d.note }}</div>
+          <div v-for="(d, i) in detail.differences" :key="i" class="diff answer-cell">
+            {{ d.type }}：{{ d.object }}（标准 {{ d.valueA }} / 学生 {{ d.valueB }}）{{ d.note }}
+          </div>
         </div>
         <el-empty v-else description="无差异" />
       </template>
@@ -124,4 +132,21 @@ onMounted(load)
   </el-dialog>
 </template>
 
-<style scoped>.title { font-weight: 600; } .mb { margin-bottom: 12px; }</style>
+<style scoped>
+.title { font-weight: 600; }
+.mb { margin-bottom: 12px; }
+.answer-cell {
+  max-height: 104px;
+  overflow: auto;
+  word-break: break-word;
+  white-space: pre-wrap;
+}
+</style>
+
+<style>
+/* 弹窗整体不超过视口，长内容在弹窗内滚动 */
+.records-detail-dialog .el-dialog__body {
+  max-height: 70vh;
+  overflow: auto;
+}
+</style>

@@ -1,12 +1,13 @@
 <script setup>
 import { ref, computed, onMounted } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRouter, useRoute } from 'vue-router'
 import { useAuthStore } from '@/store/auth'
 import { authApi } from '@/api'
 import { SYSTEMS } from '@/utils/dict'
 
 const auth = useAuthStore()
 const router = useRouter()
+const route = useRoute()
 const loading = ref(true)
 const data = ref({ name: '', options: [], currentSystem: null, currentIdentity: null })
 
@@ -21,7 +22,10 @@ const grouped = computed(() => {
 
 async function enter(system, identity) {
   await auth.select(system, identity)
-  router.push('/')
+  const redirect = typeof route.query.redirect === 'string' && route.query.redirect.startsWith('/')
+    ? route.query.redirect
+    : '/'
+  router.push(redirect)
 }
 
 onMounted(async () => {

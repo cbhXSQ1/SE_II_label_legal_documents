@@ -25,8 +25,29 @@ function handleAuthExpired(message) {
     ElMessage.error(message || '登录已失效，请重新登录')
   }
   if (!location.pathname.startsWith('/login')) {
-    location.replace('/login')
+    // 保留当前页面路径，登录后可回到原页面
+    const current = location.pathname + location.search + location.hash
+    location.replace('/login?redirect=' + encodeURIComponent(current))
   }
+}
+
+// 把 Axios/网络层错误统一转成中文，避免把 "Network Error" 之类英文透出给用户
+function chineseErrorMessage(err) {
+  const data = err?.response?.data
+  const raw = (data && typeof data === 'object' ? data.message : data)
+    || (typeof err?.message === 'string' ? err.message : '')
+    || ''
+  // 业务错误通常已是中文，可直接展示；其余一律使用中文兜底文案
+  if (typeof raw === 'string' && /[\u4e00-\u9fa5]/.test(raw)) {
+    return raw
+  }
+  if (!err?.response) {
+    if (err?.code === 'ECONNABORTED' || /timeout/i.test(String(err?.message || ''))) {
+      return '请求超时，请重试'
+    }
+    return '网络连接失败，请重试'
+  }
+  return '请求失败，请重试'
 }
 
 // 请求拦截：带上登录凭证
@@ -68,8 +89,8 @@ instance.interceptors.response.use(
     return res.data
   },
   (err) => {
-    const msg = err?.response?.data?.message || err?.message || '网络连接失败，请重试'
-    if (err?.response?.status === 401 || String(msg).includes('登录已失效')) {
+    const msg = chineseErrorMessage(err)
+    if (err?.response?.status === 401 || String(err?.response?.data?.message || err?.message || '').includes('登录已失效')) {
       handleAuthExpired(msg)
       return Promise.reject(err)
     }

@@ -1,10 +1,11 @@
 <script setup>
-import { ref, reactive, computed, onMounted } from 'vue'
-import { useRoute } from 'vue-router'
+import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { studentApi } from '@/api'
 
 const route = useRoute()
+const router = useRouter()
 const exerciseId = computed(() => route.query.exerciseId || '')
 const loading = ref(false)
 const exercise = ref(null)
@@ -15,6 +16,9 @@ const savingDraft = ref(false)
 const savedAt = ref('')
 const startedAt = ref('')
 const startedAtMs = ref(Date.now())
+const submittedResult = ref(null)
+// 记录一次“干净”作答快照：与当前作答不同即视为未保存修改
+const cleanSnapshot = ref(JSON.stringify({ answers: {}, annotationAnswers: {} }))
 
 const SECTION_LABELS = { cut: '切分', element: '要素', relation: '关系', diagram: '图示' }
 
@@ -41,9 +45,12 @@ function annotationSections(q) {
   return []
 }
 function isAnnotation(q) { return annotationSections(q).length > 0 }
-function isObjective(q) { return questionType(q) !== 'other' }
 function optionLetter(index) { return String.fromCharCode(65 + index) }
 
+// 提交时沿用“按逗号/分号/换行切分”的评阅口径；草稿则保存原始输入，二者互不污染
+function annotationTokens(raw) {
+  return String(raw || '').split(/[\n,，;；]+/).map((item) => item.trim()).filter(Boolean)
+}
 function answerContent(q) {
   const key = questionKey(q)
   if (isAnnotation(q)) {
@@ -51,8 +58,7 @@ function answerContent(q) {
     const payload = {}
     let filled = false
     for (const section of annotationSections(q)) {
-      const tokens = String(value[section] || '')
-        .split(/[\n,，;；]+/).map((item) => item.trim()).filter(Boolean)
+      const tokens = annotationTokens(value[section])
       payload[section] = tokens
       if (tokens.length) filled = true
     }
@@ -67,6 +73,24 @@ function buildAnswers() {
     questionId: questionKey(q),
     content: answerContent(q)
   }))
+}
+
+// 标注题草稿保留用户原始文本（不切成数组再拼回），避免逗号/换行被改写
+function buildDraftAnswers() {
+  return (exercise.value?.questions || []).map((q) => {
+    if (!isAnnotation(q)) {
+      return { questionId: questionKey(q), content: answerContent(q) }
+    }
+    const value = annotationAnswers[questionKey(q)] || {}
+    const payload = {}
+    let filled = false
+    for (const section of annotationSections(q)) {
+      const raw = String(value[section] || '')
+      payload[section] = raw
+      if (raw.trim()) filled = true
+    }
+    return { questionId: questionKey(q), content: filled ? JSON.stringify(payload) : '' }
+  })
 }
 
 function initAnnotation(q) {
@@ -86,6 +110,7 @@ function hydrateDraft(draft) {
         const parsed = JSON.parse(item.content || '{}')
         for (const section of annotationSections(q)) {
           const value = parsed[section]
+          // 旧草稿存的是数组，只能按行还原；新草稿直接保存原始文本
           annotationAnswers[questionKey(q)][section] = Array.isArray(value)
             ? value.join('\n') : String(value || '')
         }
@@ -97,74 +122,207 @@ function hydrateDraft(draft) {
   if (draft?.savedAt) savedAt.value = String(draft.savedAt).replace('T', ' ').slice(0, 19)
 }
 
+function clearAnswers() {
+  Object.keys(answers).forEach((key) => delete answers[key])
+  Object.keys(annotationAnswers).forEach((key) => delete annotationAnswers[key])
+  for (const q of exercise.value?.questions || []) initAnnotation(q)
+}
+
+function snapshot() {
+  return JSON.stringify({ answers, annotationAnswers })
+}
+function markClean() {
+  cleanSnapshot.value = snapshot()
+}
+const isDirty = computed(() => snapshot() !== cleanSnapshot.value)
+
+const submitted = computed(() => !!submittedResult.value)
+const formDisabled = computed(() => submitted.value || overdue.value)
+const deadlineDate = computed(() => {
+  const raw = exercise.value?.deadline
+  if (!raw) return null
+  const date = new Date(String(raw).replace(' ', 'T'))
+  return Number.isNaN(date.getTime()) ? null : date
+})
+const overdue = computed(() => {
+  if (!exercise.value) return false
+  if (typeof exercise.value.overdue === 'boolean') return exercise.value.overdue
+  return !!deadlineDate.value && deadlineDate.value.getTime() < Date.now()
+})
+const pageTitle = computed(() => (exercise.value?.name ? `作答：${exercise.value.name}` : '作答'))
+const emptyDescription = computed(() => (exerciseId.value
+  ? '练习任务不存在或加载失败，请从练习任务列表重新进入'
+  : '请选择练习任务'))
+const scoreText = computed(() => {
+  const score = submittedResult.value?.score
+  return score == null ? '—' : String(score)
+})
+
+function pickLatestSubmitted(list) {
+  if (!Array.isArray(list)) return null
+  return list
+    .filter((item) => item && item.status !== 'DRAFT'
+      && (!item.exerciseId || item.exerciseId === exerciseId.value))
+    .sort((a, b) => String(b.submittedAt || '').localeCompare(String(a.submittedAt || '')))[0] || null
+}
+
 async function load() {
-  if (!exerciseId.value) return
+  if (!exerciseId.value) {
+    exercise.value = null
+    submittedResult.value = null
+    loading.value = false
+    return
+  }
   loading.value = true
+  submittedResult.value = null
   try {
     exercise.value = await studentApi.exerciseDetail(exerciseId.value)
-    for (const q of exercise.value.questions || []) initAnnotation(q)
-    const draft = await studentApi.answerDraft(exerciseId.value).catch(() => null)
-    if (draft) hydrateDraft(draft)
+    clearAnswers()
+    const history = await studentApi.answers({ exerciseId: exerciseId.value }, { silent: true }).catch(() => null)
+    const latest = pickLatestSubmitted(history?.answers)
+    if (latest) {
+      submittedResult.value = {
+        answerId: latest.answerId || latest.id || '',
+        score: latest.score,
+        status: latest.status || '已提交',
+        systemFeedback: latest.feedback || latest.systemFeedback || ''
+      }
+      savedAt.value = ''
+    } else {
+      const draft = await studentApi.answerDraft(exerciseId.value).catch(() => null)
+      if (draft) hydrateDraft(draft)
+    }
     startedAt.value = localDateTime()
     startedAtMs.value = Date.now()
+    markClean()
   } catch (e) { /* 拦截器已提示 */ } finally { loading.value = false }
 }
 
-async function onSaveDraft() {
-  if (!exerciseId.value) return
+async function persistDraft(silent = false) {
+  if (!exerciseId.value || submitted.value || overdue.value || savingDraft.value) return
+  const signature = snapshot()
+  const answersPayload = buildDraftAnswers()
   savingDraft.value = true
   try {
-    const r = await studentApi.answerDraftSave({ exerciseId: exerciseId.value, answers: buildAnswers() })
+    const r = await studentApi.answerDraftSave({ exerciseId: exerciseId.value, answers: answersPayload })
     savedAt.value = r?.savedAt ? String(r.savedAt).replace('T', ' ').slice(0, 19) : new Date().toLocaleString()
-    ElMessage.success('草稿已保存')
-  } catch (e) { /* 拦截器已提示 */ } finally { savingDraft.value = false }
+    // 只把请求发出时的内容标记为已保存，请求期间的新输入仍视为未保存
+    cleanSnapshot.value = signature
+    if (!silent) ElMessage.success('草稿已保存')
+  } catch (e) {
+    if (!silent) { /* 拦截器已提示 */ }
+  } finally { savingDraft.value = false }
 }
+function onSaveDraft() { return persistDraft(false) }
 
 async function onSubmit() {
-  const questions = exercise.value?.questions || []
-  const unanswered = questions.filter((q) => !answerContent(q))
-  if (unanswered.length > 0) {
-    try {
-      await ElMessageBox.confirm(
-        '以下题目还没有作答：' + unanswered.map((q, index) => index + 1).join('、') + '。仍要提交吗？未作答题目按 0 分。',
-        '存在未作答题目',
-        { type: 'warning', confirmButtonText: '仍然提交', cancelButtonText: '继续作答' }
-      )
-    } catch (e) { return }
-  }
+  if (submitting.value || submitted.value || overdue.value) return
+  // 从点击开始即加锁，避免确认弹窗期间重复点击造成重复提交
   submitting.value = true
   try {
+    const questions = exercise.value?.questions || []
+    const unanswered = questions.filter((q) => !answerContent(q))
+    if (unanswered.length > 0) {
+      try {
+        await ElMessageBox.confirm(
+          '以下题目还没有作答：' + unanswered.map((q, index) => index + 1).join('、') + '。仍要提交吗？未作答题目按 0 分。',
+          '存在未作答题目',
+          { type: 'warning', confirmButtonText: '仍然提交', cancelButtonText: '继续作答' }
+        )
+      } catch (e) { return }
+    }
+    if (submitted.value || overdue.value) return
     const durationSeconds = Math.max(0, Math.round((Date.now() - startedAtMs.value) / 1000))
     const payload = {
       exerciseId: exerciseId.value,
       answers: buildAnswers(),
-      requestId: 'req-' + Date.now(),
+      requestId: 'req-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8),
       startedAt: startedAt.value,
       durationSeconds
     }
     const r = await studentApi.answerSubmit(payload)
+    submittedResult.value = {
+      answerId: r?.answerId || '',
+      score: r?.score,
+      status: r?.status || '已提交',
+      systemFeedback: r?.systemFeedback || ''
+    }
+    clearAnswers()
+    savedAt.value = ''
+    markClean()
     ElMessage.success('提交成功，得分 ' + r.score)
     if (r.systemFeedback) ElMessage.info(r.systemFeedback)
-    await load()
   } catch (e) { /* 拦截器已提示 */ } finally { submitting.value = false }
 }
-onMounted(load)
+
+function startRedo() {
+  submittedResult.value = null
+  clearAnswers()
+  savedAt.value = ''
+  startedAt.value = localDateTime()
+  startedAtMs.value = Date.now()
+  markClean()
+  ElMessage.info('已开始新的作答')
+}
+
+function goExercises() {
+  router.push('/student/exercises')
+}
+
+function onBeforeUnload(event) {
+  if (!isDirty.value || submitted.value || overdue.value) return
+  event.preventDefault()
+  event.returnValue = ''
+  return ''
+}
+
+let autoSaveTimer = null
+onMounted(() => {
+  load()
+  window.addEventListener('beforeunload', onBeforeUnload)
+  autoSaveTimer = setInterval(() => {
+    if (isDirty.value) persistDraft(true)
+  }, 60000)
+})
+onBeforeUnmount(() => {
+  window.removeEventListener('beforeunload', onBeforeUnload)
+  if (autoSaveTimer) clearInterval(autoSaveTimer)
+  autoSaveTimer = null
+})
 </script>
 
 <template>
   <el-card shadow="never" v-loading="loading">
-    <template #header><span class="title">作答：{{ exercise?.name || '' }}</span></template>
-    <el-empty v-if="!exercise" description="请从练习任务进入作答" />
+    <template #header><span class="title">{{ pageTitle }}</span></template>
+    <el-empty v-if="!exercise" :description="emptyDescription" />
+    <div v-else-if="submitted">
+      <el-result icon="success" title="已提交" :sub-title="`得分 ${scoreText} · ${submittedResult.status}`">
+        <template #extra>
+          <el-button v-if="exercise.allowRedo && !overdue" type="primary" @click="startRedo">再次作答</el-button>
+          <el-button @click="goExercises">返回练习列表</el-button>
+        </template>
+      </el-result>
+      <p v-if="submittedResult.systemFeedback" class="feedback"><b>系统反馈：</b>{{ submittedResult.systemFeedback }}</p>
+    </div>
     <div v-else>
+      <el-alert
+        v-if="overdue"
+        class="overdue-tip"
+        type="warning"
+        show-icon
+        :closable="false"
+        title="该练习已截止，不能再作答或提交"
+        description="如需补交，请联系任课教师重新开放练习任务。"
+      />
       <div v-for="(q, qi) in exercise.questions" :key="questionKey(q)" class="q">
         <div class="stem">{{ qi + 1 }}. {{ q.stem }}</div>
-        <el-radio-group v-if="questionType(q) === 'single'" v-model="answers[questionKey(q)]">
+        <el-radio-group v-if="questionType(q) === 'single'" v-model="answers[questionKey(q)]" :disabled="formDisabled">
           <el-radio v-for="(o, i) in q.options || []" :key="i" :value="optionLetter(i)">{{ optionLetter(i) }}. {{ o }}</el-radio>
         </el-radio-group>
-        <el-checkbox-group v-else-if="questionType(q) === 'multiple'" v-model="answers[questionKey(q)]">
+        <el-checkbox-group v-else-if="questionType(q) === 'multiple'" v-model="answers[questionKey(q)]" :disabled="formDisabled">
           <el-checkbox v-for="(o, i) in q.options || []" :key="i" :value="optionLetter(i)">{{ optionLetter(i) }}. {{ o }}</el-checkbox>
         </el-checkbox-group>
-        <el-radio-group v-else-if="questionType(q) === 'judgement'" v-model="answers[questionKey(q)]">
+        <el-radio-group v-else-if="questionType(q) === 'judgement'" v-model="answers[questionKey(q)]" :disabled="formDisabled">
           <el-radio value="正确">正确</el-radio>
           <el-radio value="错误">错误</el-radio>
         </el-radio-group>
@@ -176,11 +334,19 @@ onMounted(load)
               v-model="annotationAnswers[questionKey(q)][section]"
               type="textarea"
               :rows="2"
+              :disabled="formDisabled"
               :placeholder="'每行一个' + SECTION_LABELS[section] + '结果'"
             />
           </div>
         </div>
-        <el-input v-else v-model="answers[questionKey(q)]" type="textarea" :rows="3" placeholder="填写作答内容" />
+        <el-input
+          v-else
+          v-model="answers[questionKey(q)]"
+          type="textarea"
+          :rows="3"
+          :disabled="formDisabled"
+          placeholder="填写作答内容"
+        />
         <el-alert
           v-if="q.standardAnswer"
           class="standard"
@@ -191,18 +357,24 @@ onMounted(load)
       </div>
       <el-divider />
       <div class="actions">
-        <el-button :loading="savingDraft" @click="onSaveDraft">保存草稿</el-button>
-        <el-button type="primary" :loading="submitting" @click="onSubmit">提交</el-button>
+        <el-button :loading="savingDraft" :disabled="formDisabled" @click="onSaveDraft">保存草稿</el-button>
+        <el-button type="primary" :loading="submitting" :disabled="formDisabled" @click="onSubmit">提交</el-button>
         <span v-if="savedAt" class="saved-at">草稿保存于 {{ savedAt }}</span>
       </div>
     </div>
   </el-card>
 </template>
 
-<style scoped>.title { font-weight: 600; } .q { padding: 12px 0; border-bottom: 1px dashed #f0f0f0; } .stem { font-weight: 600; margin-bottom: 8px; }
+<style scoped>
+.title { font-weight: 600; }
+.q { padding: 12px 0; border-bottom: 1px dashed #f0f0f0; }
+.stem { font-weight: 600; margin-bottom: 8px; }
 .actions { display: flex; align-items: center; gap: 12px; }
 .saved-at { color: #909399; font-size: 12px; }
 .anno-q { display: flex; flex-direction: column; gap: 8px; }
 .anno-section { display: flex; gap: 10px; align-items: flex-start; }
 .anno-label { width: 48px; color: #606266; font-size: 13px; line-height: 32px; }
-.standard { margin-top: 8px; }</style>
+.standard { margin-top: 8px; }
+.overdue-tip { margin-bottom: 12px; }
+.feedback { margin: 0 auto; max-width: 560px; text-align: center; color: #606266; }
+</style>

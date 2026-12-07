@@ -40,6 +40,8 @@ export function createMockAdapter(db) {
             url,
             body,
             params,
+            // 兼容 handler 里使用 ctx.query 读取查询参数
+            query: params,
             headers: config.headers || {},
             db
           }

@@ -278,7 +278,7 @@ const seed = {
     { id: 'q2', classId: 'c1', teacherId: 'u2', type: '切割', stem: '请对裁判理由部分进行切分', difficulty: '中', points: ['kp3'], options: [], answer: null, version: 1, status: '已发布' }
   ],
   exercises: [
-    { id: 'e1', teacherId: 'u2', name: '第一次理解确认练习', description: '指南学习后确认理解', deadline: '2026-10-20 23:59', allowRedo: true, guideVersion: 'v1.2', classId: 'c1', questionIds: ['q1'], status: '已发布', publishedAt: '2026-09-21 09:00' }
+    { id: 'e1', teacherId: 'u2', name: '第一次理解确认练习', description: '指南学习后确认理解', deadline: '2027-06-30 23:59', allowRedo: true, guideVersion: 'v1.2', classId: 'c1', questionIds: ['q1'], status: '已发布', publishedAt: '2026-09-21 09:00' }
   ],
   answers: [
     { id: 'a1', studentId: 'u5', exerciseId: 'e1', score: 87.5, status: '已批改', submittedAt: '2026-09-22 20:18', differences: [{ dimension: '标签选择', object: 'P4', standard: 'SM', student: 'SF', note: '类型不一致' }], systemFeedback: '整体良好', teacherFeedback: { teacher: '赵老师', time: '2026-09-22 21:05', text: '注意道义概念是规范判断标志' } }
