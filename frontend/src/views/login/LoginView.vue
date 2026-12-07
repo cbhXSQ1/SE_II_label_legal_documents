@@ -87,10 +87,13 @@ async function onSubmitApply() {
 </template>
 
 <style scoped>
-.login-page { height: 100%; display: flex; align-items: center; justify-content: center; background: linear-gradient(135deg, #1f2d3d 0%, #409eff 100%); }
-.login-card { width: 400px; padding: 12px 8px; }
-.title { font-size: 18px; font-weight: 700; text-align: center; }
-.subtitle { text-align: center; color: #909399; font-size: 13px; margin: 6px 0 18px; }
+.login-page { height: 100%; display: flex; align-items: center; justify-content: center;
+  background: radial-gradient(1100px 600px at 18% 8%, #2b4a72 0%, transparent 55%),
+              radial-gradient(900px 500px at 85% 90%, #1e4b8f 0%, transparent 55%),
+              linear-gradient(135deg, #16202e 0%, #1f4f8a 55%, #409eff 100%); }
+.login-card { width: 400px; border-radius: 14px; padding: 20px 16px; box-shadow: 0 18px 44px rgba(0, 21, 41, .30); }
+.title { font-size: 20px; font-weight: 700; text-align: center; color: #1f2d3d; }
+.subtitle { text-align: center; color: #909399; font-size: 13px; margin: 8px 0 22px; }
 .w-full { width: 100%; }
 .foot { margin-top: 14px; display: flex; justify-content: space-between; align-items: center; }
 .hint { font-size: 12px; color: #c0c4cc; }
