@@ -24,6 +24,9 @@ function formatAnswer(value) {
   try {
     const parsed = JSON.parse(text)
     if (Array.isArray(parsed)) return parsed.join('、')
+    if (parsed && typeof parsed === 'object' && Object.keys(parsed).length === 1 && 'answer' in parsed) {
+      return String(parsed.answer)
+    }
     const parts = Object.entries(parsed)
       .map(([key, item]) => `${SECTION_LABELS[key] || key}：${Array.isArray(item) ? item.join('、') : item}`)
     return parts.join('；')
@@ -82,7 +85,7 @@ onMounted(load)
     </el-table>
   </el-card>
 
-  <el-dialog v-model="detailVisible" title="作答差异与反馈" width="720px">
+  <el-dialog v-model="detailVisible" title="作答差异与反馈" width="920px">
     <template v-if="detail">
       <p><b>系统反馈：</b>{{ detail.systemFeedback || '—' }}</p>
       <p><b>教师反馈：</b>{{ detail.teacherFeedback?.content || '教师还没有填写反馈' }}</p>
