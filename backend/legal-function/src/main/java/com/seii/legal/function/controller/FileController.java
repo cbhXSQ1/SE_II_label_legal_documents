@@ -3,6 +3,7 @@ package com.seii.legal.function.controller;
 import com.seii.legal.common.result.AppResult;
 import com.seii.legal.data.entity.StoredFile;
 import com.seii.legal.data.repository.FileRepository;
+import com.seii.legal.function.support.FileUploadValidator;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
@@ -38,8 +39,11 @@ public class FileController {
             @RequestParam(value = "type", required = false) String type,
             @RequestParam(value = "uploaderId", required = false) String uploaderId,
             @RequestHeader(value = "X-Account-Id", required = false) String accountIdHeader) {
-        if (file == null || file.isEmpty()) {
+        if (file == null || (file.isEmpty() && file.getOriginalFilename() == null)) {
             return AppResult.fail("请选择要上传的文件");
+        }
+        if (file.isEmpty()) {
+            return AppResult.fail(FileUploadValidator.EMPTY_CONTENT);
         }
         String fileName = fileName(file.getOriginalFilename());
         String format = format(fileName, file.getContentType());
@@ -49,8 +53,13 @@ public class FileController {
         } catch (IOException exception) {
             return AppResult.fail("文件读取失败");
         }
-        String uploader = firstNonBlank(uploaderId, accountIdHeader, DEFAULT_UPLOADER);
         String fileType = firstNonBlank(type, "OTHER");
+        String invalid = FileUploadValidator.validateUpload(
+                fileType, fileName, file.getContentType(), content);
+        if (invalid != null) {
+            return AppResult.fail(invalid);
+        }
+        String uploader = firstNonBlank(uploaderId, accountIdHeader, DEFAULT_UPLOADER);
         String fileId = fileRepository.save(fileName, format, content, uploader,
                 LocalDateTime.now(), fileType);
         return AppResult.ok(new FileUploadResult(fileId, fileName, format));

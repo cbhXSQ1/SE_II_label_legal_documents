@@ -1,5 +1,12 @@
 import { saveSession, clearSession } from '@/utils/session'
 import { IDENTITY_SYSTEM } from '@/utils/dict'
+import {
+  DOCUMENT_EXTENSIONS,
+  DOCUMENT_UNSUPPORTED,
+  MATERIAL_EXTENSIONS,
+  MATERIAL_UNSUPPORTED,
+  extensionOf
+} from '@/utils/uploadRules'
 import { describeIdentity, accountOptions, makeSession, requireSession } from './db'
 
 const ok = (data, allowedActions = []) => ({ success: true, message: '成功', data, allowedActions })
@@ -577,8 +584,16 @@ function fileUpload(ctx) {
   const r = requireSession(ctx)
   if (r.fail) return fail(r.message)
   const file = ctx.body && ctx.body.file
-  const name = (file && file.name) || '上传文件.docx'
-  return ok({ fileId: 'f' + Date.now(), fileName: name, format: 'docx' })
+  const type = (ctx.body && ctx.body.type) || 'OTHER'
+  const name = (file && file.name) || (type === 'DOCUMENT' ? '上传文件.docx' : '上传文件.pdf')
+  const ext = extensionOf(name)
+  if (type === 'DOCUMENT' && (!ext || !DOCUMENT_EXTENSIONS.includes(ext))) {
+    return fail(DOCUMENT_UNSUPPORTED)
+  }
+  if (type === 'MATERIAL' && (!ext || !MATERIAL_EXTENSIONS.includes(ext))) {
+    return fail(MATERIAL_UNSUPPORTED)
+  }
+  return ok({ fileId: 'f' + Date.now(), fileName: name, format: ext || 'docx' })
 }
 
 function notificationList(ctx) {

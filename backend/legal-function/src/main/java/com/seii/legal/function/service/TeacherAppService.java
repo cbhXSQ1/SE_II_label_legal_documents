@@ -19,6 +19,7 @@ import com.seii.legal.data.entity.LearningStat;
 import com.seii.legal.data.entity.PointScoreRow;
 import com.seii.legal.data.entity.Question;
 import com.seii.legal.data.entity.QuestionVersion;
+import com.seii.legal.data.entity.StoredFile;
 import com.seii.legal.data.entity.TeachingClass;
 import com.seii.legal.data.repository.AccountRepository;
 import com.seii.legal.data.repository.FileRepository;
@@ -46,6 +47,7 @@ import com.seii.legal.function.dto.teacher.TargetedPointView;
 import com.seii.legal.function.dto.teacher.TargetedView;
 import com.seii.legal.function.dto.teacher.TeacherAnswerItem;
 import com.seii.legal.function.dto.teacher.ThresholdCommand;
+import com.seii.legal.function.support.FileUploadValidator;
 import com.seii.legal.rule.identity.IdentityRule;
 import com.seii.legal.rule.notification.NotificationService;
 import com.seii.legal.rule.teaching.TeachingRule;
@@ -206,8 +208,16 @@ public class TeacherAppService {
                 return AppResult.fail("只能修改自己的学习材料");
             }
         }
-        if (!blank(command.fileId()) && fileRepository.find(command.fileId()).isEmpty()) {
-            return AppResult.fail("文件不存在");
+        if (!blank(command.fileId())) {
+            StoredFile stored = fileRepository.find(command.fileId()).orElse(null);
+            if (stored == null) {
+                return AppResult.fail("文件不存在");
+            }
+            String invalid = FileUploadValidator.validateMaterial(
+                    stored.fileName(), stored.format(), stored.content());
+            if (invalid != null) {
+                return AppResult.fail(invalid);
+            }
         }
         String classId = !blank(command.classId()) ? command.classId()
                 : existing != null ? existing.classId() : resolveClassId(auth.accountId(), null);

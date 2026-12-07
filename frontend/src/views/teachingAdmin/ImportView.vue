@@ -2,6 +2,7 @@
 import { ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { teachingAdminApi, fileApi } from '@/api'
+import { validateUploadFile } from '@/utils/uploadRules'
 
 const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
 
@@ -12,6 +13,12 @@ const preview = ref(null)
 const result = ref(null)
 
 function uploadFile(options) {
+  const error = validateUploadFile(options.file, ['xlsx'], '仅支持 Excel（.xlsx）文件')
+  if (error) {
+    ElMessage.error(error)
+    options.onError(new Error(error))
+    return
+  }
   const formData = new FormData()
   formData.append('file', options.file)
   formData.append('type', 'xlsx')

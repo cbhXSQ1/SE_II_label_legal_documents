@@ -211,6 +211,54 @@ class DocumentAppServiceTest {
     }
 
     @Test
+    void uploadRejectsUnsupportedDocumentExtension() {
+        AppResult<DocumentUploadResult> result = service.upload("cred-1",
+                new UploadDocumentCommand("恶意程序.exe", "exe", TEXT, "原始判决书"));
+
+        assertFalse(result.success());
+        assertEquals("仅支持 Word / PDF / 纯文本文件", result.message());
+        assertEquals(0, files.saveCalls);
+        assertEquals(0, documents.saveCalls);
+    }
+
+    @Test
+    void uploadRejectsEmptyDocumentContent() {
+        AppResult<DocumentUploadResult> result = service.upload("cred-1",
+                new UploadDocumentCommand("判决书.txt", "txt", "", "原始判决书"));
+
+        assertFalse(result.success());
+        assertEquals("文件内容为空", result.message());
+        assertEquals(0, files.saveCalls);
+        assertEquals(0, documents.saveCalls);
+    }
+
+    @Test
+    void uploadRejectsStoredFileWithoutContent() {
+        files.files.put("empty-1", new StoredFile("empty-1", "判决书.pdf", "pdf", new byte[0],
+                "manager", NOW, "DOCUMENT", null));
+
+        AppResult<DocumentUploadResult> result = service.upload("cred-1",
+                new UploadDocumentCommand("empty-1", "原始判决书"));
+
+        assertFalse(result.success());
+        assertEquals("文件内容为空", result.message());
+        assertEquals(0, files.saveCalls);
+        assertEquals(0, documents.saveCalls);
+    }
+
+    @Test
+    void uploadAcceptsPlainTextFile() {
+        AppResult<DocumentUploadResult> result = service.upload("cred-1",
+                new UploadDocumentCommand("判决书.txt", "txt", TEXT, "原始判决书"));
+
+        assertTrue(result.success());
+        assertFalse(result.data().duplicated());
+        assertEquals("原始判决书", documents.saved.documentType());
+        assertEquals(1, files.saveCalls);
+        assertEquals(1, documents.saveCalls);
+    }
+
+    @Test
     void detailReturnsReasoningAndCaseInfo() {
         Document document = document("doc-1", "合同效力案", "(2026)京01民终1号", "原始判决书", TEXT);
         documents.documents.put("doc-1", document);

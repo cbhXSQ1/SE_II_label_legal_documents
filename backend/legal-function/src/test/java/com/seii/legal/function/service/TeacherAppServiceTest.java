@@ -260,6 +260,49 @@ class TeacherAppServiceTest {
     }
 
     @Test
+    void saveMaterialRejectsEmptyMaterialFile() {
+        files.files.put("f-empty", new StoredFile("f-empty", "讲义.pdf", "pdf", new byte[0],
+                TEACHER_ID, LocalDateTime.now(), "MATERIAL", null));
+
+        AppResult<IdResult> result = service.saveMaterial(CRED,
+                new MaterialCommand(null, "指南讲解", "讲义", "内容", "f-empty", "v1.2",
+                        List.of("kp1"), "c1", false));
+
+        assertFalse(result.success());
+        assertEquals("文件内容为空", result.message());
+        assertTrue(teaching.savedMaterials.isEmpty());
+    }
+
+    @Test
+    void saveMaterialRejectsExecutableMaterialFile() {
+        files.files.put("f-exe", new StoredFile("f-exe", "payload.exe", "exe",
+                new byte[]{0x4D, 0x5A, 0x00, 0x01}, TEACHER_ID, LocalDateTime.now(), "MATERIAL", null));
+
+        AppResult<IdResult> result = service.saveMaterial(CRED,
+                new MaterialCommand(null, "指南讲解", "讲义", "内容", "f-exe", "v1.2",
+                        List.of("kp1"), "c1", false));
+
+        assertFalse(result.success());
+        assertEquals("不支持该文件格式，仅支持 doc/docx/pdf/txt/md/zip/png/jpg/jpeg/svg",
+                result.message());
+        assertTrue(teaching.savedMaterials.isEmpty());
+    }
+
+    @Test
+    void saveMaterialAcceptsPdfMaterialFile() {
+        files.files.put("f-pdf", new StoredFile("f-pdf", "讲义.pdf", "pdf",
+                "%PDF-1.7".getBytes(), TEACHER_ID, LocalDateTime.now(), "MATERIAL", null));
+
+        AppResult<IdResult> result = service.saveMaterial(CRED,
+                new MaterialCommand(null, "指南讲解", "讲义", "内容", "f-pdf", "v1.2",
+                        List.of("kp1"), "c1", false));
+
+        assertTrue(result.success());
+        LearningMaterial saved = teaching.materials.get(result.data().id());
+        assertEquals("f-pdf", saved.fileId());
+    }
+
+    @Test
     void materialStatusRejectsForeignMaterial() {
         teaching.materials.put("m9", new LearningMaterial("m9", "别处材料", "内容", List.of(),
                 null, "c9", "已发布", "u9", LocalDateTime.now(), "讲义", "v1.2", LocalDateTime.now()));
