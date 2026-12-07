@@ -10,6 +10,7 @@ function formatTime(value) {
 }
 
 const OBJECTIVE_TYPES = ['单选', '多选', '判断']
+const CHOICE_TYPES = ['单选', '多选']
 const STANDARD_FIELDS = {
   切割: [
     { key: 'cut', formKey: 'standardCut', label: '标准切割', placeholder: '每行一个切分点，如：10' }
@@ -55,9 +56,38 @@ function splitStandard(value) {
   return (value || '').split(/\r?\n/).map((v) => v.trim()).filter(Boolean)
 }
 
+function filledOptions() {
+  return (questionForm.options || []).map((option) => (option || '').trim()).filter(Boolean)
+}
+
+function choiceTokens(value) {
+  return String(value || '').split(/[,，;；、\s]+/).map((token) => token.trim()).filter(Boolean)
+}
+
+// 正确答案可写选项字母（A/B/C）、序号（1/2/3）或选项原文
+function matchesOption(token, options) {
+  const value = (token || '').trim()
+  if (!value) return false
+  if (/^[A-Za-z]$/.test(value)) {
+    const index = value.toUpperCase().charCodeAt(0) - 65
+    return index >= 0 && index < options.length
+  }
+  const prefixed = value.match(/^([A-Za-z])[.．、:：]/)
+  if (prefixed) {
+    const index = prefixed[1].toUpperCase().charCodeAt(0) - 65
+    if (index >= 0 && index < options.length) return true
+  }
+  if (/^\d+$/.test(value)) {
+    const index = Number(value)
+    return index >= 1 && index <= options.length
+  }
+  const lower = value.toLowerCase()
+  return options.some((option) => option.toLowerCase() === lower)
+}
+
 function buildStandard() {
   if (OBJECTIVE_TYPES.includes(questionForm.type)) {
-    return { answer: questionForm.answer }
+    return { answer: (questionForm.answer || '').trim() }
   }
   const standard = {}
   for (const field of standardFields(questionForm.type)) {
@@ -84,9 +114,11 @@ async function load() {
 }
 
 async function openExercise(row = null) {
+  // 按钮 @click 可能把 MouseEvent 传进来，这里统一兜底为“新建”
+  if (!row || typeof row !== 'object' || row instanceof Event) row = null
   const g = await guideApi.list().catch(() => ({ versions: [] }))
   Object.assign(exerciseForm, {
-    id: row?.exerciseId || '',
+    id: row?.exerciseId || row?.id || '',
     name: row?.name || '',
     description: row?.description || '',
     deadline: row?.deadline ? String(row.deadline).replace('T', ' ').slice(0, 19) : '',
@@ -125,12 +157,21 @@ function openQuestion() {
   questionVisible.value = true
 }
 async function onSaveQuestion() {
-  if (!questionForm.stem) { ElMessage.warning('请填写题干'); return }
+  if (!questionForm.stem || !questionForm.stem.trim()) { ElMessage.warning('请填写题干'); return }
   if (!questionForm.pointIds || questionForm.pointIds.length === 0) { ElMessage.warning('请至少关联一个知识点'); return }
+  const answer = (questionForm.answer || '').trim()
   if (OBJECTIVE_TYPES.includes(questionForm.type)) {
-    if (!questionForm.answer || !questionForm.answer.trim()) { ElMessage.warning('请填写正确答案'); return }
-    if (questionForm.type === '多选' && splitStandard(questionForm.answer.replace(/[,，;；、]/g, '\n')).length < 2) {
-      ElMessage.warning('多选题标准答案至少需要两个正确选项'); return
+    if (!answer) { ElMessage.warning('请填写正确答案'); return }
+    if (CHOICE_TYPES.includes(questionForm.type)) {
+      const options = filledOptions()
+      if (options.length < 2) { ElMessage.warning('单选/多选题至少需要两个非空选项'); return }
+      const tokens = choiceTokens(answer)
+      if (questionForm.type === '单选' && tokens.length > 1) { ElMessage.warning('单选题只能填写一个正确答案'); return }
+      const invalid = tokens.filter((token) => !matchesOption(token, options))
+      if (invalid.length) { ElMessage.warning('正确答案必须从选项中选择：' + invalid.join('、')); return }
+      if (questionForm.type === '多选' && tokens.length < 2) {
+        ElMessage.warning('多选题标准答案至少需要两个正确选项'); return
+      }
     }
   } else {
     const missing = standardFields(questionForm.type).filter((field) => splitStandard(questionForm[field.formKey]).length === 0)
@@ -142,14 +183,12 @@ async function onSaveQuestion() {
   const payload = {
     id: questionForm.id,
     type: questionForm.type,
-    stem: questionForm.stem,
+    stem: questionForm.stem.trim(),
     guideVersion: questionForm.guideVersion,
     difficulty: questionForm.difficulty,
     pointIds: questionForm.pointIds,
-    options: OBJECTIVE_TYPES.includes(questionForm.type)
-      ? questionForm.options.filter((option) => option && option.trim())
-      : [],
-    answer: questionForm.answer,
+    options: OBJECTIVE_TYPES.includes(questionForm.type) ? filledOptions() : [],
+    answer,
     standard: buildStandard()
   }
   await teacherApi.saveQuestion(payload)
@@ -165,7 +204,7 @@ onMounted(load)
   <el-card shadow="never" v-loading="loading">
     <el-tabs v-model="activeTab">
       <el-tab-pane label="练习任务" name="exercises">
-        <div class="mb"><el-button type="primary" @click="openExercise">新建练习任务</el-button></div>
+        <div class="mb"><el-button type="primary" @click="openExercise()">新建练习任务</el-button></div>
         <el-table :data="exercises" empty-text="暂无练习任务">
           <el-table-column prop="name" label="任务名称" min-width="180" />
           <el-table-column prop="guideVersion" label="指南版本" width="100" />
@@ -204,7 +243,7 @@ onMounted(load)
     </el-tabs>
   </el-card>
 
-  <el-dialog v-model="exerciseVisible" title="新建练习任务" width="560px">
+  <el-dialog v-model="exerciseVisible" :title="exerciseForm.id ? '修改练习任务' : '新建练习任务'" width="560px">
     <el-form label-width="90px">
       <el-form-item label="任务名称"><el-input v-model="exerciseForm.name" /></el-form-item>
       <el-form-item label="任务说明"><el-input v-model="exerciseForm.description" type="textarea" /></el-form-item>
@@ -230,7 +269,7 @@ onMounted(load)
     </template>
   </el-dialog>
 
-  <el-dialog v-model="questionVisible" title="新建题目" width="560px">
+  <el-dialog v-model="questionVisible" :title="questionForm.id ? '修改题目' : '新建题目'" width="560px">
     <el-form label-width="90px">
       <el-form-item label="题型">
         <el-select v-model="questionForm.type" style="width: 100%;">

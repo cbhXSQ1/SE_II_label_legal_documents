@@ -140,18 +140,22 @@ public class TeacherAppService {
                 return AppResult.fail("只能修改自己的知识点");
             }
         }
+        String name = command.name() == null ? "" : command.name().trim();
+        if (name.isEmpty()) {
+            return AppResult.fail("知识点名称不能为空");
+        }
         KnowledgePoint current = existing;
         List<KnowledgePoint> points = teachingRepository
                 .findKnowledgePoints(auth.accountId(), null, 1, MAX_SIZE).records().stream()
                 .filter(p -> current == null || !p.pointId().equals(current.pointId()))
                 .collect(Collectors.toList());
-        if (!teachingRule.uniquePointName(command.name(), points)) {
+        if (!teachingRule.uniquePointName(name, points)) {
             return AppResult.fail("知识点名称已经存在");
         }
         LocalDateTime now = LocalDateTime.now();
         KnowledgePoint point = new KnowledgePoint(
                 command.id(),
-                command.name(),
+                name,
                 command.description(),
                 existing == null ? null : existing.parentId(),
                 command.category(),
@@ -303,6 +307,17 @@ public class TeacherAppService {
         }
         if (command.pointIds() == null || command.pointIds().isEmpty()) {
             return AppResult.fail("请至少关联一个知识点");
+        }
+        if (isChoiceType(command.type())) {
+            long optionCount = command.options() == null ? 0L
+                    : command.options().stream()
+                            .filter(option -> option != null && !option.isBlank()).count();
+            if (optionCount < 2) {
+                return AppResult.fail("单选、多选题至少需要两个选项");
+            }
+        }
+        if (isObjectiveType(command.type()) && blank(command.answer())) {
+            return AppResult.fail("请填写正确答案");
         }
         Question existing = null;
         if (!blank(command.id())) {
@@ -906,6 +921,29 @@ public class TeacherAppService {
 
     private static boolean blank(String value) {
         return value == null || value.isBlank();
+    }
+
+    private static boolean isObjectiveType(String questionType) {
+        return isChoiceType(questionType) || "判断".equals(trimType(questionType))
+                || "判断题".equals(trimType(questionType))
+                || "judgement".equalsIgnoreCase(trimType(questionType))
+                || "judgment".equalsIgnoreCase(trimType(questionType))
+                || "true_false".equalsIgnoreCase(trimType(questionType))
+                || "truefalse".equalsIgnoreCase(trimType(questionType));
+    }
+
+    private static boolean isChoiceType(String questionType) {
+        String type = trimType(questionType);
+        return "单选".equals(type) || "单选题".equals(type)
+                || "single".equalsIgnoreCase(type) || "single_choice".equalsIgnoreCase(type)
+                || "singlechoice".equalsIgnoreCase(type)
+                || "多选".equals(type) || "多选题".equals(type)
+                || "multiple".equalsIgnoreCase(type) || "multi".equalsIgnoreCase(type)
+                || "multiple_choice".equalsIgnoreCase(type) || "multiplechoice".equalsIgnoreCase(type);
+    }
+
+    private static String trimType(String questionType) {
+        return questionType == null ? "" : questionType.trim();
     }
 
     private record Auth(boolean ok, String message, String accountId) {
