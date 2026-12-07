@@ -1,12 +1,16 @@
 package com.seii.legal.data.entity;
 
 import java.time.LocalDateTime;
-import java.util.List;
 
 public record LearningRecord(
         String studentId,
         String materialId,
         LocalDateTime readAt,
-        int durationSeconds
+        int durationSeconds,
+        LocalDateTime firstReadAt
 ) {
+
+    public LearningRecord(String studentId, String materialId, LocalDateTime readAt, int durationSeconds) {
+        this(studentId, materialId, readAt, durationSeconds, readAt);
+    }
 }

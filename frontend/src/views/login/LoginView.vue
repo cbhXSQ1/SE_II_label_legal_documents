@@ -66,7 +66,7 @@ async function onSubmitApply() {
         <el-button type="primary" class="w-full" :loading="loading" @click="onLogin">登录</el-button>
       </el-form>
       <div class="foot">
-        <el-link type="primary" :underline="false" @click="applyVisible = true">申请账号</el-link>
+        <el-link type="primary" underline="never" @click="applyVisible = true">申请账号</el-link>
         <span class="hint">演示账号：admin / liu / qian / wang 等，密码均为 123456</span>
       </div>
     </el-card>

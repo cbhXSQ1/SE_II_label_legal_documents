@@ -1,13 +1,16 @@
 package com.seii.legal.data.repository;
 
 import com.seii.legal.common.page.PageResult;
+import com.seii.legal.data.entity.AnswerItem;
 import com.seii.legal.data.entity.AnswerRecord;
+import com.seii.legal.data.entity.AnswerTiming;
 import com.seii.legal.data.entity.DifferenceItem;
 import com.seii.legal.data.entity.Exercise;
 import com.seii.legal.data.entity.KnowledgePoint;
 import com.seii.legal.data.entity.LearningMaterial;
 import com.seii.legal.data.entity.LearningRecord;
 import com.seii.legal.data.entity.LearningStat;
+import com.seii.legal.data.entity.PointScoreRow;
 import com.seii.legal.data.entity.Question;
 import com.seii.legal.data.entity.QuestionVersion;
 import com.seii.legal.data.entity.TeacherFeedback;
@@ -65,6 +68,17 @@ public interface TeachingRepository {
     Optional<AnswerRecord> findAnswer(String answerId);
 
     List<AnswerRecord> findAnswers(String studentId, String exerciseId);
+
+    void saveAnswerItems(String answerId, List<AnswerItem> items);
+
+    List<AnswerItem> findAnswerItems(String answerId);
+
+    List<PointScoreRow> findPointScoreRows(String studentId, String classId, String exerciseId,
+            LocalDateTime from, LocalDateTime to);
+
+    void saveAnswerTiming(AnswerTiming timing);
+
+    Optional<AnswerTiming> findAnswerTiming(String answerId);
 
     void updateAnswerStatus(String answerId, String status, String feedback, String teacherId, LocalDateTime time);
 

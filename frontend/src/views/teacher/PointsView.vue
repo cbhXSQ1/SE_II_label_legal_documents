@@ -7,6 +7,8 @@ const CATEGORIES = ['文本切割', '非命题要素', '命题要素', '关系�
 const loading = ref(false)
 const list = ref([])
 const counts = ref({ materials: {}, questions: {} })
+const materialRows = ref([])
+const questionRows = ref([])
 const dialogVisible = ref(false)
 const form = reactive({ id: '', name: '', category: '', description: '', difficulty: '中' })
 
@@ -19,6 +21,8 @@ async function load() {
       teacherApi.questions().catch(() => ({ records: [] }))
     ])
     list.value = p.records || []
+    materialRows.value = m.records || []
+    questionRows.value = q.records || []
     const materials = {}
     const questions = {}
     for (const item of m.records || []) {
@@ -43,7 +47,20 @@ async function onSave() {
   load()
 }
 async function onDelete(row) {
-  try { await ElMessageBox.confirm('删除后关联的学习材料和题目保留，是否继续？', '删除知识点', { type: 'warning' }) } catch (e) { return }
+  const materialNames = materialRows.value
+    .filter((item) => (item.pointIds || []).includes(row.pointId))
+    .map((item) => item.title)
+  const questionNames = questionRows.value
+    .filter((item) => (item.pointIds || []).includes(row.pointId))
+    .map((item) => item.stem)
+  const relation = [
+    materialNames.length ? `学习材料 ${materialNames.length} 份（${materialNames.slice(0, 3).join('、')}${materialNames.length > 3 ? ' 等' : ''}）` : '',
+    questionNames.length ? `题目 ${questionNames.length} 道（${questionNames.slice(0, 3).join('、')}${questionNames.length > 3 ? ' 等' : ''}）` : ''
+  ].filter(Boolean).join('，')
+  const message = relation
+    ? `该知识点关联${relation}。删除知识点后这些关联关系会去掉，学习材料和题目保留。是否继续？`
+    : '删除后关联的学习材料和题目保留，是否继续？'
+  try { await ElMessageBox.confirm(message, '删除知识点', { type: 'warning' }) } catch (e) { return }
   await teacherApi.deletePoint({ id: row.pointId })
   ElMessage.success('已删除')
   load()

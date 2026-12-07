@@ -12,7 +12,9 @@ import com.seii.legal.common.result.AppResult;
 import com.seii.legal.data.entity.Account;
 import com.seii.legal.data.entity.AccountChangeLog;
 import com.seii.legal.data.entity.AnnotationTask;
+import com.seii.legal.data.entity.AnswerItem;
 import com.seii.legal.data.entity.AnswerRecord;
+import com.seii.legal.data.entity.AnswerTiming;
 import com.seii.legal.data.entity.CaseInfo;
 import com.seii.legal.data.entity.ClassMember;
 import com.seii.legal.data.entity.DifferenceItem;
@@ -22,6 +24,7 @@ import com.seii.legal.data.entity.KnowledgePoint;
 import com.seii.legal.data.entity.LearningMaterial;
 import com.seii.legal.data.entity.LearningRecord;
 import com.seii.legal.data.entity.LearningStat;
+import com.seii.legal.data.entity.PointScoreRow;
 import com.seii.legal.data.entity.Question;
 import com.seii.legal.data.entity.QuestionVersion;
 import com.seii.legal.data.entity.Role;
@@ -45,8 +48,10 @@ import com.seii.legal.function.dto.student.StudentAnswersView;
 import com.seii.legal.function.dto.student.StudentExerciseDetailView;
 import com.seii.legal.function.dto.student.StudentExercisesView;
 import com.seii.legal.function.dto.student.StudentMaterialsView;
+import com.seii.legal.function.dto.student.StudentQuestionView;
 import com.seii.legal.function.dto.student.SubmitAnswerResult;
 import com.seii.legal.rule.identity.IdentityRule;
+import com.seii.legal.rule.notification.NotificationService;
 import com.seii.legal.rule.task.TaskRule;
 import com.seii.legal.rule.teaching.TeachingRule;
 import java.time.LocalDateTime;
@@ -80,7 +85,8 @@ class StudentAppServiceTest {
     private final FakeTeachingRule teachingRule = new FakeTeachingRule();
     private final FakeTaskRule taskRule = new FakeTaskRule();
     private final StudentAppService service = new StudentAppService(
-            sessions, accounts, teachingAdmin, teaching, identity, teachingRule, taskRule, new ObjectMapper());
+            sessions, accounts, teachingAdmin, teaching, identity, teachingRule, taskRule,
+            new ObjectMapper(), new FakeNotificationService());
 
     @BeforeEach
     void setUp() {
@@ -157,7 +163,29 @@ class StudentAppServiceTest {
 
         assertTrue(result.success());
         assertEquals(List.of("q1", "q2"),
-                result.data().questions().stream().map(Question::questionId).toList());
+                result.data().questions().stream().map(StudentQuestionView::questionId).toList());
+    }
+
+    @Test
+    void exerciseDetailHidesStandardAnswerBeforeDeadline() {
+        teaching.exercise = exercise("e1", "c1", now.plusDays(1), "已发布");
+        teaching.questionPool = List.of(question("q1"), question("q2"));
+
+        AppResult<StudentExerciseDetailView> result = service.exerciseDetail("cred", "e1");
+
+        assertTrue(result.success());
+        assertNull(result.data().questions().get(0).standardAnswer());
+    }
+
+    @Test
+    void exerciseDetailShowsStandardAnswerAfterDeadline() {
+        teaching.exercise = exercise("e1", "c1", now.minusDays(1), "已发布");
+        teaching.questionPool = List.of(question("q1"), question("q2"));
+
+        AppResult<StudentExerciseDetailView> result = service.exerciseDetail("cred", "e1");
+
+        assertTrue(result.success());
+        assertEquals("A", result.data().questions().get(0).standardAnswer());
     }
 
     @Test
@@ -202,6 +230,10 @@ class StudentAppServiceTest {
         assertEquals(70.0, teaching.updatedScore);
         assertEquals(2, teaching.savedDifferences.size());
         assertEquals(List.of(80.0, 60.0), teachingRule.lastScores);
+        assertEquals(2, teaching.savedAnswerItems.size());
+        assertEquals("q1", teaching.savedAnswerItems.get(0).questionId());
+        assertNotNull(teaching.savedTiming);
+        assertEquals("a1", teaching.savedTiming.answerId());
     }
 
     @Test
@@ -329,6 +361,9 @@ class StudentAppServiceTest {
         teaching.learningRecords.put("m1", new LearningRecord("u1", "m1", now.minusHours(1), 60));
         teaching.answersByStudent.put("e1", List.of(answer("a1", "e1", "u1", 88, "已提交", now)));
         teaching.learningStat = new LearningStat(1, 88, 88, "已提交");
+        teaching.pointPool = List.of(new KnowledgePoint("kp1", "支持关系", "说明", null,
+                "关系", "t1", now, "中"));
+        teaching.pointScoreRows = List.of(new PointScoreRow("kp1", 88, "已提交", now));
 
         AppResult<LearningView> result = service.learning("cred", "kp1", "e1", null, null);
 
@@ -336,6 +371,9 @@ class StudentAppServiceTest {
         assertEquals(1, result.data().materials().size());
         assertEquals(1, result.data().answers().size());
         assertEquals(1, result.data().stats().size());
+        assertEquals(1, result.data().points().size());
+        assertEquals("支持关系", result.data().points().get(0).pointName());
+        assertEquals(88.0, result.data().points().get(0).bestScore());
         assertEquals("c1", teaching.lastStatClassId);
         assertEquals("kp1", teaching.lastStatPointId);
         assertEquals("e1", teaching.lastStatExerciseId);
@@ -557,6 +595,7 @@ class StudentAppServiceTest {
         private List<Exercise> exercises = List.of();
         private Exercise exercise;
         private List<Question> questionPool = List.of();
+        private List<KnowledgePoint> pointPool = List.of();
         private final Map<String, List<AnswerRecord>> answersByStudent = new HashMap<>();
         private final Map<String, AnswerRecord> answers = new HashMap<>();
         private final Map<String, List<DifferenceItem>> differences = new HashMap<>();
@@ -570,6 +609,10 @@ class StudentAppServiceTest {
         private String lastRequestId;
         private double updatedScore;
         private List<DifferenceItem> savedDifferences = List.of();
+        private List<AnswerItem> savedAnswerItems = List.of();
+        private final Map<String, List<AnswerItem>> answerItems = new HashMap<>();
+        private List<PointScoreRow> pointScoreRows = List.of();
+        private AnswerTiming savedTiming;
         private String lastAnswersStudentId;
         private String lastStatClassId;
         private String lastStatPointId;
@@ -592,7 +635,7 @@ class StudentAppServiceTest {
 
         @Override
         public PageResult<KnowledgePoint> findKnowledgePoints(String teacherId, String category, int page, int size) {
-            throw new UnsupportedOperationException();
+            return new PageResult<>(pointPool, pointPool.size(), page, size);
         }
 
         @Override
@@ -713,6 +756,32 @@ class StudentAppServiceTest {
         }
 
         @Override
+        public void saveAnswerItems(String answerId, List<AnswerItem> items) {
+            savedAnswerItems = new ArrayList<>(items);
+        }
+
+        @Override
+        public List<AnswerItem> findAnswerItems(String answerId) {
+            return answerItems.getOrDefault(answerId, List.of());
+        }
+
+        @Override
+        public List<PointScoreRow> findPointScoreRows(String studentId, String classId,
+                String exerciseId, LocalDateTime from, LocalDateTime to) {
+            return pointScoreRows;
+        }
+
+        @Override
+        public void saveAnswerTiming(AnswerTiming timing) {
+            savedTiming = timing;
+        }
+
+        @Override
+        public Optional<AnswerTiming> findAnswerTiming(String answerId) {
+            return Optional.ofNullable(savedTiming);
+        }
+
+        @Override
         public void updateAnswerStatus(String answerId, String status, String feedback,
                                        String teacherId, LocalDateTime time) {
             throw new UnsupportedOperationException();
@@ -760,6 +829,21 @@ class StudentAppServiceTest {
         @Override
         public Optional<Integer> findWeakThreshold(String classId) {
             throw new UnsupportedOperationException();
+        }
+    }
+
+    private static final class FakeNotificationService implements NotificationService {
+        private final List<String> recipients = new ArrayList<>();
+
+        @Override
+        public String sendInApp(String receiverId, String content, String type) {
+            recipients.add(receiverId);
+            return "n1";
+        }
+
+        @Override
+        public boolean sendMail(String receiver, String subject, String content) {
+            return true;
         }
     }
 

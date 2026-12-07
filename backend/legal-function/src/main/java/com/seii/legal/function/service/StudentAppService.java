@@ -1,6 +1,7 @@
 package com.seii.legal.function.service;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.seii.legal.common.enums.DataScope;
 import com.seii.legal.common.enums.IdentityType;
@@ -8,12 +9,16 @@ import com.seii.legal.common.enums.LoginUser;
 import com.seii.legal.common.page.PageResult;
 import com.seii.legal.common.result.AppResult;
 import com.seii.legal.data.entity.Account;
+import com.seii.legal.data.entity.AnswerItem;
 import com.seii.legal.data.entity.AnswerRecord;
+import com.seii.legal.data.entity.AnswerTiming;
 import com.seii.legal.data.entity.DifferenceItem;
 import com.seii.legal.data.entity.Exercise;
+import com.seii.legal.data.entity.KnowledgePoint;
 import com.seii.legal.data.entity.LearningMaterial;
 import com.seii.legal.data.entity.LearningRecord;
 import com.seii.legal.data.entity.LearningStat;
+import com.seii.legal.data.entity.PointScoreRow;
 import com.seii.legal.data.entity.Question;
 import com.seii.legal.data.entity.TeacherFeedback;
 import com.seii.legal.data.entity.TeachingClass;
@@ -25,17 +30,22 @@ import com.seii.legal.function.dto.student.AnswerDetailView;
 import com.seii.legal.function.dto.student.AnswerDraftCommand;
 import com.seii.legal.function.dto.student.AnswerDraftItem;
 import com.seii.legal.function.dto.student.AnswerDraftResult;
+import com.seii.legal.function.dto.student.AnswerDraftView;
+import com.seii.legal.function.dto.student.AnswerItemView;
 import com.seii.legal.function.dto.student.AnswerSubmitCommand;
 import com.seii.legal.function.dto.student.ExerciseView;
 import com.seii.legal.function.dto.student.LearningView;
 import com.seii.legal.function.dto.student.MaterialReadCommand;
 import com.seii.legal.function.dto.student.MaterialView;
+import com.seii.legal.function.dto.student.PointStatView;
 import com.seii.legal.function.dto.student.StudentAnswersView;
 import com.seii.legal.function.dto.student.StudentExerciseDetailView;
 import com.seii.legal.function.dto.student.StudentExercisesView;
 import com.seii.legal.function.dto.student.StudentMaterialsView;
+import com.seii.legal.function.dto.student.StudentQuestionView;
 import com.seii.legal.function.dto.student.SubmitAnswerResult;
 import com.seii.legal.rule.identity.IdentityRule;
+import com.seii.legal.rule.notification.NotificationService;
 import com.seii.legal.rule.task.TaskRule;
 import com.seii.legal.rule.teaching.TeachingRule;
 import java.time.Duration;
@@ -43,6 +53,7 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -66,6 +77,7 @@ public class StudentAppService {
     private final TeachingRule teachingRule;
     private final TaskRule taskRule;
     private final ObjectMapper objectMapper;
+    private final NotificationService notificationService;
 
     public StudentAppService(
             SessionRepository sessionRepository,
@@ -75,7 +87,8 @@ public class StudentAppService {
             IdentityRule identityRule,
             TeachingRule teachingRule,
             TaskRule taskRule,
-            ObjectMapper objectMapper) {
+            ObjectMapper objectMapper,
+            NotificationService notificationService) {
         this.sessionRepository = sessionRepository;
         this.accountRepository = accountRepository;
         this.teachingAdminRepository = teachingAdminRepository;
@@ -84,6 +97,7 @@ public class StudentAppService {
         this.teachingRule = teachingRule;
         this.taskRule = taskRule;
         this.objectMapper = objectMapper;
+        this.notificationService = notificationService;
     }
 
     @Transactional(readOnly = true)
@@ -122,7 +136,8 @@ public class StudentAppService {
             LocalDateTime readAt = command.readAt() != null
                     ? command.readAt() : LocalDateTime.now();
             teachingRepository.saveLearningRecord(new LearningRecord(
-                    context.user().accountId(), material.materialId(), readAt, duration));
+                    context.user().accountId(), material.materialId(), readAt, duration,
+                    existing == null || existing.firstReadAt() == null ? readAt : existing.firstReadAt()));
             return AppResult.ok(null);
         });
     }
@@ -140,13 +155,18 @@ public class StudentAppService {
                 long remainingSeconds = exercise.deadline() == null ? 0
                         : Math.max(0, Duration.between(current, exercise.deadline()).getSeconds());
                 boolean overdue = exercise.deadline() != null && exercise.deadline().isBefore(current);
+                String completion = teachingRule.completion(answers);
+                boolean hasSubmitted = answers.stream().anyMatch(answer -> !DRAFT.equals(answer.status()));
+                if (overdue && !hasSubmitted) {
+                    completion = "已截止未提交";
+                }
                 exercises.add(new ExerciseView(
                         exercise.exerciseId(),
                         exercise.name(),
                         exercise.deadline(),
                         exercise.allowRedo(),
                         exercise.status(),
-                        teachingRule.completion(answers),
+                        completion,
                         remainingSeconds,
                         overdue,
                         exercise.createdAt(),
@@ -168,15 +188,50 @@ public class StudentAppService {
             if (questions == null) {
                 return AppResult.fail("题目不存在");
             }
+            boolean showStandard = exercise.deadline() != null
+                    && exercise.deadline().isBefore(LocalDateTime.now());
+            List<StudentQuestionView> views = questions.stream()
+                    .map(question -> new StudentQuestionView(
+                            question.questionId(),
+                            question.type(),
+                            question.stem(),
+                            question.documentId(),
+                            question.difficulty(),
+                            question.pointIds(),
+                            question.options(),
+                            showStandard ? displayStandard(question) : null))
+                    .toList();
             return AppResult.ok(new StudentExerciseDetailView(
                     exercise.exerciseId(),
                     exercise.name(),
                     exercise.deadline(),
                     exercise.allowRedo(),
                     exercise.status(),
-                    questions,
+                    views,
                     exercise.description(),
                     exercise.guideVersion()));
+        });
+    }
+
+    @Transactional(readOnly = true)
+    public AppResult<AnswerDraftView> draft(String credential, String exerciseId) {
+        if (isBlank(exerciseId)) {
+            return AppResult.fail("请求参数不能为空");
+        }
+        return withClassStudent(credential, context -> {
+            AnswerRecord draft = teachingRepository
+                    .findAnswerDraft(context.user().accountId(), exerciseId).orElse(null);
+            if (draft == null) {
+                return AppResult.ok(new AnswerDraftView(List.of(), null));
+            }
+            try {
+                List<AnswerDraftItem> items = objectMapper.readValue(
+                        draft.answer() == null ? "[]" : draft.answer(),
+                        new TypeReference<List<AnswerDraftItem>>() {});
+                return AppResult.ok(new AnswerDraftView(items, draft.submittedAt()));
+            } catch (JsonProcessingException exception) {
+                return AppResult.ok(new AnswerDraftView(List.of(), draft.submittedAt()));
+            }
         });
     }
 
@@ -238,23 +293,36 @@ public class StudentAppService {
             Map<String, String> answerContents = answerContents(command.answers());
             List<Double> scores = new ArrayList<>();
             List<DifferenceItem> differences = new ArrayList<>();
-            for (Question question : questions) {
-                String answerContent = answerContents.getOrDefault(question.questionId(), "");
-                TeachingRule.Score score = teachingRule.score(
-                        answerContent, standardAnswer(question), question.type());
-                if (score == null) {
-                    scores.add(0.0);
-                    continue;
+            List<AnswerItem> items = new ArrayList<>();
+            String status = SUBMITTED;
+            double average = 0.0;
+            String systemFeedback;
+            try {
+                for (Question question : questions) {
+                    String answerContent = answerContents.getOrDefault(question.questionId(), "");
+                    TeachingRule.Score score = teachingRule.score(
+                            answerContent, standardAnswer(question), question.type());
+                    double total = score == null ? 0.0 : score.total();
+                    List<DifferenceItem> itemDifferences = score == null || score.differenceItems() == null
+                            ? List.of() : score.differenceItems();
+                    scores.add(total);
+                    differences.addAll(itemDifferences);
+                    items.add(new AnswerItem(null, null, question.questionId(), answerContent,
+                            total, itemDifferences));
                 }
-                scores.add(score.total());
-                if (score.differenceItems() != null) {
-                    differences.addAll(score.differenceItems());
+                average = round1(teachingRule.average(scores));
+                systemFeedback = differences.isEmpty()
+                        ? (average >= 100.0 ? "作答全部正确" : "作答已提交，请等待教师反馈")
+                        : "自动比对发现 " + differences.size() + " 项差异";
+            } catch (RuntimeException exception) {
+                status = "待教师批改";
+                systemFeedback = "自动比对失败，待教师批改";
+                items.clear();
+                for (Question question : questions) {
+                    items.add(new AnswerItem(null, null, question.questionId(),
+                            answerContents.getOrDefault(question.questionId(), ""), 0.0, List.of()));
                 }
             }
-            double average = round1(teachingRule.average(scores));
-            String systemFeedback = differences.isEmpty()
-                    ? (average >= 100.0 ? "作答全部正确" : "作答已提交，请等待教师反馈")
-                    : "自动比对发现 " + differences.size() + " 项差异";
             AnswerRecord answer = new AnswerRecord(
                     null,
                     exercise.exerciseId(),
@@ -263,14 +331,25 @@ public class StudentAppService {
                     toJson(command.answers()),
                     submittedAt,
                     0,
-                    SUBMITTED,
+                    status,
                     systemFeedback,
                     null);
             String answerId = teachingRepository.saveAnswer(answer, command.requestId());
             teachingRepository.updateAnswerScore(answerId, average);
             teachingRepository.saveDifference(answerId, differences);
+            teachingRepository.saveAnswerItems(answerId, items);
+            LocalDateTime startedAt = command.startedAt();
+            long duration = command.durationSeconds() != null ? Math.max(0, command.durationSeconds())
+                    : startedAt == null ? 0 : Math.max(0, Duration.between(startedAt, submittedAt).getSeconds());
+            teachingRepository.saveAnswerTiming(
+                    new AnswerTiming(answerId, startedAt, submittedAt, duration));
+            teachingRepository.deleteAnswerDraft(context.user().accountId(), exercise.exerciseId());
+            if ("待教师批改".equals(status) && !isBlank(exercise.teacherId())) {
+                notificationService.sendInApp(exercise.teacherId(),
+                        "学生作答自动比对失败，请批改", "AUTO_COMPARE_FAILED");
+            }
             return AppResult.ok(new SubmitAnswerResult(
-                    answerId, average, SUBMITTED, List.copyOf(differences), systemFeedback));
+                    answerId, average, status, List.copyOf(differences), systemFeedback));
         });
     }
 
@@ -299,12 +378,38 @@ public class StudentAppService {
             if (differences == null) {
                 differences = List.of();
             }
+            Exercise exercise = findOwnedExercise(context, answer.exerciseId());
+            List<Question> questions = exercise == null ? List.of() : loadQuestions(exercise);
+            if (questions == null) {
+                questions = List.of();
+            }
+            Map<String, Question> byId = new HashMap<>();
+            for (Question question : questions) {
+                byId.put(question.questionId(), question);
+            }
+            boolean showStandard = exercise != null && exercise.deadline() != null
+                    && exercise.deadline().isBefore(LocalDateTime.now());
+            List<AnswerItem> records = teachingRepository.findAnswerItems(answerId);
+            List<AnswerItemView> items = new ArrayList<>();
+            for (AnswerItem item : records) {
+                Question question = byId.get(item.questionId());
+                items.add(new AnswerItemView(
+                        item.questionId(),
+                        question == null ? null : question.type(),
+                        question == null ? null : question.stem(),
+                        item.answer(),
+                        item.score(),
+                        item.differences() == null ? List.of() : item.differences(),
+                        showStandard && question != null ? displayStandard(question) : null));
+            }
             TeacherFeedback teacherFeedback = teachingRepository.findTeacherFeedback(answerId).orElse(null);
             AnswerDetailView view = new AnswerDetailView(
                     answer,
+                    List.copyOf(items),
                     List.copyOf(differences),
                     systemFeedback(answer, differences),
-                    teacherFeedback);
+                    teacherFeedback,
+                    teachingRepository.findAnswerTiming(answerId).orElse(null));
             if (teacherFeedback == null) {
                 return new AppResult<>(true, "教师还没有填写反馈", view, List.of("等待教师反馈"));
             }
@@ -351,7 +456,39 @@ public class StudentAppService {
             LearningStat stat = teachingRepository.findLearningStat(
                     context.user().accountId(), context.classId(), pointId, exerciseId, from, to);
             List<LearningStat> stats = stat == null ? List.of() : List.of(stat);
-            return AppResult.ok(new LearningView(List.copyOf(materials), List.copyOf(answers), stats));
+
+            Map<String, String> pointNames = new HashMap<>();
+            if (context.classId() != null && context.teachingClass() != null) {
+                PageResult<KnowledgePoint> pointPage = teachingRepository.findKnowledgePoints(
+                        context.teachingClass().teacherId(), null, 1, PAGE_SIZE);
+                for (KnowledgePoint point : records(pointPage)) {
+                    pointNames.put(point.pointId(), point.name());
+                }
+            }
+            Map<String, List<PointScoreRow>> rowsByPoint = new LinkedHashMap<>();
+            for (PointScoreRow row : teachingRepository.findPointScoreRows(
+                    context.user().accountId(), context.classId(), exerciseId, from, to)) {
+                rowsByPoint.computeIfAbsent(row.pointId(), key -> new ArrayList<>()).add(row);
+            }
+            List<PointStatView> points = new ArrayList<>();
+            for (Map.Entry<String, List<PointScoreRow>> entry : rowsByPoint.entrySet()) {
+                List<PointScoreRow> rows = entry.getValue();
+                double best = rows.stream().mapToDouble(PointScoreRow::score).max().orElse(0);
+                PointScoreRow latest = rows.get(rows.size() - 1);
+                points.add(new PointStatView(
+                        entry.getKey(),
+                        pointNames.getOrDefault(entry.getKey(), entry.getKey()),
+                        rows.size(),
+                        round1(best),
+                        round1(latest.score()),
+                        latest.status()));
+            }
+            if (!isBlank(pointId)) {
+                points.removeIf(point -> !pointId.equals(point.pointId()));
+            }
+            points.sort(Comparator.comparingDouble(PointStatView::bestScore));
+            return AppResult.ok(new LearningView(List.copyOf(materials), List.copyOf(answers),
+                    stats, List.copyOf(points)));
         });
     }
 
@@ -460,7 +597,8 @@ public class StudentAppService {
                 studied,
                 studied ? "已学习" : "未学习",
                 record == null ? 0 : record.durationSeconds(),
-                record == null ? null : record.readAt());
+                record == null ? null : record.readAt(),
+                record == null ? null : record.firstReadAt());
     }
 
     private Map<String, String> answerContents(List<AnswerDraftItem> answers) {
@@ -481,6 +619,13 @@ public class StudentAppService {
             return question.standardJson();
         }
         return question.answer() == null ? "" : question.answer();
+    }
+
+    private String displayStandard(Question question) {
+        if (question.answer() != null && !question.answer().isBlank()) {
+            return question.answer();
+        }
+        return standardAnswer(question);
     }
 
     private String toJson(List<AnswerDraftItem> answers) {

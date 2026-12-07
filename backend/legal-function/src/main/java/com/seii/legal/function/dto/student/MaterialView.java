@@ -18,6 +18,7 @@ public record MaterialView(
         boolean studied,
         String completionStatus,
         int durationSeconds,
-        LocalDateTime readAt
+        LocalDateTime readAt,
+        LocalDateTime firstReadAt
 ) {
 }

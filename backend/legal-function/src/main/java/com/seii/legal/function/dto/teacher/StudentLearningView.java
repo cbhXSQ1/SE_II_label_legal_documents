@@ -9,6 +9,10 @@ public record StudentLearningView(
         double bestScore,
         double recentScore,
         String completion,
-        List<String> weakPoints
+        List<String> weakPoints,
+        int materialsCompleted,
+        int materialsTotal,
+        int exercisesCompleted,
+        int exercisesTotal
 ) {
 }

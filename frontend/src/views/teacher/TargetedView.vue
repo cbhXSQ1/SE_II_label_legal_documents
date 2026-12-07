@@ -6,31 +6,63 @@ import { teacherApi } from '@/api'
 const loading = ref(false)
 const points = ref([])
 const questions = ref([])
-const form = reactive({ name: '', description: '', deadline: '', questionIds: [] })
+const classes = ref([])
+const form = reactive({ name: '', description: '', deadline: '', classId: '', questionIds: [] })
 
+async function loadClasses() {
+  try {
+    classes.value = (await teacherApi.classes()) || []
+    if (!form.classId && classes.value.length) form.classId = classes.value[0].classId
+  } catch (e) { /* 拦截器已提示 */ }
+}
 async function load() {
   loading.value = true
   try {
-    const r = await teacherApi.targeted()
+    const params = {}
+    if (form.classId) params.classId = form.classId
+    const r = await teacherApi.targeted(params)
     points.value = r.points || []
     questions.value = r.questions || []
-  } catch (e) { /* ignore */ } finally { loading.value = false }
+  } catch (e) { /* 拦截器已提示 */ } finally { loading.value = false }
 }
 async function onPublish() {
+  if (!form.classId) { ElMessage.warning('请选择班级'); return }
   if (form.questionIds.length === 0) { ElMessage.warning('请选择题目'); return }
-  await teacherApi.saveExercise({ name: form.name || '针对性练习', description: form.description, deadline: form.deadline, allowRedo: true, guideVersion: 'v1.2', classId: 'c1', questionIds: form.questionIds })
+  if (!form.deadline) { ElMessage.warning('请选择截止时间'); return }
+  await teacherApi.saveExercise({
+    name: form.name || '针对性练习',
+    description: form.description,
+    deadline: form.deadline,
+    allowRedo: true,
+    guideVersion: 'v1.2',
+    classId: form.classId,
+    questionIds: form.questionIds,
+    publish: true
+  })
   ElMessage.success('针对性练习已发布')
 }
-onMounted(load)
+onMounted(async () => {
+  await loadClasses()
+  await load()
+})
 </script>
 
 <template>
   <div v-loading="loading">
     <el-card shadow="never" class="mb">
       <template #header><span class="title">薄弱知识点（按最好成绩升序）</span></template>
+      <el-form inline>
+        <el-form-item label="班级">
+          <el-select v-model="form.classId" style="width: 180px;" @change="load">
+            <el-option v-for="c in classes" :key="c.classId" :label="c.name || c.classCode" :value="c.classId" />
+          </el-select>
+        </el-form-item>
+      </el-form>
       <div v-if="points.length === 0" class="hint">当前知识点成绩都在薄弱阈值以上</div>
       <div v-else>
-        <el-tag v-for="p in points" :key="p" type="danger" class="mr">{{ p }}</el-tag>
+        <el-tag v-for="p in points" :key="p.pointId" type="danger" class="mr">
+          {{ p.pointId }}（{{ p.bestScore }} 分）
+        </el-tag>
       </div>
     </el-card>
 

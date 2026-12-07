@@ -80,6 +80,7 @@ export const exportApi = {
 
 // ==================== 教师 ====================
 export const teacherApi = {
+  classes: () => request.get('/teacher/classes'),
   points: (params) => request.get('/teacher/points', { params }),
   savePoint: (payload) => request.post('/teacher/points', payload),
   deletePoint: (payload) => request.post('/teacher/points/delete', payload),
@@ -95,7 +96,8 @@ export const teacherApi = {
   targeted: (params) => request.get('/teacher/targeted', { params }),
   score: (payload) => request.post('/teacher/score', payload),
   feedback: (payload) => request.post('/teacher/feedback', payload),
-  answers: (params) => request.get('/teacher/answers', { params })
+  answers: (params) => request.get('/teacher/answers', { params }),
+  answerDetail: (answerId) => request.get(`/teacher/answer/${answerId}`)
 }
 
 // ==================== 学生 ====================
@@ -104,7 +106,8 @@ export const studentApi = {
   confirmMaterialRead: (payload) => request.post('/student/material/read', payload),
   exercises: () => request.get('/student/exercises'),
   exerciseDetail: (exerciseId) => request.get(`/student/exercise/${exerciseId}`),
-  answerDraft: (payload) => request.post('/student/answer/draft', payload),
+  answerDraft: (exerciseId) => request.get('/student/answer/draft', { params: { exerciseId } }),
+  answerDraftSave: (payload) => request.post('/student/answer/draft', payload),
   answerSubmit: (payload) => request.post('/student/answer/submit', payload),
   answers: (params) => request.get('/student/answers', { params }),
   answerDetail: (answerId) => request.get(`/student/answer/${answerId}`),

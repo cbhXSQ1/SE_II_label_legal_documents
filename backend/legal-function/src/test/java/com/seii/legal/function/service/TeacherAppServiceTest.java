@@ -10,7 +10,9 @@ import com.seii.legal.common.page.PageResult;
 import com.seii.legal.common.result.AppResult;
 import com.seii.legal.data.entity.Account;
 import com.seii.legal.data.entity.AccountChangeLog;
+import com.seii.legal.data.entity.AnswerItem;
 import com.seii.legal.data.entity.AnswerRecord;
+import com.seii.legal.data.entity.AnswerTiming;
 import com.seii.legal.data.entity.ClassMember;
 import com.seii.legal.data.entity.DifferenceItem;
 import com.seii.legal.data.entity.Exercise;
@@ -19,6 +21,7 @@ import com.seii.legal.data.entity.KnowledgePoint;
 import com.seii.legal.data.entity.LearningMaterial;
 import com.seii.legal.data.entity.LearningRecord;
 import com.seii.legal.data.entity.LearningStat;
+import com.seii.legal.data.entity.PointScoreRow;
 import com.seii.legal.data.entity.Question;
 import com.seii.legal.data.entity.QuestionVersion;
 import com.seii.legal.data.entity.Role;
@@ -782,6 +785,32 @@ class TeacherAppServiceTest {
                     .filter(a -> studentId == null || studentId.equals(a.studentId()))
                     .filter(a -> exerciseId == null || exerciseId.equals(a.exerciseId()))
                     .collect(Collectors.toList());
+        }
+
+        @Override
+        public void saveAnswerItems(String answerId, List<AnswerItem> items) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public List<AnswerItem> findAnswerItems(String answerId) {
+            return List.of();
+        }
+
+        @Override
+        public List<PointScoreRow> findPointScoreRows(String studentId, String classId,
+                String exerciseId, LocalDateTime from, LocalDateTime to) {
+            return List.of();
+        }
+
+        @Override
+        public void saveAnswerTiming(AnswerTiming timing) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public Optional<AnswerTiming> findAnswerTiming(String answerId) {
+            return Optional.empty();
         }
 
         @Override

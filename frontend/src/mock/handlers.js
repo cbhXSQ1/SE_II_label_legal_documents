@@ -835,15 +835,21 @@ function teacherExercises(ctx) {
 function teacherSaveExercise(ctx) {
   const r = requireSession(ctx)
   if (r.fail) return fail(r.message)
-  const { id, name, description, deadline, allowRedo, guideVersion, classId, questionIds } = ctx.body || {}
-  const e = { id: id || ('e' + (ctx.db.exercises.length + 1)), teacherId: r.session.accountId, name, description, deadline, allowRedo, guideVersion, classId, questionIds, status: '已发布', publishedAt: '2026-09-21 09:00' }
+  const { id, name, description, deadline, allowRedo, guideVersion, classId, questionIds, publish } = ctx.body || {}
+  const published = publish !== false
+  const e = { id: id || ('e' + (ctx.db.exercises.length + 1)), teacherId: r.session.accountId, name, description, deadline, allowRedo, guideVersion, classId, questionIds, status: published ? '已发布' : '草稿', publishedAt: published ? '2026-09-21 09:00' : null }
   if (id) { const old = ctx.db.exercises.find((x) => x.id === id); if (old) Object.assign(old, e) } else ctx.db.exercises.push(e)
   return ok({ id: e.id })
+}
+function teacherClasses(ctx) {
+  const r = requireSession(ctx)
+  if (r.fail) return fail(r.message)
+  return ok(ctx.db.classes || [{ classId: 'c1', classCode: 'LAW-2501', name: '法学2501班', teacherId: r.session.accountId, term: '2026-2027-1' }])
 }
 function teacherClassLearning(ctx) {
   const r = requireSession(ctx)
   if (r.fail) return fail(r.message)
-  const students = [{ id: 'u5', name: '张三', materials: 1, exercises: 1, scores: [87.5], weakPoints: ['支持关系'] }]
+  const students = [{ id: 'u5', name: '张三', practiceCount: 1, bestScore: 90, recentScore: 87.5, completion: '已批改', weakPoints: ['支持关系'], materialsCompleted: 1, materialsTotal: 1, exercisesCompleted: 1, exercisesTotal: 1 }]
   return ok({ students, threshold: 60 })
 }
 function teacherThreshold(ctx) {
@@ -937,6 +943,16 @@ function studentExerciseDetail(ctx, path) {
   const e = ctx.db.exercises.find((x) => x.id === path.id)
   if (!e) return fail('练习任务不存在')
   const questions = (e.questionIds || []).map((qid) => ctx.db.questions.find((q) => q.id === qid)).filter(Boolean)
+    .map((q) => ({
+      questionId: q.questionId || q.id,
+      type: q.type,
+      stem: q.stem,
+      documentId: q.documentId || null,
+      difficulty: q.difficulty,
+      pointIds: q.pointIds || [],
+      options: q.options || [],
+      standardAnswer: null
+    }))
   return ok({
     id: e.id,
     name: e.name,
@@ -958,7 +974,17 @@ function studentAnswerSubmit(ctx) {
 function studentAnswerDraft(ctx) {
   const r = requireSession(ctx)
   if (r.fail) return fail(r.message)
+  ctx.db.studentDrafts = ctx.db.studentDrafts || {}
+  ctx.db.studentDrafts[r.session.accountId + ':' + (ctx.body || {}).exerciseId] = (ctx.body || {}).answers || []
   return ok({ savedAt: '2026-09-22 19:00' })
+}
+function studentAnswerDraftGet(ctx) {
+  const r = requireSession(ctx)
+  if (r.fail) return fail(r.message)
+  ctx.db.studentDrafts = ctx.db.studentDrafts || {}
+  const key = r.session.accountId + ':' + ((ctx.query || {}).exerciseId || '')
+  const answers = ctx.db.studentDrafts[key] || []
+  return ok({ answers, savedAt: answers.length ? '2026-09-22 19:00' : null })
 }
 function studentAnswers(ctx) {
   const r = requireSession(ctx)
@@ -968,14 +994,36 @@ function studentAnswers(ctx) {
 function studentAnswerDetail(ctx, path) {
   const r = requireSession(ctx)
   if (r.fail) return fail(r.message)
-  const a = ctx.db.answers.find((x) => x.id === path.id)
+  const a = ctx.db.answers.find((x) => x.id === path.id || x.answerId === path.id)
   if (!a) return fail('作答记录不存在')
-  return ok({ answer: a, differences: a.differences, systemFeedback: a.systemFeedback, teacherFeedback: a.teacherFeedback })
+  const items = (a.items || []).map((item) => ({
+    questionId: item.questionId,
+    type: item.type || '单选',
+    stem: item.stem || '',
+    answer: item.answer,
+    score: item.score,
+    differences: item.differences || [],
+    standardAnswer: null
+  }))
+  return ok({
+    answer: a,
+    items,
+    differences: a.differences || [],
+    systemFeedback: a.systemFeedback,
+    teacherFeedback: a.teacherFeedback,
+    timing: a.timing || null
+  })
 }
 function studentLearning(ctx) {
   const r = requireSession(ctx)
   if (r.fail) return fail(r.message)
-  return ok({ materials: [], answers: ctx.db.answers.filter((a) => a.studentId === r.session.accountId), stats: [{ pointId: 'kp1', practiceCount: 2, bestScore: 90, recentScore: 87.5, completion: '已提交' }] })
+  const answers = ctx.db.answers.filter((a) => a.studentId === r.session.accountId)
+  return ok({
+    materials: [],
+    answers,
+    stats: [{ practiceCount: answers.length, bestScore: 90, latestScore: 87.5, completionStatus: '已提交' }],
+    points: [{ pointId: 'kp1', pointName: '支持关系', practiceCount: answers.length, bestScore: 90, latestScore: 87.5, completionStatus: '已提交' }]
+  })
 }
 
 // —— 教学管理 ——
@@ -1072,14 +1120,17 @@ const routes = [
   ['post', '/teacher/questions', teacherSaveQuestion],
   ['get', '/teacher/exercises', teacherExercises],
   ['post', '/teacher/exercises', teacherSaveExercise],
+  ['get', '/teacher/classes', teacherClasses],
   ['get', '/teacher/class-learning', teacherClassLearning],
   ['post', '/teacher/threshold', teacherThreshold],
   ['get', '/teacher/targeted', teacherTargeted],
   ['post', '/teacher/feedback', teacherFeedback],
   ['get', '/teacher/answers', teacherAnswers],
+  ['get', '/teacher/answer/:id', studentAnswerDetail],
   ['get', '/student/materials', studentMaterials],
   ['get', '/student/exercises', studentExercises],
   ['get', '/student/exercise/:id', studentExerciseDetail],
+  ['get', '/student/answer/draft', studentAnswerDraftGet],
   ['post', '/student/answer/draft', studentAnswerDraft],
   ['post', '/student/answer/submit', studentAnswerSubmit],
   ['get', '/student/answers', studentAnswers],

@@ -7,6 +7,7 @@ import java.util.List;
 public record LearningView(
         List<MaterialView> materials,
         List<AnswerRecord> answers,
-        List<LearningStat> stats
+        List<LearningStat> stats,
+        List<PointStatView> points
 ) {
 }

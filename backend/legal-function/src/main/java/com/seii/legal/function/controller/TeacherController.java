@@ -6,6 +6,8 @@ import com.seii.legal.data.entity.Exercise;
 import com.seii.legal.data.entity.KnowledgePoint;
 import com.seii.legal.data.entity.LearningMaterial;
 import com.seii.legal.data.entity.Question;
+import com.seii.legal.data.entity.TeachingClass;
+import com.seii.legal.function.dto.student.AnswerDetailView;
 import com.seii.legal.function.dto.teacher.ClassLearningView;
 import com.seii.legal.function.dto.teacher.ExerciseCommand;
 import com.seii.legal.function.dto.teacher.FeedbackCommand;
@@ -21,7 +23,9 @@ import com.seii.legal.function.dto.teacher.TargetedView;
 import com.seii.legal.function.dto.teacher.TeacherAnswerItem;
 import com.seii.legal.function.dto.teacher.ThresholdCommand;
 import com.seii.legal.function.service.TeacherAppService;
+import java.util.List;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
@@ -37,6 +41,12 @@ public class TeacherController {
 
     public TeacherController(TeacherAppService teacherAppService) {
         this.teacherAppService = teacherAppService;
+    }
+
+    @GetMapping("/classes")
+    public AppResult<List<TeachingClass>> classes(
+            @RequestHeader("Authorization") String credential) {
+        return teacherAppService.classes(credential);
     }
 
     @GetMapping("/points")
@@ -154,6 +164,13 @@ public class TeacherController {
             @RequestHeader("Authorization") String credential,
             @RequestBody ScoreCommand command) {
         return teacherAppService.score(credential, command);
+    }
+
+    @GetMapping("/answer/{id}")
+    public AppResult<AnswerDetailView> answerDetail(
+            @RequestHeader("Authorization") String credential,
+            @PathVariable("id") String answerId) {
+        return teacherAppService.answerDetail(credential, answerId);
     }
 
     @GetMapping("/answers")

@@ -2,13 +2,16 @@ package com.seii.legal.data.mysql;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.seii.legal.common.page.PageResult;
+import com.seii.legal.data.entity.AnswerItem;
 import com.seii.legal.data.entity.AnswerRecord;
+import com.seii.legal.data.entity.AnswerTiming;
 import com.seii.legal.data.entity.DifferenceItem;
 import com.seii.legal.data.entity.Exercise;
 import com.seii.legal.data.entity.KnowledgePoint;
 import com.seii.legal.data.entity.LearningMaterial;
 import com.seii.legal.data.entity.LearningRecord;
 import com.seii.legal.data.entity.LearningStat;
+import com.seii.legal.data.entity.PointScoreRow;
 import com.seii.legal.data.entity.Question;
 import com.seii.legal.data.entity.QuestionVersion;
 import com.seii.legal.data.entity.TeacherFeedback;
@@ -45,7 +48,8 @@ public class JdbcTeachingRepository implements TeachingRepository {
 
     private static final RowMapper<LearningRecord> LEARNING_RECORD = (rs, index) -> new LearningRecord(
             rs.getString("student_id"), rs.getString("material_id"),
-            rs.getObject("read_at", LocalDateTime.class), rs.getInt("duration_seconds"));
+            rs.getObject("read_at", LocalDateTime.class), rs.getInt("duration_seconds"),
+            rs.getObject("first_read_at", LocalDateTime.class));
 
     private static final RowMapper<Question> QUESTION = (rs, index) -> new Question(
             rs.getString("question_id"), rs.getString("class_id"), rs.getString("teacher_id"),
@@ -73,6 +77,22 @@ public class JdbcTeachingRepository implements TeachingRepository {
             rs.getString("question_id"), rs.getString("answer"),
             rs.getObject("submitted_at", LocalDateTime.class), rs.getDouble("score"),
             rs.getString("status"), rs.getString("feedback"), rs.getString("teacher_id"));
+
+    private static final TypeReference<List<DifferenceItem>> DIFFERENCES =
+            new TypeReference<>() {};
+
+    private static final RowMapper<AnswerItem> ANSWER_ITEM = (rs, index) -> new AnswerItem(
+            rs.getString("item_id"), rs.getString("answer_id"), rs.getString("question_id"),
+            rs.getString("answer"), rs.getDouble("score"),
+            JsonLists.decode(rs.getString("differences"), DIFFERENCES));
+
+    private static final RowMapper<AnswerTiming> ANSWER_TIMING = (rs, index) -> new AnswerTiming(
+            rs.getString("answer_id"), rs.getObject("started_at", LocalDateTime.class),
+            rs.getObject("completed_at", LocalDateTime.class), rs.getLong("duration_seconds"));
+
+    private static final RowMapper<PointScoreRow> POINT_SCORE_ROW = (rs, index) -> new PointScoreRow(
+            rs.getString("point_id"), rs.getDouble("score"), rs.getString("status"),
+            rs.getObject("submitted_at", LocalDateTime.class));
 
     private static final RowMapper<TeacherFeedback> TEACHER_FEEDBACK = (rs, index) -> new TeacherFeedback(
             rs.getString("answer_id"), rs.getString("teacher_id"), rs.getString("content"),
@@ -302,15 +322,17 @@ public class JdbcTeachingRepository implements TeachingRepository {
     @Override
     public void saveLearningRecord(LearningRecord record) {
         jdbc.update("""
-            INSERT INTO learning_record (student_id, material_id, read_at, duration_seconds)
-            VALUES (?, ?, ?, ?)
+            INSERT INTO learning_record (student_id, material_id, read_at, duration_seconds, first_read_at)
+            VALUES (?, ?, ?, ?, ?)
             ON DUPLICATE KEY UPDATE read_at = VALUES(read_at),
-                                    duration_seconds = VALUES(duration_seconds)
+                                    duration_seconds = VALUES(duration_seconds),
+                                    first_read_at = COALESCE(first_read_at, VALUES(first_read_at))
             """,
                 record.studentId(),
                 record.materialId(),
                 record.readAt(),
-                record.durationSeconds());
+                record.durationSeconds(),
+                record.firstReadAt());
     }
 
     @Override
@@ -418,6 +440,70 @@ public class JdbcTeachingRepository implements TeachingRepository {
     }
 
     @Override
+    public void saveAnswerItems(String answerId, List<AnswerItem> items) {
+        if (items == null || items.isEmpty()) {
+            return;
+        }
+        for (AnswerItem item : items) {
+            jdbc.update("""
+                    INSERT INTO exercise_answer_item (item_id, answer_id, question_id, answer, score, differences)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    ON DUPLICATE KEY UPDATE answer=VALUES(answer), score=VALUES(score),
+                        differences=VALUES(differences)
+                    """,
+                    JdbcRows.id(item.itemId()),
+                    answerId,
+                    item.questionId(),
+                    item.answer(),
+                    item.score(),
+                    JsonLists.encode(item.differences() == null ? List.of() : item.differences()));
+        }
+    }
+
+    @Override
+    public List<AnswerItem> findAnswerItems(String answerId) {
+        return jdbc.query("""
+                SELECT * FROM exercise_answer_item WHERE answer_id=? ORDER BY question_id
+                """, ANSWER_ITEM, answerId);
+    }
+
+    @Override
+    public List<PointScoreRow> findPointScoreRows(String studentId, String classId, String exerciseId,
+            LocalDateTime from, LocalDateTime to) {
+        return jdbc.query("""
+                SELECT p.point_id, i.score, a.status, a.submitted_at
+                FROM exercise_answer_item i
+                JOIN exercise_answer a ON a.answer_id=i.answer_id
+                JOIN exercise e ON e.exercise_id=a.exercise_id
+                JOIN teaching_question q ON q.question_id=i.question_id
+                JOIN JSON_TABLE(q.point_ids, '$[*]' COLUMNS(point_id VARCHAR(64) PATH '$')) p
+                WHERE (? IS NULL OR a.student_id=?)
+                  AND (? IS NULL OR e.class_id=?)
+                  AND (? IS NULL OR e.exercise_id=?)
+                  AND (? IS NULL OR a.submitted_at>=?)
+                  AND (? IS NULL OR a.submitted_at<=?)
+                ORDER BY a.submitted_at, i.item_id
+                """, POINT_SCORE_ROW, studentId, studentId, classId, classId,
+                exerciseId, exerciseId, from, from, to, to);
+    }
+
+    @Override
+    public void saveAnswerTiming(AnswerTiming timing) {
+        jdbc.update("""
+                INSERT INTO answer_timing (answer_id, started_at, completed_at, duration_seconds)
+                VALUES (?, ?, ?, ?)
+                ON DUPLICATE KEY UPDATE started_at=VALUES(started_at),
+                    completed_at=VALUES(completed_at), duration_seconds=VALUES(duration_seconds)
+                """, timing.answerId(), timing.startedAt(), timing.completedAt(), timing.durationSeconds());
+    }
+
+    @Override
+    public Optional<AnswerTiming> findAnswerTiming(String answerId) {
+        return jdbc.query("SELECT * FROM answer_timing WHERE answer_id=?", ANSWER_TIMING, answerId)
+                .stream().findFirst();
+    }
+
+    @Override
     public void updateAnswerStatus(String answerId, String status, String feedback, String teacherId, LocalDateTime time) {
         jdbc.update("UPDATE exercise_answer SET status=?, feedback=?, teacher_id=?, feedback_at=? WHERE answer_id=?",
                 status, feedback, teacherId, time, answerId);
@@ -441,9 +527,6 @@ public class JdbcTeachingRepository implements TeachingRepository {
                 """, (rs, index) -> JsonLists.decode(rs.getString(1), DIFFERENCES), answerId, questionId, questionId)
                 .stream().findFirst().orElseGet(List::of);
     }
-
-    private static final TypeReference<List<DifferenceItem>> DIFFERENCES =
-            new TypeReference<>() {};
 
     @Override
     public void saveTeacherFeedback(String answerId, String teacherId, String content, LocalDateTime time) {

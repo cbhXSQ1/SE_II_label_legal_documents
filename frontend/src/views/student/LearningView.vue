@@ -1,35 +1,121 @@
 <script setup>
-import { ref, onMounted } from 'vue'
+import { ref, reactive, onMounted } from 'vue'
 import { studentApi } from '@/api'
 
 const loading = ref(false)
-const stats = ref([])
+const materials = ref([])
 const answers = ref([])
+const points = ref([])
+const exerciseOptions = ref([])
+const filters = reactive({ pointId: '', exerciseId: '', from: '', to: '' })
+
+function formatTime(value) {
+  if (!value) return '—'
+  return String(value).replace('T', ' ').slice(0, 16)
+}
+function formatDuration(seconds) {
+  const total = Number(seconds) || 0
+  const minutes = Math.floor(total / 60)
+  return minutes > 0 ? `${minutes} 分 ${total % 60} 秒` : `${total} 秒`
+}
 
 async function load() {
   loading.value = true
   try {
-    const r = await studentApi.learning()
-    stats.value = r.stats || []
-    answers.value = r.answers || []
-  } catch (e) { /* ignore */ } finally { loading.value = false }
+    const params = {}
+    if (filters.pointId) params.pointId = filters.pointId
+    if (filters.exerciseId) params.exerciseId = filters.exerciseId
+    if (filters.from) params.from = filters.from
+    if (filters.to) params.to = filters.to
+    const [learning, exercises] = await Promise.all([
+      studentApi.learning(params),
+      studentApi.exercises().catch(() => ({ exercises: [] }))
+    ])
+    materials.value = learning.materials || []
+    answers.value = learning.answers || []
+    points.value = learning.points || []
+    exerciseOptions.value = exercises.exercises || []
+  } catch (e) { /* 拦截器已提示 */ } finally { loading.value = false }
+}
+function resetFilters() {
+  filters.pointId = ''
+  filters.exerciseId = ''
+  filters.from = ''
+  filters.to = ''
+  load()
 }
 onMounted(load)
 </script>
 
 <template>
-  <el-card shadow="never" v-loading="loading">
-    <template #header><span class="title">我的学习情况</span></template>
-    <el-table :data="stats" empty-text="还没有学习记录">
-      <el-table-column label="知识点" width="120">
-        <template #default="{ row }">{{ row.pointId || '全部' }}</template>
-      </el-table-column>
-      <el-table-column prop="practiceCount" label="练习次数" width="100" />
-      <el-table-column prop="bestScore" label="最好成绩" width="100" />
-      <el-table-column prop="latestScore" label="最近成绩" width="100" />
-      <el-table-column prop="completionStatus" label="完成状态" width="120" />
-    </el-table>
-  </el-card>
+  <div v-loading="loading">
+    <el-card shadow="never" class="mb">
+      <template #header><span class="title">筛选</span></template>
+      <el-form inline>
+        <el-form-item label="知识点">
+          <el-select v-model="filters.pointId" clearable placeholder="全部知识点" style="width: 160px;">
+            <el-option v-for="p in points" :key="p.pointId" :label="p.pointName" :value="p.pointId" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="练习任务">
+          <el-select v-model="filters.exerciseId" clearable placeholder="全部任务" style="width: 200px;">
+            <el-option v-for="e in exerciseOptions" :key="e.id" :label="e.name" :value="e.id" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="开始时间">
+          <el-date-picker v-model="filters.from" type="datetime" value-format="YYYY-MM-DD HH:mm:ss" placeholder="不限" style="width: 180px;" />
+        </el-form-item>
+        <el-form-item label="结束时间">
+          <el-date-picker v-model="filters.to" type="datetime" value-format="YYYY-MM-DD HH:mm:ss" placeholder="不限" style="width: 180px;" />
+        </el-form-item>
+        <el-form-item>
+          <el-button type="primary" @click="load">查询</el-button>
+          <el-button @click="resetFilters">重置</el-button>
+        </el-form-item>
+      </el-form>
+    </el-card>
+
+    <el-card shadow="never" class="mb">
+      <template #header><span class="title">各知识点掌握情况</span></template>
+      <el-table :data="points" empty-text="还没有知识点练习记录">
+        <el-table-column prop="pointName" label="知识点" min-width="160" />
+        <el-table-column prop="practiceCount" label="练习次数" width="100" />
+        <el-table-column prop="bestScore" label="最好成绩" width="100" />
+        <el-table-column prop="latestScore" label="最近成绩" width="100" />
+        <el-table-column prop="completionStatus" label="完成状态" width="120" />
+      </el-table>
+    </el-card>
+
+    <el-card shadow="never" class="mb">
+      <template #header><span class="title">学习材料记录</span></template>
+      <el-table :data="materials" empty-text="还没有学习材料记录">
+        <el-table-column prop="title" label="材料" min-width="200" />
+        <el-table-column prop="type" label="类型" width="100" />
+        <el-table-column label="首次学习时间" width="170">
+          <template #default="{ row }">{{ formatTime(row.firstReadAt) }}</template>
+        </el-table-column>
+        <el-table-column label="最后学习时间" width="170">
+          <template #default="{ row }">{{ formatTime(row.readAt) }}</template>
+        </el-table-column>
+        <el-table-column label="累计学习时长" width="130">
+          <template #default="{ row }">{{ formatDuration(row.durationSeconds) }}</template>
+        </el-table-column>
+        <el-table-column prop="completionStatus" label="完成状态" width="110" />
+      </el-table>
+    </el-card>
+
+    <el-card shadow="never">
+      <template #header><span class="title">作答记录</span></template>
+      <el-table :data="answers" empty-text="还没有作答记录">
+        <el-table-column prop="exerciseId" label="任务" min-width="160" />
+        <el-table-column label="提交时间" width="170">
+          <template #default="{ row }">{{ formatTime(row.submittedAt) }}</template>
+        </el-table-column>
+        <el-table-column prop="score" label="得分" width="80" />
+        <el-table-column prop="status" label="状态" width="110" />
+      </el-table>
+    </el-card>
+  </div>
 </template>
 
-<style scoped>.title { font-weight: 600; }</style>
+<style scoped>.title { font-weight: 600; } .mb { margin-bottom: 14px; }</style>

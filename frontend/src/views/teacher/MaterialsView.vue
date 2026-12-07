@@ -10,6 +10,7 @@ const dialogVisible = ref(false)
 const form = reactive({ id: '', title: '', type: '指南讲解', guideVersion: '', pointIds: [], classId: '', content: '', publish: false })
 const guides = ref([])
 const points = ref([])
+const classes = ref([])
 const classOptions = ref([])
 const fileList = ref([])
 const selectedFile = ref(null)
@@ -20,9 +21,14 @@ const hasFile = computed(() => !!selectedFile.value)
 async function load() {
   loading.value = true
   try {
-    list.value = (await teacherApi.materials()).records || []
-    // 后端暂无教师班级列表接口，班级选项先从已有材料中推导（选择框支持手动输入）
-    classOptions.value = [...new Set(list.value.map((m) => m.classId).filter(Boolean))]
+    const [materials, classList] = await Promise.all([
+      teacherApi.materials(),
+      teacherApi.classes().catch(() => [])
+    ])
+    list.value = materials.records || []
+    classes.value = classList || []
+    const ids = classes.value.map((c) => c.classId).filter(Boolean)
+    classOptions.value = [...new Set([...ids, ...list.value.map((m) => m.classId).filter(Boolean)])]
   } catch (e) { /* ignore */ } finally { loading.value = false }
 }
 
@@ -47,6 +53,25 @@ async function openCreate() {
     classId: classOptions.value[0] || '',
     content: '',
     publish: false
+  })
+  fileList.value = []
+  selectedFile.value = null
+  dialogVisible.value = true
+}
+
+async function openEdit(row) {
+  const g = await guideApi.list().catch(() => ({ versions: [] }))
+  guides.value = g.versions || []
+  await loadPoints()
+  Object.assign(form, {
+    id: row.materialId,
+    title: row.title || '',
+    type: row.type || '指南讲解',
+    guideVersion: row.guideVersion || '',
+    pointIds: row.pointIds || [],
+    classId: row.classId || '',
+    content: row.content || '',
+    publish: isPublished(row)
   })
   fileList.value = []
   selectedFile.value = null
@@ -92,6 +117,9 @@ async function onSave() {
   } catch (e) { /* 拦截器已提示 */ } finally { uploading.value = false }
 }
 
+function className(classId) {
+  return classes.value.find((item) => item.classId === classId)?.name || classId
+}
 function isPublished(row) {
   return row.status === '已发布' || row.status === 'PUBLISHED'
 }
@@ -118,12 +146,15 @@ onMounted(load)
       <el-table-column prop="title" label="标题" min-width="180" />
       <el-table-column prop="type" label="类型" width="100" />
       <el-table-column prop="guideVersion" label="指南版本" width="100" />
-      <el-table-column prop="classId" label="班级" width="100" />
+      <el-table-column label="班级" width="120">
+        <template #default="{ row }">{{ className(row.classId) }}</template>
+      </el-table-column>
       <el-table-column label="状态" width="90">
         <template #default="{ row }">{{ statusText(row) }}</template>
       </el-table-column>
-      <el-table-column label="操作" width="140">
+      <el-table-column label="操作" width="180">
         <template #default="{ row }">
+          <el-button link type="primary" @click="openEdit(row)">修改</el-button>
           <el-button v-if="!isPublished(row)" link type="success" @click="onStatus(row, '已发布')">发布</el-button>
           <el-button v-if="isPublished(row)" link type="warning" @click="onStatus(row, '已下架')">下架</el-button>
         </template>
@@ -131,7 +162,7 @@ onMounted(load)
     </el-table>
   </el-card>
 
-  <el-dialog v-model="dialogVisible" title="新建学习材料" width="560px">
+  <el-dialog v-model="dialogVisible" :title="form.id ? '修改学习材料' : '新建学习材料'" width="560px">
     <el-form label-width="90px">
       <el-form-item label="标题"><el-input v-model="form.title" /></el-form-item>
       <el-form-item label="材料类型">
@@ -154,7 +185,12 @@ onMounted(load)
           placeholder="选择或输入班级 ID"
           style="width: 100%;"
         >
-          <el-option v-for="c in classOptions" :key="c" :label="c" :value="c" />
+          <el-option
+            v-for="c in classOptions"
+            :key="c"
+            :label="(classes.find((item) => item.classId === c)?.name || c)"
+            :value="c"
+          />
         </el-select>
       </el-form-item>
       <el-form-item label="知识点">

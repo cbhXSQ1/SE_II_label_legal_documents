@@ -37,7 +37,9 @@ const questions = ref([])
 const activeTab = ref('exercises')
 
 const exerciseVisible = ref(false)
-const exerciseForm = reactive({ id: '', name: '', description: '', deadline: '', allowRedo: true, guideVersion: '', questionIds: [] })
+const classes = ref([])
+const points = ref([])
+const exerciseForm = reactive({ id: '', name: '', description: '', deadline: '', allowRedo: true, guideVersion: '', classId: '', questionIds: [] })
 
 const questionVisible = ref(false)
 const questionForm = reactive({
@@ -68,23 +70,42 @@ function buildStandard() {
 async function load() {
   loading.value = true
   try {
-    const [e, q] = await Promise.all([teacherApi.exercises(), teacherApi.questions()])
+    const [e, q, c, p] = await Promise.all([
+      teacherApi.exercises(),
+      teacherApi.questions(),
+      teacherApi.classes().catch(() => []),
+      teacherApi.points({ page: 1, size: 200 }).catch(() => ({ records: [] }))
+    ])
     exercises.value = e.records || []
     questions.value = q.records || []
+    classes.value = c || []
+    points.value = p.records || []
   } catch (err) { /* ignore */ } finally { loading.value = false }
 }
 
-async function openExercise() {
+async function openExercise(row = null) {
   const g = await guideApi.list().catch(() => ({ versions: [] }))
-  Object.assign(exerciseForm, { id: '', name: '', description: '', deadline: '', allowRedo: true, guideVersion: g.versions[0]?.version || '', questionIds: [] })
+  Object.assign(exerciseForm, {
+    id: row?.exerciseId || '',
+    name: row?.name || '',
+    description: row?.description || '',
+    deadline: row?.deadline ? String(row.deadline).replace('T', ' ').slice(0, 19) : '',
+    allowRedo: row ? !!row.allowRedo : true,
+    guideVersion: row?.guideVersion || g.versions[0]?.version || '',
+    classId: row?.classId || classes.value[0]?.classId || '',
+    questionIds: row?.questionIds || []
+  })
   exerciseVisible.value = true
 }
-async function onSaveExercise() {
+async function onSaveExercise(publish = true) {
   if (!exerciseForm.name) { ElMessage.warning('请填写任务名称'); return }
-  if (!exerciseForm.deadline) { ElMessage.warning('请选择截止时间，截止时间不能为空'); return }
-  if (exerciseForm.questionIds.length === 0) { ElMessage.warning('请至少选择一道题目'); return }
-  await teacherApi.saveExercise(exerciseForm)
-  ElMessage.success('已发布')
+  if (!exerciseForm.classId) { ElMessage.warning('请选择发布班级'); return }
+  if (publish) {
+    if (!exerciseForm.deadline) { ElMessage.warning('请选择截止时间，截止时间不能为空'); return }
+    if (exerciseForm.questionIds.length === 0) { ElMessage.warning('请至少选择一道题目'); return }
+  }
+  await teacherApi.saveExercise({ ...exerciseForm, publish })
+  ElMessage.success(publish ? '已发布' : '草稿已保存')
   exerciseVisible.value = false
   load()
 }
@@ -98,6 +119,7 @@ function openQuestion() {
 }
 async function onSaveQuestion() {
   if (!questionForm.stem) { ElMessage.warning('请填写题干'); return }
+  if (!questionForm.pointIds || questionForm.pointIds.length === 0) { ElMessage.warning('请至少关联一个知识点'); return }
   if (OBJECTIVE_TYPES.includes(questionForm.type)) {
     if (!questionForm.answer || !questionForm.answer.trim()) { ElMessage.warning('请填写正确答案'); return }
     if (questionForm.type === '多选' && splitStandard(questionForm.answer.replace(/[,，;；、]/g, '\n')).length < 2) {
@@ -147,6 +169,11 @@ onMounted(load)
             <template #default="{ row }">{{ (row.questionIds || []).length }}</template>
           </el-table-column>
           <el-table-column prop="status" label="状态" width="90" />
+          <el-table-column label="操作" width="90">
+            <template #default="{ row }">
+              <el-button link type="primary" @click="openExercise(row)">修改</el-button>
+            </template>
+          </el-table-column>
         </el-table>
       </el-tab-pane>
 
@@ -168,6 +195,11 @@ onMounted(load)
     <el-form label-width="90px">
       <el-form-item label="任务名称"><el-input v-model="exerciseForm.name" /></el-form-item>
       <el-form-item label="任务说明"><el-input v-model="exerciseForm.description" type="textarea" /></el-form-item>
+      <el-form-item label="发布班级">
+        <el-select v-model="exerciseForm.classId" style="width: 100%;" placeholder="请选择班级">
+          <el-option v-for="c in classes" :key="c.classId" :label="c.name || c.classCode" :value="c.classId" />
+        </el-select>
+      </el-form-item>
       <el-form-item label="截止时间" required>
         <el-date-picker v-model="exerciseForm.deadline" type="datetime" value-format="YYYY-MM-DD HH:mm:ss" placeholder="请选择截止时间" style="width: 100%;" />
       </el-form-item>
@@ -180,7 +212,8 @@ onMounted(load)
     </el-form>
     <template #footer>
       <el-button @click="exerciseVisible = false">取消</el-button>
-      <el-button type="primary" @click="onSaveExercise">发布</el-button>
+      <el-button @click="onSaveExercise(false)">保存草稿</el-button>
+      <el-button type="primary" @click="onSaveExercise(true)">发布</el-button>
     </template>
   </el-dialog>
 
@@ -196,6 +229,11 @@ onMounted(load)
         <el-radio-group v-model="questionForm.difficulty">
           <el-radio value="易">易</el-radio><el-radio value="中">中</el-radio><el-radio value="难">难</el-radio>
         </el-radio-group>
+      </el-form-item>
+      <el-form-item label="知识点">
+        <el-select v-model="questionForm.pointIds" multiple filterable collapse-tags placeholder="至少选择一个知识点" style="width: 100%;">
+          <el-option v-for="p in points" :key="p.pointId" :label="p.name" :value="p.pointId" />
+        </el-select>
       </el-form-item>
       <el-form-item v-if="['单选', '多选'].includes(questionForm.type)" label="选项">
         <div class="opts">

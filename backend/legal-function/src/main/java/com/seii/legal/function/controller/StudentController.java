@@ -4,6 +4,7 @@ import com.seii.legal.common.result.AppResult;
 import com.seii.legal.function.dto.student.AnswerDetailView;
 import com.seii.legal.function.dto.student.AnswerDraftCommand;
 import com.seii.legal.function.dto.student.AnswerDraftResult;
+import com.seii.legal.function.dto.student.AnswerDraftView;
 import com.seii.legal.function.dto.student.AnswerSubmitCommand;
 import com.seii.legal.function.dto.student.LearningView;
 import com.seii.legal.function.dto.student.MaterialReadCommand;
@@ -58,6 +59,13 @@ public class StudentController {
             @RequestHeader("Authorization") String credential,
             @PathVariable("id") String exerciseId) {
         return studentAppService.exerciseDetail(credential, exerciseId);
+    }
+
+    @GetMapping("/answer/draft")
+    public AppResult<AnswerDraftView> draft(
+            @RequestHeader("Authorization") String credential,
+            @RequestParam("exerciseId") String exerciseId) {
+        return studentAppService.draft(credential, exerciseId);
     }
 
     @PostMapping("/answer/draft")
