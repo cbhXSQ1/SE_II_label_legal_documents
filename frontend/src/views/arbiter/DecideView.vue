@@ -20,7 +20,7 @@ const method = ref('认可甲')
 async function load() {
   if (!taskId.value || !documentId.value) {
     loading.value = true
-    try { pickerTasks.value = await taskApi.myTasks() } catch (e) { /* ignore */ } finally { loading.value = false }
+    try { pickerTasks.value = (await taskApi.myTasks()).tasks } catch (e) { /* ignore */ } finally { loading.value = false }
     return
   }
   loading.value = true
@@ -34,7 +34,7 @@ function openDecide(row) {
 }
 
 async function onDecide() {
-  await adjudicationApi.decide({ taskId: taskId.value, documentId: documentId.value, round: 'STRUCTURED', conflictId: current.value.conflictId, differenceType: current.value.differenceType, differenceObject: current.value.differenceObject, valueA: current.value.valueA, valueB: current.value.valueB, method: method.value, result: method.value === '认可甲' ? current.value.valueA : method.value === '认可乙' ? current.value.valueB : '重新标注' })
+  await adjudicationApi.decide({ taskId: taskId.value, documentId: documentId.value, round: 'STRUCTURED', conflictId: current.value.conflictId, differenceType: current.value.differenceType, differenceObject: current.value.differenceObject, valueA: current.value.valueA, valueB: current.value.valueB, method: method.value, result: method.value === '认可甲' ? current.value.valueA : method.value === '认可乙' ? current.value.valueB : method.value })
   current.value.decided = true
   decideVisible.value = false
   data.value.decidedCount++

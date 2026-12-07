@@ -1,6 +1,7 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import { getCredential } from '@/utils/session'
 import { useAuthStore } from '@/store/auth'
+import { modulePrefixes } from '@/utils/nav'
 
 const routes = [
   {
@@ -67,10 +68,6 @@ const routes = [
   { path: '/:pathMatch(.*)*', redirect: '/' }
 ]
 
-function ph(title) {
-  return () => import('@/views/common/PagePlaceholder.vue')
-}
-
 const router = createRouter({
   history: createWebHistory(),
   routes
@@ -85,6 +82,11 @@ router.beforeEach((to) => {
   // 已登录但未选身份，只能去选择页
   if (!to.meta.public && to.name !== 'select' && !auth.identity) {
     return { name: 'select' }
+  }
+  // 角色鉴权：路径必须在当前身份可访问的模块内
+  if (auth.identity && to.path !== '/') {
+    const allowed = modulePrefixes(auth.identity).some((p) => to.path.startsWith(p))
+    if (!allowed) return { path: '/' }
   }
   return true
 })

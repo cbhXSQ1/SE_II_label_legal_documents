@@ -12,6 +12,7 @@ const answers = reactive({})
 const submitting = ref(false)
 
 const OBJ = ['单选', '多选', '判断']
+function isObjective(q) { return OBJ.includes(q.type) }
 
 async function load() {
   if (!exerciseId.value) return
@@ -19,11 +20,19 @@ async function load() {
   try { exercise.value = await studentApi.exerciseDetail(exerciseId.value) } catch (e) { /* ignore */ } finally { loading.value = false }
 }
 async function onSubmit() {
-  const unanswered = (exercise.value?.questions || []).filter((q) => answers[q.id] == null || answers[q.id] === '')
+  const unanswered = (exercise.value?.questions || []).filter((q) => isObjective(q) && (answers[q.id] == null || answers[q.id] === ''))
   if (unanswered.length > 0) { ElMessage.warning('还有未作答题目，请继续作答'); return }
   submitting.value = true
   try {
-    const r = await studentApi.answerSubmit({ exerciseId: exerciseId.value, answers: Object.keys(answers).map((qid) => ({ questionId: qid, content: answers[qid] })), requestId: 'req-' + Date.now() })
+    const payload = {
+      exerciseId: exerciseId.value,
+      answers: (exercise.value?.questions || []).map((q) => ({
+        questionId: q.id,
+        content: Array.isArray(answers[q.id]) ? answers[q.id].join(',') : String(answers[q.id] ?? '')
+      })),
+      requestId: 'req-' + Date.now()
+    }
+    const r = await studentApi.answerSubmit(payload)
     ElMessage.success('提交成功，得分 ' + r.score)
   } catch (e) { /* ignore */ } finally { submitting.value = false }
 }
@@ -47,7 +56,10 @@ onMounted(load)
           <el-radio value="正确">正确</el-radio>
           <el-radio value="错误">错误</el-radio>
         </el-radio-group>
-        <el-tag v-else type="primary" size="small">标注题（切割/要素/关系/图示）</el-tag>
+        <div v-else class="anno-q">
+          <el-tag type="primary" size="small">标注题（切割/要素/关系/图示）</el-tag>
+          <el-checkbox :model-value="answers[q.id] === '已标注'" @change="(v) => { answers[q.id] = v ? '已标注' : '' }">已完成标注</el-checkbox>
+        </div>
       </div>
       <el-divider />
       <el-button type="primary" :loading="submitting" @click="onSubmit">提交</el-button>

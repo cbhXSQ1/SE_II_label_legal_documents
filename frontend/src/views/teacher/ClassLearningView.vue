@@ -39,7 +39,9 @@ onMounted(load)
         <el-table-column prop="name" label="姓名" width="100" />
         <el-table-column prop="materials" label="材料完成" width="100" />
         <el-table-column prop="exercises" label="练习完成" width="100" />
-        <el-table-column prop="scores" label="平均分" width="100" />
+        <el-table-column label="得分" width="130">
+          <template #default="{ row }">{{ (row.scores || []).join(' / ') }}</template>
+        </el-table-column>
         <el-table-column label="薄弱知识点" min-width="160">
           <template #default="{ row }"><el-tag v-for="w in row.weakPoints" :key="w" size="small" type="danger" class="mr">{{ w }}</el-tag></template>
         </el-table-column>

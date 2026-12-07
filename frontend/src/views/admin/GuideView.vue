@@ -10,6 +10,7 @@ const latest = ref('')
 const importVisible = ref(false)
 const form = reactive({ version: '', scope: '' })
 const parsed = ref(null)
+const editable = reactive({ nonProps: '', props: '', relations: '', diagramRules: '' })
 const parsing = ref(false)
 const saving = ref(false)
 
@@ -33,6 +34,11 @@ async function onParse() {
   try {
     const r = await adminApi.parseGuide({ fileId: 'mock-file-id' })
     parsed.value = r.content
+    const c = r.content || {}
+    editable.nonProps = (c.nonProps || []).join('\n')
+    editable.props = (c.props || []).join('\n')
+    editable.relations = (c.relations || []).join('\n')
+    editable.diagramRules = (c.diagramRules || []).join('\n')
     if (!form.version) form.version = latest.value || 'v1.2'
   } catch (e) { /* ignore */ } finally { parsing.value = false }
 }
@@ -41,7 +47,13 @@ async function onSave() {
   if (!form.version || !form.scope) { ElMessage.warning('请填写版本号和适用范围'); return }
   saving.value = true
   try {
-    await adminApi.importGuide({ fileId: 'mock-file-id', version: form.version, scope: form.scope, content: parsed.value })
+    const content = {
+      nonProps: editable.nonProps.split('\n').filter(Boolean),
+      props: editable.props.split('\n').filter(Boolean),
+      relations: editable.relations.split('\n').filter(Boolean),
+      diagramRules: editable.diagramRules.split('\n').filter(Boolean)
+    }
+    await adminApi.importGuide({ fileId: 'mock-file-id', version: form.version, scope: form.scope, content })
     ElMessage.success('指南版本已保存')
     importVisible.value = false
     load()
@@ -76,10 +88,10 @@ onMounted(load)
     <template v-if="parsed">
       <el-divider content-position="left">读出的内容（可修改）</el-divider>
       <el-form label-width="100px">
-        <el-form-item label="非命题要素"><el-input v-model="parsed.nonProps" type="textarea" :rows="2" /></el-form-item>
-        <el-form-item label="命题要素"><el-input v-model="parsed.props" type="textarea" :rows="2" /></el-form-item>
-        <el-form-item label="关系类型"><el-input v-model="parsed.relations" type="textarea" :rows="2" /></el-form-item>
-        <el-form-item label="图示规则"><el-input v-model="parsed.diagramRules" type="textarea" :rows="2" /></el-form-item>
+        <el-form-item label="非命题要素"><el-input v-model="editable.nonProps" type="textarea" :rows="2" /></el-form-item>
+        <el-form-item label="命题要素"><el-input v-model="editable.props" type="textarea" :rows="2" /></el-form-item>
+        <el-form-item label="关系类型"><el-input v-model="editable.relations" type="textarea" :rows="2" /></el-form-item>
+        <el-form-item label="图示规则"><el-input v-model="editable.diagramRules" type="textarea" :rows="2" /></el-form-item>
       </el-form>
     </template>
     <template #footer>

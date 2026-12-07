@@ -59,3 +59,18 @@ export function navFor(identity) {
       return []
   }
 }
+
+// 各身份可访问的路由前缀（用于路由鉴权）
+export function modulePrefixes(identity) {
+  const map = {
+    ADMIN: ['/admin'],
+    TEACHING_ADMIN: ['/teaching-admin'],
+    TASK_MANAGER: ['/task', '/export'],
+    ANNOTATOR: ['/annotate'],
+    ARBITER: ['/arbiter'],
+    EXPERT: ['/expert'],
+    TEACHER: ['/teacher'],
+    STUDENT: ['/student']
+  }
+  return map[identity] || []
+}

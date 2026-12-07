@@ -20,14 +20,15 @@ const errors = ref('')
 async function load() {
   if (!taskId.value || !documentId.value) {
     loading.value = true
-    try { pickerTasks.value = await taskApi.myTasks() } catch (e) { /* ignore */ } finally { loading.value = false }
+    try { pickerTasks.value = (await taskApi.myTasks()).tasks } catch (e) { /* ignore */ } finally { loading.value = false }
     return
   }
   loading.value = true
   try {
     const ann = await annotationApi.load(taskId.value, documentId.value)
-    relations.value = ann.relations || []
-    diagram.value = ann.diagram || []
+    const content = ann.content || {}
+    relations.value = content.relations || []
+    diagram.value = content.diagram || []
   } catch (e) { /* ignore */ } finally { loading.value = false }
 }
 

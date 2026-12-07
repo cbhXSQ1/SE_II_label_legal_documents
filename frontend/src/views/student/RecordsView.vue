@@ -39,7 +39,10 @@ onMounted(load)
       <p><b>系统反馈：</b>{{ detail.systemFeedback || '—' }}</p>
       <p><b>教师反馈：</b>{{ detail.teacherFeedback ? detail.teacherFeedback.text : '教师还没有填写反馈' }}</p>
       <p><b>差异明细：</b></p>
-      <el-empty v-if="!detail.differences?.length" description="无差异" />
+      <div v-if="detail.differences?.length">
+        <div v-for="(d, i) in detail.differences" :key="i" class="diff">{{ d.dimension }}：{{ d.object }}（标准 {{ d.standard }} / 学生 {{ d.student }}）</div>
+      </div>
+      <el-empty v-else description="无差异" />
     </template>
   </el-dialog>
 </template>

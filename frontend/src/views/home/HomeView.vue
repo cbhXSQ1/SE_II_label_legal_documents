@@ -29,7 +29,7 @@ function openTask(task) {
 onMounted(async () => {
   if (isTaskRole) {
     loading.value = true
-    try { tasks.value = await taskApi.myTasks() } catch (e) { /* 拦截器已提示 */ }
+    try { tasks.value = (await taskApi.myTasks()).tasks } catch (e) { /* 拦截器已提示 */ }
     finally { loading.value = false }
   }
 })

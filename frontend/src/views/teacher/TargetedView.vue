@@ -28,12 +28,10 @@ onMounted(load)
   <div v-loading="loading">
     <el-card shadow="never" class="mb">
       <template #header><span class="title">薄弱知识点（按最好成绩升序）</span></template>
-      <el-table :data="points" empty-text="当前知识点成绩都在薄弱阈值以上">
-        <el-table-column prop="name" label="知识点" min-width="140" />
-        <el-table-column prop="bestScore" label="最好成绩" width="120">
-          <template #default="{ row }"><span class="red">{{ row.bestScore }}%</span></template>
-        </el-table-column>
-      </el-table>
+      <div v-if="points.length === 0" class="hint">当前知识点成绩都在薄弱阈值以上</div>
+      <div v-else>
+        <el-tag v-for="p in points" :key="p" type="danger" class="mr">{{ p }}</el-tag>
+      </div>
     </el-card>
 
     <el-card shadow="never">

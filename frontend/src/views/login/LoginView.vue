@@ -1,9 +1,10 @@
 <script setup>
-import { ref, reactive } from 'vue'
+import { ref, reactive, computed } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { useAuthStore } from '@/store/auth'
 import { authApi } from '@/api'
+import { SYSTEMS, IDENTITIES, IDENTITY_SYSTEM } from '@/utils/dict'
 
 const auth = useAuthStore()
 const router = useRouter()
@@ -33,7 +34,8 @@ async function onLogin() {
 }
 
 const applyVisible = ref(false)
-const applyForm = reactive({ name: '', unit: '', system: '', identity: '', note: '' })
+const applyForm = reactive({ name: '', unit: '', system: '', identity: '', studentNo: '', teacherNo: '', note: '' })
+const availableIdentities = computed(() => Object.keys(IDENTITY_SYSTEM).filter((id) => !applyForm.system || IDENTITY_SYSTEM[id] === applyForm.system))
 const applying = ref(false)
 async function onSubmitApply() {
   applying.value = true
@@ -73,9 +75,18 @@ async function onSubmitApply() {
       <el-form label-width="90px">
         <el-form-item label="姓名"><el-input v-model="applyForm.name" /></el-form-item>
         <el-form-item label="单位"><el-input v-model="applyForm.unit" /></el-form-item>
-        <el-form-item label="申请身份">
-          <el-input v-model="applyForm.identity" placeholder="如：标注员 / 教师 / 学生" />
+        <el-form-item label="申请系统">
+          <el-select v-model="applyForm.system" style="width: 100%;" @change="applyForm.identity = ''">
+            <el-option v-for="(name, key) in SYSTEMS" :key="key" :label="name" :value="key" />
+          </el-select>
         </el-form-item>
+        <el-form-item label="申请身份">
+          <el-select v-model="applyForm.identity" style="width: 100%;" placeholder="选择身份">
+            <el-option v-for="id in availableIdentities" :key="id" :label="IDENTITIES[id]" :value="id" />
+          </el-select>
+        </el-form-item>
+        <el-form-item v-if="applyForm.identity === 'STUDENT'" label="学号"><el-input v-model="applyForm.studentNo" /></el-form-item>
+        <el-form-item v-if="applyForm.identity === 'TEACHER'" label="工号"><el-input v-model="applyForm.teacherNo" /></el-form-item>
         <el-form-item label="说明"><el-input v-model="applyForm.note" type="textarea" /></el-form-item>
       </el-form>
       <template #footer>
@@ -96,5 +107,6 @@ async function onSubmitApply() {
 .subtitle { text-align: center; color: #909399; font-size: 13px; margin: 8px 0 22px; }
 .w-full { width: 100%; }
 .foot { margin-top: 14px; display: flex; justify-content: space-between; align-items: center; }
+.foot :deep(.el-link) { white-space: nowrap; }
 .hint { font-size: 12px; color: #c0c4cc; }
 </style>

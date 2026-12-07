@@ -56,7 +56,7 @@ function typeName(t) {
 async function load() {
   if (needPicker.value) {
     pickerLoading.value = true
-    try { pickerTasks.value = await taskApi.myTasks() } catch (e) { /* ignore */ }
+    try { pickerTasks.value = (await taskApi.myTasks()).tasks } catch (e) { /* ignore */ }
     finally { pickerLoading.value = false }
     return
   }
@@ -67,11 +67,12 @@ async function load() {
       annotationApi.load(taskId.value, documentId.value)
     ])
     doc.value = docRes
-    pieces.value = annRes.pieces || []
-    segments.value = annRes.segments || []
-    relations.value = annRes.relations || []
-    diagram.value = annRes.diagram || []
-    origDiagram.value = JSON.parse(JSON.stringify(annRes.diagram || []))
+    const content = annRes.content || {}
+    pieces.value = content.pieces || []
+    segments.value = content.segments || []
+    relations.value = content.relations || []
+    diagram.value = content.diagram || []
+    origDiagram.value = JSON.parse(JSON.stringify(content.diagram || []))
     submitted.value = !!annRes.submitted
   } catch (e) {
     // 拦截器已提示

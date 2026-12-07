@@ -20,15 +20,17 @@ const annotators = ref([])
 async function load() {
   if (!taskId.value || !documentId.value) {
     loading.value = true
-    try { pickerTasks.value = await taskApi.myTasks() } catch (e) { /* ignore */ } finally { loading.value = false }
+    try { pickerTasks.value = (await taskApi.myTasks()).tasks } catch (e) { /* ignore */ } finally { loading.value = false }
     return
   }
-  // 从任务列表取标注员名单
-  const tasks = await taskApi.myTasks().catch(() => [])
+  // 从任务列表取标注员（id + 姓名）
+  const { tasks } = await taskApi.myTasks().catch(() => ({ tasks: [] }))
   const t = tasks.find((x) => x.id === taskId.value)
-  annotators.value = t?.annotators || ['刘标注', '陈标注']
-  annotatorA.value = annotators.value[0] || ''
-  annotatorB.value = annotators.value[1] || ''
+  const ids = t?.annotatorIds || []
+  const names = t?.annotators || []
+  annotators.value = ids.map((id, i) => ({ id, name: names[i] || id }))
+  annotatorA.value = annotators.value[0]?.id || ''
+  annotatorB.value = annotators.value[1]?.id || ''
 }
 
 async function onCompare() {
@@ -68,11 +70,11 @@ watch([taskId, documentId], load)
       <template #header><span class="title">查看并比对多人标注结果</span></template>
       <div class="pair">
         <el-select v-model="annotatorA" style="width: 160px;">
-          <el-option v-for="a in annotators" :key="a" :label="a" :value="a" />
+          <el-option v-for="a in annotators" :key="a.id" :label="a.name" :value="a.id" />
         </el-select>
         <span class="vs">对</span>
         <el-select v-model="annotatorB" style="width: 160px;">
-          <el-option v-for="a in annotators" :key="a" :label="a" :value="a" />
+          <el-option v-for="a in annotators" :key="a.id" :label="a.name" :value="a.id" />
         </el-select>
         <el-button type="primary" :loading="comparing" @click="onCompare">比对</el-button>
         <el-button type="success" :disabled="!result" @click="toDecide">进入裁定冲突</el-button>

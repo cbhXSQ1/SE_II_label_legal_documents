@@ -79,15 +79,15 @@ export const REL_TYPES = [
   { code: 'I', name: '同一关系', formal: 'I(p1, p2, …, pn)' }
 ]
 
-// 题型
+// 题型（契约统一使用中文枚举）
 export const QUESTION_TYPES = [
-  { code: 'CUT', name: '切割题' },
-  { code: 'ELEMENT', name: '要素标注题' },
-  { code: 'RELATION', name: '关系标注题' },
-  { code: 'COMPOSITE', name: '综合标注题' },
-  { code: 'SINGLE', name: '单选题' },
-  { code: 'MULTI', name: '多选题' },
-  { code: 'JUDGE', name: '判断题' }
+  { code: '切割', name: '切割题' },
+  { code: '要素标注', name: '要素标注题' },
+  { code: '关系标注', name: '关系标注题' },
+  { code: '综合标注', name: '综合标注题' },
+  { code: '单选', name: '单选题' },
+  { code: '多选', name: '多选题' },
+  { code: '判断', name: '判断题' }
 ]
 
 export function identityName(v) { return IDENTITIES[v] || v }

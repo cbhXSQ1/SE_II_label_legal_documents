@@ -86,7 +86,7 @@ function myTasks(ctx) {
     if (s.identity === 'ARBITER') return t.arbiterId === s.accountId
     return false
   })
-  return ok(tasks.map((t) => ({
+  return ok({ tasks: tasks.map((t) => ({
     id: t.id,
     name: t.name,
     guide: t.guide,
@@ -94,9 +94,11 @@ function myTasks(ctx) {
     status: t.status,
     teaching: t.teaching,
     annotators: t.annotators,
+    annotatorIds: t.annotatorIds,
     arbiter: t.arbiter,
+    arbiterId: t.arbiterId,
     documentId: t.documentId
-  })))
+  })) })
 }
 
 // —— 文书 ——
@@ -123,7 +125,8 @@ function loadAnnotation(ctx) {
   } else {
     data = ctx.db.buildAnnotation(ctx.db.docSegmentsOf(documentId))
   }
-  return ok(JSON.parse(JSON.stringify(data)))
+  const content = JSON.parse(JSON.stringify(data))
+  return ok({ content, submitted: !!(data && data.submitted), round: 'STRUCTURED' })
 }
 
 function saveDraft(ctx) {
@@ -147,12 +150,13 @@ function compare(ctx) {
   const r = requireSession(ctx)
   if (r.fail) return fail(r.message)
   const diff = ctx.db.adjudication
+  const items = diff.diffs.map((d) => ({ type: d.kind, object: d.target, valueA: d.a, valueB: d.b, note: d.desc }))
   return ok({
     agreement: 97,
     difference: 3,
     versionA: diff.versionA,
     versionB: diff.versionB,
-    items: diff.diffs
+    items
   }, ['进入裁定冲突', '切换标注员对'])
 }
 
@@ -347,7 +351,8 @@ function diagramReview(ctx) {
 function finalView(ctx) {
   const r = requireSession(ctx)
   if (r.fail) return fail(r.message)
-  return ok(ctx.db.finalVersion || null)
+  const fv = ctx.db.finalVersion
+  return ok(fv ? { guideVersion: fv.guideVersion, confirmedBy: fv.confirmedBy, confirmedAt: fv.confirmedAt, status: fv.status } : null)
 }
 
 function finalConfirm(ctx) {
@@ -486,7 +491,7 @@ function teacherSaveExercise(ctx) {
 function teacherClassLearning(ctx) {
   const r = requireSession(ctx)
   if (r.fail) return fail(r.message)
-  const students = [{ id: 'u5', name: '张三', materials: '1/1', exercises: '1/1', scores: 87.5, weakPoints: ['支持关系'] }]
+  const students = [{ id: 'u5', name: '张三', materials: 1, exercises: 1, scores: [87.5], weakPoints: ['支持关系'] }]
   return ok({ students, threshold: 60 })
 }
 function teacherThreshold(ctx) {
@@ -497,7 +502,7 @@ function teacherThreshold(ctx) {
 function teacherTargeted(ctx) {
   const r = requireSession(ctx)
   if (r.fail) return fail(r.message)
-  return ok({ points: [{ id: 'kp2', name: '支持关系', bestScore: 45 }], questions: ctx.db.questions })
+  return ok({ points: ['支持关系'], questions: ctx.db.questions })
 }
 function teacherFeedback(ctx) {
   const r = requireSession(ctx)
@@ -512,12 +517,12 @@ function teacherFeedback(ctx) {
 function studentMaterials(ctx) {
   const r = requireSession(ctx)
   if (r.fail) return fail(r.message)
-  return ok({ materials: ctx.db.materials.filter((m) => m.status === '已发布').map((m) => ({ ...m, completion: '未开始', duration: 0 })) })
+  return ok({ materials: ctx.db.materials.filter((m) => m.status === '已发布').map((m) => ({ material: m, completionStatus: '未开始', duration: 0 })) })
 }
 function studentExercises(ctx) {
   const r = requireSession(ctx)
   if (r.fail) return fail(r.message)
-  return ok({ exercises: ctx.db.exercises.filter((e) => e.status === '已发布').map((e) => ({ ...e, completion: '已提交' })) })
+  return ok({ exercises: ctx.db.exercises.filter((e) => e.status === '已发布').map((e) => ({ exercise: e, completion: '已提交' })) })
 }
 function studentExerciseDetail(ctx, path) {
   const r = requireSession(ctx)

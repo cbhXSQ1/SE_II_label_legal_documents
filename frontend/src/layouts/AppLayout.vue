@@ -18,7 +18,7 @@ const ICONS = {
   图示审查: 'Picture', 最终版本: 'CircleCheck', 待回复问题: 'QuestionFilled',
   上传文书: 'Upload', 知识点: 'Collection', 学习材料: 'Reading', 练习任务: 'Tickets',
   班级学习情况: 'PieChart', 针对性练习: 'Aim', 教师反馈: 'ChatDotRound',
-  学习材料: 'Reading', 练习任务: 'Tickets', 作答记录: 'DocumentChecked', 学习情况: 'PieChart',
+  作答记录: 'DocumentChecked', 学习情况: 'PieChart',
   导入班级名单: 'UploadFilled', 班级管理: 'School', 账号管理: 'Management'
 }
 function iconFor(item) {
@@ -49,7 +49,7 @@ async function onLogout() {
     <el-container>
       <el-header class="header">
         <div class="sys-name">
-          <el-tag size="small" type="primary">{{ auth.systemName }}</el-tag>
+          <el-tag size="small" type="primary" effect="dark">{{ auth.systemName }}</el-tag>
           <span class="id-name">{{ auth.identityName }}</span>
         </div>
         <el-dropdown trigger="click">

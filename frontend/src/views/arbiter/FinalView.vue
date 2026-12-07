@@ -16,7 +16,7 @@ const final = ref(null)
 async function load() {
   if (!taskId.value || !documentId.value) {
     loading.value = true
-    try { pickerTasks.value = await taskApi.myTasks() } catch (e) { /* ignore */ } finally { loading.value = false }
+    try { pickerTasks.value = (await taskApi.myTasks()).tasks } catch (e) { /* ignore */ } finally { loading.value = false }
     return
   }
   loading.value = true
@@ -51,13 +51,13 @@ watch([taskId, documentId], load)
     <template #header>
       <div class="head">
         <span class="title">确认最终标注版本</span>
-        <el-button type="success" @click="onConfirm">确认最终版本</el-button>
+        <el-button type="success" :disabled="final?.status === 'CONFIRMED'" @click="onConfirm">确认最终版本</el-button>
       </div>
     </template>
     <template v-if="final">
       <el-descriptions :column="2" border>
-        <el-descriptions-item label="任务">{{ final.taskId }}</el-descriptions-item>
-        <el-descriptions-item label="文书">{{ final.documentId }}</el-descriptions-item>
+        <el-descriptions-item label="任务">{{ taskId }}</el-descriptions-item>
+        <el-descriptions-item label="文书">{{ documentId }}</el-descriptions-item>
         <el-descriptions-item label="指南版本">{{ final.guideVersion }}</el-descriptions-item>
         <el-descriptions-item label="状态">{{ final.status === 'CONFIRMED' ? '已确认' : '待确认' }}</el-descriptions-item>
         <el-descriptions-item label="确认人">{{ final.confirmedBy || '—' }}</el-descriptions-item>

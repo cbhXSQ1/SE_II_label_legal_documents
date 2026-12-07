@@ -9,6 +9,8 @@ const docs = ref([])
 const uploadVisible = ref(false)
 const uploadForm = reactive({ title: '', caseNo: '', type: '原始判决书' })
 const uploading = ref(false)
+const detailVisible = ref(false)
+const detail = ref(null)
 
 async function load() {
   loading.value = true
@@ -34,6 +36,11 @@ async function onUpload() {
   } catch (e) { /* 拦截器已提示 */ } finally { uploading.value = false }
 }
 
+async function openDetail(row) {
+  detail.value = await documentApi.detail(row.id)
+  detailVisible.value = true
+}
+
 onMounted(load)
 </script>
 
@@ -51,7 +58,7 @@ onMounted(load)
       <el-table-column prop="type" label="文书类型" width="120" />
       <el-table-column label="操作" width="120">
         <template #default="{ row }">
-          <el-button link type="primary" size="small">查看</el-button>
+          <el-button link type="primary" size="small" @click="openDetail(row)">查看</el-button>
         </template>
       </el-table-column>
     </el-table>
@@ -79,6 +86,18 @@ onMounted(load)
     <template #footer>
       <el-button @click="uploadVisible = false">取消</el-button>
       <el-button type="primary" :loading="uploading" @click="onUpload">保存文书</el-button>
+    </template>
+  </el-dialog>
+
+  <el-dialog v-model="detailVisible" title="文书详情" width="600px">
+    <template v-if="detail">
+      <el-descriptions :column="2" border>
+        <el-descriptions-item label="标题" :span="2">{{ detail.title }}</el-descriptions-item>
+        <el-descriptions-item label="案号">{{ detail.caseNo || '—' }}</el-descriptions-item>
+        <el-descriptions-item label="类型">{{ detail.type }}</el-descriptions-item>
+      </el-descriptions>
+      <el-divider content-position="left">裁判理由原文</el-divider>
+      <div class="reason-text">{{ detail.reasonText || '（空）' }}</div>
     </template>
   </el-dialog>
 </template>
