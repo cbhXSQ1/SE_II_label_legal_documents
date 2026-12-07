@@ -430,6 +430,55 @@ class TeacherAppServiceTest {
     }
 
     @Test
+    void feedbackAllowsExplicitZeroScore() {
+        teaching.answers.put("a1", answer("a1", 0.0, "待教师批改"));
+        teaching.exercises.put("e1", exercise("e1"));
+
+        AppResult<Void> result = service.feedback(CRED, new FeedbackCommand("a1", 0.0, "需要重新作答"));
+
+        assertTrue(result.success());
+        assertEquals(0.0, teaching.scores.get("a1"));
+        assertEquals("已批改", teaching.statuses.get("a1"));
+        assertEquals(1, notifications.sent.size());
+    }
+
+    @Test
+    void feedbackRejectsOutOfRangeScore() {
+        teaching.answers.put("a1", answer("a1", 0.0, "待教师批改"));
+        teaching.exercises.put("e1", exercise("e1"));
+
+        AppResult<Void> result = service.feedback(CRED, new FeedbackCommand("a1", 120.0, "写得好"));
+
+        assertFalse(result.success());
+        assertEquals("得分应在0-100之间", result.message());
+    }
+
+    @Test
+    void repeatedIdenticalFeedbackIsIdempotent() {
+        teaching.answers.put("a1", answer("a1", 0.0, "待教师批改"));
+        teaching.exercises.put("e1", exercise("e1"));
+
+        assertTrue(service.feedback(CRED, new FeedbackCommand("a1", 88.0, "写得好")).success());
+        assertTrue(service.feedback(CRED, new FeedbackCommand("a1", 88.0, "写得好")).success());
+
+        assertEquals(1, teaching.feedbackSaves);
+        assertEquals(1, notifications.sent.size());
+    }
+
+    @Test
+    void changedFeedbackStillNotifies() {
+        teaching.answers.put("a1", answer("a1", 0.0, "待教师批改"));
+        teaching.exercises.put("e1", exercise("e1"));
+
+        assertTrue(service.feedback(CRED, new FeedbackCommand("a1", 88.0, "写得好")).success());
+        assertTrue(service.feedback(CRED, new FeedbackCommand("a1", 90.0, "继续努力")).success());
+
+        assertEquals(2, teaching.feedbackSaves);
+        assertEquals(2, notifications.sent.size());
+        assertEquals(90.0, teaching.scores.get("a1"));
+    }
+
+    @Test
     void feedbackRejectsForeignClassAnswer() {
         teaching.answers.put("a1", answer("a1", 0.0, "待教师批改"));
         teaching.exercises.put("e1", new Exercise("e1", "c9", "u9", "别处练习", List.of("q1"),
@@ -600,6 +649,7 @@ class TeacherAppServiceTest {
         private final Map<String, Double> scores = new HashMap<>();
         private final Map<String, String> statuses = new HashMap<>();
         private final Map<String, TeacherFeedback> feedbacks = new HashMap<>();
+        private int feedbackSaves = 0;
         private final List<QuestionVersion> savedVersions = new ArrayList<>();
         private final List<LearningRecord> learningRecords = new ArrayList<>();
         private final List<DifferenceItem> differences = new ArrayList<>();
@@ -835,6 +885,12 @@ class TeacherAppServiceTest {
         @Override
         public void updateAnswerScore(String answerId, double score) {
             scores.put(answerId, score);
+            AnswerRecord a = answers.get(answerId);
+            if (a != null) {
+                answers.put(answerId, new AnswerRecord(a.answerId(), a.exerciseId(), a.studentId(),
+                        a.questionId(), a.answer(), a.submittedAt(), score, a.status(),
+                        a.feedback(), a.teacherId()));
+            }
         }
 
         @Override
@@ -849,6 +905,7 @@ class TeacherAppServiceTest {
 
         @Override
         public void saveTeacherFeedback(String answerId, String teacherId, String content, LocalDateTime time) {
+            feedbackSaves++;
             feedbacks.put(answerId, new TeacherFeedback(answerId, teacherId, content, time));
         }
 

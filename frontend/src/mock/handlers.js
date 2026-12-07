@@ -929,9 +929,38 @@ function teacherTargeted(ctx) {
 function teacherFeedback(ctx) {
   const r = requireSession(ctx)
   if (r.fail) return fail(r.message)
-  const { answerId, feedback } = ctx.body || {}
-  const a = ctx.db.answers.find((x) => x.id === answerId)
-  if (a) { a.teacherFeedback = { teacher: r.session.name, time: '2026-09-22 21:05', text: feedback }; a.status = '已批改' }
+  const { answerId, score, feedback } = ctx.body || {}
+  const a = ctx.db.answers.find((x) => x.id === answerId || x.answerId === answerId)
+  if (!a) return fail('作答记录不存在')
+  if ((score === null || score === undefined || score === '') && !(Number(a.score) > 0)) {
+    return fail('请先录入得分')
+  }
+  if (score !== null && score !== undefined && score !== '') {
+    const numericScore = Number(score)
+    if (!Number.isFinite(numericScore) || numericScore < 0 || numericScore > 100) {
+      return fail('得分应在0-100之间')
+    }
+    a.score = numericScore
+  }
+  const content = String(feedback || '').trim()
+  if (!content) return fail('请填写反馈内容')
+  const existing = a.teacherFeedback
+  // 与后端保持一致：相同内容且得分未变化的重复提交不再重复写入/通知。
+  if (existing && existing.text === content && Number(a.score) === Number(existing.score)) {
+    return ok(null)
+  }
+  const time = '2026-09-22 21:05'
+  a.teacherFeedback = { teacher: r.session.name, time, text: content, score: Number(a.score) }
+  a.status = '已批改'
+  ctx.db.notifications = ctx.db.notifications || []
+  ctx.db.notifications.push({
+    id: 'n' + (ctx.db.notifications.length + 1),
+    receiverId: a.studentId,
+    content: `教师反馈：${content}，得分：${Number(a.score)}`,
+    type: 'TEACHER_FEEDBACK',
+    time,
+    read: false
+  })
   return ok(null)
 }
 
@@ -941,9 +970,20 @@ function teacherAnswers(ctx) {
   const list = ctx.db.answers.map((a) => {
     const student = ctx.db.accounts.find((x) => x.id === a.studentId)
     const exercise = ctx.db.exercises.find((x) => x.id === a.exerciseId)
-    return { id: a.id, student: student ? student.name : a.studentId, task: exercise ? exercise.name : a.exerciseId, submittedAt: a.submittedAt, score: a.score, status: a.status }
+    return {
+      id: a.id,
+      answerId: a.answerId || a.id,
+      studentId: a.studentId,
+      student: student ? student.name : a.studentId,
+      exerciseId: a.exerciseId,
+      exercise: exercise ? exercise.name : a.exerciseId,
+      task: exercise ? exercise.name : a.exerciseId,
+      submittedAt: a.submittedAt,
+      score: a.score,
+      status: a.status
+    }
   })
-  return ok({ answers: list })
+  return ok({ records: list, total: list.length, page: 1, size: list.length || 20 })
 }
 
 // —— 学生 ——
@@ -1067,6 +1107,7 @@ function studentAnswerDetail(ctx, path) {
     answer: item.answer,
     score: item.score,
     differences: item.differences || [],
+    questionVersion: item.questionVersion || 0,
     standardAnswer: null
   }))
   return ok({
