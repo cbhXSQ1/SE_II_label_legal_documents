@@ -12,6 +12,7 @@ const documentId = computed(() => route.query.documentId || '')
 const pickerTasks = ref([])
 const loading = ref(false)
 const data = ref({ conflicts: [], decidedCount: 0, undecidedCount: 0 })
+const round = ref('STRUCTURED')
 
 const decideVisible = ref(false)
 const current = ref(null)
@@ -24,7 +25,7 @@ async function load() {
     return
   }
   loading.value = true
-  try { data.value = await adjudicationApi.conflicts({ taskId: taskId.value, documentId: documentId.value, round: 'STRUCTURED' }) } catch (e) { /* ignore */ } finally { loading.value = false }
+  try { data.value = await adjudicationApi.conflicts({ taskId: taskId.value, documentId: documentId.value, round: round.value }) } catch (e) { /* ignore */ } finally { loading.value = false }
 }
 
 function openDecide(row) {
@@ -34,7 +35,7 @@ function openDecide(row) {
 }
 
 async function onDecide() {
-  await adjudicationApi.decide({ taskId: taskId.value, documentId: documentId.value, round: 'STRUCTURED', conflictId: current.value.conflictId, differenceType: current.value.differenceType, differenceObject: current.value.differenceObject, valueA: current.value.valueA, valueB: current.value.valueB, method: method.value, result: method.value === '认可甲' ? current.value.valueA : method.value === '认可乙' ? current.value.valueB : method.value })
+  await adjudicationApi.decide({ taskId: taskId.value, documentId: documentId.value, round: round.value, conflictId: current.value.conflictId, differenceType: current.value.differenceType, differenceObject: current.value.differenceObject, valueA: current.value.valueA, valueB: current.value.valueB, method: method.value, result: method.value === '认可甲' ? current.value.valueA : method.value === '认可乙' ? current.value.valueB : method.value })
   current.value.decided = true
   decideVisible.value = false
   data.value.decidedCount++
@@ -62,7 +63,13 @@ watch([taskId, documentId], load)
   <el-card v-else shadow="never" v-loading="loading">
     <template #header>
       <div class="head">
-        <span class="title">裁定冲突</span>
+        <span class="title">
+          裁定冲突
+          <el-radio-group v-model="round" size="small" style="margin-left: 12px;">
+            <el-radio-button value="CUTTING">切分轮</el-radio-button>
+            <el-radio-button value="STRUCTURED">结构化轮</el-radio-button>
+          </el-radio-group>
+        </span>
         <span class="stat">已裁定 <b class="green">{{ data.decidedCount }}</b>　未裁定 <b class="red">{{ data.undecidedCount }}</b></span>
       </div>
     </template>

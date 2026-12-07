@@ -9,7 +9,15 @@ export function createMockAdapter(db) {
         try {
           const method = (config.method || 'get').toLowerCase()
           const url = (config.url || '').split('?')[0]
-          const body = config.data ? JSON.parse(config.data) : {}
+          let body = {}
+          try {
+            if (typeof config.data === 'string') body = JSON.parse(config.data)
+            else if (config.data && typeof config.data === 'object') {
+              body = (typeof FormData !== 'undefined' && config.data instanceof FormData)
+                ? Object.fromEntries(config.data.entries())
+                : config.data
+            }
+          } catch (e) { body = {} }
           const params = config.params || {}
           const ctx = {
             method,

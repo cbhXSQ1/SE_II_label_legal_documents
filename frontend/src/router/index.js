@@ -65,6 +65,7 @@ const routes = [
       { path: 'teaching-admin/accounts', name: 'teaching-admin-accounts', component: () => import('@/views/teachingAdmin/TeachingAccountsView.vue'), meta: { title: '账号管理' } }
     ]
   },
+  { path: '/apply', redirect: '/login' },
   { path: '/:pathMatch(.*)*', redirect: '/' }
 ]
 

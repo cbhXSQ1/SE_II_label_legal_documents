@@ -14,7 +14,9 @@ a { text-decoration: none; color: inherit; }
   border-radius: 10px;
   border: none;
   box-shadow: 0 1px 4px rgba(0, 21, 41, .06);
+  min-width: 0;
 }
+.el-card__body { overflow-x: auto; }
 .el-card__header { font-weight: 600; }
 .el-table { --el-table-header-bg-color: #fafbfc; }
 .el-button { border-radius: 6px; }

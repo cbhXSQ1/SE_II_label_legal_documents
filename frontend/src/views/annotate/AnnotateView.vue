@@ -23,6 +23,7 @@ const relations = ref([])
 const diagram = ref([])
 const origDiagram = ref([])
 const activeTab = ref('cut')
+const round = ref('STRUCTURED')
 const activeCollapse = ref(['origin'])
 const submitted = ref(false)
 
@@ -83,6 +84,7 @@ async function load() {
 
 onMounted(load)
 watch([taskId, documentId], load)
+watch(round, (r) => { activeTab.value = r === 'CUTTING' ? 'cut' : 'elements' })
 
 function enterTask(task) {
   router.push({ path: '/annotate', query: { taskId: task.id, documentId: task.documentId } })
@@ -205,14 +207,14 @@ async function regenerate() {
 
 // —— 提交 / 保存 ——
 async function saveDraft() {
-  await annotationApi.saveDraft({ taskId: taskId.value, documentId: documentId.value, round: 'STRUCTURED', pieces: pieces.value, segments: segments.value, relations: relations.value, diagram: diagram.value })
+  await annotationApi.saveDraft({ taskId: taskId.value, documentId: documentId.value, round: round.value, pieces: pieces.value, segments: segments.value, relations: relations.value, diagram: diagram.value })
   ElMessage.success('草稿已保存')
 }
 async function submit() {
   try {
     await ElMessageBox.confirm('提交后保持只读，是否继续提交？', '提交结构化标注', { type: 'warning' })
   } catch (e) { return }
-  await annotationApi.submit({ taskId: taskId.value, documentId: documentId.value, round: 'STRUCTURED', requestId: 'req-' + Date.now(), pieces: pieces.value, segments: segments.value, relations: relations.value, diagram: diagram.value })
+  await annotationApi.submit({ taskId: taskId.value, documentId: documentId.value, round: round.value, requestId: 'req-' + Date.now(), pieces: pieces.value, segments: segments.value, relations: relations.value, diagram: diagram.value })
   submitted.value = true
   ElMessage.success('已提交')
 }
@@ -241,6 +243,10 @@ const guideVisible = ref(false)
   <div v-else class="workbench" v-loading="loading">
     <div class="topbar">
       <div class="doc-title">
+        <el-radio-group v-model="round" size="small">
+          <el-radio-button value="CUTTING">切分轮</el-radio-button>
+          <el-radio-button value="STRUCTURED">结构化轮</el-radio-button>
+        </el-radio-group>
         <span>{{ doc?.title }}</span>
         <el-tag v-if="doc?.caseNo" size="small" type="info">{{ doc.caseNo }}</el-tag>
       </div>
@@ -292,7 +298,7 @@ const guideVisible = ref(false)
           </el-tab-pane>
 
           <!-- 要素 -->
-          <el-tab-pane label="要素" name="elements">
+          <el-tab-pane v-if="round === 'STRUCTURED'" label="要素" name="elements">
             <div class="tab-tip">先标非命题要素或「命题」，标为命题的段落再选择命题类型与子类型。</div>
             <div class="seg-list scroll" style="max-height: 62vh;">
               <div v-for="s in segments" :key="s.id" class="elem-row">
@@ -315,7 +321,7 @@ const guideVisible = ref(false)
           </el-tab-pane>
 
           <!-- 关系 -->
-          <el-tab-pane label="关系" name="relations">
+          <el-tab-pane v-if="round === 'STRUCTURED'" label="关系" name="relations">
             <div class="tab-tip">按支持 → 组合 → 匹配，同时标同一与反对的顺序建立关系。</div>
             <div class="rel-form">
               <el-radio-group v-model="relForm.type" size="small">
@@ -346,7 +352,7 @@ const guideVisible = ref(false)
           </el-tab-pane>
 
           <!-- 图示 -->
-          <el-tab-pane label="图示" name="diagram">
+          <el-tab-pane v-if="round === 'STRUCTURED'" label="图示" name="diagram">
             <div class="tab-tip">按关系区生成论证图示，支持拖动节点与缩放。</div>
             <el-button size="small" type="primary" style="margin-bottom:8px;" @click="regenerate">重新生成</el-button>
             <ArgumentDiagram :diagrams="diagram" />

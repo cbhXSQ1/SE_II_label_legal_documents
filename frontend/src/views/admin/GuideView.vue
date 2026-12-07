@@ -1,7 +1,7 @@
 <script setup>
 import { ref, reactive, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
-import { adminApi } from '@/api'
+import { adminApi, fileApi } from '@/api'
 
 const loading = ref(false)
 const versions = ref([])
@@ -10,6 +10,8 @@ const latest = ref('')
 const importVisible = ref(false)
 const form = reactive({ version: '', scope: '' })
 const parsed = ref(null)
+const fileId = ref('')
+const fileName = ref('')
 const editable = reactive({ nonProps: '', props: '', relations: '', diagramRules: '' })
 const parsing = ref(false)
 const saving = ref(false)
@@ -29,10 +31,22 @@ function openImport() {
   importVisible.value = true
 }
 
+function uploadFile(options) {
+  const formData = new FormData()
+  formData.append('file', options.file)
+  formData.append('type', 'docx')
+  fileApi.upload(formData).then((r) => {
+    fileId.value = r.fileId
+    fileName.value = r.fileName
+    options.onSuccess(r)
+  }).catch(() => options.onError(new Error('上传失败')))
+}
+
 async function onParse() {
+  if (!fileId.value) { ElMessage.warning('请先上传指南文件'); return }
   parsing.value = true
   try {
-    const r = await adminApi.parseGuide({ fileId: 'mock-file-id' })
+    const r = await adminApi.parseGuide({ fileId: fileId.value })
     parsed.value = r.content
     const c = r.content || {}
     editable.nonProps = (c.nonProps || []).join('\n')
@@ -53,7 +67,7 @@ async function onSave() {
       relations: editable.relations.split('\n').filter(Boolean),
       diagramRules: editable.diagramRules.split('\n').filter(Boolean)
     }
-    await adminApi.importGuide({ fileId: 'mock-file-id', version: form.version, scope: form.scope, content })
+    await adminApi.importGuide({ fileId: fileId.value, version: form.version, scope: form.scope, content })
     ElMessage.success('指南版本已保存')
     importVisible.value = false
     load()
@@ -82,7 +96,12 @@ onMounted(load)
       <el-form-item label="版本号"><el-input v-model="form.version" placeholder="如 v1.3" /></el-form-item>
       <el-form-item label="适用范围"><el-input v-model="form.scope" placeholder="如：全部任务 / 仅教学" /></el-form-item>
       <el-form-item label="指南文件">
-        <el-button :loading="parsing" @click="onParse">解析指南文件（读取标签/关系/图示规则）</el-button>
+        <el-upload :http-request="uploadFile" :limit="1">
+          <el-button>{{ fileName || '选择指南文件' }}</el-button>
+        </el-upload>
+      </el-form-item>
+      <el-form-item label=" ">
+        <el-button type="primary" :loading="parsing" :disabled="!fileId" @click="onParse">解析指南文件</el-button>
       </el-form-item>
     </el-form>
     <template v-if="parsed">

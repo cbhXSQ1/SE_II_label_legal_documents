@@ -11,11 +11,7 @@ const feedback = ref('')
 
 async function load() {
   loading.value = true
-  // 简化：直接用班级学习情况里的作答记录（demo 用静态一条）
-  list.value = [
-    { id: 'a1', student: '张三', task: '第一次理解确认练习', submittedAt: '2026-09-22 20:18', score: 87.5, status: '已批改' }
-  ]
-  loading.value = false
+  try { list.value = (await teacherApi.answers()).answers || [] } catch (e) { /* ignore */ } finally { loading.value = false }
 }
 function openFeedback(row) { current.value = row; feedback.value = ''; dialogVisible.value = true }
 async function onSave() {

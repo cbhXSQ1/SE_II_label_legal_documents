@@ -94,6 +94,7 @@ export const teacherApi = {
   saveThreshold: (payload) => request.post('/teacher/threshold', payload),
   targeted: (params) => request.get('/teacher/targeted', { params }),
   score: (payload) => request.post('/teacher/score', payload),
+  answers: () => request.get('/teacher/answers'),
   feedback: (payload) => request.post('/teacher/feedback', payload)
 }
 

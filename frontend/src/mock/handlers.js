@@ -285,7 +285,9 @@ function exportCreate(ctx) {
 function fileUpload(ctx) {
   const r = requireSession(ctx)
   if (r.fail) return fail(r.message)
-  return ok({ fileId: 'f' + Date.now(), fileName: '上传文件.docx', format: 'docx' })
+  const file = ctx.body && ctx.body.file
+  const name = (file && file.name) || '上传文件.docx'
+  return ok({ fileId: 'f' + Date.now(), fileName: name, format: 'docx' })
 }
 
 function notificationList(ctx) {
@@ -513,6 +515,17 @@ function teacherFeedback(ctx) {
   return ok(null)
 }
 
+function teacherAnswers(ctx) {
+  const r = requireSession(ctx)
+  if (r.fail) return fail(r.message)
+  const list = ctx.db.answers.map((a) => {
+    const student = ctx.db.accounts.find((x) => x.id === a.studentId)
+    const exercise = ctx.db.exercises.find((x) => x.id === a.exerciseId)
+    return { id: a.id, student: student ? student.name : a.studentId, task: exercise ? exercise.name : a.exerciseId, submittedAt: a.submittedAt, score: a.score, status: a.status }
+  })
+  return ok({ answers: list })
+}
+
 // —— 学生 ——
 function studentMaterials(ctx) {
   const r = requireSession(ctx)
@@ -654,6 +667,7 @@ const routes = [
   ['post', '/teacher/threshold', teacherThreshold],
   ['get', '/teacher/targeted', teacherTargeted],
   ['post', '/teacher/feedback', teacherFeedback],
+  ['get', '/teacher/answers', teacherAnswers],
   ['get', '/student/materials', studentMaterials],
   ['get', '/student/exercises', studentExercises],
   ['get', '/student/exercise/:id', studentExerciseDetail],

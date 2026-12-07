@@ -12,6 +12,7 @@ const documentId = computed(() => route.query.documentId || '')
 const pickerTasks = ref([])
 const loading = ref(false)
 const comparing = ref(false)
+const round = ref('STRUCTURED')
 const annotatorA = ref('')
 const annotatorB = ref('')
 const result = ref(null)
@@ -38,7 +39,7 @@ async function onCompare() {
   comparing.value = true
   try {
     result.value = await adjudicationApi.compare({
-      taskId: taskId.value, documentId: documentId.value, round: 'STRUCTURED', annotatorA: annotatorA.value, annotatorB: annotatorB.value
+      taskId: taskId.value, documentId: documentId.value, round: round.value, annotatorA: annotatorA.value, annotatorB: annotatorB.value
     })
   } catch (e) { /* ignore */ } finally { comparing.value = false }
 }
@@ -69,6 +70,10 @@ watch([taskId, documentId], load)
     <el-card shadow="never" class="mb">
       <template #header><span class="title">查看并比对多人标注结果</span></template>
       <div class="pair">
+        <el-radio-group v-model="round" size="small">
+          <el-radio-button value="CUTTING">切分轮</el-radio-button>
+          <el-radio-button value="STRUCTURED">结构化轮</el-radio-button>
+        </el-radio-group>
         <el-select v-model="annotatorA" style="width: 160px;">
           <el-option v-for="a in annotators" :key="a.id" :label="a.name" :value="a.id" />
         </el-select>
