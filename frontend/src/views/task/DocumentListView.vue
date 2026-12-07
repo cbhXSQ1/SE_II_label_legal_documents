@@ -177,6 +177,7 @@ onMounted(load)
       <el-button type="primary" @click="onSearch">查询</el-button>
       <el-button @click="onResetSearch">重置</el-button>
     </div>
+    <div class="mobile-hint">表格较宽，左右滑动可查看完整内容与操作按钮</div>
     <el-table :data="docs" empty-text="暂无文书">
       <el-table-column prop="title" label="文书标题" min-width="260" />
       <el-table-column prop="caseNo" label="案号 / 名称" min-width="180" />
@@ -301,7 +302,13 @@ onMounted(load)
 .title { font-weight: 600; }
 .toolbar { display: flex; gap: 8px; margin-bottom: 12px; }
 .pager { display: flex; justify-content: flex-end; margin-top: 12px; }
+.mobile-hint { display: none; }
 .reason-text { white-space: pre-wrap; line-height: 1.7; max-height: 280px; overflow: auto; }
 .pre-text { white-space: pre-wrap; line-height: 1.6; }
 .divider-btn { margin-left: 8px; }
+@media (max-width: 600px) {
+  .toolbar { flex-wrap: wrap; }
+  .mobile-hint { display: block; margin-bottom: 8px; color: #909399; font-size: 12px; }
+  .pager { justify-content: center; }
+}
 </style>

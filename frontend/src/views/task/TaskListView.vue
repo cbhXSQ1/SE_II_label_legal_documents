@@ -258,6 +258,7 @@ onMounted(load)
       <el-button type="primary" @click="onSearch">查询</el-button>
       <el-button @click="onResetSearch">重置</el-button>
     </div>
+    <div class="mobile-hint">表格较宽，左右滑动可查看完整内容与操作按钮</div>
     <el-table :data="tasks" empty-text="暂无任务">
       <el-table-column prop="name" label="任务名称" min-width="200" />
       <el-table-column prop="guide" label="指南版本" width="100" />
@@ -390,5 +391,11 @@ onMounted(load)
 .title { font-weight: 600; }
 .toolbar { display: flex; gap: 8px; margin-bottom: 12px; }
 .pager { display: flex; justify-content: flex-end; margin-top: 12px; }
+.mobile-hint { display: none; }
 .form-hint { color: #e6a23c; font-size: 12px; line-height: 1.4; margin-top: 4px; }
+@media (max-width: 600px) {
+  .toolbar { flex-wrap: wrap; }
+  .mobile-hint { display: block; margin-bottom: 8px; color: #909399; font-size: 12px; }
+  .pager { justify-content: center; }
+}
 </style>

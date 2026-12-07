@@ -33,6 +33,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -59,7 +60,7 @@ class DocumentAppServiceTest {
     private final FakeDocumentRepository documents = new FakeDocumentRepository();
     private final FakeFileRepository files = new FakeFileRepository();
     private final FakeTaskRule tasks = new FakeTaskRule();
-    private final FakeIdentityRule identities = new FakeIdentityRule(true, Set.of(IdentityType.TASK_MANAGER));
+    private final FakeIdentityRule identities = new FakeIdentityRule(true, new HashSet<>(Set.of(IdentityType.TASK_MANAGER)));
     private final DocumentAppService service = new DocumentAppService(
             sessions, accounts, documents, files, tasks, identities);
 
@@ -345,6 +346,22 @@ class DocumentAppServiceTest {
         assertNull(result.data().records().get(0).taskId());
         assertEquals("合同", documents.lastKeyword);
         assertEquals(SystemType.ANNOTATION, documents.lastSystem);
+    }
+
+    @Test
+    void listRestrictsTeacherToTeachingSystemDocuments() {
+        sessions.saved.put("cred-teacher", new LoginUser("teacher", SystemType.TEACHING,
+                IdentityType.TEACHER, "cred-teacher", LocalDateTime.now().plusHours(1)));
+        accounts.accounts.add(new Account("teacher", "teacher", "secret", "张老师", "法学院",
+                AccountStatus.ENABLED, List.of(new Role("TEACHER", "教师", SystemType.TEACHING))));
+        identities.roles.add(IdentityType.TEACHER);
+        documents.searchResult = new PageResult<>(List.of(), 0, 1, 20);
+
+        AppResult<PageResult<DocumentListItemView>> result =
+                service.list("cred-teacher", null, SystemType.ANNOTATION, 1, 20);
+
+        assertTrue(result.success());
+        assertEquals(SystemType.TEACHING, documents.lastSystem);
     }
 
     private static Document document(String id, String title, String caseNo, String type, String content) {

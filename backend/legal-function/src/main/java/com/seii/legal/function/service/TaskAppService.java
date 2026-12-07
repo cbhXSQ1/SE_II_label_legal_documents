@@ -63,6 +63,12 @@ public class TaskAppService {
     private static final String DEADLINE_PAST = "截止时间不能早于当前时间";
     private static final String DEADLINE_MISSING = "缺少：截止时间";
     private static final String NAME_MISSING = "任务名称不能为空";
+    private static final String PROGRESS_FORBIDDEN = "当前身份不能查看任务进度";
+    private static final Set<IdentityType> PROGRESS_IDENTITIES = Set.of(
+            IdentityType.TASK_MANAGER,
+            IdentityType.ANNOTATOR,
+            IdentityType.ARBITER,
+            IdentityType.ADMIN);
     private static final AllowedActionResolver ACTIONS = new AllowedActionResolver();
 
     private final AuthActionTemplate authTemplate;
@@ -375,6 +381,10 @@ public class TaskAppService {
             AnnotationTask task = taskRepository.findById(taskId).orElse(null);
             if (task == null) {
                 return AppResult.fail(TASK_MISSING);
+            }
+            IdentityType identity = ctx.user().identity();
+            if (identity == null || !PROGRESS_IDENTITIES.contains(identity)) {
+                return AppResult.fail(PROGRESS_FORBIDDEN);
             }
             if (!canView(task, ctx.account())) {
                 return AppResult.fail(NO_ACCESS);

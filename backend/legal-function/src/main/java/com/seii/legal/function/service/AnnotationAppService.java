@@ -48,6 +48,7 @@ public class AnnotationAppService {
     private static final String SESSION_EXPIRED = "登录已失效，请重新登录";
     private static final String ACCOUNT_MISSING = "账号不存在";
     private static final String ANNOTATOR_FORBIDDEN = "只有本任务标注员可以标注";
+    private static final String TASK_NOT_PUBLISHED = "任务尚未发布";
     private static final Set<String> PROPOSITION_TYPES = Set.of(
             "SF", "GF", "SM", "GM", "SM-C", "GM-L", "GM-I", "GM-U", "GM-M", "GM-O");
     private static final AllowedActionResolver ACTIONS = new AllowedActionResolver();
@@ -98,6 +99,9 @@ public class AnnotationAppService {
                             || !task.annotatorIds().contains(accountId)) {
                         return AppResult.fail(ANNOTATOR_FORBIDDEN);
                     }
+                    if (task.status() == TaskStatus.DRAFT) {
+                        return AppResult.fail(TASK_NOT_PUBLISHED);
+                    }
                     Optional<TaskRound> round = currentRound(task, documentId, null);
                     Optional<Draft> draft = annotationRepository.findDraft(
                             taskId, documentId, accountId);
@@ -141,6 +145,9 @@ public class AnnotationAppService {
                     if (task.annotatorIds() == null
                             || !task.annotatorIds().contains(accountId)) {
                         return AppResult.fail(ANNOTATOR_FORBIDDEN);
+                    }
+                    if (task.status() == TaskStatus.DRAFT) {
+                        return AppResult.fail(TASK_NOT_PUBLISHED);
                     }
                     Optional<TaskRound> round = currentRound(
                             task, command.documentId(), null);
@@ -193,6 +200,9 @@ public class AnnotationAppService {
                     if (task.annotatorIds() == null
                             || !task.annotatorIds().contains(accountId)) {
                         return AppResult.fail(ANNOTATOR_FORBIDDEN);
+                    }
+                    if (task.status() == TaskStatus.DRAFT) {
+                        return AppResult.fail(TASK_NOT_PUBLISHED);
                     }
                     if (command.requestId() == null || command.requestId().isBlank()) {
                         return AppResult.fail("缺少请求标识");

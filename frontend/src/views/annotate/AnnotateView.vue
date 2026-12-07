@@ -16,6 +16,7 @@ const documentId = computed(() => route.query.documentId || '')
 const needPicker = computed(() => !taskId.value || !documentId.value)
 
 const loading = ref(false)
+const loadError = ref('')
 const doc = ref(null)
 const pieces = ref([])
 const segments = ref([])
@@ -114,6 +115,7 @@ async function load() {
     return
   }
   loading.value = true
+  loadError.value = ''
   try {
     const [docRes, annRes, guideRes, taskRes] = await Promise.all([
       documentApi.detail(documentId.value),
@@ -156,10 +158,14 @@ async function load() {
       finalInfo.value = null
     }
   } catch (e) {
-    // 拦截器已提示
+    loadError.value = e?.message || '无法加载标注任务'
   } finally {
     loading.value = false
   }
+}
+
+function backToTaskPicker() {
+  router.push({ path: '/annotate' })
 }
 
 onMounted(load)
@@ -432,6 +438,13 @@ async function onConfirmGuide() {
         </template>
       </el-table-column>
     </el-table>
+  </div>
+
+  <!-- 不允许进入的任务（如草稿未发布）：显示错误并提供返回入口 -->
+  <div v-else-if="loadError" class="page-card">
+    <el-empty :description="loadError" :image-size="80">
+      <el-button type="primary" @click="backToTaskPicker">返回任务列表</el-button>
+    </el-empty>
   </div>
 
   <!-- 工作台 -->

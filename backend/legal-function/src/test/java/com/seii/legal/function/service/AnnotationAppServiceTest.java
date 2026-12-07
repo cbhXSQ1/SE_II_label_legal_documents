@@ -174,6 +174,38 @@ class AnnotationAppServiceTest {
     }
 
     @Test
+    void loadRejectsDraftTask() {
+        tasks.tasks.put("t1", task(TaskStatus.DRAFT, List.of("u1")));
+
+        AppResult<LoadAnnotationView> result = service.load("cred-1", "t1", "d1");
+
+        assertFalse(result.success());
+        assertEquals("任务尚未发布", result.message());
+    }
+
+    @Test
+    void saveDraftRejectsDraftTask() {
+        tasks.tasks.put("t1", task(TaskStatus.DRAFT, List.of("u1")));
+
+        AppResult<SaveDraftView> result = service.saveDraft("cred-1",
+                new SaveDraftCommand("t1", "d1", null, pieces(), segments(),
+                        relationPayload(), diagramPayload()));
+
+        assertFalse(result.success());
+        assertEquals("任务尚未发布", result.message());
+    }
+
+    @Test
+    void submitRejectsDraftTask() {
+        tasks.tasks.put("t1", task(TaskStatus.DRAFT, List.of("u1")));
+
+        AppResult<SubmitView> result = service.submit("cred-1", submitCommand("req-1"));
+
+        assertFalse(result.success());
+        assertEquals("任务尚未发布", result.message());
+    }
+
+    @Test
     void saveDraftUsesCurrentRoundAndNestedContentWins() {
         AnnotationPayloadAdapter.AnnotationContent nested = new AnnotationPayloadAdapter.AnnotationContent(
                 List.of(Map.of("id", "nested")), segments(), relationPayload(), diagramPayload());

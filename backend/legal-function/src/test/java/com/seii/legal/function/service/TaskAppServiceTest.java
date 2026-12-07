@@ -76,6 +76,7 @@ class TaskAppServiceTest {
             account("a1", "annot1", "张标注", IdentityType.ANNOTATOR),
             account("a2", "annot2", "王标注", IdentityType.ANNOTATOR),
             account("arb", "arbiter", "赵仲裁", IdentityType.ARBITER),
+            account("tea", "teacher", "李老师", IdentityType.TEACHER),
             account("root", "admin", "钱管理", IdentityType.ADMIN)));
     private final FakeIdentityRule identities = new FakeIdentityRule();
     private final FakeTaskRepository tasks = new FakeTaskRepository();
@@ -100,6 +101,8 @@ class TaskAppServiceTest {
                 IdentityType.ANNOTATOR, "cred-a1", LocalDateTime.now().plusHours(1)));
         sessions.saved.put("cred-arb", new LoginUser("arb", SystemType.ANNOTATION,
                 IdentityType.ARBITER, "cred-arb", LocalDateTime.now().plusHours(1)));
+        sessions.saved.put("cred-tea", new LoginUser("tea", SystemType.TEACHING,
+                IdentityType.TEACHER, "cred-tea", LocalDateTime.now().plusHours(1)));
         sessions.saved.put("cred-root", new LoginUser("root", SystemType.ANNOTATION,
                 IdentityType.ADMIN, "cred-root", LocalDateTime.now().plusHours(1)));
         sessions.saved.put("cred-noid", new LoginUser("mgr", SystemType.ANNOTATION,
@@ -520,6 +523,44 @@ class TaskAppServiceTest {
     }
 
     @Test
+    void progressRejectsUnsupportedIdentity() {
+        tasks.put(task("t1", TaskStatus.PUBLISHED));
+
+        AppResult<TaskProgressView> result = service.progress("cred-tea", "t1");
+
+        assertFalse(result.success());
+        assertEquals("当前身份不能查看任务进度", result.message());
+    }
+
+    @Test
+    void progressAllowsInvolvedAnnotatorAndRejectsUnrelatedOne() {
+        tasks.put(task("t1", TaskStatus.PUBLISHED));
+
+        AppResult<TaskProgressView> involved = service.progress("cred-a1", "t1");
+        assertTrue(involved.success());
+
+        tasks.put(new AnnotationTask("t1", SystemType.ANNOTATION, "合同标注", "说明",
+                LocalDateTime.of(2030, 1, 1, 10, 0), "v1.2", List.of("d1"),
+                List.of("a2"), "arb", TaskStatus.PUBLISHED, true, "mgr", null, null));
+        AppResult<TaskProgressView> unrelated = service.progress("cred-a1", "t1");
+        assertFalse(unrelated.success());
+        assertEquals("无权查看该任务", unrelated.message());
+    }
+
+    @Test
+    void myTasksHidesDraftFromAnnotatorButNotManager() {
+        tasks.put(task("t1", TaskStatus.DRAFT));
+
+        AppResult<TaskListView> annotator = service.myTasks("cred-a1", SystemType.ANNOTATION, 1, 20);
+        assertTrue(annotator.success());
+        assertTrue(annotator.data().tasks().isEmpty());
+
+        AppResult<TaskListView> manager = service.myTasks("cred-mgr", SystemType.ANNOTATION, 1, 20);
+        assertTrue(manager.success());
+        assertEquals(1, manager.data().tasks().size());
+    }
+
+    @Test
     void rejectsDisabledAccount() {
         identities.enabled = false;
 
@@ -788,6 +829,7 @@ class TaskAppServiceTest {
         public PageResult<AnnotationTask> findByAnnotator(String annotatorId, int page, int size) {
             annotatorQueried = true;
             return page(tasks.values().stream()
+                    .filter(t -> t.status() != TaskStatus.DRAFT)
                     .filter(t -> t.annotatorIds().contains(annotatorId)).toList(), page, size);
         }
 

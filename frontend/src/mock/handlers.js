@@ -231,7 +231,7 @@ function myTasks(ctx) {
   const sizeNum = Number(params.size) || 20
   let list = ctx.db.tasks.filter((t) => {
     if (s.identity === 'TASK_MANAGER') return t.managerId === s.accountId
-    if (s.identity === 'ANNOTATOR') return t.annotatorIds.includes(s.accountId)
+    if (s.identity === 'ANNOTATOR') return t.annotatorIds.includes(s.accountId) && t.status !== 'DRAFT'
     if (s.identity === 'ARBITER') return t.arbiterId === s.accountId
     return false
   })
@@ -276,6 +276,8 @@ function loadAnnotation(ctx) {
   const r = requireSession(ctx)
   if (r.fail) return fail(r.message)
   const { taskId, documentId } = ctx.params || {}
+  const task = ctx.db.tasks.find((t) => t.id === taskId)
+  if (task && task.status === 'DRAFT') return fail('任务尚未发布')
   const ownKey = annotationKey(r.session, taskId, documentId)
   const legacyKey = taskId + ':' + documentId
   let saved = ctx.db.annotations[ownKey] || ctx.db.annotations[legacyKey]
@@ -291,7 +293,6 @@ function loadAnnotation(ctx) {
     data = ctx.db.buildAnnotation(ctx.db.docSegmentsOf(documentId))
   }
   const content = JSON.parse(JSON.stringify(data))
-  const task = ctx.db.tasks.find((t) => t.id === taskId)
   return ok(
     { content, submitted: !!(data && data.submitted), round: roundTypeOf(task?.status) },
     actionsFor(r.session.identity, task?.status)
@@ -304,6 +305,7 @@ function saveDraft(ctx) {
   const { taskId, documentId, pieces, segments, relations, diagram } = ctx.body || {}
   const task = ctx.db.tasks.find((t) => t.id === taskId)
   if (!task) return fail('任务不存在')
+  if (task.status === 'DRAFT') return fail('任务尚未发布')
   if (!writableStatus(task.status)) return fail('当前任务状态不能保存草稿')
   const key = annotationKey(r.session, taskId, documentId)
   const prev = ctx.db.annotations[key] || ctx.db.annotations[taskId + ':' + documentId] || {}
@@ -321,6 +323,7 @@ function submit(ctx) {
   const { taskId, documentId, pieces, segments, relations, diagram, round } = ctx.body || {}
   const task = ctx.db.tasks.find((t) => t.id === taskId)
   if (!task) return fail('任务不存在')
+  if (task.status === 'DRAFT') return fail('任务尚未发布')
   if (!writableStatus(task.status)) return fail('当前任务状态不能提交')
   if (!Array.isArray(segments) || segments.length === 0) return fail('未完成项：尚未切分')
   const key = annotationKey(r.session, taskId, documentId)
@@ -420,6 +423,10 @@ function documentList(ctx) {
   const params = ctx.params || {}
   const keyword = String(params.keyword || '').trim()
   let docs = ctx.db.documents.map((d) => ({ ...d }))
+  // 教师只看到教学系统文书，避免与标注系统文书混用
+  if (r.session.identity === 'TEACHER') {
+    docs = docs.filter((d) => (d.system || 'ANNOTATION') === 'TEACHING')
+  }
   if (keyword) {
     docs = docs.filter((d) => String(d.title || '').includes(keyword) || String(d.caseNo || '').includes(keyword))
   }
@@ -452,7 +459,10 @@ function uploadDocument(ctx) {
   if (r.fail) return fail(r.message)
   const { title, type, caseNo } = ctx.body || {}
   const id = 'D' + (ctx.db.documents.length + 1)
-  const doc = { id, taskId: '', title: title || '未命名文书', caseNo: caseNo || '', type: type || '原始判决书' }
+  const doc = {
+    id, taskId: '', title: title || '未命名文书', caseNo: caseNo || '', type: type || '原始判决书',
+    system: r.session.system || 'ANNOTATION'
+  }
   ctx.db.documents.push(doc)
   return ok({ documentId: id, title: doc.title, caseNo: doc.caseNo, type: doc.type, reasonText: '', caseInfo: null, duplicated: false })
 }
@@ -504,6 +514,19 @@ function taskProgress(ctx, path) {
   if (r.fail) return fail(r.message)
   const t = ctx.db.tasks.find((x) => x.id === path.id)
   if (!t) return fail('任务不存在')
+  const identity = r.session.identity
+  if (!['TASK_MANAGER', 'ANNOTATOR', 'ARBITER', 'ADMIN'].includes(identity)) {
+    return fail('当前身份不能查看任务进度')
+  }
+  if (identity === 'TASK_MANAGER' && t.managerId !== r.session.accountId) {
+    return fail('无权查看该任务')
+  }
+  if (identity === 'ANNOTATOR' && !(t.annotatorIds || []).includes(r.session.accountId)) {
+    return fail('无权查看该任务')
+  }
+  if (identity === 'ARBITER' && t.arbiterId !== r.session.accountId) {
+    return fail('无权查看该任务')
+  }
   const p = progressOf(ctx.db, t)
   return ok({
     due: p.due,
@@ -1340,7 +1363,7 @@ const ROLE_MAP = {
   // 任务
   '/task/create': ['TASK_MANAGER'], '/task/:id/publish': ['TASK_MANAGER'], '/task/:id/update': ['TASK_MANAGER'],
   '/task/:id/withdraw': ['TASK_MANAGER'], '/task/:id/reopen': ['TASK_MANAGER'],
-  '/task/my': ['TASK_MANAGER', 'ANNOTATOR', 'ARBITER'], '/task/:id/progress': ['TASK_MANAGER', 'ARBITER'],
+  '/task/my': ['TASK_MANAGER', 'ANNOTATOR', 'ARBITER'], '/task/:id/progress': ['TASK_MANAGER', 'ANNOTATOR', 'ARBITER', 'ADMIN'],
   '/task/:id': ['TASK_MANAGER', 'ANNOTATOR', 'ARBITER', 'ADMIN'],
   // 文书
   '/document/list': ['TASK_MANAGER', 'TEACHER'], '/document/upload': ['TASK_MANAGER', 'TEACHER'],

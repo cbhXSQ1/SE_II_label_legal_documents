@@ -211,7 +211,8 @@ const seed = {
     { id: 'D7', taskId: 'T3', title: '某地产公司与某餐饮公司房屋租赁合同纠纷民事一审民事判决书', caseNo: '(2023)苏0106民初30015号', type: '原始判决书' },
     { id: 'D8', taskId: 'T3', title: '孙某与某物业公司房屋租赁合同纠纷民事一审民事判决书', caseNo: '(2023)苏0106民初30028号', type: '原始判决书' },
     { id: 'D9', taskId: 'T3', title: '李某与某某公司房屋租赁合同纠纷民事一审民事判决书', caseNo: '(2023)苏0106民初30044号', type: '原始判决书' },
-    { id: 'D10', taskId: 'T4', title: '教学练习：文书一标准样例', caseNo: '教学样例', type: '原始判决书' }
+    { id: 'D10', taskId: 'T4', title: '教学练习：文书一标准样例', caseNo: '教学样例', type: '原始判决书' },
+    { id: 'D11', taskId: '', title: '教学示例：买卖合同纠纷民事一审判决书', caseNo: '(2024)苏0106民初10001号', type: '原始判决书', system: 'TEACHING' }
   ],
   D1: {
     reasonText: D1_REASON,
