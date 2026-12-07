@@ -10,14 +10,32 @@ const loading = ref(false)
 const exercise = ref(null)
 const answers = reactive({})
 const submitting = ref(false)
+const savingDraft = ref(false)
+const savedAt = ref('')
 
 const OBJ = ['单选', '多选', '判断']
 function isObjective(q) { return OBJ.includes(q.type) }
+
+function buildAnswers() {
+  return (exercise.value?.questions || []).map((q) => ({
+    questionId: q.id,
+    content: Array.isArray(answers[q.id]) ? answers[q.id].join(',') : String(answers[q.id] ?? '')
+  }))
+}
 
 async function load() {
   if (!exerciseId.value) return
   loading.value = true
   try { exercise.value = await studentApi.exerciseDetail(exerciseId.value) } catch (e) { /* ignore */ } finally { loading.value = false }
+}
+async function onSaveDraft() {
+  if (!exerciseId.value) return
+  savingDraft.value = true
+  try {
+    const r = await studentApi.answerDraft({ exerciseId: exerciseId.value, answers: buildAnswers() })
+    savedAt.value = r?.savedAt || new Date().toLocaleString()
+    ElMessage.success('草稿已保存')
+  } catch (e) { /* ignore */ } finally { savingDraft.value = false }
 }
 async function onSubmit() {
   const unanswered = (exercise.value?.questions || []).filter((q) => isObjective(q) && (answers[q.id] == null || answers[q.id] === ''))
@@ -26,10 +44,7 @@ async function onSubmit() {
   try {
     const payload = {
       exerciseId: exerciseId.value,
-      answers: (exercise.value?.questions || []).map((q) => ({
-        questionId: q.id,
-        content: Array.isArray(answers[q.id]) ? answers[q.id].join(',') : String(answers[q.id] ?? '')
-      })),
+      answers: buildAnswers(),
       requestId: 'req-' + Date.now()
     }
     const r = await studentApi.answerSubmit(payload)
@@ -62,9 +77,15 @@ onMounted(load)
         </div>
       </div>
       <el-divider />
-      <el-button type="primary" :loading="submitting" @click="onSubmit">提交</el-button>
+      <div class="actions">
+        <el-button :loading="savingDraft" @click="onSaveDraft">保存草稿</el-button>
+        <el-button type="primary" :loading="submitting" @click="onSubmit">提交</el-button>
+        <span v-if="savedAt" class="saved-at">草稿保存于 {{ savedAt }}</span>
+      </div>
     </div>
   </el-card>
 </template>
 
-<style scoped>.title { font-weight: 600; } .q { padding: 12px 0; border-bottom: 1px dashed #f0f0f0; } .stem { font-weight: 600; margin-bottom: 8px; }</style>
+<style scoped>.title { font-weight: 600; } .q { padding: 12px 0; border-bottom: 1px dashed #f0f0f0; } .stem { font-weight: 600; margin-bottom: 8px; }
+.actions { display: flex; align-items: center; gap: 12px; }
+.saved-at { color: #909399; font-size: 12px; }</style>

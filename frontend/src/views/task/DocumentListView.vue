@@ -1,16 +1,40 @@
 <script setup>
 import { ref, reactive, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
-import { documentApi } from '@/api'
+import { documentApi, fileApi } from '@/api'
 
 const loading = ref(false)
 const docs = ref([])
 
 const uploadVisible = ref(false)
 const uploadForm = reactive({ title: '', caseNo: '', type: '原始判决书' })
+const uploadFileList = ref([])
+const uploadFile = ref(null)
 const uploading = ref(false)
 const detailVisible = ref(false)
 const detail = ref(null)
+
+const caseEditVisible = ref(false)
+const caseSaving = ref(false)
+const caseForm = reactive({})
+const CASE_FIELDS = [
+  { key: 'caseNo', label: '案号' },
+  { key: 'court', label: '法院' },
+  { key: 'level', label: '法院层级' },
+  { key: 'trial', label: '审理程序' },
+  { key: 'date', label: '裁判日期' },
+  { key: 'nature', label: '案件性质' },
+  { key: 'cause', label: '案由' },
+  { key: 'resultType', label: '结果类型' },
+  { key: 'caseType', label: '案例类型' },
+  { key: 'caseName', label: '案例名称' },
+  { key: 'publishDate', label: '发布日期' },
+  { key: 'storageNo', label: '入库编号' },
+  { key: 'relatedLaws', label: '相关法条', textarea: true },
+  { key: 'judgePoints', label: '裁判要点', textarea: true },
+  { key: 'judgeGist', label: '裁判要旨', textarea: true }
+]
+for (const f of CASE_FIELDS) caseForm[f.key] = ''
 
 async function load() {
   loading.value = true
@@ -22,15 +46,43 @@ async function load() {
 
 function openUpload() {
   Object.assign(uploadForm, { title: '', caseNo: '', type: '原始判决书' })
+  uploadFileList.value = []
+  uploadFile.value = null
   uploadVisible.value = true
 }
 
+function onFileChange(file, files) {
+  uploadFile.value = file.raw || null
+  uploadFileList.value = files.slice(-1)
+}
+
+function onFileRemove() {
+  uploadFile.value = null
+  uploadFileList.value = []
+}
+
+function onFileExceed() {
+  ElMessage.warning('一次只能上传一份文书，请先移除已选文件')
+}
+
 async function onUpload() {
-  if (!uploadForm.title) { ElMessage.warning('请填写文书标题'); return }
+  if (!uploadFile.value) { ElMessage.warning('请选择文书文件'); return }
   uploading.value = true
   try {
-    await documentApi.upload(uploadForm)
-    ElMessage.success('文书已保存')
+    const formData = new FormData()
+    formData.append('file', uploadFile.value)
+    formData.append('type', 'DOCUMENT')
+    const uploaded = await fileApi.upload(formData)
+    const payload = { fileId: uploaded.fileId, type: uploadForm.type }
+    // 后端 DOC-01 以 fileId+type 为主，标题/案号仅在填写时作为兜底传入
+    if (uploadForm.title) payload.title = uploadForm.title
+    if (uploadForm.caseNo) payload.caseNo = uploadForm.caseNo
+    const r = await documentApi.upload(payload)
+    if (r.duplicated) {
+      ElMessage.warning(`该文书已存在：${r.title || r.documentId}`)
+    } else {
+      ElMessage.success('文书已保存：' + (r.title || uploadForm.title || '未命名文书'))
+    }
     uploadVisible.value = false
     load()
   } catch (e) { /* 拦截器已提示 */ } finally { uploading.value = false }
@@ -39,6 +91,24 @@ async function onUpload() {
 async function openDetail(row) {
   detail.value = await documentApi.detail(row.id)
   detailVisible.value = true
+}
+
+function openCaseEdit() {
+  const info = detail.value?.caseInfo || {}
+  for (const f of CASE_FIELDS) caseForm[f.key] = info[f.key] || ''
+  caseEditVisible.value = true
+}
+
+async function onSaveCaseInfo() {
+  if (!detail.value) return
+  if (!caseForm.caseNo) { ElMessage.warning('请填写案号'); return }
+  caseSaving.value = true
+  try {
+    await documentApi.saveCaseInfo(detail.value.id, { caseInfo: { ...caseForm } })
+    ElMessage.success('案件信息已保存')
+    caseEditVisible.value = false
+    detail.value = await documentApi.detail(detail.value.id)
+  } catch (e) { /* 拦截器已提示 */ } finally { caseSaving.value = false }
 }
 
 onMounted(load)
@@ -73,13 +143,23 @@ onMounted(load)
           <el-radio-button value="参考案例">参考案例</el-radio-button>
         </el-radio-group>
       </el-form-item>
-      <el-form-item label="文书标题"><el-input v-model="uploadForm.title" placeholder="如：余某、徐某劳务合同纠纷民事一审民事判决书" /></el-form-item>
-      <el-form-item label="案号"><el-input v-model="uploadForm.caseNo" placeholder="如：(2023)苏0106民初18909号" /></el-form-item>
+      <el-form-item label="文书标题"><el-input v-model="uploadForm.title" placeholder="可留空，保存后按文件/解析结果自动填充" /></el-form-item>
+      <el-form-item label="案号"><el-input v-model="uploadForm.caseNo" placeholder="如：(2023)苏0106民初18909号，可留空" /></el-form-item>
       <el-form-item label="文书文件">
-        <el-upload drag action="#" :auto-upload="false" :limit="1">
+        <el-upload
+          v-model:file-list="uploadFileList"
+          drag
+          action="#"
+          :auto-upload="false"
+          :limit="1"
+          :on-change="onFileChange"
+          :on-remove="onFileRemove"
+          :on-exceed="onFileExceed"
+          style="width: 100%;"
+        >
           <el-icon><UploadFilled /></el-icon>
           <div class="el-upload__text">将文书文件拖到此处，或<em>点击上传</em></div>
-          <template #tip><div class="el-upload__tip">支持 Word / PDF / 纯文本（演示环境不上传真实文件）</div></template>
+          <template #tip><div class="el-upload__tip">支持 Word / PDF / 纯文本；文件上传后会解析裁判理由与案件信息</div></template>
         </el-upload>
       </el-form-item>
     </el-form>
@@ -89,15 +169,56 @@ onMounted(load)
     </template>
   </el-dialog>
 
-  <el-dialog v-model="detailVisible" title="文书详情" width="600px">
+  <el-dialog v-model="detailVisible" title="文书详情" width="760px">
     <template v-if="detail">
       <el-descriptions :column="2" border>
         <el-descriptions-item label="标题" :span="2">{{ detail.title }}</el-descriptions-item>
         <el-descriptions-item label="案号">{{ detail.caseNo || '—' }}</el-descriptions-item>
         <el-descriptions-item label="类型">{{ detail.type }}</el-descriptions-item>
       </el-descriptions>
+
+      <el-divider content-position="left">
+        案件信息
+        <el-button link type="primary" size="small" class="divider-btn" @click="openCaseEdit">
+          {{ detail.caseInfo ? '编辑案件信息' : '补录案件信息' }}
+        </el-button>
+      </el-divider>
+      <el-descriptions v-if="detail.caseInfo" :column="2" border>
+        <el-descriptions-item
+          v-for="f in CASE_FIELDS"
+          :key="f.key"
+          :label="f.label"
+          :span="f.textarea ? 2 : 1"
+        >
+          <div :class="{ 'pre-text': f.textarea }">{{ detail.caseInfo[f.key] || '—' }}</div>
+        </el-descriptions-item>
+        <el-descriptions-item v-if="detail.filledBy" label="填写人">{{ detail.filledBy }}</el-descriptions-item>
+        <el-descriptions-item v-if="detail.filledAt" label="填写时间">{{ detail.filledAt }}</el-descriptions-item>
+      </el-descriptions>
+      <el-empty v-else description="暂无案件信息，可点击“补录案件信息”添加" :image-size="60" />
+
       <el-divider content-position="left">裁判理由原文</el-divider>
       <div class="reason-text">{{ detail.reasonText || '（空）' }}</div>
+    </template>
+    <template #footer>
+      <el-button @click="detailVisible = false">关闭</el-button>
+    </template>
+  </el-dialog>
+
+  <el-dialog v-model="caseEditVisible" title="编辑案件信息" width="720px">
+    <el-form label-width="100px">
+      <el-form-item v-for="f in CASE_FIELDS" :key="f.key" :label="f.label">
+        <el-input
+          v-model="caseForm[f.key]"
+          :type="f.textarea ? 'textarea' : 'text'"
+          :rows="f.textarea ? 3 : undefined"
+          :placeholder="f.label"
+        />
+      </el-form-item>
+    </el-form>
+    <template #footer>
+      <el-button @click="caseEditVisible = false">取消</el-button>
+      <el-button type="primary" :loading="caseSaving" @click="onSaveCaseInfo">保存</el-button>
     </template>
   </el-dialog>
 </template>
@@ -105,4 +226,7 @@ onMounted(load)
 <style scoped>
 .head { display: flex; justify-content: space-between; align-items: center; }
 .title { font-weight: 600; }
+.reason-text { white-space: pre-wrap; line-height: 1.7; max-height: 280px; overflow: auto; }
+.pre-text { white-space: pre-wrap; line-height: 1.6; }
+.divider-btn { margin-left: 8px; }
 </style>

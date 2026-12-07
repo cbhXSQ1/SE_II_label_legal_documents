@@ -9,14 +9,21 @@ const dialogVisible = ref(false)
 const current = ref(null)
 const feedback = ref('')
 
+function formatTime(value) {
+  if (!value) return '—'
+  return String(value).replace('T', ' ').slice(0, 16)
+}
+
 async function load() {
   loading.value = true
-  try { list.value = (await teacherApi.answers()).answers || [] } catch (e) { /* ignore */ } finally { loading.value = false }
+  try {
+    list.value = (await teacherApi.answers()).records || []
+  } catch (e) { /* 拦截器已提示 */ } finally { loading.value = false }
 }
 function openFeedback(row) { current.value = row; feedback.value = ''; dialogVisible.value = true }
 async function onSave() {
   if (!feedback.value) { ElMessage.warning('请填写反馈内容'); return }
-  await teacherApi.feedback({ answerId: current.value.id, feedback: feedback.value })
+  await teacherApi.feedback({ answerId: current.value.answerId || current.value.id, feedback: feedback.value })
   current.value.status = '已批改'
   dialogVisible.value = false
   ElMessage.success('已保存反馈')
@@ -30,7 +37,9 @@ onMounted(load)
     <el-table :data="list" empty-text="暂无作答记录">
       <el-table-column prop="student" label="学生" width="100" />
       <el-table-column prop="task" label="任务" min-width="180" />
-      <el-table-column prop="submittedAt" label="提交时间" width="170" />
+      <el-table-column label="提交时间" width="170">
+        <template #default="{ row }">{{ formatTime(row.submittedAt) }}</template>
+      </el-table-column>
       <el-table-column prop="score" label="得分" width="80" />
       <el-table-column prop="status" label="状态" width="100" />
       <el-table-column label="操作" width="120">

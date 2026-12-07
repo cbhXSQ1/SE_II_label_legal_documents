@@ -6,6 +6,7 @@ import com.seii.legal.function.dto.student.AnswerDraftCommand;
 import com.seii.legal.function.dto.student.AnswerDraftResult;
 import com.seii.legal.function.dto.student.AnswerSubmitCommand;
 import com.seii.legal.function.dto.student.LearningView;
+import com.seii.legal.function.dto.student.MaterialReadCommand;
 import com.seii.legal.function.dto.student.StudentAnswersView;
 import com.seii.legal.function.dto.student.StudentExerciseDetailView;
 import com.seii.legal.function.dto.student.StudentExercisesView;
@@ -37,6 +38,13 @@ public class StudentController {
     public AppResult<StudentMaterialsView> materials(
             @RequestHeader("Authorization") String credential) {
         return studentAppService.materials(credential);
+    }
+
+    @PostMapping({"/material/read", "/materials/read", "/learning-record"})
+    public AppResult<Void> confirmMaterialRead(
+            @RequestHeader("Authorization") String credential,
+            @RequestBody MaterialReadCommand command) {
+        return studentAppService.confirmMaterialRead(credential, command);
     }
 
     @GetMapping("/exercises")

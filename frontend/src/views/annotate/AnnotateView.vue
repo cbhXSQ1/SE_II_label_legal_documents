@@ -2,7 +2,7 @@
 import { ref, reactive, computed, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { documentApi, annotationApi, taskApi } from '@/api'
+import { documentApi, annotationApi, taskApi, adjudicationApi } from '@/api'
 import { useAuthStore } from '@/store/auth'
 import { NON_PROP_TYPES, PROP_TYPES, GM_SUBTYPES, SM_SUBTYPES, SUBTYPE_NAME, REL_TYPES } from '@/utils/dict'
 import ArgumentDiagram from '@/components/ArgumentDiagram.vue'
@@ -26,6 +26,23 @@ const activeTab = ref('cut')
 const round = ref('STRUCTURED')
 const activeCollapse = ref(['origin'])
 const submitted = ref(false)
+const taskInfo = ref(null)
+const finalInfo = ref(null)
+const guideInfo = ref({ version: 'v1.2', scope: '全部任务', confirmed: false })
+const guideChecked = ref(false)
+
+// 已提交 / 任务已确认 / 存在最终版本时统一只读
+const taskConfirmed = computed(() => taskInfo.value?.status === 'CONFIRMED' || !!finalInfo.value)
+const readOnly = computed(() => submitted.value || taskConfirmed.value)
+const readOnlyReason = computed(() => {
+  if (submitted.value) return '结构化标注已提交，当前为只读状态'
+  if (finalInfo.value) {
+    const at = finalInfo.value.confirmedAt ? `（${finalInfo.value.confirmedAt}）` : ''
+    return `最终版本已确认${at}，当前为只读状态`
+  }
+  if (taskConfirmed.value) return '任务已确认，当前为只读状态'
+  return ''
+})
 
 // 选择任务
 const pickerTasks = ref([])
@@ -63,9 +80,11 @@ async function load() {
   }
   loading.value = true
   try {
-    const [docRes, annRes] = await Promise.all([
+    const [docRes, annRes, guideRes, taskRes] = await Promise.all([
       documentApi.detail(documentId.value),
-      annotationApi.load(taskId.value, documentId.value)
+      annotationApi.load(taskId.value, documentId.value),
+      annotationApi.guide(taskId.value).catch(() => null),
+      taskApi.detail(taskId.value).catch(() => null)
     ])
     doc.value = docRes
     const content = annRes.content || {}
@@ -75,6 +94,28 @@ async function load() {
     diagram.value = content.diagram || []
     origDiagram.value = JSON.parse(JSON.stringify(content.diagram || []))
     submitted.value = !!annRes.submitted
+
+    taskInfo.value = taskRes || null
+    if (guideRes) {
+      guideInfo.value = {
+        version: guideRes.version || guideInfo.value.version,
+        scope: guideRes.scope || '全部任务',
+        confirmed: !!guideRes.confirmed
+      }
+      guideChecked.value = !!guideRes.confirmed
+    } else if (taskRes?.guideVersion) {
+      guideInfo.value = { ...guideInfo.value, version: taskRes.guideVersion }
+    }
+
+    // 任务详情缺失时也尝试查询最终版本，避免只读状态漏判
+    const needCheckFinal = taskRes ? taskRes.status === 'CONFIRMED' : true
+    if (needCheckFinal && documentId.value) {
+      finalInfo.value = await adjudicationApi
+        .final({ taskId: taskId.value, documentId: documentId.value })
+        .catch(() => null)
+    } else {
+      finalInfo.value = null
+    }
   } catch (e) {
     // 拦截器已提示
   } finally {
@@ -93,6 +134,7 @@ function enterTask(task) {
 // —— 切分 ——
 const selected = ref([])
 function toggleSelect(id) {
+  if (readOnly.value) return
   const i = selected.value.indexOf(id)
   if (i >= 0) selected.value.splice(i, 1)
   else selected.value.push(id)
@@ -111,6 +153,7 @@ function splitClauses(text) {
   return out
 }
 function mergeSegments() {
+  if (readOnly.value) return
   if (selected.value.length !== 2) { ElMessage.warning('请选择两个相邻段落进行合并'); return }
   const idx = selected.value.map((id) => segments.value.findIndex((s) => s.id === id)).sort((a, b) => a - b)
   if (idx[1] - idx[0] !== 1) { ElMessage.warning('请选择相邻的两个段落'); return }
@@ -124,6 +167,7 @@ function mergeSegments() {
   ElMessage.warning('段落已重排，请检查已建立的关系是否受影响')
 }
 function splitSegment() {
+  if (readOnly.value) return
   if (selected.value.length !== 1) { ElMessage.warning('请选择一个段落进行拆分'); return }
   const seg = segments.value.find((s) => s.id === selected.value[0])
   const parts = splitClauses(seg.text)
@@ -138,6 +182,7 @@ function splitSegment() {
 
 // —— 要素 ——
 function onBaseChange(seg, base) {
+  if (readOnly.value) return
   if (!base) { seg.type = ''; return }
   if (base === 'GM') seg.type = 'GM-L'
   else if (base === 'SM') seg.type = 'SM'
@@ -155,6 +200,7 @@ function buildFormal() {
   return `${f.type}(${sorted.join(', ')})`
 }
 function addRelation() {
+  if (readOnly.value) return
   const f = relForm
   if (['S', 'A', 'M'].includes(f.type) && (!f.src || !f.dst)) { ElMessage.warning('请选择两个命题'); return }
   if (['J', 'I'].includes(f.type) && f.multi.length < 2) { ElMessage.warning('请至少选择两个命题'); return }
@@ -163,6 +209,7 @@ function addRelation() {
   relForm.src = ''; relForm.dst = ''; relForm.multi = []
 }
 function deleteRelation(id) {
+  if (readOnly.value) return
   relations.value = relations.value.filter((r) => r.id !== id)
   relations.value.forEach((r, i) => { r.id = 'R' + (i + 1) })
   ElMessage.warning('已删除并重新编号，请检查嵌套关系的影响')
@@ -198,6 +245,7 @@ function autoLayout(rels, segs) {
   return [{ id: 'auto', title: '论证图示（自动布局）', nodes, relNodes, edges }]
 }
 async function regenerate() {
+  if (readOnly.value) return
   try {
     await ElMessageBox.confirm('重新生成会覆盖当前手工布局，是否继续？', '提示', { type: 'warning' })
   } catch (e) { return }
@@ -207,10 +255,12 @@ async function regenerate() {
 
 // —— 提交 / 保存 ——
 async function saveDraft() {
+  if (readOnly.value) { ElMessage.warning('当前为只读状态，不能保存草稿'); return }
   await annotationApi.saveDraft({ taskId: taskId.value, documentId: documentId.value, round: round.value, pieces: pieces.value, segments: segments.value, relations: relations.value, diagram: diagram.value })
   ElMessage.success('草稿已保存')
 }
 async function submit() {
+  if (readOnly.value) { ElMessage.warning('当前为只读状态，不能重复提交'); return }
   try {
     await ElMessageBox.confirm('提交后保持只读，是否继续提交？', '提交结构化标注', { type: 'warning' })
   } catch (e) { return }
@@ -221,6 +271,20 @@ async function submit() {
 
 // —— 指南 ——
 const guideVisible = ref(false)
+function openGuide() {
+  guideVisible.value = true
+}
+async function onConfirmGuide() {
+  if (!guideChecked.value) { ElMessage.warning('请先勾选“我已阅读并理解”'); return }
+  try {
+    await annotationApi.confirmGuide({ taskId: taskId.value, confirmed: true })
+  } catch (e) {
+    return
+  }
+  guideInfo.value = { ...guideInfo.value, confirmed: true }
+  guideVisible.value = false
+  ElMessage.success('已记录指南阅读确认')
+}
 </script>
 
 <template>
@@ -251,11 +315,24 @@ const guideVisible = ref(false)
         <el-tag v-if="doc?.caseNo" size="small" type="info">{{ doc.caseNo }}</el-tag>
       </div>
       <div class="actions">
-        <el-button @click="guideVisible = true">指南 v1.2</el-button>
-        <el-button @click="saveDraft">保存草稿</el-button>
-        <el-button type="primary" :disabled="submitted" @click="submit">{{ submitted ? '已提交（只读）' : '提交结构化标注' }}</el-button>
+        <el-button @click="openGuide">指南 {{ guideInfo.version }}{{ guideInfo.confirmed ? '（已确认）' : '' }}</el-button>
+        <el-button :disabled="readOnly" @click="saveDraft">保存草稿</el-button>
+        <el-button type="primary" :disabled="readOnly" @click="submit">{{ readOnly ? (submitted ? '已提交（只读）' : '任务已确认（只读）') : '提交结构化标注' }}</el-button>
       </div>
     </div>
+
+    <el-alert
+      v-if="readOnly"
+      class="readonly-tip"
+      type="info"
+      :closable="false"
+      show-icon
+      :title="readOnlyReason"
+    >
+      <template v-if="finalInfo" #default>
+        <span>指南版本：{{ finalInfo.guideVersion || guideInfo.version }}；确认人：{{ finalInfo.confirmedBy || '-' }}</span>
+      </template>
+    </el-alert>
 
     <div class="three-col">
       <!-- 左：原文 + 要素列表 -->
@@ -291,9 +368,9 @@ const guideVisible = ref(false)
               </div>
             </div>
             <div class="bar">
-              <el-button size="small" @click="mergeSegments">合并相邻</el-button>
-              <el-button size="small" @click="splitSegment">拆分</el-button>
-              <el-button size="small" type="primary" @click="ElMessage.success('切分已提交（演示）')">提交切分</el-button>
+              <el-button size="small" :disabled="readOnly" @click="mergeSegments">合并相邻</el-button>
+              <el-button size="small" :disabled="readOnly" @click="splitSegment">拆分</el-button>
+              <el-button size="small" type="primary" :disabled="readOnly" @click="ElMessage.success('切分已提交（演示）')">提交切分</el-button>
             </div>
           </el-tab-pane>
 
@@ -304,7 +381,7 @@ const guideVisible = ref(false)
               <div v-for="s in segments" :key="s.id" class="elem-row">
                 <span class="seg-id">{{ s.id }}</span>
                 <span class="seg-text">{{ s.text }}</span>
-                <el-select :model-value="baseType(s.type)" placeholder="类型" size="small" style="width: 120px;" @change="(v) => onBaseChange(s, v)">
+                <el-select :model-value="baseType(s.type)" placeholder="类型" size="small" style="width: 120px;" :disabled="readOnly" @change="(v) => onBaseChange(s, v)">
                   <el-option-group label="非命题要素">
                     <el-option v-for="t in NON_PROP_TYPES" :key="t.code" :label="t.code + ' ' + t.name" :value="t.code" />
                   </el-option-group>
@@ -312,8 +389,8 @@ const guideVisible = ref(false)
                     <el-option v-for="t in PROP_TYPES" :key="t.code" :label="t.code + ' ' + t.name" :value="t.code" />
                   </el-option-group>
                 </el-select>
-                <el-select v-if="subtypeOptions(s.type).length" :model-value="s.type" size="small" style="width: 160px;"
-                           @change="(v) => { s.type = v }">
+                <el-select v-if="subtypeOptions(s.type).length" :model-value="s.type" size="small" style="width: 160px;" :disabled="readOnly"
+                           @change="(v) => { if (!readOnly) s.type = v }">
                   <el-option v-for="st in subtypeOptions(s.type)" :key="st" :label="st + ' ' + (SUBTYPE_NAME[st] || '')" :value="st" />
                 </el-select>
               </div>
@@ -324,21 +401,21 @@ const guideVisible = ref(false)
           <el-tab-pane v-if="round === 'STRUCTURED'" label="关系" name="relations">
             <div class="tab-tip">按支持 → 组合 → 匹配，同时标同一与反对的顺序建立关系。</div>
             <div class="rel-form">
-              <el-radio-group v-model="relForm.type" size="small">
+              <el-radio-group v-model="relForm.type" size="small" :disabled="readOnly">
                 <el-radio-button v-for="r in REL_TYPES" :key="r.code" :value="r.code">{{ r.code }}</el-radio-button>
               </el-radio-group>
               <template v-if="['S', 'A', 'M'].includes(relForm.type)">
-                <el-select v-model="relForm.src" placeholder="命题一" size="small" style="width: 120px;">
+                <el-select v-model="relForm.src" placeholder="命题一" size="small" style="width: 120px;" :disabled="readOnly">
                   <el-option v-for="p in propositions" :key="p.id" :label="p.id" :value="p.id" />
                 </el-select>
-                <el-select v-model="relForm.dst" placeholder="命题二" size="small" style="width: 120px;">
+                <el-select v-model="relForm.dst" placeholder="命题二" size="small" style="width: 120px;" :disabled="readOnly">
                   <el-option v-for="p in propositions" :key="p.id" :label="p.id" :value="p.id" />
                 </el-select>
               </template>
-              <el-select v-else v-model="relForm.multi" multiple collapse-tags placeholder="选择命题（≥2）" size="small" style="width: 260px;">
+              <el-select v-else v-model="relForm.multi" multiple collapse-tags placeholder="选择命题（≥2）" size="small" style="width: 260px;" :disabled="readOnly">
                 <el-option v-for="p in propositions" :key="p.id" :label="p.id" :value="p.id" />
               </el-select>
-              <el-button type="primary" size="small" @click="addRelation">添加关系</el-button>
+              <el-button type="primary" size="small" :disabled="readOnly" @click="addRelation">添加关系</el-button>
             </div>
             <div v-if="propositions.length === 0" class="hint">暂无命题：请先在「要素」页把段落标为命题类型。</div>
             <div class="rel-list scroll" style="max-height: 48vh;">
@@ -346,7 +423,7 @@ const guideVisible = ref(false)
                 <span class="rid">{{ r.id }}</span>
                 <code>{{ r.formal }}</code>
                 <el-tag size="small">{{ r.type }}</el-tag>
-                <el-button link type="danger" size="small" @click="deleteRelation(r.id)">删除</el-button>
+                <el-button link type="danger" size="small" :disabled="readOnly" @click="deleteRelation(r.id)">删除</el-button>
               </div>
             </div>
           </el-tab-pane>
@@ -354,8 +431,8 @@ const guideVisible = ref(false)
           <!-- 图示 -->
           <el-tab-pane v-if="round === 'STRUCTURED'" label="图示" name="diagram">
             <div class="tab-tip">按关系区生成论证图示，支持拖动节点与缩放。</div>
-            <el-button size="small" type="primary" style="margin-bottom:8px;" @click="regenerate">重新生成</el-button>
-            <ArgumentDiagram :diagrams="diagram" />
+            <el-button size="small" type="primary" style="margin-bottom:8px;" :disabled="readOnly" @click="regenerate">重新生成</el-button>
+            <ArgumentDiagram :diagrams="diagram" :readonly="readOnly" />
           </el-tab-pane>
         </el-tabs>
       </div>
@@ -363,18 +440,20 @@ const guideVisible = ref(false)
       <!-- 右：论证图示 -->
       <div class="col right">
         <div class="seg-title">论证图示</div>
-        <ArgumentDiagram :diagrams="diagram" />
+        <ArgumentDiagram :diagrams="diagram" :readonly="readOnly" />
       </div>
     </div>
 
-    <el-dialog v-model="guideVisible" title="标注指南（v1.2）" width="560px">
-      <p><b>适用范围：</b>全部任务</p>
+    <el-dialog v-model="guideVisible" :title="`标注指南（${guideInfo.version}）`" width="560px">
+      <p><b>适用范围：</b>{{ guideInfo.scope }}</p>
+      <p><b>阅读确认：</b><el-tag size="small" :type="guideInfo.confirmed ? 'success' : 'warning'">{{ guideInfo.confirmed ? '已确认' : '未确认' }}</el-tag></p>
       <p><b>非命题要素：</b>争议焦点 IS、态度声明 AS、总结性陈述 SS、判决依据 JG、判决结果 JD、其他 Non-O</p>
       <p><b>命题要素：</b>SF 个别事实、GF 一般事实、SM 个别规范、GM 一般规范；GM 分 GM-L/I/U/M/O，SM 分 SM / SM-C</p>
       <p><b>关系：</b>S 支持、A 反对、J 组合、M 匹配、I 同一</p>
-      <el-checkbox>我已阅读并理解</el-checkbox>
+      <el-checkbox v-model="guideChecked">我已阅读并理解</el-checkbox>
       <template #footer>
-        <el-button type="primary" @click="guideVisible = false; ElMessage.success('已记录阅读确认')">确认理解</el-button>
+        <el-button @click="guideVisible = false">取消</el-button>
+        <el-button type="primary" :disabled="!guideChecked" @click="onConfirmGuide">确认理解</el-button>
       </template>
     </el-dialog>
   </div>
@@ -385,6 +464,7 @@ const guideVisible = ref(false)
 .topbar { display: flex; justify-content: space-between; align-items: center; background: #fff; border-radius: 8px; padding: 10px 16px; margin-bottom: 12px; }
 .doc-title { font-weight: 600; display: flex; align-items: center; gap: 8px; }
 .actions { display: flex; gap: 8px; }
+.readonly-tip { margin-bottom: 12px; }
 .three-col { flex: 1; display: grid; grid-template-columns: 300px 1fr 1.1fr; gap: 12px; min-height: 0; }
 .col { background: #fff; border-radius: 8px; padding: 12px; overflow: hidden; display: flex; flex-direction: column; }
 .seg-title { font-weight: 600; margin: 10px 0 8px; }

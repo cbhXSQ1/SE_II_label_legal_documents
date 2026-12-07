@@ -34,7 +34,7 @@ onMounted(load)
     <el-table :data="list" empty-text="暂无待审批申请">
       <el-table-column prop="name" label="姓名" width="100" />
       <el-table-column prop="unit" label="单位" width="120" />
-      <el-table-column label="申请身份" width="150">
+      <el-table-column label="申请身份" min-width="200">
         <template #default="{ row }">{{ IDENTITIES[row.identity] }}</template>
       </el-table-column>
       <el-table-column prop="submittedAt" label="申请时间" width="160" />

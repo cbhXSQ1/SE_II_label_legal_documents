@@ -544,9 +544,27 @@ public class AdjudicationAppService {
     }
 
     private ExpertQuestionView toView(ExpertQuestion question) {
+        String conflictLabel = contentPart(question.content(), "冲突标签");
+        String guideClause = contentPart(question.content(), "指南条款");
+        String annotatorResults = contentPart(question.content(), "标注结果");
         return new ExpertQuestionView(question.questionId(), question.taskId(), question.documentId(),
                 question.conflictId(), question.expertId(), question.content(), question.status(),
-                question.askedAt(), question.repliedAt());
+                question.askedAt(), question.repliedAt(), question.questionId(),
+                conflictLabel != null ? conflictLabel : question.conflictId(),
+                guideClause, annotatorResults);
+    }
+
+    private static String contentPart(String content, String label) {
+        if (content == null || content.isBlank()) {
+            return null;
+        }
+        for (String part : content.split("[；;]")) {
+            String value = part.trim();
+            if (value.startsWith(label + "：") || value.startsWith(label + ":")) {
+                return value.substring(label.length() + 1).trim();
+            }
+        }
+        return null;
     }
 
     private static double round1(double value) {

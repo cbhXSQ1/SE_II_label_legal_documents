@@ -180,6 +180,11 @@ const seed = {
     importedAt: '2026-09-20 10:12',
     operator: '李管理',
     scope: '全部任务',
+    // 可用版本列表：按导入时间倒序，最新版本在前（对齐后端 GuideRepository.findAvailable）
+    versions: [
+      { version: 'v1.2', importedAt: '2026-09-20 10:12', operator: '李管理', scope: '全部任务', status: 'ACTIVE' },
+      { version: 'v1.1', importedAt: '2026-04-14 00:00', operator: '李管理', scope: '全部任务', status: 'ACTIVE' }
+    ],
     parsed: {
       nonProps: ['争议焦点（IS）', '态度声明', '总结性陈述', '判决依据', '判决结果', '其他非论证成分'],
       props: ['SF', 'GF', 'SM', 'SM-C', 'GM-L', 'GM-I', 'GM-U', 'GM-M', 'GM-O'],
@@ -248,6 +253,10 @@ const seed = {
   finalVersion: {
     taskId: 'T3', documentId: 'D6', guideVersion: 'v1.1', confirmedBy: '王仲裁', confirmedAt: '2026-09-12 16:00', status: 'CONFIRMED'
   },
+  // 按任务 + 文书隔离的最终版本（对齐后端 findFinalVersion(taskId, documentId, versionType)）
+  finalVersions: [
+    { taskId: 'T3', documentId: 'D6', guideVersion: 'v1.1', versionType: 'FINAL', confirmedBy: '王仲裁', confirmedAt: '2026-09-12 16:00', status: 'CONFIRMED' }
+  ],
   applications: [
     { id: 'ap1', name: '周同学', unit: '法学院', system: 'ANNOTATION', identity: 'ANNOTATOR', note: '申请成为标注员，参与课程标注', submittedAt: '2026-09-25 09:00', status: 'PENDING' },
     { id: 'ap2', name: '吴老师', unit: '法学院', system: 'TEACHING', identity: 'TEACHER', note: '申请教师账号', submittedAt: '2026-09-25 10:30', status: 'PENDING' },
@@ -299,6 +308,7 @@ const db = {
   teaching: seed.teaching,
   expertQuestions: seed.expertQuestions,
   finalVersion: seed.finalVersion,
+  finalVersions: seed.finalVersions,
   applications: seed.applications,
   notifications: seed.notifications,
   knowledgePoints: seed.knowledgePoints,
@@ -309,6 +319,8 @@ const db = {
   classes: seed.classes,
   classMembers: seed.classMembers,
   annotations,
+  guideReadings: {},
+  materialReadings: {},
   session: getSession() || null,
   docSegmentsOf,
   buildAnnotation

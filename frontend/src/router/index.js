@@ -84,8 +84,8 @@ router.beforeEach((to) => {
   if (!to.meta.public && to.name !== 'select' && !auth.identity) {
     return { name: 'select' }
   }
-  // 角色鉴权：路径必须在当前身份可访问的模块内
-  if (auth.identity && to.path !== '/') {
+  // 角色鉴权：路径必须在当前身份可访问的模块内（公开页与选择系统/身份页除外）
+  if (auth.identity && !to.meta.public && to.name !== 'select' && to.path !== '/') {
     const allowed = modulePrefixes(auth.identity).some((p) => to.path.startsWith(p))
     if (!allowed) return { path: '/' }
   }

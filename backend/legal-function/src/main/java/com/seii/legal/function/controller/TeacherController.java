@@ -16,7 +16,9 @@ import com.seii.legal.function.dto.teacher.MaterialStatusCommand;
 import com.seii.legal.function.dto.teacher.PointDeleteCommand;
 import com.seii.legal.function.dto.teacher.QuestionCommand;
 import com.seii.legal.function.dto.teacher.QuestionResult;
+import com.seii.legal.function.dto.teacher.ScoreCommand;
 import com.seii.legal.function.dto.teacher.TargetedView;
+import com.seii.legal.function.dto.teacher.TeacherAnswerItem;
 import com.seii.legal.function.dto.teacher.ThresholdCommand;
 import com.seii.legal.function.service.TeacherAppService;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -145,5 +147,23 @@ public class TeacherController {
             @RequestHeader("Authorization") String credential,
             @RequestBody FeedbackCommand command) {
         return teacherAppService.feedback(credential, command);
+    }
+
+    @PostMapping("/score")
+    public AppResult<Void> score(
+            @RequestHeader("Authorization") String credential,
+            @RequestBody ScoreCommand command) {
+        return teacherAppService.score(credential, command);
+    }
+
+    @GetMapping("/answers")
+    public AppResult<PageResult<TeacherAnswerItem>> answers(
+            @RequestHeader("Authorization") String credential,
+            @RequestParam(value = "classId", required = false) String classId,
+            @RequestParam(value = "exerciseId", required = false) String exerciseId,
+            @RequestParam(value = "studentId", required = false) String studentId,
+            @RequestParam(value = "page", required = false) Integer page,
+            @RequestParam(value = "size", required = false) Integer size) {
+        return teacherAppService.answers(credential, classId, exerciseId, studentId, page, size);
     }
 }

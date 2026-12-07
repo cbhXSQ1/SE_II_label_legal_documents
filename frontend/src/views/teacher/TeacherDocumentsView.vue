@@ -1,24 +1,58 @@
 <script setup>
 import { ref, reactive, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
-import { documentApi } from '@/api'
+import { documentApi, fileApi } from '@/api'
 
 const loading = ref(false)
 const docs = ref([])
 const uploadVisible = ref(false)
 const uploadForm = reactive({ title: '', caseNo: '', type: '原始判决书' })
+const uploadFileList = ref([])
+const uploadFile = ref(null)
 const uploading = ref(false)
 
 async function load() {
   loading.value = true
   try { docs.value = (await documentApi.list()).records || [] } catch (e) { /* ignore */ } finally { loading.value = false }
 }
-function openUpload() { Object.assign(uploadForm, { title: '', caseNo: '', type: '原始判决书' }); uploadVisible.value = true }
+
+function openUpload() {
+  Object.assign(uploadForm, { title: '', caseNo: '', type: '原始判决书' })
+  uploadFileList.value = []
+  uploadFile.value = null
+  uploadVisible.value = true
+}
+
+function onFileChange(file, files) {
+  uploadFile.value = file.raw || null
+  uploadFileList.value = files.slice(-1)
+}
+
+function onFileRemove() {
+  uploadFile.value = null
+  uploadFileList.value = []
+}
+
+function onFileExceed() {
+  ElMessage.warning('一次只能上传一份文书，请先移除已选文件')
+}
+
 async function onUpload() {
-  if (!uploadForm.title) { ElMessage.warning('请填写文书标题'); return }
+  if (!uploadFile.value) { ElMessage.warning('请选择文书文件'); return }
   uploading.value = true
-  try { await documentApi.upload(uploadForm); ElMessage.success('文书已保存'); uploadVisible.value = false; load() }
-  catch (e) { /* ignore */ } finally { uploading.value = false }
+  try {
+    const formData = new FormData()
+    formData.append('file', uploadFile.value)
+    formData.append('type', 'DOCUMENT')
+    const uploaded = await fileApi.upload(formData)
+    const payload = { fileId: uploaded.fileId, type: uploadForm.type }
+    if (uploadForm.title) payload.title = uploadForm.title
+    if (uploadForm.caseNo) payload.caseNo = uploadForm.caseNo
+    await documentApi.upload(payload)
+    ElMessage.success('文书已保存')
+    uploadVisible.value = false
+    load()
+  } catch (e) { /* 拦截器已提示 */ } finally { uploading.value = false }
 }
 onMounted(load)
 </script>
@@ -44,8 +78,26 @@ onMounted(load)
           <el-radio-button value="参考案例">参考案例</el-radio-button>
         </el-radio-group>
       </el-form-item>
-      <el-form-item label="文书标题"><el-input v-model="uploadForm.title" /></el-form-item>
-      <el-form-item label="案号"><el-input v-model="uploadForm.caseNo" /></el-form-item>
+      <el-form-item label="文书文件">
+        <el-upload
+          v-model:file-list="uploadFileList"
+          drag
+          action="#"
+          :auto-upload="false"
+          :limit="1"
+          :on-change="onFileChange"
+          :on-remove="onFileRemove"
+          :on-exceed="onFileExceed"
+          style="width: 100%;"
+        >
+          <el-icon><UploadFilled /></el-icon>
+          <div class="el-upload__text">将文书文件拖到此处，或<em>点击上传</em></div>
+          <template #tip><div class="el-upload__tip">支持 Word / PDF / 纯文本；选择后先上传取得 fileId，再保存文书</div></template>
+        </el-upload>
+        <div v-if="uploadFile" class="file-name">已选择：{{ uploadFile.name }}</div>
+      </el-form-item>
+      <el-form-item label="文书标题"><el-input v-model="uploadForm.title" placeholder="可留空，保存后按文件自动填充" /></el-form-item>
+      <el-form-item label="案号"><el-input v-model="uploadForm.caseNo" placeholder="可留空" /></el-form-item>
     </el-form>
     <template #footer>
       <el-button @click="uploadVisible = false">取消</el-button>
@@ -54,4 +106,4 @@ onMounted(load)
   </el-dialog>
 </template>
 
-<style scoped>.title { font-weight: 600; } .head { display: flex; justify-content: space-between; align-items: center; }</style>
+<style scoped>.title { font-weight: 600; } .head { display: flex; justify-content: space-between; align-items: center; } .file-name { margin-top: 6px; color: #606266; font-size: 13px; }</style>

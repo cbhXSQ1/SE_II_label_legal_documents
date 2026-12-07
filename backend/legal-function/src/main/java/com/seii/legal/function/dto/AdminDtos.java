@@ -38,13 +38,17 @@ public final class AdminDtos {
     }
 
     public record AccountItem(
-            String accountId,
+            String id,
             String account,
             String name,
             String unit,
             List<String> roles,
             AccountStatus status
     ) {
+        /** 兼容旧调用方使用的 accountId 字段。 */
+        public String accountId() {
+            return id;
+        }
     }
 
     public record UpdateAccountRolesRequest(
@@ -74,25 +78,48 @@ public final class AdminDtos {
     public record ImportGuideResponse(String version) {
     }
 
+    public record GuideParseRequest(String fileId) {
+    }
+
+    public record GuideParseResponse(
+            String fileId,
+            String fileName,
+            String format,
+            List<String> nonProps,
+            List<String> props,
+            List<String> relations,
+            List<String> diagramRules,
+            GuideContentPayload content
+    ) {
+    }
+
     public record GuideVersionItem(
             String version,
             String importedAt,
-            String operatorName,
+            String operator,
             String scope,
             String status
     ) {
+        /** 兼容旧调用方使用的 operatorName 字段。 */
+        public String operatorName() {
+            return operator;
+        }
     }
 
     public record GuideListResponse(
-            List<GuideVersionItem> list,
+            List<GuideVersionItem> versions,
             String latest
     ) {
+        /** 兼容旧调用方使用的 list 字段。 */
+        public List<GuideVersionItem> list() {
+            return versions;
+        }
     }
 
     public record OverviewTaskItem(
-            String taskId,
+            String id,
             String name,
-            String publisherName,
+            String publisher,
             String publishedAt,
             String deadline,
             int due,
@@ -100,14 +127,37 @@ public final class AdminDtos {
             int unsubmitted,
             int conflictCount,
             int confirmedCount,
-            Double averageScore
+            Double avgScore
     ) {
+        /** 兼容旧调用方使用的 taskId 字段。 */
+        public String taskId() {
+            return id;
+        }
+
+        /** 兼容旧调用方使用的 publisherName 字段。 */
+        public String publisherName() {
+            return publisher;
+        }
+
+        /** 兼容旧调用方使用的 averageScore 字段。 */
+        public Double averageScore() {
+            return avgScore;
+        }
     }
 
     public record OverviewResponse(
-            long totalTasks,
-            long totalConflicts,
+            long taskCount,
+            long conflictCount,
             List<OverviewTaskItem> tasks
     ) {
+        /** 兼容旧调用方使用的 totalTasks 字段。 */
+        public long totalTasks() {
+            return taskCount;
+        }
+
+        /** 兼容旧调用方使用的 totalConflicts 字段。 */
+        public long totalConflicts() {
+            return conflictCount;
+        }
     }
 }

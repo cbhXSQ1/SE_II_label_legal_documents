@@ -4,6 +4,28 @@ import { ElMessage } from 'element-plus'
 import { teacherApi, guideApi } from '@/api'
 import { QUESTION_TYPES } from '@/utils/dict'
 
+const OBJECTIVE_TYPES = ['单选', '多选', '判断']
+const STANDARD_FIELDS = {
+  切割: [
+    { key: 'cut', formKey: 'standardCut', label: '标准切割', placeholder: '每行一个切分点，如：10' }
+  ],
+  要素标注: [
+    { key: 'cut', formKey: 'standardCut', label: '标准切割', placeholder: '每行一个切分点，如：10' },
+    { key: 'element', formKey: 'standardElement', label: '标准要素', placeholder: '每行一个要素，如：e1' }
+  ],
+  关系标注: [
+    { key: 'cut', formKey: 'standardCut', label: '标准切割', placeholder: '每行一个切分点，如：10' },
+    { key: 'element', formKey: 'standardElement', label: '标准要素', placeholder: '每行一个要素，如：e1' },
+    { key: 'relation', formKey: 'standardRelation', label: '标准关系', placeholder: '每行一个关系，如：S(P1,P2)' }
+  ],
+  综合标注: [
+    { key: 'cut', formKey: 'standardCut', label: '标准切割', placeholder: '每行一个切分点，如：10' },
+    { key: 'element', formKey: 'standardElement', label: '标准要素', placeholder: '每行一个要素，如：e1' },
+    { key: 'relation', formKey: 'standardRelation', label: '标准关系', placeholder: '每行一个关系，如：S(P1,P2)' },
+    { key: 'diagram', formKey: 'standardDiagram', label: '标准图示', placeholder: '每行一个图示结构，如：S(P1,P2)' }
+  ]
+}
+
 const loading = ref(false)
 const exercises = ref([])
 const questions = ref([])
@@ -13,7 +35,30 @@ const exerciseVisible = ref(false)
 const exerciseForm = reactive({ id: '', name: '', description: '', deadline: '', allowRedo: true, guideVersion: '', questionIds: [] })
 
 const questionVisible = ref(false)
-const questionForm = reactive({ id: '', type: '单选', stem: '', guideVersion: '', difficulty: '中', pointIds: [], options: ['', ''], answer: '' })
+const questionForm = reactive({
+  id: '', type: '单选', stem: '', guideVersion: 'v1.2', difficulty: '中', pointIds: [], options: ['', ''], answer: '',
+  standardCut: '', standardElement: '', standardRelation: '', standardDiagram: ''
+})
+
+function standardFields(type) {
+  return STANDARD_FIELDS[type] || []
+}
+
+function splitStandard(value) {
+  return (value || '').split(/\r?\n/).map((v) => v.trim()).filter(Boolean)
+}
+
+function buildStandard() {
+  if (OBJECTIVE_TYPES.includes(questionForm.type)) {
+    return { answer: questionForm.answer }
+  }
+  const standard = {}
+  for (const field of standardFields(questionForm.type)) {
+    const values = splitStandard(questionForm[field.formKey])
+    if (values.length) standard[field.key] = values
+  }
+  return standard
+}
 
 async function load() {
   loading.value = true
@@ -30,7 +75,9 @@ async function openExercise() {
   exerciseVisible.value = true
 }
 async function onSaveExercise() {
-  if (!exerciseForm.name || exerciseForm.questionIds.length === 0) { ElMessage.warning('请填写任务名称并至少选择一道题目'); return }
+  if (!exerciseForm.name) { ElMessage.warning('请填写任务名称'); return }
+  if (!exerciseForm.deadline) { ElMessage.warning('请选择截止时间，截止时间不能为空'); return }
+  if (exerciseForm.questionIds.length === 0) { ElMessage.warning('请至少选择一道题目'); return }
   await teacherApi.saveExercise(exerciseForm)
   ElMessage.success('已发布')
   exerciseVisible.value = false
@@ -38,12 +85,40 @@ async function onSaveExercise() {
 }
 
 function openQuestion() {
-  Object.assign(questionForm, { id: '', type: '单选', stem: '', guideVersion: 'v1.2', difficulty: '中', pointIds: [], options: ['', ''], answer: '' })
+  Object.assign(questionForm, {
+    id: '', type: '单选', stem: '', guideVersion: 'v1.2', difficulty: '中', pointIds: [], options: ['', ''], answer: '',
+    standardCut: '', standardElement: '', standardRelation: '', standardDiagram: ''
+  })
   questionVisible.value = true
 }
 async function onSaveQuestion() {
   if (!questionForm.stem) { ElMessage.warning('请填写题干'); return }
-  await teacherApi.saveQuestion(questionForm)
+  if (OBJECTIVE_TYPES.includes(questionForm.type)) {
+    if (!questionForm.answer || !questionForm.answer.trim()) { ElMessage.warning('请填写正确答案'); return }
+    if (questionForm.type === '多选' && splitStandard(questionForm.answer.replace(/[,，;；、]/g, '\n')).length < 2) {
+      ElMessage.warning('多选题标准答案至少需要两个正确选项'); return
+    }
+  } else {
+    const missing = standardFields(questionForm.type).filter((field) => splitStandard(questionForm[field.formKey]).length === 0)
+    if (missing.length) {
+      ElMessage.warning('请填写' + missing.map((field) => field.label).join('、'))
+      return
+    }
+  }
+  const payload = {
+    id: questionForm.id,
+    type: questionForm.type,
+    stem: questionForm.stem,
+    guideVersion: questionForm.guideVersion,
+    difficulty: questionForm.difficulty,
+    pointIds: questionForm.pointIds,
+    options: OBJECTIVE_TYPES.includes(questionForm.type)
+      ? questionForm.options.filter((option) => option && option.trim())
+      : [],
+    answer: questionForm.answer,
+    standard: buildStandard()
+  }
+  await teacherApi.saveQuestion(payload)
   ElMessage.success('已保存')
   questionVisible.value = false
   load()
@@ -86,7 +161,9 @@ onMounted(load)
     <el-form label-width="90px">
       <el-form-item label="任务名称"><el-input v-model="exerciseForm.name" /></el-form-item>
       <el-form-item label="任务说明"><el-input v-model="exerciseForm.description" type="textarea" /></el-form-item>
-      <el-form-item label="截止时间"><el-date-picker v-model="exerciseForm.deadline" type="datetime" value-format="YYYY-MM-DD HH:mm:ss" style="width: 100%;" /></el-form-item>
+      <el-form-item label="截止时间" required>
+        <el-date-picker v-model="exerciseForm.deadline" type="datetime" value-format="YYYY-MM-DD HH:mm:ss" placeholder="请选择截止时间" style="width: 100%;" />
+      </el-form-item>
       <el-form-item label="允许重做"><el-switch v-model="exerciseForm.allowRedo" /></el-form-item>
       <el-form-item label="选择题目">
         <el-select v-model="exerciseForm.questionIds" multiple collapse-tags style="width: 100%;">
@@ -113,12 +190,22 @@ onMounted(load)
           <el-radio value="易">易</el-radio><el-radio value="中">中</el-radio><el-radio value="难">难</el-radio>
         </el-radio-group>
       </el-form-item>
-      <el-form-item v-if="['单选', '多选', '判断'].includes(questionForm.type)" label="选项">
+      <el-form-item v-if="['单选', '多选'].includes(questionForm.type)" label="选项">
         <div class="opts">
           <el-input v-for="(o, i) in questionForm.options" :key="i" v-model="questionForm.options[i]" size="small" class="opt" :placeholder="'选项 ' + (i + 1)" />
         </div>
       </el-form-item>
-      <el-form-item v-if="['单选', '多选', '判断'].includes(questionForm.type)" label="正确答案"><el-input v-model="questionForm.answer" /></el-form-item>
+      <el-form-item v-if="OBJECTIVE_TYPES.includes(questionForm.type)" label="正确答案">
+        <el-input v-model="questionForm.answer" :placeholder="questionForm.type === '判断' ? '填写“正确”或“错误”' : '多选多个答案用逗号分隔'" />
+      </el-form-item>
+      <el-form-item
+        v-for="field in standardFields(questionForm.type)"
+        :key="field.key"
+        :label="field.label"
+        required
+      >
+        <el-input v-model="questionForm[field.formKey]" type="textarea" :rows="2" :placeholder="field.placeholder" />
+      </el-form-item>
     </el-form>
     <template #footer>
       <el-button @click="questionVisible = false">取消</el-button>

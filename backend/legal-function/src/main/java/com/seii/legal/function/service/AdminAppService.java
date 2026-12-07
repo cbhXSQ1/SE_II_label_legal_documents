@@ -256,6 +256,28 @@ public class AdminAppService {
     }
 
     @Transactional(readOnly = true)
+    public AppResult<AdminDtos.GuideParseResponse> parseGuide(
+            String credential, AdminDtos.GuideParseRequest request) {
+        return authTemplate.execute(credential, ADMIN_ONLY, null, null, "仅管理员可解析指南", ctx -> {
+            if (request == null || request.fileId() == null || request.fileId().isBlank()) {
+                return AppResult.fail("指南文件不能为空");
+            }
+            StoredFile file = fileRepository.find(request.fileId())
+                    .orElseThrow(() -> new BusinessException("指南文件不存在"));
+            GuideRule.GuideContent parsed = guideRule.readLabels(file.content(), file.format());
+            List<String> nonProps = safeList(parsed.nonPropositionTypes());
+            List<String> props = safeList(parsed.propositionTypes());
+            List<String> relations = safeList(parsed.relationTypes());
+            List<String> diagramRules = safeList(parsed.diagramRules());
+            AdminDtos.GuideContentPayload content = new AdminDtos.GuideContentPayload(
+                    nonProps, props, relations, diagramRules);
+            return AppResult.ok(new AdminDtos.GuideParseResponse(
+                    file.fileId(), file.fileName(), file.format(),
+                    nonProps, props, relations, diagramRules, content));
+        });
+    }
+
+    @Transactional(readOnly = true)
     public AppResult<AdminDtos.GuideListResponse> listGuides(String credential) {
         return authTemplate.execute(credential, ADMIN_ONLY, null, null, "仅管理员可查看指南版本管理", ctx -> {
             List<GuideVersion> list = guideRepository.findAvailable();

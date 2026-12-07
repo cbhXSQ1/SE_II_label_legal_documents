@@ -106,7 +106,7 @@ async function onSubmitApply() {
 .title { font-size: 20px; font-weight: 700; text-align: center; color: #1f2d3d; }
 .subtitle { text-align: center; color: #909399; font-size: 13px; margin: 8px 0 22px; }
 .w-full { width: 100%; }
-.foot { margin-top: 14px; display: flex; justify-content: space-between; align-items: center; }
+.foot { margin-top: 14px; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px 12px; }
 .foot :deep(.el-link) { white-space: nowrap; }
-.hint { font-size: 12px; color: #c0c4cc; }
+.hint { flex: 1 1 100%; font-size: 12px; color: #c0c4cc; }
 </style>

@@ -28,6 +28,7 @@ import com.seii.legal.function.dto.student.AnswerDraftResult;
 import com.seii.legal.function.dto.student.AnswerSubmitCommand;
 import com.seii.legal.function.dto.student.ExerciseView;
 import com.seii.legal.function.dto.student.LearningView;
+import com.seii.legal.function.dto.student.MaterialReadCommand;
 import com.seii.legal.function.dto.student.MaterialView;
 import com.seii.legal.function.dto.student.StudentAnswersView;
 import com.seii.legal.function.dto.student.StudentExerciseDetailView;
@@ -94,6 +95,35 @@ public class StudentAppService {
                     .map(material -> toMaterialView(context, material))
                     .toList();
             return AppResult.ok(new StudentMaterialsView(materials));
+        });
+    }
+
+    @Transactional
+    public AppResult<Void> confirmMaterialRead(String credential, MaterialReadCommand command) {
+        if (command == null || isBlank(command.materialId())) {
+            return AppResult.fail("学习材料不能为空");
+        }
+        return withClassStudent(credential, context -> {
+            LearningMaterial material = teachingRepository.findMaterial(command.materialId()).orElse(null);
+            if (material == null) {
+                return AppResult.fail("学习材料不存在");
+            }
+            if (context.classId() == null || !context.classId().equals(material.classId())) {
+                return AppResult.fail("只能学习本班发布的学习材料");
+            }
+            if (!PUBLISHED.equals(material.status())) {
+                return AppResult.fail("学习材料尚未发布");
+            }
+            LearningRecord existing = teachingRepository
+                    .findLearningRecord(context.user().accountId(), material.materialId())
+                    .orElse(null);
+            int duration = Math.max(command.resolvedDuration(),
+                    existing == null ? 0 : existing.durationSeconds());
+            LocalDateTime readAt = command.readAt() != null
+                    ? command.readAt() : LocalDateTime.now();
+            teachingRepository.saveLearningRecord(new LearningRecord(
+                    context.user().accountId(), material.materialId(), readAt, duration));
+            return AppResult.ok(null);
         });
     }
 

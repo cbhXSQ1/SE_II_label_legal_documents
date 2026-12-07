@@ -65,6 +65,13 @@ public class AdminController {
         return adminAppService.importGuide(credential, request);
     }
 
+    @PostMapping("/guide/parse")
+    public AppResult<AdminDtos.GuideParseResponse> parseGuide(
+            @RequestHeader("Authorization") String credential,
+            @RequestBody AdminDtos.GuideParseRequest request) {
+        return adminAppService.parseGuide(credential, request);
+    }
+
     @GetMapping({"/guide", "/guides"})
     public AppResult<AdminDtos.GuideListResponse> guides(
             @RequestHeader("Authorization") String credential) {

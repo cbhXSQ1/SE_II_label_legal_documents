@@ -4,7 +4,8 @@ import { ref, computed } from 'vue'
 // diagrams: 数组，每个 { id, title, nodes:[{id,x,y}], relNodes:[{id,kind,x,y}], edges:[{from,to,arrow}] }
 // 直接改父组件传入的响应式数组里的坐标（拖动即改 x/y）
 const props = defineProps({
-  diagrams: { type: Array, required: true }
+  diagrams: { type: Array, required: true },
+  readonly: { type: Boolean, default: false }
 })
 
 const zoom = ref(1)
@@ -67,6 +68,7 @@ function svgPoint(e, svg) {
   return { x, y }
 }
 function onNodeDown(e, diagram, id) {
+  if (props.readonly) return
   dragging = { diagram, id, svg: e.currentTarget.ownerSVGElement }
   window.addEventListener('mousemove', onMove)
   window.addEventListener('mouseup', onUp)
@@ -114,14 +116,14 @@ function onUp() {
             <polygon v-if="e.head" :points="e.head" fill="#909399" />
           </g>
           <!-- 关系节点 -->
-          <g v-for="r in dg.relNodes" :key="r.id" style="cursor: move;" @mousedown="onNodeDown($event, dg, r.id)">
+          <g v-for="r in dg.relNodes" :key="r.id" :style="{ cursor: readonly ? 'default' : 'move' }" @mousedown="onNodeDown($event, dg, r.id)">
             <circle v-if="r.kind === 'support'" :cx="r.x" :cy="r.y" r="12" fill="#303133" />
             <circle v-else-if="r.kind === 'attack'" :cx="r.x" :cy="r.y" r="12" fill="#fff" stroke="#303133" stroke-width="2" />
             <circle v-else :cx="r.x" :cy="r.y" r="12" fill="#fff" stroke="#409eff" stroke-width="2" />
             <text v-if="r.kind === 'plus'" :x="r.x" :y="r.y" text-anchor="middle" dominant-baseline="central" font-size="14" fill="#409eff">+</text>
           </g>
           <!-- 命题节点 -->
-          <g v-for="n in dg.nodes" :key="n.id" style="cursor: move;" @mousedown="onNodeDown($event, dg, n.id)">
+          <g v-for="n in dg.nodes" :key="n.id" :style="{ cursor: readonly ? 'default' : 'move' }" @mousedown="onNodeDown($event, dg, n.id)">
             <rect :x="n.x - 30" :y="n.y - 15" width="60" height="30" rx="4" fill="#ecf5ff" stroke="#409eff" stroke-width="1.5" />
             <text :x="n.x" :y="n.y" text-anchor="middle" dominant-baseline="central" font-size="13" fill="#303133">{{ n.id }}</text>
           </g>

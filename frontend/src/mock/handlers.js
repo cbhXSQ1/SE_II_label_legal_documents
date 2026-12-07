@@ -11,6 +11,113 @@ function now() {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
 }
 
+// —— Mock 内部通用辅助：把“写死的展示值”换成按种子/操作推导 ——
+
+// 指南版本列表：最新导入在前（对齐后端 ORDER BY imported_at DESC）
+function guideVersionsOf(db) {
+  const list = Array.isArray(db.guide.versions) && db.guide.versions.length
+    ? db.guide.versions
+    : [{ version: db.guide.version, importedAt: db.guide.importedAt, operator: db.guide.operator, scope: db.guide.scope, status: 'ACTIVE' }]
+  return list
+    .map((v) => ({ ...v, operator: v.operator || v.operatorName || '', operatorName: v.operator || v.operatorName || '' }))
+    .sort((a, b) => String(b.importedAt || '').localeCompare(String(a.importedAt || '')))
+}
+
+function findGuideVersion(db, version) {
+  return guideVersionsOf(db).find((v) => v.version === version) || null
+}
+
+// 标注记录按“账号:任务:文书”隔离；同时兼容旧种子里的“任务:文书”键
+function annotationKey(session, taskId, documentId) {
+  return `${session.accountId}:${taskId}:${documentId}`
+}
+
+function taskAnnotationRows(db, taskId) {
+  const rows = []
+  for (const [key, value] of Object.entries(db.annotations || {})) {
+    if (!value) continue
+    const parts = key.split(':')
+    const shaped = parts.length >= 3
+      ? { annotatorId: parts[0], taskId: parts[1], documentId: parts.slice(2).join(':') }
+      : { annotatorId: '', taskId: parts[0], documentId: parts.slice(1).join(':') }
+    if (shaped.taskId !== taskId) continue
+    rows.push({ ...shaped, ...value })
+  }
+  return rows
+}
+
+// 同一份统计同时给 /admin/overview 与 /task/:id/progress 使用，避免两边不一致
+function progressOf(db, task) {
+  const annotatorIds = task.annotatorIds || []
+  const due = annotatorIds.length
+  const submittedMap = {}
+  for (const row of taskAnnotationRows(db, task.id)) {
+    if (row.submitted && row.annotatorId) {
+      submittedMap[row.annotatorId] = row.submittedAt || '2026-09-28 14:20'
+    }
+  }
+  let submitted = Object.keys(submittedMap).length
+  const seededSubmitted = task.status === 'CONFIRMED' || task.status === 'STRUCTURED_PENDING'
+  // 种子任务没有标注记录时，用状态兜底；一旦有真实提交就以提交记录为准
+  if (submitted === 0 && seededSubmitted) submitted = due
+  const conflictCount = task.status === 'STRUCTURED_PENDING'
+    ? (db.adjudication.diffs || []).filter((d) => !d.resolved).length
+    : 0
+  return {
+    due,
+    submitted,
+    unsubmitted: Math.max(0, due - submitted),
+    conflictCount,
+    confirmedCount: task.status === 'CONFIRMED' ? 1 : 0,
+    submittedMap,
+    fallbackSubmitted: submitted > 0 && Object.keys(submittedMap).length === 0
+  }
+}
+
+function classOf(db, classId) {
+  return (db.classes || []).find((c) => c.id === classId) || null
+}
+
+function deadlineInfo(deadline) {
+  if (!deadline) return { remainingSeconds: 0, overdue: false }
+  const ts = new Date(String(deadline).replace(' ', 'T')).getTime()
+  if (Number.isNaN(ts)) return { remainingSeconds: 0, overdue: false }
+  const remainingSeconds = Math.max(0, Math.floor((ts - Date.now()) / 1000))
+  return { remainingSeconds, overdue: remainingSeconds <= 0 }
+}
+
+function exerciseCompletionOf(db, studentId, exerciseId) {
+  const answered = (db.answers || []).some((a) => a.studentId === studentId && a.exerciseId === exerciseId)
+  return answered ? '已提交' : '未开始'
+}
+
+function expertQuestionView(q) {
+  const content = q.content || [q.conflictLabel, q.guideClause, q.annotatorResults].filter(Boolean).join('；')
+  return {
+    ...q,
+    id: q.id,
+    questionId: q.id,
+    content,
+    askedAt: q.askedAt || q.submittedAt || '',
+    repliedAt: q.repliedAt || null
+  }
+}
+
+function finalVersionOf(db, taskId, documentId, versionType) {
+  const list = Array.isArray(db.finalVersions) ? db.finalVersions : []
+  let match = list.find((v) =>
+    v.taskId === taskId &&
+    v.documentId === documentId &&
+    (!versionType || (v.versionType || 'FINAL') === versionType)
+  )
+  const legacy = db.finalVersion
+  if (!match && legacy && legacy.taskId === taskId && legacy.documentId === documentId &&
+    (!versionType || (legacy.versionType || 'FINAL') === versionType)) {
+    match = legacy
+  }
+  return match || null
+}
+
 // —— 登录与身份 ——
 function login(ctx) {
   const { account, password } = ctx.body || {}
@@ -116,8 +223,13 @@ function loadAnnotation(ctx) {
   const r = requireSession(ctx)
   if (r.fail) return fail(r.message)
   const { taskId, documentId } = ctx.params || {}
-  const key = taskId + ':' + documentId
-  const saved = ctx.db.annotations[key]
+  const ownKey = annotationKey(r.session, taskId, documentId)
+  const legacyKey = taskId + ':' + documentId
+  let saved = ctx.db.annotations[ownKey] || ctx.db.annotations[legacyKey]
+  // 仲裁员/任务管理者没有自己的草稿时，回退到该文书最近一次已提交结果
+  if (!saved && r.session.identity !== 'ANNOTATOR') {
+    saved = taskAnnotationRows(ctx.db, taskId).find((row) => row.documentId === documentId && row.submitted)
+  }
   let data
   if (saved) data = saved
   else if (documentId === 'D1') {
@@ -133,7 +245,12 @@ function saveDraft(ctx) {
   const r = requireSession(ctx)
   if (r.fail) return fail(r.message)
   const { taskId, documentId, pieces, segments, relations, diagram } = ctx.body || {}
-  ctx.db.annotations[taskId + ':' + documentId] = { pieces, segments, relations, diagram }
+  const key = annotationKey(r.session, taskId, documentId)
+  const prev = ctx.db.annotations[key] || {}
+  ctx.db.annotations[key] = {
+    ...prev, pieces, segments, relations, diagram,
+    annotatorId: r.session.accountId, updatedAt: now()
+  }
   return ok({ savedAt: now() })
 }
 
@@ -141,8 +258,56 @@ function submit(ctx) {
   const r = requireSession(ctx)
   if (r.fail) return fail(r.message)
   const { taskId, documentId, pieces, segments, relations, diagram } = ctx.body || {}
-  ctx.db.annotations[taskId + ':' + documentId] = { pieces, segments, relations, diagram, submitted: true }
-  return ok({ submittedAt: now() }, ['查看最终版本'])
+  const key = annotationKey(r.session, taskId, documentId)
+  const prev = ctx.db.annotations[key] || {}
+  const submittedAt = now()
+  ctx.db.annotations[key] = {
+    ...prev, pieces, segments, relations, diagram,
+    annotatorId: r.session.accountId,
+    submitted: true, submittedAt, submissionId: 'sub' + Date.now()
+  }
+  return ok({ submissionId: ctx.db.annotations[key].submissionId, submittedAt }, ['查看最终版本'])
+}
+
+// —— 标注指南确认（ANNO-01 / ANNO-02）——
+function taskGuide(ctx) {
+  const r = requireSession(ctx)
+  if (r.fail) return fail(r.message)
+  const taskId = (ctx.params || {}).taskId
+  if (!taskId) return fail('任务不存在')
+  const task = ctx.db.tasks.find((t) => t.id === taskId)
+  if (!task) return fail('任务不存在')
+  const version = task.guide || ctx.db.guide.version
+  const guide = findGuideVersion(ctx.db, version)
+  const record = (ctx.db.guideReadings || {})[r.session.accountId + ':' + taskId]
+  return ok({
+    version,
+    scope: guide ? guide.scope : '全部任务',
+    confirmed: !!(record && record.confirmed)
+  })
+}
+
+function confirmGuide(ctx) {
+  const r = requireSession(ctx)
+  if (r.fail) return fail(r.message)
+  const { taskId, confirmed } = ctx.body || {}
+  if (!taskId) return fail('任务不存在')
+  const task = ctx.db.tasks.find((t) => t.id === taskId)
+  if (!task) return fail('任务不存在')
+  if (!(task.annotatorIds || []).includes(r.session.accountId)) {
+    return fail('只有本任务标注员可以标注')
+  }
+  const version = task.guide || ctx.db.guide.version
+  ctx.db.guideReadings = ctx.db.guideReadings || {}
+  ctx.db.guideReadings[r.session.accountId + ':' + taskId] = {
+    accountId: r.session.accountId,
+    taskId,
+    version,
+    readAt: now(),
+    confirmedAt: confirmed ? now() : null,
+    confirmed: !!confirmed
+  }
+  return ok(null, ['进入标注工作台'])
 }
 
 // —— 裁定 ——
@@ -163,6 +328,14 @@ function compare(ctx) {
 function decide(ctx) {
   const r = requireSession(ctx)
   if (r.fail) return fail(r.message)
+  const { conflictId, method, result } = ctx.body || {}
+  const diff = (ctx.db.adjudication.diffs || []).find((d) => d.id === conflictId)
+  if (diff) {
+    diff.resolved = true
+    diff.method = method || ''
+    diff.result = result || ''
+    diff.decidedAt = now()
+  }
   return ok(null, ['继续裁定', '查看未裁定项'])
 }
 
@@ -197,8 +370,7 @@ function userList(ctx) {
 function guideList(ctx) {
   const r = requireSession(ctx)
   if (r.fail) return fail(r.message)
-  const versions = [{ version: ctx.db.guide.version, importedAt: ctx.db.guide.importedAt, operator: ctx.db.guide.operator, scope: ctx.db.guide.scope }]
-  return ok({ versions })
+  return ok({ versions: guideVersionsOf(ctx.db) })
 }
 
 function uploadDocument(ctx) {
@@ -251,20 +423,85 @@ function taskProgress(ctx, path) {
   if (r.fail) return fail(r.message)
   const t = ctx.db.tasks.find((x) => x.id === path.id)
   if (!t) return fail('任务不存在')
-  const total = (t.annotatorIds || []).length
-  const submitted = t.status === 'CONFIRMED' || t.status === 'STRUCTURED_PENDING' ? total : 0
+  const p = progressOf(ctx.db, t)
   return ok({
-    due: total,
-    submitted,
-    unsubmitted: total - submitted,
-    conflictCount: t.status === 'STRUCTURED_PENDING' ? 3 : 0,
-    confirmedCount: t.status === 'CONFIRMED' ? 1 : 0,
-    annotators: (t.annotators || []).map((n, i) => ({
-      id: (t.annotatorIds || [])[i], name: n,
-      submittedAt: submitted ? '2026-09-28 14:20' : '',
-      status: submitted ? '已提交' : '未提交'
-    }))
+    due: p.due,
+    submitted: p.submitted,
+    unsubmitted: p.unsubmitted,
+    conflictCount: p.conflictCount,
+    confirmedCount: p.confirmedCount,
+    annotators: (t.annotators || []).map((n, i) => {
+      const id = (t.annotatorIds || [])[i]
+      const realSubmittedAt = p.submittedMap[id]
+      const submitted = !!realSubmittedAt || p.fallbackSubmitted
+      return {
+        id, name: n,
+        submittedAt: realSubmittedAt || (p.fallbackSubmitted ? '2026-09-28 14:20' : ''),
+        status: submitted ? '已提交' : '未提交'
+      }
+    })
   })
+}
+
+function taskDetail(ctx, path) {
+  const r = requireSession(ctx)
+  if (r.fail) return fail(r.message)
+  const t = ctx.db.tasks.find((x) => x.id === path.id)
+  if (!t) return fail('任务不存在')
+  return ok({
+    id: t.id,
+    name: t.name,
+    description: t.description || '',
+    deadline: t.due || '',
+    guideVersion: t.guide || '',
+    documentId: t.documentId || '',
+    annotators: (t.annotators || []).slice(),
+    arbiter: t.arbiter || '',
+    status: t.status,
+    publisher: nameOf(ctx.db, t.managerId),
+    publishedAt: t.publishedAt || '2026-09-01',
+    withdrawReason: t.withdrawReason || ''
+  })
+}
+
+function updateTask(ctx, path) {
+  const r = requireSession(ctx)
+  if (r.fail) return fail(r.message)
+  const t = ctx.db.tasks.find((x) => x.id === path.id)
+  if (!t) return fail('任务不存在')
+  if (t.managerId !== r.session.accountId) return fail('只有任务发布者可以修改任务')
+  if (t.status === 'CONFIRMED') return fail('任务已确认，不能修改')
+  if (t.status === 'WITHDRAWN') return fail('任务已撤回')
+  const { description, deadline, annotatorIds, arbiterId } = ctx.body || {}
+  if (description !== undefined) t.description = description
+  if (deadline !== undefined) t.due = deadline
+  if (Array.isArray(annotatorIds)) {
+    t.annotatorIds = annotatorIds
+    t.annotators = annotatorIds.map((id) => nameOf(ctx.db, id))
+  }
+  if (arbiterId !== undefined) {
+    t.arbiterId = arbiterId
+    t.arbiter = nameOf(ctx.db, arbiterId)
+  }
+  return ok(null)
+}
+
+function reopenTask(ctx, path) {
+  const r = requireSession(ctx)
+  if (r.fail) return fail(r.message)
+  const t = ctx.db.tasks.find((x) => x.id === path.id)
+  if (!t) return fail('任务不存在')
+  if (t.managerId !== r.session.accountId) return fail('只有任务发布者可以重开任务')
+  if (t.status === 'CONFIRMED') return fail('任务已确认，不能重开')
+  if (!['CUTTING_PENDING', 'CUTTING_CONFIRMED', 'STRUCTURED_PENDING'].includes(t.status)) {
+    return fail('当前状态不能重开')
+  }
+  const { round, reason } = ctx.body || {}
+  t.status = 'REOPENED'
+  t.reopenRound = round || (t.reopenRound || 1) + 1
+  t.reopenReason = reason || ''
+  t.reopenedAt = now()
+  return ok(null)
 }
 
 function exportTasks(ctx) {
@@ -310,7 +547,7 @@ function guideParse(ctx) {
   const r = requireSession(ctx)
   if (r.fail) return fail(r.message)
   const p = ctx.db.guide.parsed
-  return ok({ content: { nonProps: p.nonProps, props: p.props, relations: p.relations, diagramRules: [] } })
+  return ok({ content: { nonProps: p.nonProps, props: p.props, relations: p.relations, diagramRules: p.diagramRules || [] } })
 }
 
 function teacherScore(ctx) {
@@ -331,17 +568,59 @@ function conflicts(ctx) {
 function expertQuestions(ctx) {
   const r = requireSession(ctx)
   if (r.fail) return fail(r.message)
-  const qs = (ctx.db.expertQuestions || []).filter((q) => q.expertId === r.session.accountId)
-  return ok({ records: qs, total: qs.length, page: 1, size: 20 })
+  const status = (ctx.params || {}).status
+  let qs = (ctx.db.expertQuestions || []).filter((q) => q.expertId === r.session.accountId)
+  if (status) qs = qs.filter((q) => q.status === status)
+  const records = qs.map(expertQuestionView)
+  return ok({
+    records,
+    total: records.length,
+    page: Number((ctx.params || {}).page) || 1,
+    size: Number((ctx.params || {}).size) || 20
+  })
+}
+
+function expertQuestion(ctx) {
+  const r = requireSession(ctx)
+  if (r.fail) return fail(r.message)
+  const { taskId, documentId, conflictId, guideClause, conflictLabel, annotatorResults, expertId, note } = ctx.body || {}
+  if (!expertId) return fail('请选择领域专家')
+  const task = ctx.db.tasks.find((t) => t.id === taskId)
+  if (!task) return fail('任务不存在')
+  const id = 'q' + ((ctx.db.expertQuestions || []).length + 1) + Date.now().toString().slice(-4)
+  ctx.db.expertQuestions = ctx.db.expertQuestions || []
+  ctx.db.expertQuestions.push({
+    id,
+    taskId,
+    documentId: documentId || task.documentId || '',
+    conflictId: conflictId || '',
+    expertId,
+    guideClause: guideClause || '',
+    conflictLabel: conflictLabel || '',
+    annotatorResults: annotatorResults || '',
+    note: note || '',
+    content: [conflictLabel, guideClause, annotatorResults].filter(Boolean).join('；'),
+    status: 'PENDING',
+    submittedAt: now(),
+    askedAt: now(),
+    repliedAt: null
+  })
+  return ok({ questionId: id }, ['查看待回复问题'])
 }
 
 function expertReply(ctx) {
   const r = requireSession(ctx)
   if (r.fail) return fail(r.message)
-  const { questionId } = ctx.body || {}
-  const q = (ctx.db.expertQuestions || []).find((x) => x.id === questionId)
-  if (q) q.status = 'REPLIED'
-  return ok(null)
+  const { questionId, id, conclusion, reason, needMore, unanswerable } = ctx.body || {}
+  const qid = questionId || id
+  const q = (ctx.db.expertQuestions || []).find((x) => x.id === qid || x.questionId === qid)
+  if (!q) return fail('问题不存在')
+  if (q.expertId !== r.session.accountId) return fail('只有被指定的专家可以回复')
+  q.status = unanswerable ? 'UNANSWERABLE' : needMore ? 'NEED_MORE' : 'REPLIED'
+  q.conclusion = conclusion || ''
+  q.reason = reason || ''
+  q.repliedAt = now()
+  return ok(null, ['查看待回复问题'])
 }
 
 function diagramReview(ctx) {
@@ -353,13 +632,37 @@ function diagramReview(ctx) {
 function finalView(ctx) {
   const r = requireSession(ctx)
   if (r.fail) return fail(r.message)
-  const fv = ctx.db.finalVersion
-  return ok(fv ? { guideVersion: fv.guideVersion, confirmedBy: fv.confirmedBy, confirmedAt: fv.confirmedAt, status: fv.status } : null)
+  const { taskId, documentId, versionType } = ctx.params || {}
+  if (!taskId || !documentId) return fail('任务或文书不能为空')
+  const fv = finalVersionOf(ctx.db, taskId, documentId, versionType)
+  return ok(fv ? {
+    guideVersion: fv.guideVersion,
+    confirmedBy: fv.confirmedBy,
+    confirmedAt: fv.confirmedAt,
+    status: fv.status,
+    versionType: fv.versionType || 'FINAL'
+  } : null)
 }
 
 function finalConfirm(ctx) {
   const r = requireSession(ctx)
   if (r.fail) return fail(r.message)
+  const { taskId, documentId } = ctx.body || {}
+  if (!taskId || !documentId) return fail('任务或文书不能为空')
+  const task = ctx.db.tasks.find((t) => t.id === taskId)
+  if (!task) return fail('任务不存在')
+  const confirmedAt = now()
+  const list = ctx.db.finalVersions || (ctx.db.finalVersions = [])
+  let fv = list.find((v) => v.taskId === taskId && v.documentId === documentId && (v.versionType || 'FINAL') === 'FINAL')
+  if (!fv) {
+    fv = { taskId, documentId, versionType: 'FINAL', status: 'CONFIRMED' }
+    list.push(fv)
+  }
+  fv.guideVersion = task.guide || ctx.db.guide.version
+  fv.confirmedBy = r.session.name
+  fv.confirmedAt = confirmedAt
+  fv.status = 'CONFIRMED'
+  task.status = 'CONFIRMED'
   return ok(null)
 }
 
@@ -401,25 +704,72 @@ function adminUpdateRoles(ctx) {
 function adminGuide(ctx) {
   const r = requireSession(ctx)
   if (r.fail) return fail(r.message)
-  const versions = [{ version: ctx.db.guide.version, importedAt: ctx.db.guide.importedAt, operator: ctx.db.guide.operator, scope: ctx.db.guide.scope, status: '可用' }]
-  return ok({ versions, latest: ctx.db.guide.version })
+  const versions = guideVersionsOf(ctx.db)
+  return ok({ versions, list: versions, latest: versions[0] ? versions[0].version : null })
 }
 function adminImportGuide(ctx) {
   const r = requireSession(ctx)
   if (r.fail) return fail(r.message)
-  return ok({ version: (ctx.body || {}).version || ctx.db.guide.version })
+  const { version, scope, content } = ctx.body || {}
+  if (!version) return fail('版本号不能为空')
+  if (!scope) return fail('适用范围不能为空')
+  if (guideVersionsOf(ctx.db).some((v) => v.version === version)) return fail('版本号已存在')
+
+  const importedAt = now()
+  const operator = r.session.name
+  ctx.db.guide.versions = Array.isArray(ctx.db.guide.versions) ? ctx.db.guide.versions : []
+  ctx.db.guide.versions.unshift({ version, importedAt, operator, scope, status: 'ACTIVE' })
+  ctx.db.guide.history = Array.isArray(ctx.db.guide.history) ? ctx.db.guide.history : []
+  ctx.db.guide.history.unshift({
+    version,
+    date: importedAt.slice(0, 10),
+    operator,
+    note: '导入指南'
+  })
+  ctx.db.guide.version = version
+  ctx.db.guide.importedAt = importedAt
+  ctx.db.guide.operator = operator
+  ctx.db.guide.scope = scope
+  if (content) {
+    ctx.db.guide.parsed = {
+      nonProps: content.nonProps || [],
+      props: content.props || [],
+      relations: content.relations || [],
+      diagramRules: content.diagramRules || []
+    }
+  }
+  return ok({ version }, ['查看指南版本列表'])
 }
 function adminOverview(ctx) {
   const r = requireSession(ctx)
   if (r.fail) return fail(r.message)
-  const tasks = ctx.db.tasks.map((t) => ({
-    id: t.id, name: t.name, publisher: nameOf(ctx.db, t.managerId), publishedAt: '2026-09-01', deadline: t.due,
-    due: (t.annotators || []).length,
-    submitted: t.status === 'CONFIRMED' || t.status === 'STRUCTURED_PENDING' ? (t.annotators || []).length : 0,
-    unsubmitted: 0, conflictCount: t.status === 'STRUCTURED_PENDING' ? 3 : 0,
-    confirmedCount: t.status === 'CONFIRMED' ? 1 : 0
-  }))
-  return ok({ taskCount: tasks.length, conflictCount: 3, tasks })
+  const tasks = ctx.db.tasks.map((t) => {
+    const p = progressOf(ctx.db, t)
+    const publisher = nameOf(ctx.db, t.managerId)
+    return {
+      id: t.id,
+      taskId: t.id,
+      name: t.name,
+      publisher,
+      publisherName: publisher,
+      publishedAt: t.publishedAt || '2026-09-01',
+      deadline: t.due,
+      due: p.due,
+      submitted: p.submitted,
+      unsubmitted: p.unsubmitted,
+      conflictCount: p.conflictCount,
+      confirmedCount: p.confirmedCount,
+      averageScore: null
+    }
+  })
+  const conflictCount = tasks.reduce((sum, t) => sum + t.conflictCount, 0)
+  return ok({
+    taskCount: tasks.length,
+    totalTasks: tasks.length,
+    conflictCount,
+    totalConflicts: conflictCount,
+    tasks
+  })
 }
 
 // —— 教师 ——
@@ -530,20 +880,73 @@ function teacherAnswers(ctx) {
 function studentMaterials(ctx) {
   const r = requireSession(ctx)
   if (r.fail) return fail(r.message)
-  return ok({ materials: ctx.db.materials.filter((m) => m.status === '已发布').map((m) => ({ material: m, completionStatus: '未开始', duration: 0 })) })
+  const studentId = r.session.accountId
+  const readings = ctx.db.materialReadings || {}
+  const materials = ctx.db.materials
+    .filter((m) => m.status === '已发布')
+    .map((m) => {
+      const cls = classOf(ctx.db, m.classId)
+      const reading = readings[studentId + ':' + m.id]
+      return {
+        id: m.id,
+        title: m.title,
+        type: m.type,
+        content: m.content || '',
+        guideVersion: m.guideVersion,
+        points: m.points || [],
+        fileId: m.fileId || '',
+        classId: m.classId,
+        className: cls ? cls.name : '',
+        status: m.status,
+        publishedAt: m.publishedAt,
+        studied: !!(reading && reading.studied),
+        completionStatus: reading && reading.studied ? '已完成' : '未开始',
+        durationSeconds: (reading && reading.durationSeconds) || 0,
+        readAt: (reading && reading.readAt) || null
+      }
+    })
+  return ok({ materials })
 }
 function studentExercises(ctx) {
   const r = requireSession(ctx)
   if (r.fail) return fail(r.message)
-  return ok({ exercises: ctx.db.exercises.filter((e) => e.status === '已发布').map((e) => ({ exercise: e, completion: '已提交' })) })
+  const studentId = r.session.accountId
+  const exercises = ctx.db.exercises
+    .filter((e) => e.status === '已发布')
+    .map((e) => {
+      const timing = deadlineInfo(e.deadline)
+      return {
+        id: e.id,
+        name: e.name,
+        deadline: e.deadline,
+        allowRedo: !!e.allowRedo,
+        status: e.status,
+        completionStatus: exerciseCompletionOf(ctx.db, studentId, e.id),
+        remainingSeconds: timing.remainingSeconds,
+        overdue: timing.overdue,
+        createdAt: e.publishedAt || '',
+        description: e.description || '',
+        guideVersion: e.guideVersion || ''
+      }
+    })
+  return ok({ exercises })
 }
 function studentExerciseDetail(ctx, path) {
   const r = requireSession(ctx)
   if (r.fail) return fail(r.message)
   const e = ctx.db.exercises.find((x) => x.id === path.id)
   if (!e) return fail('练习任务不存在')
-  const questions = e.questionIds.map((qid) => ctx.db.questions.find((q) => q.id === qid)).filter(Boolean)
-  return ok({ ...e, questions })
+  const questions = (e.questionIds || []).map((qid) => ctx.db.questions.find((q) => q.id === qid)).filter(Boolean)
+  return ok({
+    id: e.id,
+    name: e.name,
+    deadline: e.deadline,
+    allowRedo: !!e.allowRedo,
+    status: e.status,
+    questions,
+    description: e.description || '',
+    guideVersion: e.guideVersion || ''
+  })
 }
 function studentAnswerSubmit(ctx) {
   const r = requireSession(ctx)
@@ -622,18 +1025,24 @@ const routes = [
   ['get', '/guide/list', guideList],
   ['get', '/task/my', myTasks],
   ['get', '/task/:id/progress', taskProgress],
+  ['get', '/task/:id', taskDetail],
   ['post', '/task/create', createTask],
   ['post', '/task/:id/publish', publishTask],
+  ['post', '/task/:id/update', updateTask],
   ['post', '/task/:id/withdraw', withdrawTask],
+  ['post', '/task/:id/reopen', reopenTask],
   ['get', '/document/list', documentList],
   ['post', '/document/upload', uploadDocument],
   ['get', '/document/:id', documentDetail],
+  ['get', '/annotation/guide', taskGuide],
+  ['post', '/annotation/confirm-guide', confirmGuide],
   ['get', '/annotation/load', loadAnnotation],
   ['post', '/annotation/draft', saveDraft],
   ['post', '/annotation/submit', submit],
   ['post', '/adjudication/compare', compare],
   ['post', '/adjudication/decide', decide],
   ['get', '/adjudication/conflicts', conflicts],
+  ['post', '/adjudication/expert-question', expertQuestion],
   ['get', '/adjudication/expert-questions', expertQuestions],
   ['post', '/adjudication/expert-reply', expertReply],
   ['post', '/adjudication/diagram-review', diagramReview],
@@ -707,6 +1116,7 @@ const ROLE_MAP = {
   '/task/create': ['TASK_MANAGER'], '/task/:id/publish': ['TASK_MANAGER'], '/task/:id/update': ['TASK_MANAGER'],
   '/task/:id/withdraw': ['TASK_MANAGER'], '/task/:id/reopen': ['TASK_MANAGER'],
   '/task/my': ['TASK_MANAGER', 'ANNOTATOR', 'ARBITER'], '/task/:id/progress': ['TASK_MANAGER', 'ARBITER'],
+  '/task/:id': ['TASK_MANAGER', 'ANNOTATOR', 'ARBITER', 'ADMIN'],
   // 文书
   '/document/list': ['TASK_MANAGER', 'TEACHER'], '/document/upload': ['TASK_MANAGER', 'TEACHER'],
   '/document/:id': ['TASK_MANAGER', 'TEACHER', 'ANNOTATOR', 'ARBITER'],

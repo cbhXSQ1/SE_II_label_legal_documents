@@ -44,11 +44,13 @@ onMounted(load)
         <template #default="{ row }">{{ SYSTEMS[row.system] }} · {{ IDENTITIES[row.identity] }}</template>
       </el-table-column>
       <el-table-column prop="submittedAt" label="申请时间" width="160" />
-      <el-table-column label="操作" width="210">
+      <el-table-column label="操作" width="260">
         <template #default="{ row }">
-          <el-button type="success" size="small" @click="openReview(row, 'APPROVE')">批准</el-button>
-          <el-button type="warning" size="small" @click="openReview(row, 'RETURN')">退回补充</el-button>
-          <el-button type="danger" size="small" @click="openReview(row, 'REJECT')">拒绝</el-button>
+          <div class="op-btns">
+            <el-button type="success" size="small" @click="openReview(row, 'APPROVE')">批准</el-button>
+            <el-button type="warning" size="small" @click="openReview(row, 'RETURN')">退回补充</el-button>
+            <el-button type="danger" size="small" @click="openReview(row, 'REJECT')">拒绝</el-button>
+          </div>
         </template>
       </el-table-column>
     </el-table>
@@ -67,4 +69,4 @@ onMounted(load)
   </el-dialog>
 </template>
 
-<style scoped>.title { font-weight: 600; }</style>
+<style scoped>.title { font-weight: 600; } .op-btns { display: flex; flex-wrap: nowrap; } .op-btns .el-button { margin-left: 0; } .op-btns .el-button + .el-button { margin-left: 8px; }</style>

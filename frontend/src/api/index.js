@@ -94,13 +94,14 @@ export const teacherApi = {
   saveThreshold: (payload) => request.post('/teacher/threshold', payload),
   targeted: (params) => request.get('/teacher/targeted', { params }),
   score: (payload) => request.post('/teacher/score', payload),
-  answers: () => request.get('/teacher/answers'),
-  feedback: (payload) => request.post('/teacher/feedback', payload)
+  feedback: (payload) => request.post('/teacher/feedback', payload),
+  answers: (params) => request.get('/teacher/answers', { params })
 }
 
 // ==================== 学生 ====================
 export const studentApi = {
   materials: () => request.get('/student/materials'),
+  confirmMaterialRead: (payload) => request.post('/student/material/read', payload),
   exercises: () => request.get('/student/exercises'),
   exerciseDetail: (exerciseId) => request.get(`/student/exercise/${exerciseId}`),
   answerDraft: (payload) => request.post('/student/answer/draft', payload),

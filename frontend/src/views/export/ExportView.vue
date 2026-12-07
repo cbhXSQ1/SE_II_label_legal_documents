@@ -1,14 +1,23 @@
 <script setup>
 import { ref, reactive, onMounted } from 'vue'
-import { ElMessage } from 'element-plus'
-import { exportApi } from '@/api'
+import { useRouter } from 'vue-router'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { exportApi, fileApi } from '@/api'
 
+const router = useRouter()
 const loading = ref(false)
 const tasks = ref([])
 
 const exportVisible = ref(false)
 const exportForm = reactive({ taskId: '', content: '标注数据', dataFormat: 'Excel', diagramFormat: 'PNG', fileName: '' })
 const exporting = ref(false)
+
+const importVisible = ref(false)
+const importFileList = ref([])
+const importFile = ref(null)
+const importing = ref(false)
+const importResult = ref(null)
+const importError = ref('')
 
 async function load() {
   loading.value = true
@@ -33,6 +42,66 @@ async function onCreate() {
   } catch (e) { /* 拦截器已提示 */ } finally { exporting.value = false }
 }
 
+function resetImport() {
+  importFileList.value = []
+  importFile.value = null
+  importResult.value = null
+  importError.value = ''
+}
+
+function openImport() {
+  resetImport()
+  importVisible.value = true
+}
+
+function onImportFileChange(file, files) {
+  importFile.value = file.raw || null
+  importFileList.value = files.slice(-1)
+  importError.value = ''
+}
+
+function onImportFileRemove() {
+  importFile.value = null
+  importFileList.value = []
+}
+
+function onImportFileExceed() {
+  ElMessage.warning('一次只能导入一个 ZIP 文件，请先移除已选文件')
+}
+
+// 功能层 EXP-03 在解析通过后直接生成任务草稿，没有单独的“预览/确认”接口，
+// 因此这里先让用户确认，再调用导入接口，把返回的 preview 作为预览结果展示。
+async function onImport() {
+  if (!importFile.value) { ElMessage.warning('请选择要再导入的 ZIP 文件'); return }
+  try {
+    await ElMessageBox.confirm(
+      '将解析 ZIP 文件，校验通过后直接创建新的任务草稿（失败时不会部分导入）。确认继续？',
+      'ZIP 再导入',
+      { type: 'warning', confirmButtonText: '确认导入', cancelButtonText: '取消' }
+    )
+  } catch (e) { return }
+  importing.value = true
+  importError.value = ''
+  try {
+    const formData = new FormData()
+    formData.append('file', importFile.value)
+    formData.append('type', 'EXPORT_IMPORT')
+    const uploaded = await fileApi.upload(formData)
+    importResult.value = await exportApi.import({ fileId: uploaded.fileId })
+    ElMessage.success('导入完成，已生成任务草稿')
+    load()
+  } catch (e) {
+    importError.value = e?.message || '导入失败，请检查文件内容'
+  } finally {
+    importing.value = false
+  }
+}
+
+function toTaskList() {
+  importVisible.value = false
+  router.push({ path: '/task/list' })
+}
+
 onMounted(load)
 </script>
 
@@ -41,6 +110,7 @@ onMounted(load)
     <template #header>
       <div class="head">
         <span class="title">导出（仅显示已确认最终版本的任务）</span>
+        <el-button @click="openImport">ZIP 再导入</el-button>
       </div>
     </template>
     <el-table :data="tasks" empty-text="没有可导出的任务（需先确认最终版本）">
@@ -85,9 +155,78 @@ onMounted(load)
       <el-button type="primary" :loading="exporting" @click="onCreate">导出</el-button>
     </template>
   </el-dialog>
+
+  <el-dialog v-model="importVisible" title="ZIP 再导入" width="640px" @closed="resetImport">
+    <template v-if="!importResult">
+      <el-alert
+        type="info"
+        :closable="false"
+        show-icon
+        title="上传此前导出的 ZIP 文件，系统会解析并校验后生成新的任务草稿；校验失败时不会做部分导入。"
+        class="mb"
+      />
+      <el-upload
+        v-model:file-list="importFileList"
+        drag
+        action="#"
+        :auto-upload="false"
+        :limit="1"
+        :on-change="onImportFileChange"
+        :on-remove="onImportFileRemove"
+        :on-exceed="onImportFileExceed"
+      >
+        <el-icon><UploadFilled /></el-icon>
+        <div class="el-upload__text">将 ZIP 文件拖到此处，或<em>点击上传</em></div>
+        <template #tip><div class="el-upload__tip">仅支持 .zip 导出文件</div></template>
+      </el-upload>
+      <el-alert v-if="importError" type="error" :closable="false" show-icon :title="importError" class="mt" />
+    </template>
+
+    <template v-else>
+      <el-alert type="success" :closable="false" show-icon title="导入完成，已生成任务草稿" class="mb" />
+      <el-descriptions :column="2" border>
+        <el-descriptions-item label="任务名称" :span="2">{{ importResult.preview?.taskName || '—' }}</el-descriptions-item>
+        <el-descriptions-item label="草稿任务 ID">{{ importResult.taskId || '—' }}</el-descriptions-item>
+        <el-descriptions-item label="指南版本校验">
+          <el-tag :type="importResult.preview?.guideVersionMatch ? 'success' : 'warning'" size="small">
+            {{ importResult.preview?.guideVersionMatch ? '通过' : '不一致' }}
+          </el-tag>
+        </el-descriptions-item>
+        <el-descriptions-item label="文书数">{{ importResult.preview?.documentCount ?? '—' }}</el-descriptions-item>
+        <el-descriptions-item label="提交数">{{ importResult.preview?.submissionCount ?? '—' }}</el-descriptions-item>
+      </el-descriptions>
+      <el-alert
+        v-if="importResult.preview && !importResult.preview.guideVersionMatch"
+        type="warning"
+        :closable="false"
+        show-icon
+        title="导出文件的指南版本与当前版本不一致，请核对后再修改/发布任务"
+        class="mt"
+      />
+      <el-alert v-if="importResult.preview?.errors?.length" type="error" :closable="false" show-icon class="mt">
+        <div v-for="(err, i) in importResult.preview.errors" :key="i">{{ err }}</div>
+      </el-alert>
+      <div class="import-guide">可前往任务列表修改任务信息后再发布，或继续导入其他文件。</div>
+    </template>
+
+    <template #footer>
+      <template v-if="!importResult">
+        <el-button @click="importVisible = false">取消</el-button>
+        <el-button type="primary" :loading="importing" @click="onImport">解析并导入</el-button>
+      </template>
+      <template v-else>
+        <el-button @click="resetImport">继续导入</el-button>
+        <el-button @click="importVisible = false">关闭</el-button>
+        <el-button type="primary" @click="toTaskList">前往任务列表</el-button>
+      </template>
+    </template>
+  </el-dialog>
 </template>
 
 <style scoped>
 .head { display: flex; justify-content: space-between; align-items: center; }
 .title { font-weight: 600; }
+.mb { margin-bottom: 16px; }
+.mt { margin-top: 16px; }
+.import-guide { margin-top: 12px; color: #909399; font-size: 13px; }
 </style>

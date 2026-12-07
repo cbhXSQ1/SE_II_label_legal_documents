@@ -1,5 +1,29 @@
 import { matchRoute } from './handlers'
 
+// 把 axios 的 config.data 转成 mock handler 可读的对象。
+// - JSON 字符串：解析
+// - FormData：转成普通对象（文件字段保留文件名），不能 JSON.parse
+// - 普通对象：原样返回
+function parseBody(data) {
+  if (data == null || data === '') return {}
+  if (typeof data === 'string') {
+    try {
+      return JSON.parse(data)
+    } catch (e) {
+      return {}
+    }
+  }
+  if (typeof FormData !== 'undefined' && data instanceof FormData) {
+    const body = {}
+    data.forEach((value, key) => {
+      body[key] = value && typeof value === 'object' && 'name' in value ? value.name : value
+    })
+    return body
+  }
+  if (typeof data === 'object') return data
+  return {}
+}
+
 // 自定义 axios adapter：拦截请求、路由到 mock handler、返回统一 AppResult
 export function createMockAdapter(db) {
   return function adapter(config) {
@@ -9,15 +33,7 @@ export function createMockAdapter(db) {
         try {
           const method = (config.method || 'get').toLowerCase()
           const url = (config.url || '').split('?')[0]
-          let body = {}
-          try {
-            if (typeof config.data === 'string') body = JSON.parse(config.data)
-            else if (config.data && typeof config.data === 'object') {
-              body = (typeof FormData !== 'undefined' && config.data instanceof FormData)
-                ? Object.fromEntries(config.data.entries())
-                : config.data
-            }
-          } catch (e) { body = {} }
+          const body = parseBody(config.data)
           const params = config.params || {}
           const ctx = {
             method,

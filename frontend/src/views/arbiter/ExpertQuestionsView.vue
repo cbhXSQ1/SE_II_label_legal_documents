@@ -4,11 +4,31 @@ import { ElMessage } from 'element-plus'
 import { adjudicationApi } from '@/api'
 
 const loading = ref(false)
+const replying = ref(false)
 const questions = ref([])
 
 const replyVisible = ref(false)
 const current = ref(null)
 const replyForm = ref({ conclusion: '', reason: '', kind: '结论' })
+
+const STATUS_LABEL = {
+  PENDING: '待回复',
+  REPLIED: '已回复',
+  NEED_MORE: '需要补充信息',
+  UNANSWERABLE: '无法判断'
+}
+const STATUS_TAG = {
+  PENDING: 'warning',
+  REPLIED: 'success',
+  NEED_MORE: 'info',
+  UNANSWERABLE: 'danger'
+}
+function statusText(status) {
+  return STATUS_LABEL[status] || status || '-'
+}
+function statusTag(status) {
+  return STATUS_TAG[status] || 'info'
+}
 
 async function load() {
   loading.value = true
@@ -22,11 +42,20 @@ function openReply(row) {
 }
 
 async function onReply() {
+  const questionId = current.value?.questionId || current.value?.id
+  if (!questionId) { ElMessage.warning('问题缺少编号，无法回复'); return }
   const { conclusion, reason, kind } = replyForm.value
-  await adjudicationApi.expertReply({ questionId: current.value.id, conclusion, reason, needMore: kind === '补充', unanswerable: kind === '无法判断' })
-  current.value.status = 'REPLIED'
-  replyVisible.value = false
-  ElMessage.success('已回复')
+  replying.value = true
+  try {
+    await adjudicationApi.expertReply({ questionId, conclusion, reason, needMore: kind === '补充', unanswerable: kind === '无法判断' })
+    replyVisible.value = false
+    await load()
+    ElMessage.success('已回复')
+  } catch (e) {
+    // 拦截器已提示
+  } finally {
+    replying.value = false
+  }
 }
 
 onMounted(load)
@@ -37,12 +66,17 @@ onMounted(load)
     <template #header><span class="title">待回复问题</span></template>
     <el-table :data="questions" empty-text="暂无待回复问题">
       <el-table-column prop="taskId" label="任务" width="80" />
-      <el-table-column prop="conflictLabel" label="冲突标签" width="110" />
-      <el-table-column prop="guideClause" label="指南条款" min-width="180" />
-      <el-table-column prop="annotatorResults" label="各标注员结果" min-width="220" />
-      <el-table-column label="状态" width="90">
+      <el-table-column label="冲突标签" width="110">
+        <template #default="{ row }">{{ row.conflictLabel || row.conflictId || '-' }}</template>
+      </el-table-column>
+      <el-table-column label="问题内容" min-width="260">
         <template #default="{ row }">
-          <el-tag :type="row.status === 'PENDING' ? 'warning' : 'success'" size="small">{{ row.status === 'PENDING' ? '待回复' : '已回复' }}</el-tag>
+          {{ row.content || [row.guideClause, row.annotatorResults].filter(Boolean).join('；') || '-' }}
+        </template>
+      </el-table-column>
+      <el-table-column label="状态" width="120">
+        <template #default="{ row }">
+          <el-tag :type="statusTag(row.status)" size="small">{{ statusText(row.status) }}</el-tag>
         </template>
       </el-table-column>
       <el-table-column label="操作" width="90">
@@ -55,9 +89,9 @@ onMounted(load)
 
   <el-dialog v-model="replyVisible" title="回复问题" width="520px">
     <template v-if="current">
-      <p><b>冲突标签：</b>{{ current.conflictLabel }}</p>
-      <p><b>指南条款：</b>{{ current.guideClause }}</p>
-      <p><b>各标注员结果：</b>{{ current.annotatorResults }}</p>
+      <p><b>冲突标签：</b>{{ current.conflictLabel || current.conflictId || '-' }}</p>
+      <p><b>指南条款：</b>{{ current.guideClause || '-' }}</p>
+      <p><b>各标注员结果：</b>{{ current.annotatorResults || current.content || '-' }}</p>
       <el-form label-width="90px">
         <el-form-item label="回复类型">
           <el-radio-group v-model="replyForm.kind">
@@ -72,7 +106,7 @@ onMounted(load)
     </template>
     <template #footer>
       <el-button @click="replyVisible = false">取消</el-button>
-      <el-button type="primary" @click="onReply">回复</el-button>
+      <el-button type="primary" :loading="replying" @click="onReply">回复</el-button>
     </template>
   </el-dialog>
 </template>

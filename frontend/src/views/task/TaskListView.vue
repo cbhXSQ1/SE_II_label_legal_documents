@@ -17,9 +17,29 @@ const annotators = ref([])
 const arbiters = ref([])
 const creating = ref(false)
 
+const editVisible = ref(false)
+const editForm = reactive({ id: '', description: '', deadline: '', annotatorIds: [], arbiterId: '', arbiterReason: '' })
+const editHint = ref('')
+const editing = ref(false)
+
+const detailVisible = ref(false)
+const detailLoading = ref(false)
+const taskDetail = ref(null)
+
+// 与 TaskRule.nextStatus 保持一致：仅草稿/已发布可修改，裁定期可重开本轮
+const UPDATABLE = ['DRAFT', 'PUBLISHED']
+const REOPENABLE = ['CUTTING_PENDING', 'CUTTING_CONFIRMED', 'STRUCTURED_PENDING']
+function canUpdate(status) { return UPDATABLE.includes(status) }
+function canReopen(status) { return REOPENABLE.includes(status) }
+
 async function load() {
   loading.value = true
   try { tasks.value = (await taskApi.myTasks()).tasks } catch (e) { /* 拦截器已提示 */ } finally { loading.value = false }
+}
+
+async function loadPeople() {
+  if (!annotators.value.length) annotators.value = (await userApi.list({ identity: 'ANNOTATOR' })).users || []
+  if (!arbiters.value.length) arbiters.value = (await userApi.list({ identity: 'ARBITER' })).users || []
 }
 
 async function openCreate() {
@@ -72,6 +92,87 @@ function toProgress(t) {
   router.push({ path: '/task/progress', query: { taskId: t.id } })
 }
 
+// 修改任务：详情接口返回的是姓名，需要映射回账号 id 以回填下拉框
+async function openEdit(t) {
+  try {
+    const [d] = await Promise.all([taskApi.detail(t.id), loadPeople()])
+    const names = d.annotators || []
+    const matched = names
+      .map((name) => annotators.value.find((u) => u.name === name))
+      .filter(Boolean)
+      .map((u) => u.id)
+    const unmatched = names.filter((name) => !annotators.value.some((u) => u.name === name))
+    const arbiter = arbiters.value.find((u) => u.name === d.arbiter)
+    Object.assign(editForm, {
+      id: t.id,
+      description: d.description || '',
+      deadline: d.deadline || '',
+      annotatorIds: matched,
+      arbiterId: arbiter ? arbiter.id : '',
+      arbiterReason: ''
+    })
+    editHint.value = unmatched.length
+      ? `未匹配到账号的标注员：${unmatched.join('、')}，请重新选择`
+      : ''
+    editVisible.value = true
+  } catch (e) { /* 拦截器已提示 */ }
+}
+
+async function onEdit() {
+  if (editForm.annotatorIds.length < 2) {
+    ElMessage.warning('请至少选择两名标注员')
+    return
+  }
+  if (!editForm.arbiterId) {
+    ElMessage.warning('请选择一名仲裁员')
+    return
+  }
+  editing.value = true
+  try {
+    const payload = {
+      description: editForm.description,
+      annotatorIds: editForm.annotatorIds,
+      arbiterId: editForm.arbiterId
+    }
+    if (editForm.deadline) payload.deadline = editForm.deadline
+    if (editForm.arbiterReason) payload.arbiterReason = editForm.arbiterReason
+    await taskApi.update(editForm.id, payload)
+    ElMessage.success('任务已修改')
+    editVisible.value = false
+    load()
+  } catch (e) { /* 拦截器已提示 */ } finally { editing.value = false }
+}
+
+async function onReopen(t) {
+  let reason = ''
+  try {
+    const r = await ElMessageBox.prompt(
+      '将开启新一轮，原有提交与裁定保留为只读历史（不填轮次表示当前最新轮）。可填写重开原因：',
+      '重开本轮',
+      { confirmButtonText: '确认重开', cancelButtonText: '取消', inputPlaceholder: '重开原因（可选）' }
+    )
+    reason = (r.value || '').trim()
+  } catch (e) { return }
+  try {
+    await taskApi.reopen(t.id, reason ? { reason } : {})
+    ElMessage.success('已重开本轮')
+    load()
+  } catch (e) { /* 拦截器已提示 */ }
+}
+
+async function openTaskDetail(t) {
+  detailVisible.value = true
+  detailLoading.value = true
+  taskDetail.value = null
+  try {
+    taskDetail.value = await taskApi.detail(t.id)
+  } catch (e) {
+    detailVisible.value = false
+  } finally {
+    detailLoading.value = false
+  }
+}
+
 onMounted(load)
 </script>
 
@@ -96,10 +197,13 @@ onMounted(load)
           <el-tag :type="TASK_STATUS_TAG[row.status]" size="small">{{ TASK_STATUS[row.status] || row.status }}</el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="操作" width="220">
+      <el-table-column label="操作" width="360">
         <template #default="{ row }">
           <el-button v-if="row.status === 'DRAFT'" type="primary" size="small" @click="onPublish(row)">发布</el-button>
           <el-button v-if="row.status === 'PUBLISHED'" type="danger" size="small" @click="onWithdraw(row)">撤回</el-button>
+          <el-button v-if="canUpdate(row.status)" size="small" @click="openEdit(row)">修改任务</el-button>
+          <el-button v-if="canReopen(row.status)" size="small" type="warning" @click="onReopen(row)">重开本轮</el-button>
+          <el-button size="small" @click="openTaskDetail(row)">任务详情</el-button>
           <el-button size="small" @click="toProgress(row)">进度</el-button>
         </template>
       </el-table-column>
@@ -140,9 +244,60 @@ onMounted(load)
       <el-button type="primary" :loading="creating" @click="onCreate">保存</el-button>
     </template>
   </el-dialog>
+
+  <el-dialog v-model="editVisible" title="修改任务" width="620px">
+    <el-form label-width="110px">
+      <el-form-item label="任务说明">
+        <el-input v-model="editForm.description" type="textarea" :rows="3" placeholder="任务说明" />
+      </el-form-item>
+      <el-form-item label="截止时间">
+        <el-date-picker v-model="editForm.deadline" type="datetime" placeholder="选择截止时间" value-format="YYYY-MM-DD HH:mm:ss" style="width: 100%;" />
+      </el-form-item>
+      <el-form-item label="标注员">
+        <el-select v-model="editForm.annotatorIds" multiple collapse-tags style="width: 100%;" placeholder="至少选择两名标注员">
+          <el-option v-for="a in annotators" :key="a.id" :label="a.name" :value="a.id" />
+        </el-select>
+        <div v-if="editHint" class="form-hint">{{ editHint }}</div>
+      </el-form-item>
+      <el-form-item label="仲裁员">
+        <el-select v-model="editForm.arbiterId" style="width: 100%;" placeholder="选择一名仲裁员">
+          <el-option v-for="a in arbiters" :key="a.id" :label="a.name" :value="a.id" />
+        </el-select>
+      </el-form-item>
+      <el-form-item label="更换仲裁员原因">
+        <el-input v-model="editForm.arbiterReason" placeholder="可选，更换仲裁员时建议填写" />
+      </el-form-item>
+    </el-form>
+    <template #footer>
+      <el-button @click="editVisible = false">取消</el-button>
+      <el-button type="primary" :loading="editing" @click="onEdit">保存修改</el-button>
+    </template>
+  </el-dialog>
+
+  <el-dialog v-model="detailVisible" title="任务详情" width="640px" v-loading="detailLoading">
+    <el-descriptions v-if="taskDetail" :column="2" border>
+      <el-descriptions-item label="任务名称" :span="2">{{ taskDetail.name }}</el-descriptions-item>
+      <el-descriptions-item label="任务说明" :span="2">{{ taskDetail.description || '—' }}</el-descriptions-item>
+      <el-descriptions-item label="指南版本">{{ taskDetail.guideVersion || '—' }}</el-descriptions-item>
+      <el-descriptions-item label="截止时间">{{ taskDetail.deadline || '—' }}</el-descriptions-item>
+      <el-descriptions-item label="标注员" :span="2">{{ (taskDetail.annotators || []).join('、') || '—' }}</el-descriptions-item>
+      <el-descriptions-item label="仲裁员">{{ taskDetail.arbiter || '—' }}</el-descriptions-item>
+      <el-descriptions-item label="状态">
+        <el-tag :type="TASK_STATUS_TAG[taskDetail.status]" size="small">{{ TASK_STATUS[taskDetail.status] || taskDetail.status }}</el-tag>
+      </el-descriptions-item>
+      <el-descriptions-item label="创建人">{{ taskDetail.publisher || '—' }}</el-descriptions-item>
+      <el-descriptions-item label="发布时间">{{ taskDetail.publishedAt || '—' }}</el-descriptions-item>
+      <el-descriptions-item label="文书 ID">{{ taskDetail.documentId || '—' }}</el-descriptions-item>
+      <el-descriptions-item label="撤回原因" :span="2">{{ taskDetail.withdrawReason || '—' }}</el-descriptions-item>
+    </el-descriptions>
+    <template #footer>
+      <el-button @click="detailVisible = false">关闭</el-button>
+    </template>
+  </el-dialog>
 </template>
 
 <style scoped>
 .head { display: flex; justify-content: space-between; align-items: center; }
 .title { font-weight: 600; }
+.form-hint { color: #e6a23c; font-size: 12px; line-height: 1.4; margin-top: 4px; }
 </style>

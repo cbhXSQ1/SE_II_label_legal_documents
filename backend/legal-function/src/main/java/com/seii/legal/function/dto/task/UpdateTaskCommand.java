@@ -6,6 +6,17 @@ public record UpdateTaskCommand(
         String description,
         String deadline,
         List<String> annotatorIds,
-        String arbiterId
+        String arbiterId,
+        String arbiterReason,
+        List<String> removeAnnotatorIds,
+        Boolean stopReceiving
 ) {
+    /** 兼容旧的四字段调用。 */
+    public UpdateTaskCommand(
+            String description,
+            String deadline,
+            List<String> annotatorIds,
+            String arbiterId) {
+        this(description, deadline, annotatorIds, arbiterId, null, null, null);
+    }
 }

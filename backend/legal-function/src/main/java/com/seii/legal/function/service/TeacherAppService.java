@@ -33,9 +33,12 @@ import com.seii.legal.function.dto.teacher.MaterialStatusCommand;
 import com.seii.legal.function.dto.teacher.PointDeleteCommand;
 import com.seii.legal.function.dto.teacher.QuestionCommand;
 import com.seii.legal.function.dto.teacher.QuestionResult;
+import com.seii.legal.function.dto.teacher.ScoreCommand;
+import com.seii.legal.function.dto.teacher.ScoreItem;
 import com.seii.legal.function.dto.teacher.StudentLearningView;
 import com.seii.legal.function.dto.teacher.TargetedPointView;
 import com.seii.legal.function.dto.teacher.TargetedView;
+import com.seii.legal.function.dto.teacher.TeacherAnswerItem;
 import com.seii.legal.function.dto.teacher.ThresholdCommand;
 import com.seii.legal.rule.identity.IdentityRule;
 import com.seii.legal.rule.notification.NotificationService;
@@ -495,6 +498,113 @@ public class TeacherAppService {
                 : "教师反馈：" + content + "，得分：" + command.score();
         notificationService.sendInApp(answer.studentId(), notice, "TEACHER_FEEDBACK");
         return AppResult.ok(null);
+    }
+
+    @Transactional
+    public AppResult<Void> score(String credential, ScoreCommand command) {
+        Auth auth = authenticate(credential, null);
+        if (!auth.ok()) {
+            return AppResult.fail(auth.message());
+        }
+        if (command == null || blank(command.answerId())) {
+            return AppResult.fail("作答记录不能为空");
+        }
+        AnswerRecord answer = teachingRepository.findAnswer(command.answerId()).orElse(null);
+        if (answer == null) {
+            return AppResult.fail("作答记录不存在");
+        }
+        Exercise exercise = teachingRepository.findExercise(answer.exerciseId()).orElse(null);
+        if (exercise != null && !blank(exercise.classId())
+                && !ownsClass(auth.accountId(), exercise.classId())) {
+            return AppResult.fail("只能批改自己班级的作答");
+        }
+        Double aggregate = aggregateScore(command);
+        if (aggregate == null) {
+            return AppResult.fail("请录入题目得分");
+        }
+        teachingRepository.updateAnswerScore(command.answerId(), aggregate);
+        return AppResult.ok(null);
+    }
+
+    @Transactional(readOnly = true)
+    public AppResult<PageResult<TeacherAnswerItem>> answers(
+            String credential, String classId, String exerciseId, String studentId,
+            Integer page, Integer size) {
+        Auth auth = authenticate(credential, classId);
+        if (!auth.ok()) {
+            return AppResult.fail(auth.message());
+        }
+        List<String> classIds;
+        if (blank(classId)) {
+            classIds = teacherClassIds(auth.accountId());
+        } else {
+            String ownershipError = classOwnershipError(auth.accountId(), classId, "只能查看自己班级的作答");
+            if (ownershipError != null) {
+                return AppResult.fail(ownershipError);
+            }
+            classIds = List.of(classId);
+        }
+        List<TeacherAnswerItem> all = new ArrayList<>();
+        for (String currentClassId : classIds) {
+            List<Exercise> exercises = teachingRepository.findExercises(
+                    currentClassId, null, 1, MAX_SIZE).records();
+            List<ClassMember> members = teachingAdminRepository.findClassMembers(currentClassId);
+            for (Exercise exercise : exercises) {
+                if (!blank(exerciseId) && !exerciseId.equals(exercise.exerciseId())) {
+                    continue;
+                }
+                for (ClassMember member : members) {
+                    if (!blank(studentId) && !studentId.equals(member.studentId())) {
+                        continue;
+                    }
+                    for (AnswerRecord answer : teachingRepository.findAnswers(
+                            member.studentId(), exercise.exerciseId())) {
+                        String studentName = accountRepository.findById(answer.studentId())
+                                .map(Account::name).orElse(answer.studentId());
+                        all.add(new TeacherAnswerItem(
+                                answer.answerId(),
+                                answer.answerId(),
+                                answer.studentId(),
+                                studentName,
+                                exercise.exerciseId(),
+                                exercise.name(),
+                                exercise.name(),
+                                answer.submittedAt(),
+                                answer.score(),
+                                answer.status()));
+                    }
+                }
+            }
+        }
+        all.sort(Comparator.comparing(
+                TeacherAnswerItem::submittedAt, Comparator.nullsLast(Comparator.reverseOrder())));
+        int p = normalizePage(page == null ? DEFAULT_PAGE : page);
+        int s = normalizeSize(size == null ? DEFAULT_SIZE : size);
+        int from = Math.min((p - 1) * s, all.size());
+        int to = Math.min(from + s, all.size());
+        return AppResult.ok(new PageResult<>(all.subList(from, to), all.size(), p, s));
+    }
+
+    private static Double aggregateScore(ScoreCommand command) {
+        if (command.scores() != null && !command.scores().isEmpty()) {
+            double total = 0.0;
+            int count = 0;
+            for (ScoreItem item : command.scores()) {
+                if (item == null || item.score() == null) {
+                    continue;
+                }
+                double value = Math.max(0.0, Math.min(100.0, item.score()));
+                total += value;
+                count++;
+            }
+            if (count > 0) {
+                return Math.round(total / count * 10.0) / 10.0;
+            }
+        }
+        if (command.score() != null) {
+            return Math.max(0.0, Math.min(100.0, command.score()));
+        }
+        return null;
     }
 
     private Auth authenticate(String credential, String classId) {

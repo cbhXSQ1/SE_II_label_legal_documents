@@ -11,6 +11,7 @@ import com.seii.legal.data.entity.Account;
 import com.seii.legal.data.entity.AnnotationTask;
 import com.seii.legal.data.entity.Submission;
 import com.seii.legal.data.entity.TaskAssignment;
+import com.seii.legal.data.entity.TaskChangeLog;
 import com.seii.legal.data.entity.TaskProgress;
 import com.seii.legal.data.entity.TaskRound;
 import com.seii.legal.data.repository.AccountRepository;
@@ -191,18 +192,30 @@ public class TaskAppService {
                             ? command.description() : task.description();
                     LocalDateTime deadline = command.deadline() != null
                             ? parseTime(command.deadline()) : task.deadline();
-                    List<String> annotatorIds = command.annotatorIds() != null
-                            ? safeList(command.annotatorIds()) : task.annotatorIds();
+                    List<String> annotatorIds = new ArrayList<>(command.annotatorIds() != null
+                            ? safeList(command.annotatorIds()) : safeList(task.annotatorIds()));
+                    if (command.removeAnnotatorIds() != null && !command.removeAnnotatorIds().isEmpty()) {
+                        annotatorIds.removeAll(command.removeAnnotatorIds());
+                    }
                     String arbiterId = command.arbiterId() != null
                             ? command.arbiterId() : task.arbiterId();
+                    boolean draftAllowed = command.stopReceiving() != null
+                            ? !command.stopReceiving() : task.draftAllowed();
                     AnnotationTask changes = new AnnotationTask(task.taskId(), task.system(),
                             task.name(), description, deadline, task.guideVersion(),
-                            task.documentIds(), annotatorIds, arbiterId, next, task.draftAllowed(),
+                            task.documentIds(), annotatorIds, arbiterId, next, draftAllowed,
                             task.publisherId(), task.publishedAt(), task.withdrawReason());
                     LocalDateTime now = LocalDateTime.now();
                     taskRepository.update(taskId, changes, ctx.user().accountId(), now);
-                    if (command.annotatorIds() != null || command.arbiterId() != null) {
+                    if (command.annotatorIds() != null || command.arbiterId() != null
+                            || command.removeAnnotatorIds() != null
+                            || command.stopReceiving() != null) {
                         taskRepository.saveAssignment(taskId, annotatorIds, arbiterId, now);
+                    }
+                    if (command.arbiterReason() != null && !command.arbiterReason().isBlank()) {
+                        taskRepository.saveChangeLog(new TaskChangeLog(taskId,
+                                ctx.user().accountId(), now, "UPDATE", task.status(), next,
+                                command.arbiterReason()));
                     }
                     return AppResult.ok(null, ACTIONS.resolve(next, IdentityType.TASK_MANAGER));
                 });

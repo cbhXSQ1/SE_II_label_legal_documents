@@ -56,7 +56,7 @@ onMounted(load)
     <el-form label-width="80px">
       <el-form-item label="名称"><el-input v-model="form.name" /></el-form-item>
       <el-form-item label="类别">
-        <el-select v-model="form.category" style="width: 100%;">
+        <el-select v-model="form.category" style="width: 100%;" placeholder="请选择类别">
           <el-option v-for="c in CATEGORIES" :key="c" :label="c" :value="c" />
         </el-select>
       </el-form-item>
