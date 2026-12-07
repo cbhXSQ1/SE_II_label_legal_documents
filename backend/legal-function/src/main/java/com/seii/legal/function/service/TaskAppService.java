@@ -307,7 +307,12 @@ public class TaskAppService {
             PageResult<AnnotationTask> result = queryDispatcher.dispatch(
                     identity, user.accountId(), targetSystem,
                     normalizePage(page), normalizeSize(size));
-            List<TaskListItem> items = result.records().stream().map(this::toListItem).toList();
+            // 标注员不应看到尚未发布的任务；任务管理者仍可在任务列表中看到草稿
+            List<TaskListItem> items = result.records().stream()
+                    .filter(task -> identity != IdentityType.ANNOTATOR
+                            || task.status() != TaskStatus.DRAFT)
+                    .map(this::toListItem)
+                    .toList();
             return AppResult.ok(new TaskListView(items));
         });
     }

@@ -81,6 +81,22 @@ function taskAnnotationRows(db, taskId) {
   return rows
 }
 
+// 所有标注员都提交本轮后推进任务状态（与后端 AnnotationAppService 一致）
+function advanceTaskIfAllSubmitted(db, task) {
+  const roundOfStatus = { PUBLISHED: 'CUTTING', CUTTING_CONFIRMED: 'STRUCTURED' }
+  const round = roundOfStatus[task?.status]
+  if (!round) return
+  const annotatorIds = task.annotatorIds || []
+  if (annotatorIds.length === 0) return
+  const submitted = new Set(
+    taskAnnotationRows(db, task.id)
+      .filter((row) => row.submitted && (row.round || 'CUTTING') === round)
+      .map((row) => row.annotatorId)
+  )
+  if (!annotatorIds.every((id) => submitted.has(id))) return
+  task.status = round === 'CUTTING' ? 'CUTTING_PENDING' : 'STRUCTURED_PENDING'
+}
+
 // 同一份统计同时给 /admin/overview 与 /task/:id/progress 使用，避免两边不一致
 function progressOf(db, task) {
   const annotatorIds = task.annotatorIds || []
@@ -224,7 +240,8 @@ function myTasks(ctx) {
   const s = r.session
   const tasks = ctx.db.tasks.filter((t) => {
     if (s.identity === 'TASK_MANAGER') return t.managerId === s.accountId
-    if (s.identity === 'ANNOTATOR') return t.annotatorIds.includes(s.accountId)
+    // 标注员不应看到尚未发布的草稿任务
+    if (s.identity === 'ANNOTATOR') return t.annotatorIds.includes(s.accountId) && t.status !== 'DRAFT'
     if (s.identity === 'ARBITER') return t.arbiterId === s.accountId
     return false
   })
@@ -258,6 +275,9 @@ function loadAnnotation(ctx) {
   const r = requireSession(ctx)
   if (r.fail) return fail(r.message)
   const { taskId, documentId } = ctx.params || {}
+  const task = ctx.db.tasks.find((t) => t.id === taskId)
+  if (!task) return fail('任务不存在')
+  if (task.status === 'DRAFT') return fail('任务尚未发布，不能进行标注')
   const ownKey = annotationKey(r.session, taskId, documentId)
   const legacyKey = taskId + ':' + documentId
   let saved = ctx.db.annotations[ownKey] || ctx.db.annotations[legacyKey]
@@ -273,7 +293,6 @@ function loadAnnotation(ctx) {
     data = ctx.db.buildAnnotation(ctx.db.docSegmentsOf(documentId))
   }
   const content = JSON.parse(JSON.stringify(data))
-  const task = ctx.db.tasks.find((t) => t.id === taskId)
   return ok(
     { content, submitted: !!(data && data.submitted), round: roundTypeOf(task?.status) },
     actionsFor(r.session.identity, task?.status)
@@ -286,6 +305,7 @@ function saveDraft(ctx) {
   const { taskId, documentId, pieces, segments, relations, diagram } = ctx.body || {}
   const task = ctx.db.tasks.find((t) => t.id === taskId)
   if (!task) return fail('任务不存在')
+  if (task.status === 'DRAFT') return fail('任务尚未发布，不能保存草稿')
   if (!writableStatus(task.status)) return fail('当前任务状态不能保存草稿')
   const key = annotationKey(r.session, taskId, documentId)
   const prev = ctx.db.annotations[key] || ctx.db.annotations[taskId + ':' + documentId] || {}
@@ -314,6 +334,7 @@ function submit(ctx) {
     annotatorId: r.session.accountId,
     submitted: true, submittedAt, round: roundType, submissionId: 'sub' + Date.now()
   }
+  advanceTaskIfAllSubmitted(ctx.db, task)
   return ok(
     { submissionId: ctx.db.annotations[key].submissionId, submittedAt, round: roundType },
     roundType === 'CUTTING' ? ['查看已提交切分'] : ['查看已提交标注']

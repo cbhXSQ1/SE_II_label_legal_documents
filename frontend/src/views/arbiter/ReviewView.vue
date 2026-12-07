@@ -17,19 +17,35 @@ const diagram = ref([])
 const errorVisible = ref(false)
 const errors = ref('')
 
+function hasRenderableDiagram(dg) {
+  return !!dg && (
+    (Array.isArray(dg.nodes) && dg.nodes.length > 0)
+    || (Array.isArray(dg.relNodes) && dg.relNodes.length > 0)
+    || (Array.isArray(dg.edges) && dg.edges.length > 0)
+  )
+}
+const canReview = computed(() => !loading.value && diagram.value.some(hasRenderableDiagram))
+
 async function load() {
-  if (!taskId.value || !documentId.value) {
+  if (!taskId.value) {
     loading.value = true
     try { pickerTasks.value = (await taskApi.myTasks()).tasks } catch (e) { /* ignore */ } finally { loading.value = false }
+    return
+  }
+  if (!documentId.value) {
+    loading.value = false
     return
   }
   loading.value = true
   try {
     const ann = await annotationApi.load(taskId.value, documentId.value)
     const content = ann.content || {}
-    relations.value = content.relations || []
-    diagram.value = content.diagram || []
-  } catch (e) { /* ignore */ } finally { loading.value = false }
+    relations.value = Array.isArray(content.relations) ? content.relations : []
+    diagram.value = Array.isArray(content.diagram) ? content.diagram : []
+  } catch (e) {
+    relations.value = []
+    diagram.value = []
+  } finally { loading.value = false }
 }
 
 async function onPass() {
@@ -61,18 +77,31 @@ watch([taskId, documentId], load)
     </el-table>
   </el-card>
 
+  <el-card v-else-if="!documentId" shadow="never">
+    <el-empty description="请选择文书">
+      <el-button type="primary" @click="router.push('/arbiter/review')">返回任务列表</el-button>
+    </el-empty>
+  </el-card>
+
   <div v-else v-loading="loading">
     <el-card shadow="never" class="mb">
       <template #header>
         <div class="head">
           <span class="title">图示审查</span>
           <span>
-            <el-button type="danger" @click="openReturn">退回修改</el-button>
-            <el-button type="success" @click="onPass">通过</el-button>
+            <el-button type="danger" :disabled="!canReview" @click="openReturn">退回修改</el-button>
+            <el-button type="success" :disabled="!canReview" @click="onPass">通过</el-button>
           </span>
         </div>
       </template>
       <p class="hint">对照关系区检查命题节点、关系节点、箭头方向、符号与嵌套层级是否一致。</p>
+      <el-alert
+        v-if="!loading && !canReview"
+        type="warning"
+        :closable="false"
+        show-icon
+        title="未加载到可审查的图示数据（可能尚未提交或无权查看），暂不能通过/退回"
+      />
     </el-card>
 
     <el-card shadow="never" class="mb">

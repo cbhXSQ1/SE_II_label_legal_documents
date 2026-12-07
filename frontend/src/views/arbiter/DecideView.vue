@@ -8,6 +8,7 @@ const route = useRoute()
 const router = useRouter()
 const taskId = computed(() => route.query.taskId || '')
 const documentId = computed(() => route.query.documentId || '')
+const missingDocument = computed(() => !!taskId.value && !documentId.value)
 
 const pickerTasks = ref([])
 const loading = ref(false)
@@ -37,9 +38,13 @@ async function loadExperts() {
 }
 
 async function load() {
-  if (!taskId.value || !documentId.value) {
+  if (!taskId.value) {
     loading.value = true
     try { pickerTasks.value = (await taskApi.myTasks()).tasks } catch (e) { /* ignore */ } finally { loading.value = false }
+    return
+  }
+  if (!documentId.value) {
+    loading.value = false
     return
   }
   loading.value = true
@@ -112,6 +117,12 @@ watch([taskId, documentId], load)
         </template>
       </el-table-column>
     </el-table>
+  </el-card>
+
+  <el-card v-else-if="missingDocument" shadow="never">
+    <el-empty description="请选择文书">
+      <el-button type="primary" @click="router.push('/arbiter/decide')">返回任务列表</el-button>
+    </el-empty>
   </el-card>
 
   <el-card v-else shadow="never" v-loading="loading">

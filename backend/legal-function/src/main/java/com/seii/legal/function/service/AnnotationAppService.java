@@ -88,22 +88,31 @@ public class AnnotationAppService {
         if (taskId == null || taskId.isBlank()) {
             return AppResult.fail("任务不存在");
         }
-        return authenticated(credential, taskId, ctx -> {
+        return authenticatedForRead(credential, taskId, ctx -> {
                     AnnotationTask task = taskRepository.findById(taskId).orElse(null);
                     if (task == null) {
                         return AppResult.fail("任务不存在");
                     }
+                    if (task.status() == TaskStatus.DRAFT) {
+                        return AppResult.fail("任务尚未发布，不能进行标注");
+                    }
                     String accountId = ctx.user().accountId();
-                    if (task.annotatorIds() == null
-                            || !task.annotatorIds().contains(accountId)) {
+                    boolean annotator = task.annotatorIds() != null
+                            && task.annotatorIds().contains(accountId);
+                    boolean arbiter = ctx.user().identity() == IdentityType.ARBITER
+                            && task.arbiterId() != null
+                            && task.arbiterId().equals(accountId);
+                    if (!annotator && !arbiter) {
                         return AppResult.fail(ANNOTATOR_FORBIDDEN);
                     }
                     Optional<TaskRound> round = currentRound(task, documentId, null);
-                    Optional<Draft> draft = annotationRepository.findDraft(
-                            taskId, documentId, accountId);
+                    Optional<Draft> draft = annotator
+                            ? annotationRepository.findDraft(taskId, documentId, accountId)
+                            : Optional.empty();
+                    // 仲裁员读取本轮所有标注员的最新提交，用于图示审查
                     List<Submission> submissions = round
                             .map(value -> annotationRepository.findSubmissionsByRound(
-                                    value.roundId(), accountId))
+                                    value.roundId(), annotator ? accountId : null))
                             .orElse(List.of());
                     Submission submission = submissions.isEmpty()
                             ? null : submissions.get(submissions.size() - 1);
@@ -135,6 +144,9 @@ public class AnnotationAppService {
                             .orElse(null);
                     if (task == null) {
                         return AppResult.fail("任务不存在");
+                    }
+                    if (task.status() == TaskStatus.DRAFT) {
+                        return AppResult.fail("任务尚未发布，不能保存草稿");
                     }
                     String accountId = ctx.user().accountId();
                     if (task.annotatorIds() == null
@@ -239,8 +251,49 @@ public class AnnotationAppService {
                     } catch (DataConflictException e) {
                         return AppResult.fail(e.getMessage());
                     }
+                    advanceIfAllSubmitted(task, current, accountId, now);
                     return AppResult.ok(new SubmitView(submissionId, format(now)));
                 });
+    }
+
+    /**
+     * 当前轮次的所有文书、所有标注员都提交后，推进任务状态。
+     * 任一文书或标注员未提交时保持现状，避免提前进入下一轮。
+     */
+    private void advanceIfAllSubmitted(
+            AnnotationTask task, TaskRound current, String operatorId, LocalDateTime now) {
+        List<String> annotatorIds = task.annotatorIds();
+        if (annotatorIds == null || annotatorIds.isEmpty()) {
+            return;
+        }
+        List<String> documentIds = task.documentIds();
+        if (documentIds == null || documentIds.isEmpty()) {
+            documentIds = List.of(current.documentId());
+        }
+        for (String documentId : documentIds) {
+            if (documentId == null || documentId.isBlank()) {
+                return;
+            }
+            Optional<TaskRound> round = taskRepository.findCurrentRound(
+                    task.taskId(), documentId, current.type());
+            if (round.isEmpty()) {
+                return;
+            }
+            for (String annotatorId : annotatorIds) {
+                if (annotatorId == null || annotatorId.isBlank()) {
+                    return;
+                }
+                List<Submission> submissions = annotationRepository.findSubmissionsByRound(
+                        round.get().roundId(), annotatorId);
+                if (submissions.isEmpty()) {
+                    return;
+                }
+            }
+        }
+        TaskStatus next = taskRule.nextStatus(task.status(), TaskRule.TaskAction.SUBMIT);
+        if (next != null) {
+            taskRepository.updateStatus(task.taskId(), next, operatorId, now);
+        }
     }
 
     private <T> AppResult<T> authenticated(
@@ -249,6 +302,22 @@ public class AnnotationAppService {
             Function<AuthContext, AppResult<T>> action) {
         try {
             return authTemplate.execute(credential, Set.of(IdentityType.ANNOTATOR),
+                    taskId, null, ANNOTATOR_FORBIDDEN, action);
+        } catch (IllegalStateException e) {
+            if (SESSION_EXPIRED.equals(e.getMessage()) || ACCOUNT_MISSING.equals(e.getMessage())) {
+                return AppResult.fail(e.getMessage());
+            }
+            throw e;
+        }
+    }
+
+    private <T> AppResult<T> authenticatedForRead(
+            String credential,
+            String taskId,
+            Function<AuthContext, AppResult<T>> action) {
+        try {
+            return authTemplate.execute(credential,
+                    Set.of(IdentityType.ANNOTATOR, IdentityType.ARBITER),
                     taskId, null, ANNOTATOR_FORBIDDEN, action);
         } catch (IllegalStateException e) {
             if (SESSION_EXPIRED.equals(e.getMessage()) || ACCOUNT_MISSING.equals(e.getMessage())) {
@@ -312,6 +381,15 @@ public class AnnotationAppService {
             problems.add("存在未分配要素：" + String.join(",", unassigned));
         }
         List<Relation> relations = relationsOf(content);
+        for (Relation relation : relations) {
+            List<String> members = relation.elementIds();
+            String type = relation.type() == null ? "" : relation.type().trim();
+            if (members != null && members.size() >= 2
+                    && List.of("S", "A", "M").contains(type)
+                    && members.get(0) != null && members.get(0).equals(members.get(1))) {
+                problems.add("关系不能引用同一个段落：" + relation.relationId());
+            }
+        }
         List<String> propositionIds = elements.stream()
                 .filter(Element::proposition)
                 .map(Element::elementId)

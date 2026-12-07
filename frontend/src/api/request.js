@@ -30,14 +30,15 @@ instance.interceptors.request.use((config) => {
 instance.interceptors.response.use(
   (res) => {
     const r = res.data
+    const silent = !!(res.config && res.config.silentError)
     if (r && typeof r.success === 'boolean') {
       if (!r.success) {
-        ElMessage.error(r.message || '操作失败')
+        if (!silent) ElMessage.error(r.message || '操作失败')
         return Promise.reject(new Error(r.message || '操作失败'))
       }
-      // 保留后端 allowedActions 供页面判断按钮可用性；设为不可枚举，
-      // 避免参与 JSON 序列化或混入业务数据。
-      if (r.data && typeof r.data === 'object' && Array.isArray(r.allowedActions) && r.allowedActions.length) {
+      // 保留后端 allowedActions（包括空数组）供页面判断按钮可用性；
+      // 设为不可枚举，避免参与 JSON 序列化或混入业务数据。
+      if (r.data && typeof r.data === 'object' && Array.isArray(r.allowedActions)) {
         Object.defineProperty(r.data, 'allowedActions', {
           value: r.allowedActions,
           enumerable: false,
@@ -51,7 +52,7 @@ instance.interceptors.response.use(
   },
   (err) => {
     const msg = err?.response?.data?.message || err?.message || '网络连接失败，请重试'
-    ElMessage.error(msg)
+    if (!err?.config?.silentError) ElMessage.error(msg)
     return Promise.reject(err)
   }
 )
