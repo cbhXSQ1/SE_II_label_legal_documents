@@ -34,6 +34,16 @@ public class JdbcTaskRepository implements TaskRepository {
                 rs.getObject("opened_at", LocalDateTime.class), closed);
     };
 
+    private static final RowMapper<AnnotationTask> ANNOTATION_TASK = (rs, index) -> new AnnotationTask(
+            rs.getString("task_id"), SystemType.valueOf(rs.getString("source_system")),
+            rs.getString("name"), rs.getString("description"),
+            rs.getObject("deadline", LocalDateTime.class), rs.getString("guide_version"),
+            JsonLists.decode(rs.getString("document_ids"), JsonLists.STRINGS),
+            JsonLists.decode(rs.getString("annotator_ids"), JsonLists.STRINGS),
+            rs.getString("arbiter_id"), TaskStatus.valueOf(rs.getString("status")),
+            rs.getBoolean("draft_allowed"), rs.getString("publisher_id"),
+            rs.getObject("published_at", LocalDateTime.class), rs.getString("withdraw_reason"));
+
     private final JdbcTemplate jdbc;
 
     public JdbcTaskRepository(JdbcTemplate jdbc) {
@@ -90,61 +100,133 @@ public class JdbcTaskRepository implements TaskRepository {
 
     @Override
     public String save(AnnotationTask task) {
-        throw new UnsupportedOperationException("任务主记录尚未迁移");
+        String id = JdbcRows.id(task.taskId());
+        jdbc.update("""
+            INSERT INTO annotation_task (task_id, source_system, name, description, deadline, guide_version, document_ids, annotator_ids, arbiter_id, status, draft_allowed, publisher_id, published_at, withdraw_reason)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+                id,
+                task.system() == null ? null : task.system().name(),
+                task.name(),
+                task.description(),
+                task.deadline(),
+                task.guideVersion(),
+                JsonLists.encode(task.documentIds()),
+                JsonLists.encode(task.annotatorIds()),
+                task.arbiterId(),
+                task.status() == null ? null : task.status().name(),
+                task.draftAllowed(),
+                task.publisherId(),
+                task.publishedAt(),
+                task.withdrawReason());
+        return id;
     }
 
     @Override
     public Optional<AnnotationTask> findById(String taskId) {
-        throw new UnsupportedOperationException("任务主记录尚未迁移");
+        return jdbc.query("SELECT * FROM annotation_task WHERE task_id=?", ANNOTATION_TASK, taskId).stream().findFirst();
     }
 
     @Override
     public void update(String taskId, AnnotationTask changes, String operatorId, LocalDateTime time) {
-        throw new UnsupportedOperationException("任务主记录尚未迁移");
+        int changed = jdbc.update("""
+                UPDATE annotation_task SET name=?, description=?, deadline=?, guide_version=?, document_ids=?,
+                    annotator_ids=?, arbiter_id=?, status=?, draft_allowed=?, withdraw_reason=?, updated_by=?, updated_at=?
+                WHERE task_id=? AND status <> 'CONFIRMED'
+                """, changes.name(), changes.description(), changes.deadline(), changes.guideVersion(),
+                JsonLists.encode(changes.documentIds()), JsonLists.encode(changes.annotatorIds()), changes.arbiterId(),
+                changes.status().name(), changes.draftAllowed(), changes.withdrawReason(), operatorId, time, taskId);
+        if (changed == 0) throw new DataConflictException("任务不存在或任务已确认");
     }
 
     @Override
     public void updateStatus(String taskId, TaskStatus status, String operatorId, LocalDateTime time) {
-        throw new UnsupportedOperationException("任务主记录尚未迁移");
+        jdbc.update("UPDATE annotation_task SET status=?, updated_by=?, updated_at=? WHERE task_id=?",
+                status.name(), operatorId, time, taskId);
     }
 
     @Override
     public void saveAssignment(String taskId, List<String> annotatorIds, String arbiterId, LocalDateTime time) {
-        throw new UnsupportedOperationException("任务分配尚未迁移");
+        jdbc.update("UPDATE annotation_task SET annotator_ids=?, arbiter_id=?, assigned_at=? WHERE task_id=?",
+                JsonLists.encode(annotatorIds), arbiterId, time, taskId);
     }
 
     @Override
     public Optional<TaskAssignment> findAssignment(String taskId) {
-        throw new UnsupportedOperationException("任务分配尚未迁移");
+        return jdbc.query("SELECT * FROM annotation_task WHERE task_id=? AND assigned_at IS NOT NULL",
+                (rs, index) -> new TaskAssignment(taskId, JsonLists.decode(rs.getString("annotator_ids"), JsonLists.STRINGS),
+                        rs.getString("arbiter_id"), rs.getObject("assigned_at", LocalDateTime.class)), taskId)
+                .stream().findFirst();
     }
 
     @Override
     public PageResult<AnnotationTask> findByManager(String managerId, int page, int size) {
-        throw new UnsupportedOperationException("任务列表尚未迁移");
+        return JdbcRows.page(jdbc, ANNOTATION_TASK, "annotation_task WHERE publisher_id=?",
+                "published_at DESC, task_id", page, size, managerId);
     }
 
     @Override
     public PageResult<AnnotationTask> findByArbiter(String arbiterId, int page, int size) {
-        throw new UnsupportedOperationException("任务列表尚未迁移");
+        return JdbcRows.page(jdbc, ANNOTATION_TASK, "annotation_task WHERE arbiter_id=?",
+                "published_at DESC, task_id", page, size, arbiterId);
     }
 
     @Override
     public PageResult<AnnotationTask> findByAnnotator(String annotatorId, int page, int size) {
-        throw new UnsupportedOperationException("任务列表尚未迁移");
+        return JdbcRows.page(jdbc, ANNOTATION_TASK, "annotation_task WHERE JSON_CONTAINS(annotator_ids, JSON_QUOTE(?))",
+                "published_at DESC, task_id", page, size, annotatorId);
     }
 
     @Override
     public PageResult<AnnotationTask> findAll(SystemType system, int page, int size) {
-        throw new UnsupportedOperationException("任务列表尚未迁移");
+        return JdbcRows.page(jdbc, ANNOTATION_TASK, "annotation_task WHERE (? IS NULL OR source_system=?)",
+                "published_at DESC, task_id", page, size, system == null ? null : system.name(), system == null ? null : system.name());
     }
 
     @Override
     public TaskProgress findProgress(String taskId) {
-        throw new UnsupportedOperationException("任务进度尚未迁移");
+        return jdbc.query("""
+                WITH task AS (
+                    SELECT task_id, annotator_ids, source_system, status FROM annotation_task WHERE task_id=?
+                ), ranked AS (
+                    SELECT r.round_id, ROW_NUMBER() OVER (PARTITION BY r.document_id ORDER BY
+                        (r.closed_at IS NULL) DESC,
+                        (r.closed_at IS NULL AND r.round_type = CASE WHEN t.status IN
+                            ('CUTTING_CONFIRMED','STRUCTURED_PENDING','CONFIRMED') THEN 'STRUCTURED' ELSE 'CUTTING' END) DESC,
+                        r.sequence_no DESC, r.opened_at DESC, r.round_id) AS position_no
+                    FROM task_round r JOIN task t ON t.task_id=r.task_id
+                ), selected AS (SELECT round_id FROM ranked WHERE position_no=1)
+                SELECT (SELECT annotator_ids FROM task) AS assigned_ids,
+                    (SELECT COUNT(DISTINCT s.annotator_id) FROM annotation_submission s
+                        JOIN selected r ON r.round_id=s.round_id CROSS JOIN task t
+                        WHERE s.active_slot=1 AND JSON_CONTAINS(t.annotator_ids,JSON_QUOTE(s.annotator_id))) AS submitted,
+                    (SELECT COUNT(DISTINCT d.round_id,d.conflict_id) FROM adjudication_decision d
+                        JOIN selected r ON r.round_id=d.round_id) AS conflicts,
+                    (SELECT COUNT(*) FROM final_version f JOIN selected r ON r.round_id=f.round_id
+                        WHERE f.version_type='FINAL') AS confirmed,
+                    (SELECT COALESCE(ROUND(AVG(a.score),1),0) FROM exercise_answer a JOIN task t
+                        ON t.task_id=a.exercise_id AND t.source_system='TEACHING') AS average_score
+                """, (rs, index) -> {
+                    List<String> assigned = JsonLists.decode(rs.getString("assigned_ids"), JsonLists.STRINGS);
+                    int expected = assigned == null ? 0 : (int) assigned.stream().distinct().count();
+                    int submitted = rs.getInt("submitted");
+                    return new TaskProgress(expected, submitted, expected - submitted,
+                            rs.getInt("conflicts"), rs.getInt("confirmed"), rs.getDouble("average_score"));
+                }, taskId).get(0);
     }
 
     @Override
     public void saveChangeLog(TaskChangeLog log) {
-        throw new UnsupportedOperationException("任务变更记录尚未迁移");
+        jdbc.update("""
+            INSERT INTO task_change_log (task_id, operator_id, changed_at, action, before_status, after_status, reason)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+                log.taskId(),
+                log.operatorId(),
+                log.time(),
+                log.action(),
+                log.beforeStatus() == null ? null : log.beforeStatus().name(),
+                log.afterStatus() == null ? null : log.afterStatus().name(),
+                log.reason());
     }
 }

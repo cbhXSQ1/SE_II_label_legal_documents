@@ -1,5 +1,6 @@
 package com.seii.legal.data.mysql;
 
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.seii.legal.common.enums.RoundType;
 import com.seii.legal.common.enums.SubmissionStatus;
 import com.seii.legal.data.entity.CutVersion;
@@ -33,6 +34,33 @@ public class JdbcAnnotationRepository implements AnnotationRepository {
             rs.getString("annotator_id"), rs.getObject("submitted_at", LocalDateTime.class),
             rs.getString("guide_version"), rs.getString("content"),
             SubmissionStatus.valueOf(rs.getString("status")), rs.getString("return_reason"));
+
+    private static final String CUT_SELECT = """
+            SELECT c.version_id, r.task_id, r.document_id, c.annotator_id, r.round_type,
+                   c.round_id, c.cut_points, c.paragraph_ids, c.saved_at
+            FROM cut_version c JOIN task_round r ON r.round_id = c.round_id
+            """;
+    private static final RowMapper<CutVersion> CUT_ROW = (rs, index) -> new CutVersion(
+            rs.getString("version_id"), rs.getString("task_id"), rs.getString("document_id"),
+            rs.getString("annotator_id"), RoundType.valueOf(rs.getString("round_type")), rs.getString("round_id"),
+            JsonLists.decode(rs.getString("cut_points"), JsonLists.STRINGS),
+            JsonLists.decode(rs.getString("paragraph_ids"), JsonLists.STRINGS),
+            rs.getObject("saved_at", LocalDateTime.class));
+    private static final TypeReference<List<Element>> ELEMENTS = new TypeReference<>() {};
+    private static final TypeReference<List<Relation>> RELATIONS = new TypeReference<>() {};
+
+    private static final RowMapper<Diagram> DIAGRAM = (rs, index) -> new Diagram(
+            rs.getString("diagram_id"), rs.getString("relation_version_id"),
+            JsonLists.decode(rs.getString("nodes"), JsonLists.STRINGS),
+            JsonLists.decode(rs.getString("edges"), JsonLists.STRINGS), rs.getString("layout"),
+            rs.getInt("version"), rs.getString("review_status"), rs.getString("created_by"),
+            rs.getObject("created_at", LocalDateTime.class));
+
+    private static final RowMapper<Draft> DRAFT = (rs, index) -> new Draft(
+            rs.getString("task_id"), rs.getString("document_id"), rs.getString("annotator_id"),
+            rs.getString("round_id"), rs.getString("cut_json"), rs.getString("elements_json"),
+            rs.getString("relations_json"), rs.getString("diagram_json"),
+            rs.getObject("saved_at", LocalDateTime.class));
 
     private final JdbcTemplate jdbc;
 
@@ -138,91 +166,207 @@ public class JdbcAnnotationRepository implements AnnotationRepository {
 
     @Override
     public String saveCutVersion(CutVersion version) {
-        throw new UnsupportedOperationException("切分版本尚未迁移");
+        String id = idOrNew(version.versionId());
+        try {
+            int inserted = jdbc.update("""
+                    INSERT INTO cut_version(version_id, round_id, annotator_id, cut_points, paragraph_ids, saved_at)
+                    SELECT ?, round_id, ?, ?, ?, ? FROM task_round
+                    WHERE round_id = ? AND task_id = ? AND document_id = ? AND round_type = ?
+                    """, id, version.annotatorId(), JsonLists.encode(version.cutPoints()),
+                    JsonLists.encode(version.paragraphIds()), version.savedAt(), version.roundId(),
+                    version.taskId(), version.documentId(), version.round().name());
+            if (inserted == 0) {
+                throw new DataConflictException("轮次与任务、文书或轮次类型不匹配");
+            }
+        } catch (DuplicateKeyException duplicate) {
+            throw new DataConflictException("切分版本标识重复");
+        }
+        return id;
     }
 
     @Override
     public Optional<CutVersion> findCutVersion(String versionId) {
-        throw new UnsupportedOperationException("切分版本尚未迁移");
+        return jdbc.query(CUT_SELECT + "WHERE c.version_id = ?", CUT_ROW, versionId).stream().findFirst();
     }
 
     @Override
     public Optional<CutVersion> findCutVersion(String taskId, String documentId, String annotatorId, RoundType round) {
-        throw new UnsupportedOperationException("切分版本尚未迁移");
+        return jdbc.query(CUT_SELECT + """
+                WHERE r.task_id = ? AND r.document_id = ? AND c.annotator_id <=> ?
+                  AND r.round_type = ? AND r.closed_at IS NULL
+                ORDER BY c.saved_at DESC, c.revision DESC LIMIT 1
+                """, CUT_ROW, taskId, documentId, annotatorId, round.name()).stream().findFirst();
     }
 
     @Override
     public Optional<CutVersion> findCutVersionByRound(String roundId, String annotatorId) {
-        throw new UnsupportedOperationException("切分版本尚未迁移");
+        return jdbc.query(CUT_SELECT + """
+                WHERE c.round_id = ? AND c.annotator_id <=> ?
+                ORDER BY c.saved_at DESC, c.revision DESC LIMIT 1
+                """, CUT_ROW, roundId, annotatorId).stream().findFirst();
     }
 
     @Override
     public String saveElements(String cutVersionId, List<Element> elements) {
-        throw new UnsupportedOperationException("要素尚未迁移");
+        String versionId = UUID.randomUUID().toString();
+        List<Element> snapshot = elements.stream().map(e -> new Element(
+                idOrNew(e.elementId()), cutVersionId, versionId, e.paragraph(), e.typeCode(), e.subtype(),
+                e.sequence(), e.startOffset(), e.endOffset(), e.proposition(), e.difficultQuestion(), e.content()
+        )).toList();
+        int inserted = jdbc.update("""
+                INSERT INTO element_version(version_id, cut_version_id, elements)
+                SELECT ?, version_id, ? FROM cut_version WHERE version_id = ?
+                """, versionId, JsonLists.encode(snapshot), cutVersionId);
+        if (inserted == 0) {
+            throw new DataConflictException("切分版本不存在");
+        }
+        return versionId;
     }
 
     @Override
     public List<Element> findElements(String cutVersionId) {
-        throw new UnsupportedOperationException("要素尚未迁移");
+        return readSnapshot("""
+                SELECT elements FROM element_version WHERE cut_version_id = ? ORDER BY revision DESC LIMIT 1
+                """, cutVersionId, ELEMENTS);
     }
 
     @Override
     public List<Element> findElementsByVersion(String elementVersionId) {
-        throw new UnsupportedOperationException("要素尚未迁移");
+        return readSnapshot("SELECT elements FROM element_version WHERE version_id = ?", elementVersionId, ELEMENTS);
     }
 
     @Override
     public Optional<String> findLatestElementVersion(String cutVersionId) {
-        throw new UnsupportedOperationException("要素尚未迁移");
+        return jdbc.queryForList("""
+                SELECT version_id FROM element_version WHERE cut_version_id = ? ORDER BY revision DESC LIMIT 1
+                """, String.class, cutVersionId).stream().findFirst();
     }
 
     @Override
     public String saveRelations(String elementVersionId, List<Relation> relations) {
-        throw new UnsupportedOperationException("关系尚未迁移");
+        String versionId = UUID.randomUUID().toString();
+        List<Relation> snapshot = relations.stream().map(r -> new Relation(
+                idOrNew(r.relationId()), elementVersionId, r.relationNo(), r.type(), r.elementIds(),
+                r.direction(), r.formalExpression(), r.nestingLevel()
+        )).toList();
+        int inserted = jdbc.update("""
+                INSERT INTO relation_version(version_id, element_version_id, relations)
+                SELECT ?, version_id, ? FROM element_version WHERE version_id = ?
+                """, versionId, JsonLists.encode(snapshot), elementVersionId);
+        if (inserted == 0) {
+            throw new DataConflictException("要素版本不存在");
+        }
+        return versionId;
     }
 
     @Override
     public List<Relation> findRelations(String elementVersionId) {
-        throw new UnsupportedOperationException("关系尚未迁移");
+        return readSnapshot("""
+                SELECT relations FROM relation_version WHERE element_version_id = ? ORDER BY revision DESC LIMIT 1
+                """, elementVersionId, RELATIONS);
     }
 
     @Override
     public List<Relation> findRelationsByVersion(String relationVersionId) {
-        throw new UnsupportedOperationException("关系尚未迁移");
+        return readSnapshot("SELECT relations FROM relation_version WHERE version_id = ?", relationVersionId, RELATIONS);
     }
 
     @Override
     public Optional<String> findLatestRelationVersion(String elementVersionId) {
-        throw new UnsupportedOperationException("关系尚未迁移");
+        return jdbc.queryForList("""
+                SELECT version_id FROM relation_version WHERE element_version_id = ? ORDER BY revision DESC LIMIT 1
+                """, String.class, elementVersionId).stream().findFirst();
+    }
+
+    private <T> List<T> readSnapshot(String sql, String id, TypeReference<List<T>> type) {
+        return jdbc.query(sql, (rs, index) -> JsonLists.decode(rs.getString(1), type), id)
+                .stream().findFirst().orElseGet(List::of);
+    }
+
+    private static String idOrNew(String id) {
+        return id == null || id.isBlank() ? UUID.randomUUID().toString() : id;
     }
 
     @Override
     public String saveDiagram(Diagram diagram) {
-        throw new UnsupportedOperationException("图示尚未迁移");
+        String id = JdbcRows.id(diagram.diagramId());
+        jdbc.update("""
+            INSERT INTO annotation_diagram (diagram_id, relation_version_id, nodes, edges, layout, version, review_status, created_by, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON DUPLICATE KEY UPDATE relation_version_id = VALUES(relation_version_id),
+                                    nodes = VALUES(nodes),
+                                    edges = VALUES(edges),
+                                    layout = VALUES(layout),
+                                    version = VALUES(version),
+                                    review_status = VALUES(review_status),
+                                    created_by = VALUES(created_by),
+                                    created_at = VALUES(created_at)
+            """,
+                id,
+                diagram.relationVersionId(),
+                JsonLists.encode(diagram.nodes()),
+                JsonLists.encode(diagram.edges()),
+                diagram.layout(),
+                diagram.version(),
+                diagram.reviewStatus(),
+                diagram.createdBy(),
+                diagram.createdAt());
+        return id;
     }
 
     @Override
     public Optional<Diagram> findDiagram(String diagramId) {
-        throw new UnsupportedOperationException("图示尚未迁移");
+        return jdbc.query("SELECT * FROM annotation_diagram WHERE diagram_id=?", DIAGRAM, diagramId).stream().findFirst();
     }
 
     @Override
     public Optional<Diagram> findDiagramByRelationVersion(String relationVersionId) {
-        throw new UnsupportedOperationException("图示尚未迁移");
+        return jdbc.query("SELECT * FROM annotation_diagram WHERE relation_version_id=? ORDER BY version DESC, created_at DESC, diagram_id LIMIT 1", DIAGRAM, relationVersionId).stream().findFirst();
     }
 
     @Override
+    @Transactional
     public void saveDraft(Draft draft) {
-        throw new UnsupportedOperationException("草稿尚未迁移");
+        var open = jdbc.queryForList("""
+                SELECT round_id FROM task_round WHERE round_id=? AND task_id=? AND document_id=?
+                  AND closed_at IS NULL FOR SHARE
+                """, String.class, draft.roundId(), draft.taskId(), draft.documentId());
+        if (open.isEmpty()) throw new DataConflictException("轮次不存在、已关闭或与文书不匹配");
+        jdbc.update("""
+            INSERT INTO annotation_draft (task_id, document_id, annotator_id, round_id, cut_json, elements_json, relations_json, diagram_json, saved_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON DUPLICATE KEY UPDATE task_id = VALUES(task_id),
+                                    document_id = VALUES(document_id),
+                                    cut_json = VALUES(cut_json),
+                                    elements_json = VALUES(elements_json),
+                                    relations_json = VALUES(relations_json),
+                                    diagram_json = VALUES(diagram_json),
+                                    saved_at = VALUES(saved_at)
+            """,
+                draft.taskId(),
+                draft.documentId(),
+                draft.annotatorId(),
+                draft.roundId(),
+                draft.cutJson(),
+                draft.elementsJson(),
+                draft.relationsJson(),
+                draft.diagramJson(),
+                draft.savedAt());
     }
 
     @Override
     public Optional<Draft> findDraft(String taskId, String documentId, String annotatorId) {
-        throw new UnsupportedOperationException("草稿尚未迁移");
+        return jdbc.query("""
+                SELECT d.* FROM annotation_draft d WHERE d.annotator_id=? AND d.round_id=(
+                    SELECT r.round_id FROM task_round r LEFT JOIN annotation_task t ON t.task_id=r.task_id
+                    WHERE r.task_id=? AND r.document_id=? AND r.closed_at IS NULL
+                    ORDER BY (r.round_type = CASE WHEN t.status IN ('CUTTING_CONFIRMED','STRUCTURED_PENDING','CONFIRMED')
+                            THEN 'STRUCTURED' ELSE 'CUTTING' END) DESC, r.opened_at DESC LIMIT 1)
+                """, DRAFT, annotatorId, taskId, documentId).stream().findFirst();
     }
 
     @Override
     public Optional<Draft> findDraftByRound(String roundId, String annotatorId) {
-        throw new UnsupportedOperationException("草稿尚未迁移");
+        return jdbc.query("SELECT * FROM annotation_draft WHERE round_id=? AND annotator_id=?", DRAFT, roundId, annotatorId).stream().findFirst();
     }
 }
