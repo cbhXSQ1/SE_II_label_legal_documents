@@ -1,5 +1,5 @@
 <script setup>
-import { ref, onMounted } from 'vue'
+import { ref, reactive, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import { teacherApi } from '@/api'
 
@@ -12,6 +12,13 @@ const detailLoading = ref(false)
 const feedback = ref('')
 const score = ref(null)
 const saving = ref(false)
+const page = ref(1)
+const size = ref(20)
+const total = ref(0)
+const classes = ref([])
+const exerciseOptions = ref([])
+const filters = reactive({ classId: '', exerciseId: '', studentId: '' })
+let loadSeq = 0
 
 const SECTION_LABELS = { cut: '切分', element: '要素', relation: '关系', diagram: '图示' }
 function formatTime(value) {
@@ -42,11 +49,47 @@ function formatAnswer(value) {
 }
 
 async function load() {
+  const seq = ++loadSeq
   loading.value = true
   try {
-    const page = await teacherApi.answers()
-    list.value = page.records || page.answers || []
-  } catch (e) { /* 拦截器已提示 */ } finally { loading.value = false }
+    const params = { page: page.value, size: size.value }
+    if (filters.classId) params.classId = filters.classId
+    if (filters.exerciseId) params.exerciseId = filters.exerciseId
+    if (filters.studentId.trim()) params.studentId = filters.studentId.trim()
+    const result = await teacherApi.answers(params)
+    if (seq !== loadSeq) return
+    list.value = result.records || result.answers || []
+    total.value = Number(result.total) || list.value.length
+  } catch (e) {
+    if (seq === loadSeq) {
+      list.value = []
+      total.value = 0
+    }
+  } finally {
+    if (seq === loadSeq) loading.value = false
+  }
+}
+async function loadOptions() {
+  try {
+    classes.value = (await teacherApi.classes()) || []
+  } catch (e) { /* 拦截器已提示 */ }
+  try {
+    exerciseOptions.value = (await teacherApi.exercises({ page: 1, size: 200 })).records || []
+  } catch (e) { /* 拦截器已提示 */ }
+}
+function applyFilters() {
+  page.value = 1
+  load()
+}
+function resetFilters() {
+  filters.classId = ''
+  filters.exerciseId = ''
+  filters.studentId = ''
+  applyFilters()
+}
+function onSizeChange() {
+  page.value = 1
+  load()
 }
 async function openFeedback(row) {
   current.value = row
@@ -106,6 +149,8 @@ async function onSave() {
     }
     ElMessage.success('已保存反馈')
     dialogVisible.value = false
+    // 反馈后回到第一页，保证列表/状态刷新后可见
+    page.value = 1
     await load()
   } catch (e) {
     // 保存失败时保持弹窗打开，方便教师修改后重试；错误提示由拦截器统一给出。
@@ -113,12 +158,64 @@ async function onSave() {
     saving.value = false
   }
 }
-onMounted(load)
+onMounted(() => {
+  loadOptions()
+  load()
+})
 </script>
 
 <template>
   <el-card shadow="never" v-loading="loading">
     <template #header><span class="title">教师反馈（本班作答记录）</span></template>
+    <el-form inline class="filters">
+      <el-form-item label="班级">
+        <el-select
+          v-model="filters.classId"
+          clearable
+          placeholder="全部班级"
+          style="width: 170px;"
+          @change="applyFilters"
+        >
+          <el-option
+            v-for="c in classes"
+            :key="c.classId || c.id"
+            :label="c.name || c.classCode || c.code"
+            :value="c.classId || c.id"
+          />
+        </el-select>
+      </el-form-item>
+      <el-form-item label="练习任务">
+        <el-select
+          v-model="filters.exerciseId"
+          clearable
+          filterable
+          placeholder="全部任务"
+          style="width: 220px;"
+          @change="applyFilters"
+        >
+          <el-option
+            v-for="e in exerciseOptions"
+            :key="e.exerciseId || e.id"
+            :label="e.name"
+            :value="e.exerciseId || e.id"
+          />
+        </el-select>
+      </el-form-item>
+      <el-form-item label="学生ID">
+        <el-input
+          v-model="filters.studentId"
+          clearable
+          placeholder="可选"
+          style="width: 140px;"
+          @keyup.enter="applyFilters"
+          @clear="applyFilters"
+        />
+      </el-form-item>
+      <el-form-item>
+        <el-button type="primary" @click="applyFilters">查询</el-button>
+        <el-button @click="resetFilters">重置</el-button>
+      </el-form-item>
+    </el-form>
     <el-table :data="list" empty-text="暂无作答记录">
       <el-table-column prop="student" label="学生" width="100" />
       <el-table-column prop="task" label="任务" min-width="180" />
@@ -133,6 +230,18 @@ onMounted(load)
         </template>
       </el-table-column>
     </el-table>
+    <div class="pager">
+      <el-pagination
+        v-model:current-page="page"
+        v-model:page-size="size"
+        :total="total"
+        :page-sizes="[20, 50, 100]"
+        layout="total, sizes, prev, pager, next, jumper"
+        background
+        @current-change="load"
+        @size-change="onSizeChange"
+      />
+    </div>
   </el-card>
 
   <el-dialog
@@ -204,7 +313,15 @@ onMounted(load)
   </el-dialog>
 </template>
 
-<style scoped>.title { font-weight: 600; } .mb { margin-bottom: 12px; }</style>
+<style scoped>
+.title { font-weight: 600; }
+.mb { margin-bottom: 12px; }
+.filters { margin-bottom: 4px; }
+.pager { display: flex; justify-content: flex-end; margin-top: 14px; overflow-x: auto; }
+@media (max-width: 600px) {
+  .pager { justify-content: center; }
+}
+</style>
 <style>
 .feedback-form { display: flex; flex-direction: column; gap: 12px; }
 .feedback-form .score-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }

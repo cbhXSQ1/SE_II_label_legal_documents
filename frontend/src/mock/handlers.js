@@ -884,7 +884,9 @@ function teacherSaveQuestion(ctx) {
 function teacherExercises(ctx) {
   const r = requireSession(ctx)
   if (r.fail) return fail(r.message)
-  return ok(page(ctx.db.exercises.filter((e) => e.teacherId === r.session.accountId)))
+  const { page: rawPage, size: rawSize } = ctx.params || {}
+  const list = ctx.db.exercises.filter((e) => e.teacherId === r.session.accountId)
+  return ok(page(list, Math.max(1, Number(rawPage) || 1), Math.max(1, Number(rawSize) || 20)))
 }
 function teacherSaveExercise(ctx) {
   const r = requireSession(ctx)
@@ -967,23 +969,33 @@ function teacherFeedback(ctx) {
 function teacherAnswers(ctx) {
   const r = requireSession(ctx)
   if (r.fail) return fail(r.message)
-  const list = ctx.db.answers.map((a) => {
-    const student = ctx.db.accounts.find((x) => x.id === a.studentId)
-    const exercise = ctx.db.exercises.find((x) => x.id === a.exerciseId)
-    return {
-      id: a.id,
-      answerId: a.answerId || a.id,
-      studentId: a.studentId,
-      student: student ? student.name : a.studentId,
-      exerciseId: a.exerciseId,
-      exercise: exercise ? exercise.name : a.exerciseId,
-      task: exercise ? exercise.name : a.exerciseId,
-      submittedAt: a.submittedAt,
-      score: a.score,
-      status: a.status
-    }
-  })
-  return ok({ records: list, total: list.length, page: 1, size: list.length || 20 })
+  const { classId, exerciseId, studentId, page: rawPage, size: rawSize } = ctx.params || {}
+  const rows = ctx.db.answers
+    .filter((a) => !exerciseId || a.exerciseId === exerciseId)
+    .filter((a) => !studentId || a.studentId === studentId)
+    .filter((a) => {
+      if (!classId) return true
+      const exercise = ctx.db.exercises.find((x) => x.id === a.exerciseId)
+      return !!exercise && exercise.classId === classId
+    })
+    .map((a) => {
+      const student = ctx.db.accounts.find((x) => x.id === a.studentId)
+      const exercise = ctx.db.exercises.find((x) => x.id === a.exerciseId)
+      return {
+        id: a.id,
+        answerId: a.answerId || a.id,
+        studentId: a.studentId,
+        student: student ? student.name : a.studentId,
+        exerciseId: a.exerciseId,
+        exercise: exercise ? exercise.name : a.exerciseId,
+        task: exercise ? exercise.name : a.exerciseId,
+        submittedAt: a.submittedAt,
+        score: a.score,
+        status: a.status
+      }
+    })
+    .sort((a, b) => String(b.submittedAt || '').localeCompare(String(a.submittedAt || '')))
+  return ok(page(rows, Math.max(1, Number(rawPage) || 1), Math.max(1, Number(rawSize) || 20)))
 }
 
 // —— 学生 ——
