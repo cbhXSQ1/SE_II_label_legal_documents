@@ -5,6 +5,9 @@ import { describeIdentity, accountOptions, makeSession, requireSession } from '.
 const ok = (data, allowedActions = []) => ({ success: true, message: '成功', data, allowedActions })
 const fail = (message) => ({ success: false, message, data: null, allowedActions: [] })
 
+// 真实可打开的 xlsx 模板（与后端 /teaching-admin/import/template 的表头和列顺序一致）
+const TEACHING_IMPORT_TEMPLATE_BASE64 = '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'
+
 function now() {
   const d = new Date()
   const p = (n) => String(n).padStart(2, '0')
@@ -30,6 +33,41 @@ function findGuideVersion(db, version) {
 // 标注记录按“账号:任务:文书”隔离；同时兼容旧种子里的“任务:文书”键
 function annotationKey(session, taskId, documentId) {
   return `${session.accountId}:${taskId}:${documentId}`
+}
+
+// 与后端 AllowedActionResolver 保持一致的标注员动作
+const ANNOTATOR_ACTIONS = {
+  DRAFT: [],
+  PUBLISHED: ['阅读指南', '保存草稿', '提交切分'],
+  CUTTING_PENDING: ['查看已提交切分'],
+  CUTTING_CONFIRMED: ['保存草稿', '提交结构化标注'],
+  STRUCTURED_PENDING: ['查看已提交标注'],
+  REOPENED: ['继续修改并重新提交'],
+  CONFIRMED: ['查看最终版本'],
+  WITHDRAWN: []
+}
+const ARBITER_ACTIONS = {
+  DRAFT: [],
+  PUBLISHED: ['查看进度'],
+  CUTTING_PENDING: ['比对标注', '裁定冲突', '确认统一切分'],
+  CUTTING_CONFIRMED: ['查看统一切分'],
+  STRUCTURED_PENDING: ['比对标注', '裁定冲突', '图示审查', '确认最终版本'],
+  REOPENED: ['查看历史裁定'],
+  CONFIRMED: ['查看最终版本'],
+  WITHDRAWN: []
+}
+function actionsFor(identity, status) {
+  if (identity === 'ANNOTATOR') return ANNOTATOR_ACTIONS[status] || []
+  if (identity === 'ARBITER') return ARBITER_ACTIONS[status] || []
+  return []
+}
+// 与后端 roundOrder/当前轮次推导一致：切分完成后进入结构化轮
+function roundTypeOf(status) {
+  return ['CUTTING_CONFIRMED', 'STRUCTURED_PENDING', 'CONFIRMED'].includes(status)
+    ? 'STRUCTURED' : 'CUTTING'
+}
+function writableStatus(status) {
+  return status === 'PUBLISHED' || status === 'CUTTING_CONFIRMED'
 }
 
 function taskAnnotationRows(db, taskId) {
@@ -238,15 +276,23 @@ function loadAnnotation(ctx) {
     data = ctx.db.buildAnnotation(ctx.db.docSegmentsOf(documentId))
   }
   const content = JSON.parse(JSON.stringify(data))
-  return ok({ content, submitted: !!(data && data.submitted), round: 'STRUCTURED' })
+  const task = ctx.db.tasks.find((t) => t.id === taskId)
+  return ok(
+    { content, submitted: !!(data && data.submitted), round: roundTypeOf(task?.status) },
+    actionsFor(r.session.identity, task?.status)
+  )
 }
 
 function saveDraft(ctx) {
   const r = requireSession(ctx)
   if (r.fail) return fail(r.message)
   const { taskId, documentId, pieces, segments, relations, diagram } = ctx.body || {}
+  const task = ctx.db.tasks.find((t) => t.id === taskId)
+  if (!task) return fail('任务不存在')
+  if (!writableStatus(task.status)) return fail('当前任务状态不能保存草稿')
   const key = annotationKey(r.session, taskId, documentId)
-  const prev = ctx.db.annotations[key] || {}
+  const prev = ctx.db.annotations[key] || ctx.db.annotations[taskId + ':' + documentId] || {}
+  if (prev.submitted) return fail('本轮已经提交')
   ctx.db.annotations[key] = {
     ...prev, pieces, segments, relations, diagram,
     annotatorId: r.session.accountId, updatedAt: now()
@@ -257,16 +303,24 @@ function saveDraft(ctx) {
 function submit(ctx) {
   const r = requireSession(ctx)
   if (r.fail) return fail(r.message)
-  const { taskId, documentId, pieces, segments, relations, diagram } = ctx.body || {}
+  const { taskId, documentId, pieces, segments, relations, diagram, round } = ctx.body || {}
+  const task = ctx.db.tasks.find((t) => t.id === taskId)
+  if (!task) return fail('任务不存在')
+  if (!writableStatus(task.status)) return fail('当前任务状态不能提交')
+  if (!Array.isArray(segments) || segments.length === 0) return fail('未完成项：尚未切分')
   const key = annotationKey(r.session, taskId, documentId)
   const prev = ctx.db.annotations[key] || {}
   const submittedAt = now()
+  const roundType = round === 'STRUCTURED' ? 'STRUCTURED' : 'CUTTING'
   ctx.db.annotations[key] = {
     ...prev, pieces, segments, relations, diagram,
     annotatorId: r.session.accountId,
-    submitted: true, submittedAt, submissionId: 'sub' + Date.now()
+    submitted: true, submittedAt, round: roundType, submissionId: 'sub' + Date.now()
   }
-  return ok({ submissionId: ctx.db.annotations[key].submissionId, submittedAt }, ['查看最终版本'])
+  return ok(
+    { submissionId: ctx.db.annotations[key].submissionId, submittedAt, round: roundType },
+    roundType === 'CUTTING' ? ['查看已提交切分'] : ['查看已提交标注']
+  )
 }
 
 // —— 标注指南确认（ANNO-01 / ANNO-02）——
@@ -1042,6 +1096,30 @@ function teachingAdminImport(ctx) {
   if (r.fail) return fail(r.message)
   return ok({ importId: 'im' + Date.now(), classCount: 1, studentCount: 2, duplicateStudentNos: [], missingRows: [], unmatchedTeachers: [] })
 }
+function teachingAdminPreview(ctx) {
+  const r = requireSession(ctx)
+  if (r.fail) return fail(r.message)
+  const cls = (ctx.db.classes && ctx.db.classes[0]) || { code: '测试2601', name: '测试2601班', term: '2026-2027-1' }
+  const rows = [
+    { row: 2, classNo: cls.code, className: cls.name, term: cls.term, teacherNo: 'T001', studentNo: '2026001', name: '张三', valid: true, reason: '' },
+    { row: 3, classNo: cls.code, className: cls.name, term: cls.term, teacherNo: 'T001', studentNo: '2026002', name: '李四', valid: true, reason: '' }
+  ]
+  return ok({
+    classCount: 1,
+    studentCount: rows.length,
+    failedRowCount: 0,
+    duplicateStudentNos: [],
+    missingRows: [],
+    unmatchedTeachers: [],
+    unmatchedTeacherRows: [],
+    rows
+  })
+}
+function teachingAdminTemplate(ctx) {
+  const r = requireSession(ctx)
+  if (r.fail) return fail(r.message)
+  return ok({ fileName: '班级学生导入模板.xlsx', contentBase64: TEACHING_IMPORT_TEMPLATE_BASE64 })
+}
 function teachingAdminImportResult(ctx) {
   const r = requireSession(ctx)
   if (r.fail) return fail(r.message)
@@ -1148,6 +1226,8 @@ const routes = [
   ['get', '/student/answer/:id', studentAnswerDetail],
   ['get', '/student/learning', studentLearning],
   ['post', '/teaching-admin/import', teachingAdminImport],
+  ['post', '/teaching-admin/import/preview', teachingAdminPreview],
+  ['get', '/teaching-admin/import/template', teachingAdminTemplate],
   ['get', '/teaching-admin/import/:id/result', teachingAdminImportResult],
   ['get', '/teaching-admin/classes', teachingAdminClasses],
   ['get', '/teaching-admin/accounts', teachingAdminAccounts],
@@ -1173,6 +1253,7 @@ const ROLE_MAP = {
   '/student/answer/:id': ['STUDENT'], '/student/learning': ['STUDENT'],
   // 教学管理
   '/teaching-admin/import': ['TEACHING_ADMIN'], '/teaching-admin/import/:id/result': ['TEACHING_ADMIN'],
+  '/teaching-admin/import/preview': ['TEACHING_ADMIN'], '/teaching-admin/import/template': ['TEACHING_ADMIN'],
   '/teaching-admin/classes': ['TEACHING_ADMIN'], '/teaching-admin/accounts': ['TEACHING_ADMIN'],
   '/teaching-admin/applications': ['TEACHING_ADMIN'], '/teaching-admin/applications/review': ['TEACHING_ADMIN'],
   // 任务
