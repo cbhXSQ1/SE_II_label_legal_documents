@@ -206,6 +206,7 @@ onMounted(load)
         <el-radio-group v-model="exportForm.dataFormat">
           <el-radio value="Excel">Excel</el-radio>
           <el-radio value="JSON">JSON</el-radio>
+          <el-radio value="两者">两者</el-radio>
         </el-radio-group>
       </el-form-item>
       <el-form-item v-if="exportForm.content !== '标注数据'" label="图示格式">
@@ -232,7 +233,7 @@ onMounted(load)
         type="info"
         :closable="false"
         show-icon
-        title="上传此前导出的 ZIP 文件，系统会解析并校验后生成新的任务草稿；校验失败时不会做部分导入。"
+        title="上传此前导出的 ZIP 文件，系统会解析并校验后生成新的任务草稿；校验失败时不会做部分导入。同一导出包只能导入一次。"
         class="mb"
       />
       <el-upload

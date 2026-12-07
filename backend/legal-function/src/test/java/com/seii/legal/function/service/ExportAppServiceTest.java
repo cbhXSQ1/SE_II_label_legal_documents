@@ -5,6 +5,7 @@ import com.seii.legal.common.enums.DataScope;
 import com.seii.legal.common.enums.IdentityType;
 import com.seii.legal.common.enums.LoginUser;
 import com.seii.legal.common.enums.RoundType;
+import com.seii.legal.common.enums.SubmissionStatus;
 import com.seii.legal.common.enums.SystemType;
 import com.seii.legal.common.enums.TaskStatus;
 import com.seii.legal.common.enums.VersionType;
@@ -13,8 +14,11 @@ import com.seii.legal.common.result.AppResult;
 import com.seii.legal.data.entity.Account;
 import com.seii.legal.data.entity.AdjudicationRecord;
 import com.seii.legal.data.entity.AnnotationTask;
+import com.seii.legal.data.entity.CutVersion;
+import com.seii.legal.data.entity.Diagram;
 import com.seii.legal.data.entity.DiagramReview;
 import com.seii.legal.data.entity.Document;
+import com.seii.legal.data.entity.Element;
 import com.seii.legal.data.entity.ExpertQuestion;
 import com.seii.legal.data.entity.ExpertReply;
 import com.seii.legal.data.entity.ExportFile;
@@ -23,14 +27,17 @@ import com.seii.legal.data.entity.FinalVersion;
 import com.seii.legal.data.entity.GuideVersion;
 import com.seii.legal.data.entity.ImportPreviewRecord;
 import com.seii.legal.data.entity.ReadingRecord;
+import com.seii.legal.data.entity.Relation;
 import com.seii.legal.data.entity.Role;
 import com.seii.legal.data.entity.StoredFile;
+import com.seii.legal.data.entity.Submission;
 import com.seii.legal.data.entity.TaskAssignment;
 import com.seii.legal.data.entity.TaskChangeLog;
 import com.seii.legal.data.entity.TaskProgress;
 import com.seii.legal.data.entity.TaskRound;
 import com.seii.legal.data.repository.AccountRepository;
 import com.seii.legal.data.repository.AdjudicationRepository;
+import com.seii.legal.data.repository.AnnotationRepository;
 import com.seii.legal.data.repository.DocumentRepository;
 import com.seii.legal.data.repository.ExportRepository;
 import com.seii.legal.data.repository.FileRepository;
@@ -49,6 +56,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -74,11 +82,12 @@ class ExportAppServiceTest {
     private final FakeExportRepository exports = new FakeExportRepository();
     private final FakeFileRepository files = new FakeFileRepository();
     private final FakeAdjudicationRepository adjudications = new FakeAdjudicationRepository();
+    private final FakeAnnotationRepository annotations = new FakeAnnotationRepository();
     private final FakeDocumentRepository documents = new FakeDocumentRepository();
     private final FakeGuideRepository guides = new FakeGuideRepository();
     private final FakeExportRule rule = new FakeExportRule();
     private final ExportAppService service = new ExportAppService(
-            sessions, accounts, identities, tasks, exports, files, adjudications,
+            sessions, accounts, identities, tasks, exports, files, adjudications, annotations,
             documents, guides, rule);
 
     @Test
@@ -165,6 +174,71 @@ class ExportAppServiceTest {
     }
 
     @Test
+    void createPassesRealAnnotationDataToPackage() {
+        login("u-mgr", IdentityType.TASK_MANAGER);
+        task("t1", "u-mgr", TaskStatus.CONFIRMED, "d1");
+        adjudications.finalVersions.put("t1|d1", finalVersion("t1", "d1"));
+        annotations.submissionsByRound.put("r1", List.of(new Submission(
+                "s1", "t1", "d1", RoundType.STRUCTURED, "r1", "a1", NOW, "v1",
+                "{}", SubmissionStatus.SUBMITTED, null)));
+        annotations.cutVersions.put("c1", new CutVersion(
+                "c1", "t1", "d1", "a1", RoundType.STRUCTURED, "r1",
+                List.of("10"), List.of("p1"), NOW));
+        annotations.elements.put("e1", List.of(new Element(
+                "elem1", "c1", "e1", "p1", "PROPOSITION", "主张", 1, 10, 20, true, null, "内容")));
+        annotations.relations.put("rel1", List.of(new Relation(
+                "rel-1", "rel1", "1", "SUPPORT", List.of("elem1"), "正向", "expr", 1)));
+        annotations.diagrams.put("dg1", new Diagram(
+                "dg1", "rel1", List.of("n1"), List.of("e1"), "{}", 1, "APPROVED", "a1", NOW));
+
+        AppResult<ExportResult> result = service.create("cred",
+                new ExportCommand("t1", "两者", "Both", "PNG", "out.zip", "req-data"));
+
+        assertTrue(result.success());
+        ExportRule.ExportPackageContext context = rule.lastContext;
+        assertNotNull(context);
+        assertEquals(1, context.submissions().size());
+        assertEquals("s1", context.submissions().get(0).submissionId());
+        assertNotNull(context.cutVersion());
+        assertEquals("c1", context.cutVersion().versionId());
+        assertEquals(1, context.elements().size());
+        assertEquals("elem1", context.elements().get(0).elementId());
+        assertEquals(1, context.relations().size());
+        assertEquals("rel-1", context.relations().get(0).relationId());
+        assertNotNull(context.diagram());
+        assertEquals("dg1", context.diagram().diagramId());
+    }
+
+    @Test
+    void createFillsMissingVersionIdsFromRepositories() {
+        login("u-mgr", IdentityType.TASK_MANAGER);
+        task("t1", "u-mgr", TaskStatus.CONFIRMED, "d1");
+        adjudications.finalVersions.put("t1|d1", new FinalVersion(
+                "fv-t1", "t1", "d1", "r1", VersionType.FINAL, null, null, null, null,
+                "v1", "u-arb", NOW, "CONFIRMED"));
+        annotations.cutVersions.put("c1", new CutVersion(
+                "c1", "t1", "d1", "a1", RoundType.STRUCTURED, "r1",
+                List.of("10"), List.of("p1"), NOW));
+        annotations.elements.put("e1", List.of(new Element(
+                "elem1", "c1", "e1", "p1", "PROPOSITION", "主张", 1, 10, 20, true, null, "内容")));
+        annotations.relations.put("rel1", List.of(new Relation(
+                "rel-1", "rel1", "1", "SUPPORT", List.of("elem1"), "正向", "expr", 1)));
+        annotations.diagrams.put("dg1", new Diagram(
+                "dg1", "rel1", List.of("n1"), List.of("e1"), "{}", 1, "APPROVED", "a1", NOW));
+
+        AppResult<ExportResult> result = service.create("cred",
+                new ExportCommand("t1", "标注数据", "JSON", "PNG", "out.zip", "req-fallback"));
+
+        assertTrue(result.success());
+        ExportRule.ExportPackageContext context = rule.lastContext;
+        assertNotNull(context);
+        assertEquals("c1", context.version().cutVersionId());
+        assertEquals("e1", context.version().elementVersionId());
+        assertEquals("rel1", context.version().relationVersionId());
+        assertEquals("dg1", context.version().diagramId());
+    }
+
+    @Test
     void createRejectsMissingRequestId() {
         login("u-mgr", IdentityType.TASK_MANAGER);
         task("t1", "u-mgr", TaskStatus.CONFIRMED, "d1");
@@ -248,10 +322,52 @@ class ExportAppServiceTest {
     }
 
     @Test
+    void importRejectsAlreadyImportedPackage() {
+        login("u-mgr", IdentityType.TASK_MANAGER);
+        files.files.put("f1", storedFile("f1"));
+        rule.preview = preview("fp-1");
+        exports.fingerprints.add("fp-1");
+
+        AppResult<ImportResult> result = service.importFile("cred", new ImportCommand("f1"));
+
+        assertFalse(result.success());
+        assertEquals("该导出包已经导入过", result.message());
+        assertEquals(0, tasks.saveCalls);
+        assertNull(tasks.lastSaved);
+    }
+
+    @Test
+    void importClaimsFingerprintAndBindsCreatedTask() {
+        login("u-mgr", IdentityType.TASK_MANAGER);
+        files.files.put("f1", storedFile("f1"));
+        rule.preview = preview("fp-2");
+
+        AppResult<ImportResult> result = service.importFile("cred", new ImportCommand("f1"));
+
+        assertTrue(result.success());
+        assertTrue(exports.fingerprints.contains("fp-2"));
+        assertEquals("t-import", exports.boundTaskIds.get("fp-2"));
+        assertEquals(1, tasks.saveCalls);
+    }
+
+    @Test
+    void importRejectsPackageWithoutFingerprint() {
+        login("u-mgr", IdentityType.TASK_MANAGER);
+        files.files.put("f1", storedFile("f1"));
+        rule.preview = new ExportRule.ImportPreview("导入任务", 1, 1, true, List.of());
+
+        AppResult<ImportResult> result = service.importFile("cred", new ImportCommand("f1"));
+
+        assertFalse(result.success());
+        assertTrue(result.message().contains("去重标识"));
+        assertEquals(0, tasks.saveCalls);
+    }
+
+    @Test
     void importSavesNewDraftWhenAllRowsValid() {
         login("u-mgr", IdentityType.TASK_MANAGER);
         files.files.put("f1", storedFile("f1"));
-        rule.preview = new ExportRule.ImportPreview("导入任务", 2, 2, true, List.of());
+        rule.preview = preview("fp-valid");
 
         AppResult<ImportResult> result = service.importFile("cred", new ImportCommand("f1"));
 
@@ -277,7 +393,7 @@ class ExportAppServiceTest {
                 "期末练习", 1, 1, false, List.of(),
                 "t1", "v1.1", "v1.2", "d1", "判决书",
                 List.of("d1"), List.of("a1"), List.of("张三"), "u-arb", "李四",
-                "2026-11-28T10:00:00", List.of("指南版本不一致：导出包为 v1.1，当前为 v1.2"));
+                "2026-11-28T10:00:00", List.of("指南版本不一致：导出包为 v1.1，当前为 v1.2"), "fp-meta");
 
         AppResult<ImportResult> result = service.importFile("cred", new ImportCommand("f1"));
 
@@ -353,6 +469,13 @@ class ExportAppServiceTest {
 
     private static StoredFile storedFile(String fileId) {
         return new StoredFile(fileId, "import.zip", "ZIP", new byte[]{1, 2, 3}, "u-mgr", NOW, "EXPORT", null);
+    }
+
+    private static ExportRule.ImportPreview preview(String fingerprint) {
+        return new ExportRule.ImportPreview("导入任务", 1, 1, true, List.of(),
+                "t1", "v1.2", "v1.2", "doc1", "判决书", List.of("doc1"),
+                List.of("a1"), List.of("张三"), null, null,
+                "2026-12-01T10:00:00", List.of(), fingerprint);
     }
 
     private static final class FakeSessionRepository implements SessionRepository {
@@ -549,6 +672,8 @@ class ExportAppServiceTest {
     }
 
     private static final class FakeExportRepository implements ExportRepository {
+        private final Set<String> fingerprints = new HashSet<>();
+        private final Map<String, String> boundTaskIds = new HashMap<>();
         private List<ExportRecord> records = List.of();
         private ExportRecord lastRecord;
         private ExportFile lastFile;
@@ -586,6 +711,25 @@ class ExportAppServiceTest {
         public void deleteImportPreview(String taskId) {
             throw new UnsupportedOperationException();
         }
+
+        @Override
+        public boolean importFingerprintExists(String fingerprint) {
+            return fingerprints.contains(fingerprint);
+        }
+
+        @Override
+        public boolean claimImportFingerprint(
+                String fingerprint, String importerId, String sourceFileId, java.time.LocalDateTime time) {
+            return fingerprints.add(fingerprint);
+        }
+
+        @Override
+        public void bindImportFingerprint(String fingerprint, String taskId) {
+            if (!fingerprints.contains(fingerprint)) {
+                throw new IllegalStateException("fingerprint not claimed");
+            }
+            boundTaskIds.put(fingerprint, taskId);
+        }
     }
 
     private static final class FakeFileRepository implements FileRepository {
@@ -609,6 +753,133 @@ class ExportAppServiceTest {
 
         @Override
         public void delete(String fileId) {
+            throw new UnsupportedOperationException();
+        }
+    }
+
+    private static final class FakeAnnotationRepository implements AnnotationRepository {
+        private final Map<String, List<Submission>> submissionsByRound = new HashMap<>();
+        private final Map<String, CutVersion> cutVersions = new HashMap<>();
+        private final Map<String, List<Element>> elements = new HashMap<>();
+        private final Map<String, List<Relation>> relations = new HashMap<>();
+        private final Map<String, Diagram> diagrams = new HashMap<>();
+
+        @Override
+        public String saveCutVersion(CutVersion version) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public Optional<CutVersion> findCutVersion(String versionId) {
+            return Optional.ofNullable(cutVersions.get(versionId));
+        }
+
+        @Override
+        public Optional<CutVersion> findCutVersion(
+                String taskId, String documentId, String annotatorId, RoundType round) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public Optional<CutVersion> findCutVersionByRound(String roundId, String annotatorId) {
+            return cutVersions.values().stream()
+                    .filter(cut -> roundId.equals(cut.roundId()))
+                    .findFirst();
+        }
+
+        @Override
+        public String saveElements(String cutVersionId, List<Element> snapshot) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public List<Element> findElements(String cutVersionId) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public List<Element> findElementsByVersion(String elementVersionId) {
+            return elements.getOrDefault(elementVersionId, List.of());
+        }
+
+        @Override
+        public Optional<String> findLatestElementVersion(String cutVersionId) {
+            return elements.keySet().stream().findFirst();
+        }
+
+        @Override
+        public String saveRelations(String elementVersionId, List<Relation> snapshot) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public List<Relation> findRelations(String elementVersionId) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public List<Relation> findRelationsByVersion(String relationVersionId) {
+            return relations.getOrDefault(relationVersionId, List.of());
+        }
+
+        @Override
+        public Optional<String> findLatestRelationVersion(String elementVersionId) {
+            return relations.keySet().stream().findFirst();
+        }
+
+        @Override
+        public String saveDiagram(Diagram diagram) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public Optional<Diagram> findDiagram(String diagramId) {
+            return Optional.ofNullable(diagrams.get(diagramId));
+        }
+
+        @Override
+        public Optional<Diagram> findDiagramByRelationVersion(String relationVersionId) {
+            return diagrams.values().stream()
+                    .filter(diagram -> relationVersionId.equals(diagram.relationVersionId()))
+                    .findFirst();
+        }
+
+        @Override
+        public void saveDraft(com.seii.legal.data.entity.Draft draft) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public Optional<com.seii.legal.data.entity.Draft> findDraft(
+                String taskId, String documentId, String annotatorId) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public Optional<com.seii.legal.data.entity.Draft> findDraftByRound(
+                String roundId, String annotatorId) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public String saveSubmission(Submission submission, String requestId) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public List<Submission> findSubmissions(
+                String taskId, String documentId, RoundType round, String annotatorId) {
+            return List.of();
+        }
+
+        @Override
+        public List<Submission> findSubmissionsByRound(String roundId, String annotatorId) {
+            return submissionsByRound.getOrDefault(roundId, List.of());
+        }
+
+        @Override
+        public void updateSubmissionStatus(
+                String submissionId, SubmissionStatus status, String returnReason, String auditNote) {
             throw new UnsupportedOperationException();
         }
     }
@@ -775,8 +1046,8 @@ class ExportAppServiceTest {
     }
 
     private static final class FakeExportRule implements ExportRule {
-        private ExportRule.ImportPreview preview = new ExportRule.ImportPreview(
-                "导入任务", 0, 0, true, List.of());
+        private ExportRule.ImportPreview preview = preview("fp-default");
+        private ExportRule.ExportPackageContext lastContext;
         private int assembleCalls;
         private int toJsonCalls;
         private int toExcelCalls;
@@ -790,13 +1061,13 @@ class ExportAppServiceTest {
         }
 
         @Override
-        public String toJson(FinalVersion version) {
+        public String toJson(ExportPackageContext context) {
             toJsonCalls++;
             return "{\"data\":true}";
         }
 
         @Override
-        public String toExcel(FinalVersion version) {
+        public String toExcel(ExportPackageContext context) {
             toExcelCalls++;
             return "excel";
         }
@@ -809,6 +1080,7 @@ class ExportAppServiceTest {
         @Override
         public byte[] toPackage(ExportPackageContext context) {
             packageCalls++;
+            lastContext = context;
             return zipBytes();
         }
 

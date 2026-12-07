@@ -34,7 +34,7 @@ import com.seii.legal.function.dto.teachingadmin.ImportPreviewResult;
 import com.seii.legal.function.dto.teachingadmin.ImportResult;
 import com.seii.legal.function.dto.teachingadmin.ImportResultView;
 import com.seii.legal.function.dto.teachingadmin.ReviewCommand;
-import com.seii.legal.function.support.XlsxSheetWriter;
+import com.seii.legal.common.xlsx.XlsxSheetWriter;
 import com.seii.legal.rule.identity.AccountRule;
 import com.seii.legal.rule.identity.IdentityRule;
 import com.seii.legal.rule.notification.NotificationService;

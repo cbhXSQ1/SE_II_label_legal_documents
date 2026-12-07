@@ -4,14 +4,24 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.seii.legal.common.xlsx.XlsxSheetWriter;
+import com.seii.legal.data.entity.CutVersion;
+import com.seii.legal.data.entity.Diagram;
+import com.seii.legal.data.entity.Element;
 import com.seii.legal.data.entity.FinalVersion;
 import com.seii.legal.data.entity.GuideVersion;
+import com.seii.legal.data.entity.Relation;
+import com.seii.legal.data.entity.Submission;
 import com.seii.legal.rule.export.ExportRule;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -29,8 +39,11 @@ public class DefaultExportRule implements ExportRule {
 
     private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
     private static final String TAB = "\t";
-    private static final String FORMAT_VERSION = "1.0";
+    private static final String FORMAT_VERSION = "1.1";
+    private static final String EXPORT_FORMAT = "legal-export-zip";
     private static final String ZIP_MAGIC_ERROR = "仅支持 ZIP 导出包";
+    private static final String FINGERPRINT_SEPARATOR = "\u0001";
+    private static final DateTimeFormatter TIME_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
     public DefaultExportRule() {
     }
@@ -60,26 +73,148 @@ public class DefaultExportRule implements ExportRule {
     }
 
     @Override
-    public String toJson(FinalVersion version) {
+    public String toJson(ExportPackageContext context) {
+        if (context == null) {
+            return "{}";
+        }
+        return pretty(annotationsNode(context));
+    }
+
+    @Override
+    public String toExcel(ExportPackageContext context) {
+        StringBuilder builder = new StringBuilder();
+        for (List<String> row : table(context)) {
+            for (int index = 0; index < row.size(); index++) {
+                if (index > 0) {
+                    builder.append(TAB);
+                }
+                builder.append(clean(row.get(index)));
+            }
+            builder.append('\n');
+        }
+        return builder.toString();
+    }
+
+    @Override
+    public byte[] toPackage(ExportPackageContext context) {
+        if (context == null) {
+            return new byte[0];
+        }
+        DataSelection selection = DataSelection.of(context.dataFormat());
+        try (ByteArrayOutputStream output = new ByteArrayOutputStream();
+             ZipOutputStream zip = new ZipOutputStream(output, StandardCharsets.UTF_8)) {
+            writeEntry(zip, "manifest.json", manifest(context, selection));
+            if (selection.includesExcel()) {
+                writeBytes(zip, "annotations.xlsx",
+                        XlsxSheetWriter.write("标注数据", table(context)));
+                // 机器可读的表格副本：XLSX 用于人工查看，TSV 用于再次导入时稳定解析。
+                writeEntry(zip, "annotations.tsv", toExcel(context));
+            }
+            if (selection.includesJson()) {
+                writeEntry(zip, "annotations.json", toJson(context));
+            }
+            writeEntry(zip, "guide.json", guideJson(context));
+            writeEntry(zip, "diagrams/README.txt", diagramsReadme(context));
+            Diagram diagram = context.diagram();
+            String diagramId = diagram != null && !blank(diagram.diagramId())
+                    ? diagram.diagramId()
+                    : (context.version() == null ? null : context.version().diagramId());
+            if (!blank(diagramId)) {
+                writeEntry(zip, "diagrams/diagram-" + safeName(diagramId) + ".json",
+                        pretty(diagramNode(context)));
+            }
+            zip.finish();
+            return output.toByteArray();
+        } catch (IOException exception) {
+            return new byte[0];
+        }
+    }
+
+    private String manifest(ExportPackageContext context, DataSelection selection) {
         ObjectNode root = OBJECT_MAPPER.createObjectNode();
-        if (version == null) {
-            return root.toString();
-        }
-        root.put("taskName", value(version.taskId()));
-        root.put("taskId", value(version.taskId()));
-        root.put("documentId", value(version.documentId()));
-        root.put("guideVersion", value(version.guideVersion()));
+        root.put("formatVersion", FORMAT_VERSION);
+        root.put("format", EXPORT_FORMAT);
+        root.put("taskId", value(context.taskId()));
+        root.put("taskName", value(context.taskName()));
+        root.put("guideVersion", value(context.guideVersion()));
+        root.put("documentId", value(context.documentId()));
+        root.put("documentTitle", value(context.documentTitle()));
+        root.put("exportedAt", value(context.exportedAt()));
+        root.put("selection", value(context.content()));
+        root.put("dataFormat", selection.label());
+        root.put("diagramFormat", value(context.diagramFormat()));
+        root.put("documentCount", documentIds(context).size());
+        root.put("submissionCount", safeList(context.submissions()).size());
+        root.put("fingerprintAlgorithm", "SHA-256");
+        root.put("fingerprint", fingerprintOf(context));
+        root.set("files", fileNames(context, selection));
         ArrayNode documents = root.putArray("documents");
-        if (!blank(version.documentId())) {
-            documents.add(version.documentId());
+        for (String documentId : documentIds(context)) {
+            ObjectNode document = documents.addObject();
+            document.put("documentId", documentId);
+            if (!blank(context.documentTitle())) {
+                document.put("title", context.documentTitle().trim());
+            }
         }
-        ArrayNode submissions = root.putArray("submissions");
-        if (!blank(version.confirmedBy())) {
-            ObjectNode submission = submissions.addObject();
-            submission.put("submissionId", version.confirmedBy());
-            submission.put("submittedAt", value(version.confirmedAt()));
+        root.set("annotators", annotatorsArray(context));
+        root.set("arbiter", arbiterNode(context));
+        return pretty(root);
+    }
+
+    private ArrayNode fileNames(ExportPackageContext context, DataSelection selection) {
+        ArrayNode files = OBJECT_MAPPER.createArrayNode();
+        files.add("manifest.json");
+        if (selection.includesExcel()) {
+            files.add("annotations.xlsx");
+            files.add("annotations.tsv");
         }
-        ObjectNode detail = root.putObject("finalVersion");
+        if (selection.includesJson()) {
+            files.add("annotations.json");
+        }
+        files.add("guide.json");
+        files.add("diagrams/README.txt");
+        if (context.diagram() != null || (context.version() != null
+                && !blank(context.version().diagramId()))) {
+            String diagramId = context.diagram() != null && !blank(context.diagram().diagramId())
+                    ? context.diagram().diagramId() : context.version().diagramId();
+            files.add("diagrams/diagram-" + safeName(diagramId) + ".json");
+        }
+        return files;
+    }
+
+    private ObjectNode annotationsNode(ExportPackageContext context) {
+        ObjectNode root = OBJECT_MAPPER.createObjectNode();
+        FinalVersion version = context.version();
+        root.put("formatVersion", FORMAT_VERSION);
+        root.put("taskId", value(context.taskId()));
+        root.put("taskName", value(context.taskName()));
+        root.put("guideVersion", value(context.guideVersion()));
+        root.put("documentId", value(context.documentId()));
+        root.put("documentTitle", value(context.documentTitle()));
+        root.put("exportedAt", value(context.exportedAt()));
+        root.put("dataFormat", DataSelection.of(context.dataFormat()).label());
+        root.put("fingerprint", fingerprintOf(context));
+        ArrayNode documentIds = root.putArray("documentIds");
+        for (String documentId : documentIds(context)) {
+            documentIds.add(documentId);
+        }
+        root.set("annotators", annotatorsArray(context));
+        root.set("arbiter", arbiterNode(context));
+        root.set("submissions", submissionsArray(context));
+        root.set("finalVersion", finalVersionNode(version));
+        root.set("positions", positionsNode(context));
+        root.set("tags", tagsNode(context));
+        root.set("relations", relationsNode(context));
+        root.set("nesting", nestingNode(context));
+        root.set("diagram", diagramNode(context));
+        return root;
+    }
+
+    private ObjectNode finalVersionNode(FinalVersion version) {
+        ObjectNode detail = OBJECT_MAPPER.createObjectNode();
+        if (version == null) {
+            return detail;
+        }
         detail.put("finalVersionId", value(version.finalVersionId()));
         detail.put("taskId", value(version.taskId()));
         detail.put("documentId", value(version.documentId()));
@@ -91,108 +226,263 @@ public class DefaultExportRule implements ExportRule {
         detail.put("diagramId", value(version.diagramId()));
         detail.put("guideVersion", value(version.guideVersion()));
         detail.put("confirmedBy", value(version.confirmedBy()));
-        detail.put("confirmedAt", value(version.confirmedAt()));
+        detail.put("confirmedAt", time(version.confirmedAt()));
         detail.put("status", value(version.status()));
-        ObjectNode positions = root.putObject("positions");
-        positions.put("cutVersionId", value(version.cutVersionId()));
-        ObjectNode tags = root.putObject("tags");
-        tags.put("elementVersionId", value(version.elementVersionId()));
-        tags.put("status", value(version.status()));
-        ObjectNode relations = root.putObject("relations");
-        relations.put("relationVersionId", value(version.relationVersionId()));
-        ObjectNode nesting = root.putObject("nesting");
-        nesting.put("relationVersionId", value(version.relationVersionId()));
-        try {
-            return OBJECT_MAPPER.writerWithDefaultPrettyPrinter().writeValueAsString(root);
-        } catch (Exception exception) {
-            return root.toString();
-        }
+        return detail;
     }
 
-    @Override
-    public String toExcel(FinalVersion version) {
-        StringBuilder builder = new StringBuilder();
-        builder.append("类型").append(TAB).append("对象").append(TAB).append("值").append('\n');
-        if (version == null) {
-            return builder.toString();
+    private ArrayNode submissionsArray(ExportPackageContext context) {
+        ArrayNode submissions = OBJECT_MAPPER.createArrayNode();
+        for (Submission submission : safeList(context.submissions())) {
+            ObjectNode node = submissions.addObject();
+            node.put("submissionId", value(submission.submissionId()));
+            node.put("annotatorId", value(submission.annotatorId()));
+            node.put("annotatorName", value(annotatorName(context, submission.annotatorId())));
+            node.put("taskId", value(submission.taskId()));
+            node.put("documentId", value(submission.documentId()));
+            node.put("roundId", value(submission.roundId()));
+            node.put("roundType", submission.round() == null ? "" : submission.round().name());
+            node.put("guideVersion", value(submission.guideVersion()));
+            node.put("submittedAt", time(submission.submittedAt()));
+            node.put("status", submission.status() == null ? "" : submission.status().name());
+            node.put("returnReason", value(submission.returnReason()));
+            node.put("content", value(submission.content()));
         }
-        appendRow(builder, "任务名称", "任务", version.taskId());
-        appendRow(builder, "指南版本", "指南", version.guideVersion());
-        appendRow(builder, "最终版本", "版本", version.finalVersionId());
-        appendRow(builder, "文书", "文书标识", version.documentId());
-        appendRow(builder, "提交", "提交标识", version.confirmedBy());
-        appendRow(builder, "切分", "字符位置", version.cutVersionId());
-        appendRow(builder, "命题", "命题列表", version.elementVersionId());
-        appendRow(builder, "标签", "标签层级", version.elementVersionId());
-        appendRow(builder, "关系", "关系列表", version.relationVersionId());
-        appendRow(builder, "图示", "图示结构", version.diagramId());
-        return builder.toString();
+        return submissions;
     }
 
-    @Override
-    public byte[] toPackage(ExportPackageContext context) {
+    private ObjectNode positionsNode(ExportPackageContext context) {
+        ObjectNode positions = OBJECT_MAPPER.createObjectNode();
+        FinalVersion version = context.version();
+        CutVersion cut = context.cutVersion();
+        positions.put("cutVersionId", value(version == null ? null : version.cutVersionId()));
+        positions.put("elementVersionId", value(version == null ? null : version.elementVersionId()));
+        positions.put("available", cut != null);
+        if (cut != null) {
+            positions.put("annotatorId", value(cut.annotatorId()));
+            positions.put("roundId", value(cut.roundId()));
+            positions.put("savedAt", time(cut.savedAt()));
+            ArrayNode cutPoints = positions.putArray("cutPoints");
+            for (String cutPoint : safeList(cut.cutPoints())) {
+                cutPoints.add(value(cutPoint));
+            }
+            ArrayNode paragraphIds = positions.putArray("paragraphIds");
+            for (String paragraphId : safeList(cut.paragraphIds())) {
+                paragraphIds.add(value(paragraphId));
+            }
+        }
+        ArrayNode elements = positions.putArray("elements");
+        for (Element element : safeList(context.elements())) {
+            ObjectNode node = elements.addObject();
+            node.put("elementId", value(element.elementId()));
+            node.put("cutVersionId", value(element.cutVersionId()));
+            node.put("elementVersionId", value(element.versionId()));
+            node.put("paragraph", value(element.paragraph()));
+            node.put("typeCode", value(element.typeCode()));
+            node.put("subtype", value(element.subtype()));
+            node.put("label", elementLabel(element));
+            node.put("sequence", element.sequence());
+            node.put("startOffset", element.startOffset());
+            node.put("endOffset", element.endOffset());
+            node.put("proposition", element.proposition());
+            node.put("content", value(element.content()));
+            node.put("difficultQuestion", value(element.difficultQuestion()));
+        }
+        return positions;
+    }
+
+    private ObjectNode tagsNode(ExportPackageContext context) {
+        ObjectNode tags = OBJECT_MAPPER.createObjectNode();
+        FinalVersion version = context.version();
+        tags.put("elementVersionId", value(version == null ? null : version.elementVersionId()));
+        ArrayNode items = tags.putArray("items");
+        for (Element element : safeList(context.elements())) {
+            ObjectNode node = items.addObject();
+            node.put("elementId", value(element.elementId()));
+            node.put("typeCode", value(element.typeCode()));
+            node.put("subtype", value(element.subtype()));
+            node.put("label", elementLabel(element));
+            node.put("proposition", element.proposition());
+            node.put("sequence", element.sequence());
+            node.put("content", value(element.content()));
+        }
+        return tags;
+    }
+
+    private ObjectNode relationsNode(ExportPackageContext context) {
+        ObjectNode relations = OBJECT_MAPPER.createObjectNode();
+        FinalVersion version = context.version();
+        relations.put("relationVersionId", value(version == null ? null : version.relationVersionId()));
+        ArrayNode items = relations.putArray("items");
+        for (Relation relation : safeList(context.relations())) {
+            items.add(relationNode(relation));
+        }
+        return relations;
+    }
+
+    private ObjectNode nestingNode(ExportPackageContext context) {
+        ObjectNode nesting = OBJECT_MAPPER.createObjectNode();
+        FinalVersion version = context.version();
+        nesting.put("relationVersionId", value(version == null ? null : version.relationVersionId()));
+        List<Relation> relations = new ArrayList<>(safeList(context.relations()));
+        relations.sort(Comparator.comparingInt(Relation::nestingLevel));
+        ArrayNode items = nesting.putArray("items");
+        Set<Integer> levels = new LinkedHashSet<>();
+        for (Relation relation : relations) {
+            ObjectNode node = items.addObject();
+            node.put("relationId", value(relation.relationId()));
+            node.put("nestingLevel", relation.nestingLevel());
+            node.put("formalExpression", value(relation.formalExpression()));
+            ArrayNode elementIds = node.putArray("elementIds");
+            for (String elementId : safeList(relation.elementIds())) {
+                elementIds.add(value(elementId));
+            }
+            levels.add(relation.nestingLevel());
+        }
+        ArrayNode levelArray = nesting.putArray("levels");
+        for (Integer level : levels) {
+            levelArray.add(level);
+        }
+        nesting.put("maxNestingLevel", levels.stream().mapToInt(Integer::intValue).max().orElse(0));
+        return nesting;
+    }
+
+    private ObjectNode diagramNode(ExportPackageContext context) {
+        ObjectNode node = OBJECT_MAPPER.createObjectNode();
+        Diagram diagram = context.diagram();
+        String diagramId = diagram != null && !blank(diagram.diagramId())
+                ? diagram.diagramId()
+                : (context.version() == null ? null : context.version().diagramId());
+        if (blank(diagramId)) {
+            node.put("diagramId", "");
+            node.put("available", false);
+            return node;
+        }
+        node.put("diagramId", diagramId.trim());
+        node.put("available", diagram != null);
+        if (diagram == null) {
+            node.put("message", "导出层仅保存图示标识，渲染文件请从标注界面重新导出");
+            return node;
+        }
+        node.put("relationVersionId", value(diagram.relationVersionId()));
+        node.put("layout", value(diagram.layout()));
+        node.put("version", diagram.version());
+        node.put("reviewStatus", value(diagram.reviewStatus()));
+        node.put("createdBy", value(diagram.createdBy()));
+        node.put("createdAt", time(diagram.createdAt()));
+        ArrayNode nodes = node.putArray("nodes");
+        for (String item : safeList(diagram.nodes())) {
+            nodes.add(value(item));
+        }
+        ArrayNode edges = node.putArray("edges");
+        for (String item : safeList(diagram.edges())) {
+            edges.add(value(item));
+        }
+        return node;
+    }
+
+    private ObjectNode relationNode(Relation relation) {
+        ObjectNode node = OBJECT_MAPPER.createObjectNode();
+        node.put("relationId", value(relation.relationId()));
+        node.put("elementVersionId", value(relation.elementVersionId()));
+        node.put("relationNo", value(relation.relationNo()));
+        node.put("type", value(relation.type()));
+        node.put("direction", value(relation.direction()));
+        node.put("formalExpression", value(relation.formalExpression()));
+        node.put("nestingLevel", relation.nestingLevel());
+        ArrayNode elementIds = node.putArray("elementIds");
+        for (String elementId : safeList(relation.elementIds())) {
+            elementIds.add(value(elementId));
+        }
+        return node;
+    }
+
+    private List<List<String>> table(ExportPackageContext context) {
+        List<List<String>> rows = new ArrayList<>();
+        rows.add(List.of("类型", "对象", "值"));
         if (context == null) {
-            return new byte[0];
+            return rows;
         }
-        try (ByteArrayOutputStream output = new ByteArrayOutputStream();
-             ZipOutputStream zip = new ZipOutputStream(output, StandardCharsets.UTF_8)) {
-            writeEntry(zip, "manifest.json", manifest(context));
-            writeEntry(zip, "annotations.tsv", annotationsTsv(context));
-            writeEntry(zip, "annotations.json", annotationsJson(context));
-            writeEntry(zip, "guide.json", guideJson(context));
-            writeEntry(zip, "diagrams/README.txt", diagramsReadme(context));
-            String diagramId = context.version() == null ? null : context.version().diagramId();
-            if (!blank(diagramId)) {
-                ObjectNode diagram = OBJECT_MAPPER.createObjectNode();
-                diagram.put("diagramId", diagramId.trim());
-                diagram.put("message", "导出层仅保存图示标识，渲染文件请从标注界面重新导出");
-                writeEntry(zip, "diagrams/diagram-" + safeName(diagramId) + ".json", pretty(diagram));
+        appendRow(rows, "任务名称", "任务", context.taskName());
+        appendRow(rows, "任务标识", "任务", context.taskId());
+        appendRow(rows, "指南版本", "指南", context.guideVersion());
+        for (String documentId : documentIds(context)) {
+            appendRow(rows, "文书", firstNonBlank(context.documentTitle(), documentId), documentId);
+        }
+        for (Annotator annotator : safeList(context.annotators())) {
+            if (annotator != null && !blank(annotator.id())) {
+                appendRow(rows, "标注员", firstNonBlank(annotator.name(), annotator.id()), annotator.id());
             }
-            zip.finish();
-            return output.toByteArray();
-        } catch (IOException exception) {
-            return new byte[0];
         }
+        if (context.arbiter() != null && !blank(context.arbiter().id())) {
+            appendRow(rows, "裁定员", firstNonBlank(context.arbiter().name(), context.arbiter().id()),
+                    context.arbiter().id());
+        }
+        FinalVersion version = context.version();
+        if (version != null) {
+            appendRow(rows, "最终版本", "版本", version.finalVersionId());
+            appendRow(rows, "文书标识", "文书", version.documentId());
+            appendRow(rows, "切分", "字符位置", version.cutVersionId());
+            appendRow(rows, "命题", "命题列表", version.elementVersionId());
+            appendRow(rows, "标签", "标签层级", version.elementVersionId());
+            appendRow(rows, "关系", "关系列表", version.relationVersionId());
+            appendRow(rows, "图示", "图示结构", version.diagramId());
+        }
+        for (Submission submission : safeList(context.submissions())) {
+            appendRow(rows, "提交", firstNonBlank(annotatorName(context, submission.annotatorId()),
+                    submission.annotatorId(), submission.submissionId()), submission.submissionId());
+            appendRow(rows, "提交时间", submission.submissionId(), time(submission.submittedAt()));
+        }
+        CutVersion cut = context.cutVersion();
+        if (cut != null) {
+            appendRow(rows, "切分版本", cut.versionId(), time(cut.savedAt()));
+            for (String cutPoint : safeList(cut.cutPoints())) {
+                appendRow(rows, "切分点", cut.versionId(), cutPoint);
+            }
+            for (String paragraphId : safeList(cut.paragraphIds())) {
+                appendRow(rows, "段落", "段落标识", paragraphId);
+            }
+        }
+        for (Element element : safeList(context.elements())) {
+            appendRow(rows, "字符位置", element.elementId(),
+                    element.startOffset() + "-" + element.endOffset());
+            appendRow(rows, "标签", elementLabel(element), element.elementId());
+            if (!blank(element.content())) {
+                appendRow(rows, "命题内容", element.elementId(), element.content());
+            }
+        }
+        for (Relation relation : safeList(context.relations())) {
+            appendRow(rows, "关系定义", relation.relationId(),
+                    firstNonBlank(relation.formalExpression(), relation.type(), relation.relationNo()));
+            appendRow(rows, "嵌套", relation.relationId(), String.valueOf(relation.nestingLevel()));
+            for (String elementId : safeList(relation.elementIds())) {
+                appendRow(rows, "关系要素", relation.relationId(), elementId);
+            }
+        }
+        Diagram diagram = context.diagram();
+        if (diagram != null) {
+            appendRow(rows, "论证图示", diagram.diagramId(), value(diagram.layout()));
+            appendRow(rows, "图示节点数", diagram.diagramId(), String.valueOf(safeList(diagram.nodes()).size()));
+            appendRow(rows, "图示边数", diagram.diagramId(), String.valueOf(safeList(diagram.edges()).size()));
+        }
+        return rows;
     }
 
-    private String manifest(ExportPackageContext context) {
-        ObjectNode root = OBJECT_MAPPER.createObjectNode();
-        root.put("formatVersion", FORMAT_VERSION);
-        root.put("format", "legal-export-zip");
-        root.put("taskId", value(context.taskId()));
-        root.put("taskName", value(context.taskName()));
-        root.put("guideVersion", value(context.guideVersion()));
-        root.put("documentId", value(context.documentId()));
-        root.put("documentTitle", value(context.documentTitle()));
-        root.put("exportedAt", value(context.exportedAt()));
-        root.put("selection", value(context.content()));
-        root.put("dataFormat", value(context.dataFormat()));
-        root.put("diagramFormat", value(context.diagramFormat()));
-        ArrayNode documents = root.putArray("documents");
-        if (context.documentIds() != null) {
-            for (String documentId : context.documentIds()) {
-                if (blank(documentId)) {
-                    continue;
-                }
-                ObjectNode document = documents.addObject();
-                document.put("documentId", documentId.trim());
-                if (!blank(context.documentTitle())) {
-                    document.put("title", context.documentTitle().trim());
-                }
+    private ArrayNode annotatorsArray(ExportPackageContext context) {
+        ArrayNode annotators = OBJECT_MAPPER.createArrayNode();
+        for (Annotator annotator : safeList(context.annotators())) {
+            if (annotator == null) {
+                continue;
             }
+            ObjectNode node = annotators.addObject();
+            node.put("id", value(annotator.id()));
+            node.put("name", value(annotator.name()));
         }
-        ArrayNode annotators = root.putArray("annotators");
-        if (context.annotators() != null) {
-            for (Annotator annotator : context.annotators()) {
-                if (annotator == null) {
-                    continue;
-                }
-                ObjectNode node = annotators.addObject();
-                node.put("id", value(annotator.id()));
-                node.put("name", value(annotator.name()));
-            }
-        }
-        ObjectNode arbiter = root.putObject("arbiter");
+        return annotators;
+    }
+
+    private ObjectNode arbiterNode(ExportPackageContext context) {
+        ObjectNode arbiter = OBJECT_MAPPER.createObjectNode();
         if (context.arbiter() != null) {
             arbiter.put("id", value(context.arbiter().id()));
             arbiter.put("name", value(context.arbiter().name()));
@@ -200,89 +490,23 @@ public class DefaultExportRule implements ExportRule {
             arbiter.put("id", "");
             arbiter.put("name", "");
         }
-        return pretty(root);
+        return arbiter;
     }
 
-    private String annotationsTsv(ExportPackageContext context) {
-        StringBuilder builder = new StringBuilder();
-        builder.append("类型").append(TAB).append("对象").append(TAB).append("值").append('\n');
-        FinalVersion version = context.version();
-        appendRow(builder, "任务名称", "任务", context.taskName());
-        appendRow(builder, "任务标识", "任务", context.taskId());
-        appendRow(builder, "指南版本", "指南", context.guideVersion());
-        if (context.documentIds() != null) {
-            for (String documentId : context.documentIds()) {
-                if (blank(documentId)) {
-                    continue;
-                }
-                appendRow(builder, "文书", firstNonBlank(context.documentTitle(), documentId), documentId);
+    private String annotatorName(ExportPackageContext context, String annotatorId) {
+        if (blank(annotatorId)) {
+            return null;
+        }
+        String id = annotatorId.trim();
+        if (context.arbiter() != null && id.equals(context.arbiter().id())) {
+            return firstNonBlank(context.arbiter().name(), id);
+        }
+        for (Annotator annotator : safeList(context.annotators())) {
+            if (annotator != null && id.equals(annotator.id())) {
+                return firstNonBlank(annotator.name(), id);
             }
         }
-        if (context.annotators() != null) {
-            for (Annotator annotator : context.annotators()) {
-                if (annotator != null && !blank(annotator.id())) {
-                    appendRow(builder, "标注员", firstNonBlank(annotator.name(), annotator.id()),
-                            annotator.id());
-                }
-            }
-        }
-        if (context.arbiter() != null && !blank(context.arbiter().id())) {
-            appendRow(builder, "裁定员", firstNonBlank(context.arbiter().name(), context.arbiter().id()),
-                    context.arbiter().id());
-        }
-        if (version != null) {
-            appendRow(builder, "最终版本", "版本", version.finalVersionId());
-            appendRow(builder, "文书", "文书标识", version.documentId());
-            appendRow(builder, "提交", "提交标识", version.confirmedBy());
-            appendRow(builder, "切分", "字符位置", version.cutVersionId());
-            appendRow(builder, "命题", "命题列表", version.elementVersionId());
-            appendRow(builder, "标签", "标签层级", version.elementVersionId());
-            appendRow(builder, "关系", "关系列表", version.relationVersionId());
-            appendRow(builder, "图示", "图示结构", version.diagramId());
-        }
-        return builder.toString();
-    }
-
-    private String annotationsJson(ExportPackageContext context) {
-        ObjectNode root;
-        try {
-            JsonNode parsed = OBJECT_MAPPER.readTree(toJson(context.version()));
-            root = parsed != null && parsed.isObject() ? (ObjectNode) parsed : OBJECT_MAPPER.createObjectNode();
-        } catch (Exception exception) {
-            root = OBJECT_MAPPER.createObjectNode();
-        }
-        root.put("formatVersion", FORMAT_VERSION);
-        root.put("taskId", value(context.taskId()));
-        root.put("taskName", value(context.taskName()));
-        root.put("guideVersion", value(context.guideVersion()));
-        root.put("documentId", value(context.documentId()));
-        root.put("documentTitle", value(context.documentTitle()));
-        root.put("exportedAt", value(context.exportedAt()));
-        ArrayNode documents = root.putArray("documentIds");
-        if (context.documentIds() != null) {
-            for (String documentId : context.documentIds()) {
-                if (!blank(documentId)) {
-                    documents.add(documentId.trim());
-                }
-            }
-        }
-        ArrayNode annotators = root.putArray("annotators");
-        if (context.annotators() != null) {
-            for (Annotator annotator : context.annotators()) {
-                if (annotator == null) {
-                    continue;
-                }
-                ObjectNode node = annotators.addObject();
-                node.put("id", value(annotator.id()));
-                node.put("name", value(annotator.name()));
-            }
-        }
-        ObjectNode arbiter = root.putObject("arbiter");
-        if (context.arbiter() != null) {
-            arbiter.put("id", value(context.arbiter().id()));
-            arbiter.put("name", value(context.arbiter().name()));
-        }
-        return pretty(root);
+        return null;
     }
 
     private String guideJson(ExportPackageContext context) {
@@ -308,12 +532,15 @@ public class DefaultExportRule implements ExportRule {
         StringBuilder builder = new StringBuilder();
         builder.append("本导出包中的图示目录\n");
         builder.append("====================\n\n");
-        String diagramId = context.version() == null ? null : context.version().diagramId();
+        String diagramId = context.diagram() != null && !blank(context.diagram().diagramId())
+                ? context.diagram().diagramId()
+                : (context.version() == null ? null : context.version().diagramId());
         if (blank(diagramId)) {
             builder.append("该任务没有图示数据。\n");
         } else {
             builder.append("图示标识：").append(diagramId.trim()).append('\n');
-            builder.append("图示详情（节点、边、布局）见 annotations.json 的 finalVersion/diagram 字段。\n");
+            builder.append("图示详情（节点、边、布局）见 annotations.json（如导出数据格式包含 JSON）的 diagram 字段，")
+                    .append("或本目录下 diagram-").append(safeName(diagramId)).append(".json。\n");
             builder.append("如需位图或 SVG 图片，请在标注界面重新生成图示后导出。\n");
         }
         return builder.toString();
@@ -332,8 +559,12 @@ public class DefaultExportRule implements ExportRule {
     }
 
     private void writeEntry(ZipOutputStream zip, String name, String content) throws IOException {
+        writeBytes(zip, name, content == null ? new byte[0] : content.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private void writeBytes(ZipOutputStream zip, String name, byte[] content) throws IOException {
         zip.putNextEntry(new ZipEntry(name));
-        zip.write(content == null ? new byte[0] : content.getBytes(StandardCharsets.UTF_8));
+        zip.write(content == null ? new byte[0] : content);
         zip.closeEntry();
     }
 
@@ -389,11 +620,14 @@ public class DefaultExportRule implements ExportRule {
         if (manifest == null || !manifest.isObject()) {
             return new ImportPreview("", 0, 0, false, List.of("manifest.json 格式错误"));
         }
-        return parsePackage(manifest, entries, currentGuideVersion);
+        return parsePackage(manifest, manifestText, entries, currentGuideVersion);
     }
 
     private ImportPreview parsePackage(
-            JsonNode manifest, Map<String, byte[]> entries, String currentGuideVersion) {
+            JsonNode manifest,
+            String manifestText,
+            Map<String, byte[]> entries,
+            String currentGuideVersion) {
         JsonNode annotations = optionalJson(entries, "annotations.json");
         String annotationsTsv = textEntry(entries, "annotations.tsv");
 
@@ -498,10 +732,6 @@ public class DefaultExportRule implements ExportRule {
         if (submissionCount == 0 && tsvFallback != null) {
             submissionCount = tsvFallback.submissionCount();
         }
-        if (submissionCount == 0 && annotations != null
-                && !blank(firstText(annotations.path("finalVersion"), "confirmedBy"))) {
-            submissionCount = 1;
-        }
 
         List<String> errors = new ArrayList<>();
         boolean guideVersionMatch = compareGuideVersion(guideVersion, currentGuideVersion, warnings);
@@ -515,9 +745,10 @@ public class DefaultExportRule implements ExportRule {
             errors.add("缺少提交记录");
         }
         String exportedAt = firstText(manifest, "exportedAt");
+        String fingerprint = fingerprintOf(manifest, manifestText);
         return new ImportPreview(taskName, documentCount, submissionCount, guideVersionMatch, errors,
                 taskId, guideVersion, currentGuideVersion, documentId, documentTitle, documentIds,
-                annotatorIds, annotatorNames, arbiterId, arbiterName, exportedAt, warnings);
+                annotatorIds, annotatorNames, arbiterId, arbiterName, exportedAt, warnings, fingerprint);
     }
 
     private boolean compareGuideVersion(String guideVersion, String current, List<String> warnings) {
@@ -699,6 +930,9 @@ public class DefaultExportRule implements ExportRule {
             guideVersion = firstText(version, "guideVersion", "guide");
         }
         int documentCount = countArray(root.path("documents"));
+        if (documentCount == 0) {
+            documentCount = countArray(root.path("documentIds"));
+        }
         if (documentCount == 0) {
             documentCount = intValue(root, "documentCount");
         }
@@ -1047,10 +1281,84 @@ public class DefaultExportRule implements ExportRule {
                 || value.contains("both");
     }
 
-    private void appendRow(StringBuilder builder, String type, String object, String value) {
-        builder.append(clean(type)).append(TAB)
-                .append(clean(object)).append(TAB)
-                .append(clean(value)).append('\n');
+    private void appendRow(List<List<String>> rows, String type, String object, String value) {
+        rows.add(List.of(emptyIfNull(type), emptyIfNull(object), emptyIfNull(value)));
+    }
+
+    private String elementLabel(Element element) {
+        if (element == null) {
+            return "";
+        }
+        String typeCode = element.typeCode() == null ? "" : element.typeCode().trim();
+        String subtype = element.subtype() == null ? "" : element.subtype().trim();
+        if (typeCode.isEmpty()) {
+            return subtype;
+        }
+        return subtype.isEmpty() ? typeCode : typeCode + "/" + subtype;
+    }
+
+    private List<String> documentIds(ExportPackageContext context) {
+        Set<String> result = new LinkedHashSet<>();
+        for (String documentId : safeList(context.documentIds())) {
+            if (!blank(documentId)) {
+                result.add(documentId.trim());
+            }
+        }
+        if (!blank(context.documentId())) {
+            result.add(context.documentId().trim());
+        }
+        if (context.version() != null && !blank(context.version().documentId())) {
+            result.add(context.version().documentId().trim());
+        }
+        return new ArrayList<>(result);
+    }
+
+    private String fingerprintOf(ExportPackageContext context) {
+        return sha256(String.join(FINGERPRINT_SEPARATOR,
+                emptyIfNull(context.taskId()),
+                emptyIfNull(context.taskName()),
+                emptyIfNull(context.guideVersion()),
+                emptyIfNull(context.documentId()),
+                emptyIfNull(context.exportedAt())));
+    }
+
+    private String fingerprintOf(JsonNode manifest, String manifestText) {
+        String core = String.join(FINGERPRINT_SEPARATOR,
+                emptyIfNull(firstText(manifest, "taskId")),
+                emptyIfNull(firstText(manifest, "taskName", "name")),
+                emptyIfNull(firstText(manifest, "guideVersion", "guide")),
+                emptyIfNull(firstText(manifest, "documentId")),
+                emptyIfNull(firstText(manifest, "exportedAt")));
+        if (core.replace(FINGERPRINT_SEPARATOR, "").isBlank()) {
+            return sha256(emptyIfNull(manifestText));
+        }
+        return sha256(core);
+    }
+
+    private String sha256(String value) {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            byte[] hash = digest.digest(value.getBytes(StandardCharsets.UTF_8));
+            StringBuilder hex = new StringBuilder(hash.length * 2);
+            for (byte item : hash) {
+                hex.append(String.format("%02x", item));
+            }
+            return hex.toString();
+        } catch (Exception exception) {
+            return "";
+        }
+    }
+
+    private String time(LocalDateTime value) {
+        return value == null ? "" : value.format(TIME_FORMAT);
+    }
+
+    private <T> List<T> safeList(List<T> values) {
+        return values == null ? List.of() : values;
+    }
+
+    private String emptyIfNull(String value) {
+        return value == null ? "" : value;
     }
 
     private String clean(String value) {
@@ -1066,5 +1374,58 @@ public class DefaultExportRule implements ExportRule {
 
     private boolean blank(String value) {
         return value == null || value.isBlank();
+    }
+
+    /**
+     * 数据格式选择：Excel 只输出 Excel/TSV 表格，JSON 只输出 JSON，两者都输出。
+     * 未填写时按“两者”处理，兼容旧客户端。
+     */
+    enum DataSelection {
+        EXCEL("Excel", true, false),
+        JSON("JSON", false, true),
+        BOTH("Both", true, true);
+
+        private final String label;
+        private final boolean includesExcel;
+        private final boolean includesJson;
+
+        DataSelection(String label, boolean includesExcel, boolean includesJson) {
+            this.label = label;
+            this.includesExcel = includesExcel;
+            this.includesJson = includesJson;
+        }
+
+        static DataSelection of(String dataFormat) {
+            if (dataFormat == null || dataFormat.isBlank()) {
+                return BOTH;
+            }
+            String value = dataFormat.trim().toLowerCase(Locale.ROOT);
+            boolean both = value.contains("both") || value.contains("两者") || value.contains("全部")
+                    || value.contains("all");
+            boolean json = value.contains("json");
+            boolean excel = value.contains("excel") || value.contains("xlsx") || value.contains("表格");
+            if (both || (json && excel)) {
+                return BOTH;
+            }
+            if (json) {
+                return JSON;
+            }
+            if (excel) {
+                return EXCEL;
+            }
+            return BOTH;
+        }
+
+        String label() {
+            return label;
+        }
+
+        boolean includesExcel() {
+            return includesExcel;
+        }
+
+        boolean includesJson() {
+            return includesJson;
+        }
     }
 }

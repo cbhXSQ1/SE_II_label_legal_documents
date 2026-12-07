@@ -2,6 +2,7 @@ package com.seii.legal.function.service;
 
 import com.seii.legal.common.enums.IdentityType;
 import com.seii.legal.common.enums.LoginUser;
+import com.seii.legal.common.enums.RoundType;
 import com.seii.legal.common.enums.SystemType;
 import com.seii.legal.common.enums.TaskStatus;
 import com.seii.legal.common.enums.VersionType;
@@ -9,14 +10,20 @@ import com.seii.legal.common.page.PageResult;
 import com.seii.legal.common.result.AppResult;
 import com.seii.legal.data.entity.Account;
 import com.seii.legal.data.entity.AnnotationTask;
+import com.seii.legal.data.entity.CutVersion;
+import com.seii.legal.data.entity.Diagram;
 import com.seii.legal.data.entity.Document;
+import com.seii.legal.data.entity.Element;
 import com.seii.legal.data.entity.ExportFile;
 import com.seii.legal.data.entity.ExportRecord;
 import com.seii.legal.data.entity.FinalVersion;
 import com.seii.legal.data.entity.GuideVersion;
+import com.seii.legal.data.entity.Relation;
 import com.seii.legal.data.entity.StoredFile;
+import com.seii.legal.data.entity.Submission;
 import com.seii.legal.data.repository.AccountRepository;
 import com.seii.legal.data.repository.AdjudicationRepository;
+import com.seii.legal.data.repository.AnnotationRepository;
 import com.seii.legal.data.repository.DocumentRepository;
 import com.seii.legal.data.repository.ExportRepository;
 import com.seii.legal.data.repository.FileRepository;
@@ -44,6 +51,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class ExportAppService {
 
     private static final String EXPORT_FORBIDDEN = "只有任务管理者可以导出";
+    private static final String DUPLICATE_IMPORT = "该导出包已经导入过";
     private static final DateTimeFormatter TIME_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
     private final SessionRepository sessionRepository;
@@ -53,6 +61,7 @@ public class ExportAppService {
     private final ExportRepository exportRepository;
     private final FileRepository fileRepository;
     private final AdjudicationRepository adjudicationRepository;
+    private final AnnotationRepository annotationRepository;
     private final DocumentRepository documentRepository;
     private final GuideRepository guideRepository;
     private final ExportRule exportRule;
@@ -65,6 +74,7 @@ public class ExportAppService {
             ExportRepository exportRepository,
             FileRepository fileRepository,
             AdjudicationRepository adjudicationRepository,
+            AnnotationRepository annotationRepository,
             DocumentRepository documentRepository,
             GuideRepository guideRepository,
             ExportRule exportRule) {
@@ -75,6 +85,7 @@ public class ExportAppService {
         this.exportRepository = exportRepository;
         this.fileRepository = fileRepository;
         this.adjudicationRepository = adjudicationRepository;
+        this.annotationRepository = annotationRepository;
         this.documentRepository = documentRepository;
         this.guideRepository = guideRepository;
         this.exportRule = exportRule;
@@ -139,6 +150,7 @@ public class ExportAppService {
         if (exportRule.fileNameExists(fileName, existing)) {
             return AppResult.fail("文件名已经存在");
         }
+        version = resolveVersions(version);
         exportRule.assemble(version, command.content());
         LocalDateTime now = LocalDateTime.now();
         String guideVersion = firstNonBlank(task.guideVersion(), version.guideVersion());
@@ -152,6 +164,15 @@ public class ExportAppService {
         List<ExportRule.Annotator> annotators = annotators(task.annotatorIds());
         ExportRule.Annotator arbiter = annotator(task.arbiterId());
         String exportedAt = now.format(DateTimeFormatter.ISO_LOCAL_DATE_TIME);
+        List<Submission> submissions = submissions(version, task);
+        CutVersion cutVersion = blank(version.cutVersionId())
+                ? null : annotationRepository.findCutVersion(version.cutVersionId()).orElse(null);
+        List<Element> elements = blank(version.elementVersionId())
+                ? List.of() : annotationRepository.findElementsByVersion(version.elementVersionId());
+        List<Relation> relations = blank(version.relationVersionId())
+                ? List.of() : annotationRepository.findRelationsByVersion(version.relationVersionId());
+        Diagram diagram = blank(version.diagramId())
+                ? null : annotationRepository.findDiagram(version.diagramId()).orElse(null);
         byte[] bytes = exportRule.toPackage(new ExportRule.ExportPackageContext(
                 version,
                 task.taskId(),
@@ -166,7 +187,12 @@ public class ExportAppService {
                 exportedAt,
                 command.dataFormat(),
                 command.diagramFormat(),
-                command.content()));
+                command.content(),
+                submissions,
+                cutVersion,
+                elements,
+                relations,
+                diagram));
         if (bytes == null || bytes.length == 0) {
             return AppResult.fail("导出包生成失败");
         }
@@ -229,12 +255,24 @@ public class ExportAppService {
             documentIds.add(preview.documentId().trim());
         }
         String guideVersion = blank(preview.guideVersion()) ? null : preview.guideVersion().trim();
+        String fingerprint = blank(preview.fingerprint()) ? null : preview.fingerprint().trim();
+        if (fingerprint == null) {
+            return AppResult.fail("导入文件缺少去重标识，请使用系统最新导出的 ZIP 包");
+        }
+        if (exportRepository.importFingerprintExists(fingerprint)) {
+            return AppResult.fail(DUPLICATE_IMPORT);
+        }
+        LocalDateTime now = LocalDateTime.now();
+        if (!exportRepository.claimImportFingerprint(
+                fingerprint, auth.user().accountId(), command.fileId(), now)) {
+            return AppResult.fail(DUPLICATE_IMPORT);
+        }
         AnnotationTask draft = new AnnotationTask(
                 null,
                 SystemType.ANNOTATION,
                 preview.taskName(),
                 importDescription(preview),
-                LocalDateTime.now().plusDays(7),
+                now.plusDays(7),
                 guideVersion,
                 documentIds,
                 annotatorIds,
@@ -245,7 +283,95 @@ public class ExportAppService {
                 null,
                 null);
         String taskId = taskRepository.save(draft);
+        exportRepository.bindImportFingerprint(fingerprint, taskId);
         return AppResult.ok(new ImportResult(taskId, preview), List.of("修改任务", "发布任务"));
+    }
+
+    /**
+     * 补齐最终版本缺失的切分/要素/关系/图示标识：优先使用最终版本记录，缺失时回退到轮次最新版本。
+     * 导出的 annotations.json / TSV 依赖这些标识定位真实数据。
+     */
+    private FinalVersion resolveVersions(FinalVersion version) {
+        if (version == null) {
+            return null;
+        }
+        CutVersion cut = blank(version.cutVersionId())
+                ? null : annotationRepository.findCutVersion(version.cutVersionId()).orElse(null);
+        if (cut == null && !blank(version.roundId())) {
+            cut = annotationRepository.findCutVersionByRound(version.roundId(), null).orElse(null);
+        }
+        String cutVersionId = firstNonBlank(version.cutVersionId(),
+                cut == null ? null : cut.versionId());
+
+        String elementVersionId = version.elementVersionId();
+        if (blank(elementVersionId) && cut != null) {
+            elementVersionId = annotationRepository.findLatestElementVersion(cut.versionId()).orElse(null);
+        }
+        String relationVersionId = version.relationVersionId();
+        if (blank(relationVersionId) && !blank(elementVersionId)) {
+            relationVersionId = annotationRepository.findLatestRelationVersion(elementVersionId).orElse(null);
+        }
+        Diagram diagram = blank(version.diagramId())
+                ? null : annotationRepository.findDiagram(version.diagramId()).orElse(null);
+        if (diagram == null && !blank(relationVersionId)) {
+            diagram = annotationRepository.findDiagramByRelationVersion(relationVersionId).orElse(null);
+        }
+        String diagramId = firstNonBlank(version.diagramId(),
+                diagram == null ? null : diagram.diagramId());
+
+        if (same(version.cutVersionId(), cutVersionId)
+                && same(version.elementVersionId(), elementVersionId)
+                && same(version.relationVersionId(), relationVersionId)
+                && same(version.diagramId(), diagramId)) {
+            return version;
+        }
+        return new FinalVersion(
+                version.finalVersionId(),
+                version.taskId(),
+                version.documentId(),
+                version.roundId(),
+                version.versionType(),
+                cutVersionId,
+                elementVersionId,
+                relationVersionId,
+                diagramId,
+                version.guideVersion(),
+                version.confirmedBy(),
+                version.confirmedAt(),
+                version.status());
+    }
+
+    private boolean same(String left, String right) {
+        return left == null ? right == null : left.equals(right);
+    }
+
+    /**
+     * 读取最终版本对应的真实提交记录：优先使用最终轮次，回退到结构化/切分轮次。
+     */
+    private List<Submission> submissions(FinalVersion version, AnnotationTask task) {
+        if (version == null) {
+            return List.of();
+        }
+        if (!blank(version.roundId())) {
+            List<Submission> byRound = annotationRepository.findSubmissionsByRound(version.roundId(), null);
+            if (byRound != null && !byRound.isEmpty()) {
+                return byRound;
+            }
+        }
+        String documentId = firstNonBlank(version.documentId(),
+                task.documentIds() == null || task.documentIds().isEmpty()
+                        ? null : task.documentIds().get(0));
+        if (blank(documentId)) {
+            return List.of();
+        }
+        for (RoundType round : List.of(RoundType.STRUCTURED, RoundType.CUTTING)) {
+            List<Submission> found = annotationRepository.findSubmissions(
+                    task.taskId(), documentId, round, null);
+            if (found != null && !found.isEmpty()) {
+                return found;
+            }
+        }
+        return List.of();
     }
 
     private List<ExportRule.Annotator> annotators(List<String> annotatorIds) {
@@ -318,7 +444,8 @@ public class ExportAppService {
                 preview.arbiterId(),
                 preview.arbiterName(),
                 preview.exportedAt(),
-                warnings);
+                warnings,
+                preview.fingerprint());
     }
 
     private String importDescription(ExportRule.ImportPreview preview) {

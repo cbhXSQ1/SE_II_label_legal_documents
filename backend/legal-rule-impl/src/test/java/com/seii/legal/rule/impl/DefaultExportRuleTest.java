@@ -2,14 +2,22 @@ package com.seii.legal.rule.impl;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.seii.legal.common.enums.RoundType;
+import com.seii.legal.common.enums.SubmissionStatus;
 import com.seii.legal.common.enums.VersionType;
+import com.seii.legal.data.entity.CutVersion;
+import com.seii.legal.data.entity.Diagram;
+import com.seii.legal.data.entity.Element;
 import com.seii.legal.data.entity.FinalVersion;
 import com.seii.legal.data.entity.GuideVersion;
+import com.seii.legal.data.entity.Relation;
+import com.seii.legal.data.entity.Submission;
 import com.seii.legal.rule.export.ExportRule;
 import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
@@ -24,12 +32,13 @@ import org.junit.jupiter.api.Test;
 class DefaultExportRuleTest {
 
     private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
+    private static final LocalDateTime NOW = LocalDateTime.of(2026, 12, 1, 10, 0);
 
     private final DefaultExportRule rule = new DefaultExportRule();
 
     @Test
     void jsonContainsMappedFields() {
-        String json = rule.toJson(version());
+        String json = rule.toJson(context("Both"));
 
         assertTrue(json.contains("\"positions\""));
         assertTrue(json.contains("\"tags\""));
@@ -39,18 +48,135 @@ class DefaultExportRuleTest {
     }
 
     @Test
+    void jsonMapsRealSubmissionAndFinalVersionIds() throws Exception {
+        JsonNode json = OBJECT_MAPPER.readTree(rule.toJson(context("JSON")));
+
+        JsonNode submission = json.path("submissions").get(0);
+        assertEquals("s-1", submission.path("submissionId").asText());
+        assertEquals("u1", submission.path("annotatorId").asText());
+        assertEquals("张三", submission.path("annotatorName").asText());
+        assertEquals("SUBMITTED", submission.path("status").asText());
+
+        JsonNode finalVersion = json.path("finalVersion");
+        assertEquals("f1", finalVersion.path("finalVersionId").asText());
+        assertEquals("cut1", finalVersion.path("cutVersionId").asText());
+        assertEquals("el1", finalVersion.path("elementVersionId").asText());
+        assertEquals("rel1", finalVersion.path("relationVersionId").asText());
+        assertEquals("diag1", finalVersion.path("diagramId").asText());
+
+        JsonNode positions = json.path("positions");
+        assertEquals("cut1", positions.path("cutVersionId").asText());
+        assertTrue(positions.path("available").asBoolean());
+        assertEquals("10,24", positions.path("cutPoints").get(0).asText());
+        assertEquals("p1", positions.path("paragraphIds").get(0).asText());
+        JsonNode element = positions.path("elements").get(0);
+        assertEquals("e-1", element.path("elementId").asText());
+        assertEquals("PROPOSITION", element.path("typeCode").asText());
+        assertEquals(10, element.path("startOffset").asInt());
+        assertEquals(18, element.path("endOffset").asInt());
+        assertTrue(element.path("content").asText().contains("原告"));
+
+        JsonNode tag = json.path("tags").path("items").get(0);
+        assertEquals("e-1", tag.path("elementId").asText());
+        assertEquals("PROPOSITION/主张", tag.path("label").asText());
+
+        JsonNode relation = json.path("relations").path("items").get(0);
+        assertEquals("r-1", relation.path("relationId").asText());
+        assertEquals("e-1", relation.path("elementIds").get(0).asText());
+        assertEquals("SUPPORT", relation.path("type").asText());
+
+        JsonNode nesting = json.path("nesting");
+        assertEquals("r-1", nesting.path("items").get(0).path("relationId").asText());
+        assertEquals(2, nesting.path("items").get(0).path("nestingLevel").asInt());
+        assertEquals(2, nesting.path("maxNestingLevel").asInt());
+
+        JsonNode diagram = json.path("diagram");
+        assertEquals("diag1", diagram.path("diagramId").asText());
+        assertTrue(diagram.path("available").asBoolean());
+        assertEquals("n1", diagram.path("nodes").get(0).asText());
+        assertEquals("n1->n2", diagram.path("edges").get(0).asText());
+    }
+
+    @Test
     void excelIsTsv() {
-        String excel = rule.toExcel(version());
+        String excel = rule.toExcel(context("Excel"));
 
         assertTrue(excel.contains("\t"));
         assertTrue(excel.contains("命题"));
         assertTrue(excel.contains("标签"));
         assertTrue(excel.contains("关系"));
+        assertTrue(excel.contains("s-1"));
+    }
+
+    @Test
+    void excelFormatIncludesXlsxAndOmitsJson() throws Exception {
+        Map<String, byte[]> entries = entries(rule.toPackage(context("Excel")));
+
+        assertTrue(entries.containsKey("manifest.json"));
+        assertTrue(entries.containsKey("annotations.xlsx"));
+        assertTrue(entries.containsKey("annotations.tsv"));
+        assertFalse(entries.containsKey("annotations.json"));
+        assertTrue(entries.containsKey("guide.json"));
+        assertTrue(entries.containsKey("diagrams/diagram-diag1.json"));
+
+        byte[] xlsx = entries.get("annotations.xlsx");
+        assertEquals('P', xlsx[0]);
+        assertEquals('K', xlsx[1]);
+        JsonNode manifest = OBJECT_MAPPER.readTree(entries.get("manifest.json"));
+        assertEquals("Excel", manifest.path("dataFormat").asText());
+        assertEquals(1, manifest.path("submissionCount").asInt());
+        assertEquals(1, manifest.path("documentCount").asInt());
+
+        ExportRule.ImportPreview preview = rule.parseImport(rule.toPackage(context("Excel")), "v1.2");
+        assertTrue(preview.errors().isEmpty());
+        assertEquals(1, preview.submissionCount());
+        assertEquals(1, preview.documentCount());
+    }
+
+    @Test
+    void excelFileIsRealXlsx() throws Exception {
+        Map<String, byte[]> entries = entries(rule.toPackage(context("Excel")));
+        Map<String, byte[]> xlsx = entries(entries.get("annotations.xlsx"));
+
+        assertTrue(xlsx.containsKey("[Content_Types].xml"));
+        assertTrue(xlsx.containsKey("xl/workbook.xml"));
+        assertTrue(xlsx.containsKey("xl/worksheets/sheet1.xml"));
+        String sheet = new String(xlsx.get("xl/worksheets/sheet1.xml"), StandardCharsets.UTF_8);
+        assertTrue(sheet.contains("s-1"));
+        assertTrue(sheet.contains("类型"));
+    }
+
+    @Test
+    void jsonFormatIncludesJsonAndOmitsSpreadsheet() throws Exception {
+        Map<String, byte[]> entries = entries(rule.toPackage(context("JSON")));
+
+        assertTrue(entries.containsKey("annotations.json"));
+        assertFalse(entries.containsKey("annotations.tsv"));
+        assertFalse(entries.containsKey("annotations.xlsx"));
+        assertTrue(entries.containsKey("manifest.json"));
+        assertTrue(entries.containsKey("guide.json"));
+        JsonNode manifest = OBJECT_MAPPER.readTree(entries.get("manifest.json"));
+        assertEquals("JSON", manifest.path("dataFormat").asText());
+
+        ExportRule.ImportPreview preview = rule.parseImport(rule.toPackage(context("JSON")), "v1.2");
+        assertTrue(preview.errors().isEmpty());
+        assertEquals(1, preview.submissionCount());
+    }
+
+    @Test
+    void bothFormatIncludesJsonAndSpreadsheet() throws Exception {
+        Map<String, byte[]> entries = entries(rule.toPackage(context("两者")));
+
+        assertTrue(entries.containsKey("annotations.json"));
+        assertTrue(entries.containsKey("annotations.tsv"));
+        assertTrue(entries.containsKey("annotations.xlsx"));
+        JsonNode manifest = OBJECT_MAPPER.readTree(entries.get("manifest.json"));
+        assertEquals("Both", manifest.path("dataFormat").asText());
     }
 
     @Test
     void packageHasZipMagicAndRequiredEntries() throws Exception {
-        byte[] pkg = rule.toPackage(context());
+        byte[] pkg = rule.toPackage(context("两者"));
 
         assertTrue(pkg.length > 4);
         assertEquals('P', pkg[0]);
@@ -67,7 +193,7 @@ class DefaultExportRuleTest {
         assertTrue(entries.containsKey("diagrams/diagram-diag1.json"));
 
         JsonNode manifest = OBJECT_MAPPER.readTree(entries.get("manifest.json"));
-        assertEquals("1.0", manifest.path("formatVersion").asText());
+        assertEquals("1.1", manifest.path("formatVersion").asText());
         assertEquals("t1", manifest.path("taskId").asText());
         assertEquals("期末练习", manifest.path("taskName").asText());
         assertEquals("v1.2", manifest.path("guideVersion").asText());
@@ -76,6 +202,7 @@ class DefaultExportRuleTest {
         assertEquals("张三", manifest.path("annotators").get(0).path("name").asText());
         assertEquals("u2", manifest.path("annotators").get(1).path("id").asText());
         assertEquals("王五", manifest.path("arbiter").path("name").asText());
+        assertEquals(64, manifest.path("fingerprint").asText().length());
 
         JsonNode guide = OBJECT_MAPPER.readTree(entries.get("guide.json"));
         assertEquals("v1.2", guide.path("version").asText());
@@ -86,7 +213,7 @@ class DefaultExportRuleTest {
 
     @Test
     void packageImportPreservesManifestMetadata() {
-        ExportRule.ImportPreview preview = rule.parseImport(rule.toPackage(context()), "v1.2");
+        ExportRule.ImportPreview preview = rule.parseImport(rule.toPackage(context("Both")), "v1.2");
 
         assertEquals("期末练习", preview.taskName());
         assertEquals("t1", preview.taskId());
@@ -107,8 +234,28 @@ class DefaultExportRuleTest {
     }
 
     @Test
+    void fingerprintStableAcrossPackagesAndFormats() throws Exception {
+        byte[] pkg = rule.toPackage(context("Both"));
+        ExportRule.ImportPreview fromBoth = rule.parseImport(pkg, "v1.2");
+        ExportRule.ImportPreview fromExcel = rule.parseImport(rule.toPackage(context("Excel")), "v1.2");
+        ExportRule.ImportPreview fromJson = rule.parseImport(rule.toPackage(context("JSON")), "v1.2");
+        ExportRule.ImportPreview changed = rule.parseImport(rule.toPackage(context("Both")), "v1.2");
+
+        assertNotNull(fromBoth.fingerprint());
+        assertEquals(64, fromBoth.fingerprint().length());
+        assertEquals(fromBoth.fingerprint(), fromExcel.fingerprint());
+        assertEquals(fromBoth.fingerprint(), fromJson.fingerprint());
+        assertEquals(fromBoth.fingerprint(), changed.fingerprint());
+        assertEquals(fromBoth.fingerprint(),
+                OBJECT_MAPPER.readTree(entries(pkg).get("manifest.json")).path("fingerprint").asText());
+        assertNotEquals(fromBoth.fingerprint(),
+                rule.parseImport(rule.toPackage(context("Both", "2026-12-01T11:00:00")), "v1.2")
+                        .fingerprint());
+    }
+
+    @Test
     void packageImportReportsGuideVersionMismatch() {
-        ExportRule.ImportPreview preview = rule.parseImport(rule.toPackage(context()), "v1.3");
+        ExportRule.ImportPreview preview = rule.parseImport(rule.toPackage(context("Both")), "v1.3");
 
         assertFalse(preview.guideVersionMatch());
         assertTrue(preview.warnings().stream()
@@ -118,16 +265,17 @@ class DefaultExportRuleTest {
 
     @Test
     void nonZipFilesAreRejected() {
-        ExportRule.ImportPreview json = rule.parseImport(
-                rule.toJson(version()).getBytes(StandardCharsets.UTF_8), "v1.2");
-        ExportRule.ImportPreview tsv = rule.parseImport(
-                rule.toExcel(version()).getBytes(StandardCharsets.UTF_8), "v1.2");
+        String json = rule.toJson(context("JSON"));
+        ExportRule.ImportPreview fromJson = rule.parseImport(
+                json.getBytes(StandardCharsets.UTF_8), "v1.2");
+        ExportRule.ImportPreview fromTsv = rule.parseImport(
+                rule.toExcel(context("Excel")).getBytes(StandardCharsets.UTF_8), "v1.2");
         ExportRule.ImportPreview csv = rule.parseImport(
                 "taskName,guideVersion,documentCount,submissionCount\n导入任务,v1.2,2,3\n"
                         .getBytes(StandardCharsets.UTF_8), "v1.2");
 
-        assertTrue(json.errors().contains("仅支持 ZIP 导出包"));
-        assertTrue(tsv.errors().contains("仅支持 ZIP 导出包"));
+        assertTrue(fromJson.errors().contains("仅支持 ZIP 导出包"));
+        assertTrue(fromTsv.errors().contains("仅支持 ZIP 导出包"));
         assertTrue(csv.errors().contains("仅支持 ZIP 导出包"));
         assertTrue(rule.parseImport(new byte[0], "v1.2").errors().contains("导入文件为空"));
     }
@@ -164,7 +312,11 @@ class DefaultExportRuleTest {
         assertTrue(both.contains("论证图示"));
     }
 
-    private ExportRule.ExportPackageContext context() {
+    private ExportRule.ExportPackageContext context(String dataFormat) {
+        return context(dataFormat, "2026-12-01T10:00:00");
+    }
+
+    private ExportRule.ExportPackageContext context(String dataFormat, String exportedAt) {
         return new ExportRule.ExportPackageContext(
                 version(),
                 "t1",
@@ -179,10 +331,15 @@ class DefaultExportRuleTest {
                 new GuideVersion("v1.2", "课程组", LocalDateTime.of(2026, 11, 1, 9, 0),
                         "admin", "ACTIVE", List.of("非命题"), List.of("命题"),
                         List.of("支持"), "规则说明", null),
-                "2026-12-01T10:00:00",
-                "Excel",
+                exportedAt,
+                dataFormat,
                 "PNG",
-                "两者");
+                "两者",
+                List.of(submission()),
+                cutVersion(),
+                List.of(element()),
+                List.of(relation()),
+                diagram());
     }
 
     private Map<String, byte[]> entries(byte[] pkg) throws Exception {
@@ -203,6 +360,31 @@ class DefaultExportRuleTest {
     private FinalVersion version() {
         return new FinalVersion(
                 "f1", "t1", "doc1", "r1", VersionType.FINAL, "cut1", "el1", "rel1",
-                "diag1", "v1.2", "u1", LocalDateTime.of(2026, 12, 1, 10, 0), "CONFIRMED");
+                "diag1", "v1.2", "u1", NOW, "CONFIRMED");
+    }
+
+    private Submission submission() {
+        return new Submission("s-1", "t1", "doc1", RoundType.STRUCTURED, "r1", "u1", NOW,
+                "v1.2", "{\"content\":true}", SubmissionStatus.SUBMITTED, null);
+    }
+
+    private CutVersion cutVersion() {
+        return new CutVersion("cut1", "t1", "doc1", "u1", RoundType.STRUCTURED, "r1",
+                List.of("10,24"), List.of("p1"), NOW);
+    }
+
+    private Element element() {
+        return new Element("e-1", "cut1", "el1", "p1", "PROPOSITION", "主张", 1,
+                10, 18, true, null, "原告主张成立");
+    }
+
+    private Relation relation() {
+        return new Relation("r-1", "rel1", "1", "SUPPORT", List.of("e-1", "e-2"), "正向",
+                "e-1 -> e-2", 2);
+    }
+
+    private Diagram diagram() {
+        return new Diagram("diag1", "rel1", List.of("n1", "n2"), List.of("n1->n2"), "{}", 3,
+                "APPROVED", "u1", NOW);
     }
 }

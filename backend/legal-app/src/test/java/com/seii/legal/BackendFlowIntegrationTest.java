@@ -42,7 +42,8 @@ class BackendFlowIntegrationTest {
             "V005__identity_documents_adjudication.sql",
             "V006__answer_items_and_timing.sql",
             "V007__learning_record_first_read.sql",
-            "V008__exercise_answers_published.sql"
+            "V008__exercise_answers_published.sql",
+            "V009__import_fingerprint.sql"
     };
 
     @Autowired

@@ -119,4 +119,39 @@ public class JdbcExportRepository implements ExportRepository {
     public void deleteImportPreview(String taskId) {
         jdbc.update("DELETE FROM import_preview WHERE task_id=?", taskId);
     }
+
+    @Override
+    public boolean importFingerprintExists(String fingerprint) {
+        if (fingerprint == null || fingerprint.isBlank()) {
+            return false;
+        }
+        return !jdbc.queryForList("SELECT fingerprint FROM import_fingerprint WHERE fingerprint=?",
+                String.class, fingerprint.trim()).isEmpty();
+    }
+
+    @Override
+    public boolean claimImportFingerprint(
+            String fingerprint, String importerId, String sourceFileId, LocalDateTime time) {
+        if (fingerprint == null || fingerprint.isBlank()) {
+            throw new IllegalArgumentException("导入指纹不能为空");
+        }
+        try {
+            jdbc.update("""
+                    INSERT INTO import_fingerprint(fingerprint, task_id, imported_by, source_file_id, imported_at)
+                    VALUES (?, NULL, ?, ?, ?)
+                    """, fingerprint.trim(), importerId, sourceFileId, time);
+            return true;
+        } catch (DuplicateKeyException duplicate) {
+            return false;
+        }
+    }
+
+    @Override
+    public void bindImportFingerprint(String fingerprint, String taskId) {
+        int changed = jdbc.update("UPDATE import_fingerprint SET task_id=? WHERE fingerprint=?",
+                taskId, fingerprint == null ? null : fingerprint.trim());
+        if (changed != 1) {
+            throw new DataConflictException("导入指纹不存在");
+        }
+    }
 }
