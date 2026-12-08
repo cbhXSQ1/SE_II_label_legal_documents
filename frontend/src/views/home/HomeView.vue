@@ -20,7 +20,7 @@ function openTask(task) {
   if (auth.identity === 'ANNOTATOR') {
     router.push({ path: '/annotate', query: { taskId: task.id, documentId: task.documentId } })
   } else if (auth.identity === 'ARBITER') {
-    router.push({ path: '/arbiter/compare', query: { taskId: task.id, documentId: task.documentId } })
+    router.push({ path: '/arbiter/decide', query: { taskId: task.id, documentId: task.documentId } })
   } else {
     router.push({ path: '/task/progress', query: { taskId: task.id } })
   }

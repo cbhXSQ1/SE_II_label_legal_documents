@@ -37,8 +37,8 @@ const routes = [
       { path: 'export', name: 'export', component: () => import('@/views/export/ExportView.vue'), meta: { title: '导出' } },
 
       // —— 查看与裁定 ——
-      { path: 'arbiter/compare', name: 'arbiter-compare', component: () => import('@/views/arbiter/CompareView.vue'), meta: { title: '查看并比对多人标注结果' } },
-      { path: 'arbiter/decide', name: 'arbiter-decide', component: () => import('@/views/arbiter/DecideView.vue'), meta: { title: '裁定冲突' } },
+      { path: 'arbiter/compare', redirect: (to) => ({ path: '/arbiter/decide', query: to.query }) },
+      { path: 'arbiter/decide', name: 'arbiter-decide', component: () => import('@/views/arbiter/DecideView.vue'), meta: { title: '比对与裁定' } },
       { path: 'arbiter/review', name: 'arbiter-review', component: () => import('@/views/arbiter/ReviewView.vue'), meta: { title: '图示审查' } },
       { path: 'arbiter/final', name: 'arbiter-final', component: () => import('@/views/arbiter/FinalView.vue'), meta: { title: '确认最终版本' } },
       { path: 'expert/questions', name: 'expert-questions', component: () => import('@/views/arbiter/ExpertQuestionsView.vue'), meta: { title: '待回复问题' } },

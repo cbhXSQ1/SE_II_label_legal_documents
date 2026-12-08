@@ -31,8 +31,7 @@ export function navFor(identity) {
     case 'ARBITER':
       return [
         { path: '/', title: '我的任务' },
-        { path: '/arbiter/compare', title: '查看并比对' },
-        { path: '/arbiter/decide', title: '裁定冲突' },
+        { path: '/arbiter/decide', title: '比对与裁定' },
         { path: '/arbiter/review', title: '图示审查' },
         { path: '/arbiter/final', title: '最终版本' }
       ]
