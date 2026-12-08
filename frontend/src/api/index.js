@@ -70,8 +70,11 @@ export const adjudicationApi = {
   expertQuestions: (params) => request.get('/adjudication/expert-questions', { params }),
   expertReply: (payload) => request.post('/adjudication/expert-reply', payload),
   diagramReview: (payload) => request.post('/adjudication/diagram-review', payload),
+  finalReadiness: (params, config) => request.get('/adjudication/final-readiness', { params, ...(config || {}) }),
+  unifiedCut: (payload) => request.post('/adjudication/unified-cut', payload),
   final: (params, config) => request.get('/adjudication/final', { params, ...(config || {}) }),
-  finalConfirm: (payload) => request.post('/adjudication/final-confirm', payload)
+  finalConfirm: (payload) => request.post('/adjudication/final-confirm', payload),
+  finalConfirmTask: (payload) => request.post('/adjudication/final-confirm-task', payload)
 }
 
 // ==================== 导出 ====================

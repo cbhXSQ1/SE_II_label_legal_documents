@@ -42,7 +42,8 @@ public class JdbcTaskRepository implements TaskRepository {
             JsonLists.decode(rs.getString("annotator_ids"), JsonLists.STRINGS),
             rs.getString("arbiter_id"), TaskStatus.valueOf(rs.getString("status")),
             rs.getBoolean("draft_allowed"), rs.getString("publisher_id"),
-            rs.getObject("published_at", LocalDateTime.class), rs.getString("withdraw_reason"));
+            rs.getObject("published_at", LocalDateTime.class), rs.getString("withdraw_reason"),
+            TaskWorkflowJson.decode(rs.getString("workflow")));
 
     private final JdbcTemplate jdbc;
 
@@ -102,8 +103,8 @@ public class JdbcTaskRepository implements TaskRepository {
     public String save(AnnotationTask task) {
         String id = JdbcRows.id(task.taskId());
         jdbc.update("""
-            INSERT INTO annotation_task (task_id, source_system, name, description, deadline, guide_version, document_ids, annotator_ids, arbiter_id, status, draft_allowed, publisher_id, published_at, withdraw_reason)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO annotation_task (task_id, source_system, name, description, deadline, guide_version, document_ids, annotator_ids, arbiter_id, status, draft_allowed, publisher_id, published_at, withdraw_reason, workflow)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
                 id,
                 task.system() == null ? null : task.system().name(),
@@ -118,7 +119,8 @@ public class JdbcTaskRepository implements TaskRepository {
                 task.draftAllowed(),
                 task.publisherId(),
                 task.publishedAt(),
-                task.withdrawReason());
+                task.withdrawReason(),
+                TaskWorkflowJson.encode(task.workflow()));
         return id;
     }
 
@@ -131,11 +133,13 @@ public class JdbcTaskRepository implements TaskRepository {
     public void update(String taskId, AnnotationTask changes, String operatorId, LocalDateTime time) {
         int changed = jdbc.update("""
                 UPDATE annotation_task SET name=?, description=?, deadline=?, guide_version=?, document_ids=?,
-                    annotator_ids=?, arbiter_id=?, status=?, draft_allowed=?, withdraw_reason=?, updated_by=?, updated_at=?
+                    annotator_ids=?, arbiter_id=?, status=?, draft_allowed=?, withdraw_reason=?, workflow=?,
+                    updated_by=?, updated_at=?
                 WHERE task_id=? AND status <> 'CONFIRMED'
                 """, changes.name(), changes.description(), changes.deadline(), changes.guideVersion(),
                 JsonLists.encode(changes.documentIds()), JsonLists.encode(changes.annotatorIds()), changes.arbiterId(),
-                changes.status().name(), changes.draftAllowed(), changes.withdrawReason(), operatorId, time, taskId);
+                changes.status().name(), changes.draftAllowed(), changes.withdrawReason(),
+                TaskWorkflowJson.encode(changes.workflow()), operatorId, time, taskId);
         if (changed == 0) throw new DataConflictException("任务不存在或任务已确认");
     }
 
@@ -145,7 +149,8 @@ public class JdbcTaskRepository implements TaskRepository {
         jdbc.update("""
                 UPDATE annotation_task
                 SET status=?, updated_by=?, updated_at=?,
-                    published_at = CASE WHEN ? = 'PUBLISHED' AND published_at IS NULL THEN ? ELSE published_at END
+                    published_at = CASE WHEN ? IN ('PUBLISHED', 'CUTTING_CONFIRMED')
+                        AND published_at IS NULL THEN ? ELSE published_at END
                 WHERE task_id=?
                 """, status.name(), operatorId, time, status.name(), time, taskId);
     }

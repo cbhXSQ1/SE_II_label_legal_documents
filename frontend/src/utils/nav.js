@@ -29,11 +29,11 @@ export function navFor(identity) {
         { path: '/annotate', title: '标注工作台' }
       ]
     case 'ARBITER':
+      // 图示审查与最终版本都收敛到“最终确认”页内的子项入口，不再单独占菜单
       return [
         { path: '/', title: '我的任务' },
         { path: '/arbiter/decide', title: '比对与裁定' },
-        { path: '/arbiter/review', title: '图示审查' },
-        { path: '/arbiter/final', title: '最终版本' }
+        { path: '/arbiter/final', title: '最终确认' }
       ]
     case 'EXPERT':
       return [{ path: '/expert/questions', title: '待回复问题' }]

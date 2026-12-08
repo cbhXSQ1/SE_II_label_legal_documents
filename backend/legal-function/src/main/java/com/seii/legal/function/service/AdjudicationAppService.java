@@ -4,6 +4,7 @@ import com.seii.legal.common.enums.IdentityType;
 import com.seii.legal.common.enums.LoginUser;
 import com.seii.legal.common.enums.QuestionStatus;
 import com.seii.legal.common.enums.RoundType;
+import com.seii.legal.common.enums.SubmissionStatus;
 import com.seii.legal.common.enums.TaskStatus;
 import com.seii.legal.common.enums.VersionType;
 import com.seii.legal.common.page.PageResult;
@@ -23,6 +24,7 @@ import com.seii.legal.data.entity.FinalVersion;
 import com.seii.legal.data.entity.Relation;
 import com.seii.legal.data.entity.Submission;
 import com.seii.legal.data.entity.TaskRound;
+import com.seii.legal.data.entity.TaskWorkflow;
 import com.seii.legal.data.repository.AccountRepository;
 import com.seii.legal.data.repository.AdjudicationRepository;
 import com.seii.legal.data.repository.AnnotationRepository;
@@ -43,10 +45,14 @@ import com.seii.legal.function.dto.adjudication.ExpertQuestionCommand;
 import com.seii.legal.function.dto.adjudication.ExpertQuestionCreated;
 import com.seii.legal.function.dto.adjudication.ExpertQuestionView;
 import com.seii.legal.function.dto.adjudication.ExpertReplyCommand;
+import com.seii.legal.function.dto.adjudication.DocumentReadinessView;
 import com.seii.legal.function.dto.adjudication.FinalConfirmCommand;
+import com.seii.legal.function.dto.adjudication.FinalConfirmTaskCommand;
 import com.seii.legal.function.dto.adjudication.FinalContentView;
 import com.seii.legal.function.dto.adjudication.FinalQuery;
+import com.seii.legal.function.dto.adjudication.FinalReadinessView;
 import com.seii.legal.function.dto.adjudication.FinalVersionView;
+import com.seii.legal.function.dto.adjudication.UnifiedCutCommand;
 import com.seii.legal.function.dto.adjudication.AnnotatorSummary;
 import com.seii.legal.function.dto.adjudication.IntervalConflict;
 import com.seii.legal.function.dto.adjudication.IntervalConflictList;
@@ -76,6 +82,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -92,6 +99,7 @@ public class AdjudicationAppService {
     private static final String EXPERT_FORBIDDEN = "只有领域专家可以回复问题";
     private static final String CONFIRMED_READONLY = "任务已确认，当前为只读状态";
     private static final String DUPLICATE_DECISION = "该冲突已经裁定";
+    private static final String FINAL_VERSION_BLOCKER = "最终版本尚未生成";
     private static final AllowedActionResolver ACTIONS = new AllowedActionResolver();
     private static final Pattern TOKEN_FIELD = Pattern.compile(
             "(?:^|[,{])([A-Za-z_][A-Za-z0-9_]*)=([^,}]*)");
@@ -649,6 +657,315 @@ public class AdjudicationAppService {
         if (issues != null && !issues.isEmpty()) {
             return AppResult.fail("存在未完成项：" + String.join("；", issues));
         }
+        LocalDateTime now = LocalDateTime.now();
+        saveFinalVersion(task, command.documentId(), round, unifiedCut,
+                auth.actor().user().accountId(), now);
+        adjudicationRepository.confirmTask(command.taskId(), auth.actor().user().accountId(), now);
+        return AppResult.ok(null,
+                ACTIONS.resolve(TaskStatus.CONFIRMED, IdentityType.ARBITER));
+    }
+
+    @Transactional(readOnly = true)
+    public AppResult<FinalReadinessView> finalReadiness(String credential, String taskId) {
+        AuthAttempt auth = authenticate(credential, IdentityType.ARBITER, ARBITER_FORBIDDEN);
+        if (auth.error() != null) {
+            return AppResult.fail(auth.error());
+        }
+        if (isBlank(taskId)) {
+            return AppResult.fail("缺少任务编号");
+        }
+        TaskAccess access = arbiterTask(taskId, auth.actor().user().accountId());
+        if (access.error() != null) {
+            return AppResult.fail(access.error());
+        }
+        return AppResult.ok(taskReadiness(access.task()).view());
+    }
+
+    @Transactional
+    public AppResult<Void> unifiedCut(String credential, UnifiedCutCommand command) {
+        AuthAttempt auth = authenticate(credential, IdentityType.ARBITER, ARBITER_FORBIDDEN);
+        if (auth.error() != null) {
+            return AppResult.fail(auth.error());
+        }
+        if (command == null || isBlank(command.taskId())) {
+            return AppResult.fail("缺少任务编号");
+        }
+        if (isBlank(command.documentId())) {
+            return AppResult.fail("缺少文书编号");
+        }
+        TaskAccess access = arbiterTask(command.taskId(), auth.actor().user().accountId());
+        if (access.error() != null) {
+            return AppResult.fail(access.error());
+        }
+        AnnotationTask task = access.task();
+        if (task.status() == TaskStatus.CONFIRMED) {
+            return AppResult.fail(CONFIRMED_READONLY + "，不能重新生成统一切分");
+        }
+        if (!taskDocumentIds(task).contains(command.documentId())) {
+            return AppResult.fail("该文书不属于当前任务");
+        }
+        TaskRound round = finalRound(command.taskId(), command.documentId());
+        if (round == null) {
+            return AppResult.fail("当前轮次不存在");
+        }
+        TaskWorkflow workflow = workflowOf(task);
+        if (!workflow.cuttingRequired()) {
+            return new AppResult<>(true, "当前任务不需要统一切分", null,
+                    List.of("继续确认最终版本"));
+        }
+        CutVersion existing = annotationRepository.findCutVersionByRound(round.roundId(), null)
+                .orElse(null);
+        if (existing != null) {
+            // 幂等：统一切分已存在时直接返回成功，重复点击不会产生多份版本。
+            return new AppResult<>(true, "统一切分已存在", null, List.of("继续确认最终版本"));
+        }
+        List<Submission> submissions = validSubmissions(
+                annotationRepository.findSubmissionsByRound(round.roundId(), null));
+        if (submissions.isEmpty()) {
+            return AppResult.fail("本轮没有可用提交");
+        }
+        String sourceAnnotatorId = command.sourceAnnotatorId();
+        if (isBlank(sourceAnnotatorId)) {
+            sourceAnnotatorId = submissions.get(0).annotatorId();
+        }
+        if (isBlank(sourceAnnotatorId)) {
+            return AppResult.fail("本轮没有可用提交");
+        }
+        CutVersion source = annotationRepository.findCutVersionByRound(round.roundId(), sourceAnnotatorId)
+                .orElse(null);
+        if (source == null) {
+            source = annotationRepository.findCutVersion(command.taskId(), command.documentId(),
+                    sourceAnnotatorId, round.type()).orElse(null);
+        }
+        if (source == null) {
+            // 老数据/演示数据可能只有提交内容而没有单独的 cut_version。
+            // 从提交的 segments 推导切分点，避免最终确认被历史数据卡死。
+            final String selectedAnnotatorId = sourceAnnotatorId;
+            Submission sourceSubmission = submissions.stream()
+                    .filter(item -> selectedAnnotatorId.equals(item.annotatorId()))
+                    .findFirst()
+                    .orElse(null);
+            if (sourceSubmission != null) {
+                source = cutFromSubmission(sourceSubmission, round.type());
+            }
+        }
+        if (source == null) {
+            return AppResult.fail("该标注员的切分版本不存在");
+        }
+        CutVersion unified = new CutVersion(
+                null,
+                command.taskId(),
+                command.documentId(),
+                null,
+                round.type(),
+                round.roundId(),
+                copyList(source.cutPoints()),
+                copyList(source.paragraphIds()),
+                LocalDateTime.now());
+        try {
+            annotationRepository.saveCutVersion(unified);
+        } catch (DataConflictException conflict) {
+            if (annotationRepository.findCutVersionByRound(round.roundId(), null).isPresent()) {
+                return new AppResult<>(true, "统一切分已存在", null, List.of("继续确认最终版本"));
+            }
+            return AppResult.fail(conflict.getMessage());
+        }
+        return AppResult.ok(null, List.of("继续确认最终版本"));
+    }
+
+    @Transactional
+    public AppResult<Void> finalConfirmTask(String credential, FinalConfirmTaskCommand command) {
+        AuthAttempt auth = authenticate(credential, IdentityType.ARBITER, ARBITER_FORBIDDEN);
+        if (auth.error() != null) {
+            return AppResult.fail(auth.error());
+        }
+        if (command == null || isBlank(command.taskId())) {
+            return AppResult.fail("缺少任务编号");
+        }
+        TaskAccess access = arbiterTask(command.taskId(), auth.actor().user().accountId());
+        if (access.error() != null) {
+            return AppResult.fail(access.error());
+        }
+        AnnotationTask task = access.task();
+        if (task.status() == TaskStatus.CONFIRMED) {
+            return AppResult.fail("任务已确认");
+        }
+        List<String> documentIds = taskDocumentIds(task);
+        if (documentIds.isEmpty()) {
+            return AppResult.fail("任务没有需要确认的文书");
+        }
+        // 任务级确认本身负责生成每篇文书的最终版本，因此前置检查不把
+        // “最终版本尚未生成”当作阻塞项；只读的 final-readiness 仍会返回该状态用于展示。
+        TaskReadiness readiness = taskReadiness(task);
+        List<String> failures = new ArrayList<>();
+        for (DocumentReadiness item : readiness.documents()) {
+            List<String> blockers = prerequisiteBlockers(item.view());
+            if (!blockers.isEmpty()) {
+                failures.add(item.view().documentTitle() + "：" + String.join("、", blockers));
+            }
+        }
+        if (!failures.isEmpty()) {
+            return AppResult.fail("存在未完成项：" + String.join("；", failures));
+        }
+        LocalDateTime now = LocalDateTime.now();
+        String confirmerId = auth.actor().user().accountId();
+        for (DocumentReadiness item : readiness.documents()) {
+            CutVersion unifiedCut = annotationRepository.findCutVersionByRound(
+                    item.round().roundId(), null).orElse(null);
+            saveFinalVersion(task, item.view().documentId(), item.round(), unifiedCut,
+                    confirmerId, now);
+        }
+        adjudicationRepository.confirmTask(command.taskId(), confirmerId, now);
+        return AppResult.ok(null,
+                ACTIONS.resolve(TaskStatus.CONFIRMED, IdentityType.ARBITER));
+    }
+
+    private TaskReadiness taskReadiness(AnnotationTask task) {
+        TaskWorkflow workflow = workflowOf(task);
+        List<DocumentReadiness> documents = new ArrayList<>();
+        for (String documentId : taskDocumentIds(task)) {
+            documents.add(documentReadiness(task, documentId, workflow));
+        }
+        boolean ready = !documents.isEmpty()
+                && documents.stream()
+                        .allMatch(item -> prerequisiteBlockers(item.view()).isEmpty());
+        FinalReadinessView view = new FinalReadinessView(
+                task.taskId(),
+                task.name(),
+                task.status() == null ? null : task.status().name(),
+                workflow,
+                documents.stream().map(DocumentReadiness::view).toList(),
+                ready);
+        return new TaskReadiness(view, documents);
+    }
+
+    private DocumentReadiness documentReadiness(
+            AnnotationTask task, String documentId, TaskWorkflow workflow) {
+        boolean cuttingRequired = workflow.cuttingRequired();
+        boolean arbitrationRequired = workflow.arbitrationRequired();
+        boolean diagramReviewRequired = workflow.diagramReviewRequired();
+        boolean unifiedCutReady = !cuttingRequired;
+        boolean arbitrationReady = !arbitrationRequired;
+        boolean diagramReviewPassed = !diagramReviewRequired;
+        boolean finalVersionReady = false;
+        int decidedCount = 0;
+        int undecidedCount = 0;
+        List<String> blockers = new ArrayList<>();
+        TaskRound round = finalRound(task.taskId(), documentId);
+        if (round == null) {
+            blockers.add("当前轮次不存在");
+        } else {
+            List<Submission> submissions = validSubmissions(
+                    annotationRepository.findSubmissionsByRound(round.roundId(), null));
+            if (submissions.isEmpty()) {
+                blockers.add("本轮没有提交");
+            }
+            if (cuttingRequired) {
+                CutVersion unifiedCut = annotationRepository.findCutVersionByRound(
+                        round.roundId(), null).orElse(null);
+                unifiedCutReady = unifiedCut != null
+                        && unifiedCut.cutPoints() != null
+                        && !unifiedCut.cutPoints().isEmpty();
+                if (!unifiedCutReady) {
+                    blockers.add("统一切分尚未确认");
+                }
+            }
+            if (arbitrationRequired) {
+                ArbitrationCheck arbitration = arbitrationCheck(submissions, round);
+                decidedCount = arbitration.decidedCount();
+                undecidedCount = arbitration.undecidedCount();
+                arbitrationReady = arbitration.ready();
+                if (!arbitrationReady) {
+                    blockers.add("存在未裁定冲突");
+                }
+            }
+            if (diagramReviewRequired) {
+                List<DiagramReview> reviews = adjudicationRepository.findDiagramReviews(
+                        task.taskId(), documentId);
+                boolean hasReviews = reviews != null && !reviews.isEmpty();
+                diagramReviewPassed = hasReviews
+                        && reviews.stream().anyMatch(AdjudicationAppService::reviewPassed);
+                if (!diagramReviewPassed) {
+                    blockers.add(hasReviews ? "图示审查未通过" : "图示尚未审查");
+                }
+            }
+            finalVersionReady = finalVersionExists(task.taskId(), documentId, round.roundId());
+            if (!finalVersionReady) {
+                blockers.add(FINAL_VERSION_BLOCKER);
+            }
+        }
+        DocumentReadinessView view = new DocumentReadinessView(
+                documentId,
+                documentTitle(documentId),
+                cuttingRequired,
+                unifiedCutReady,
+                arbitrationRequired,
+                decidedCount,
+                undecidedCount,
+                arbitrationReady,
+                diagramReviewRequired,
+                diagramReviewPassed,
+                finalVersionReady,
+                List.copyOf(blockers));
+        return new DocumentReadiness(view, round);
+    }
+
+    /**
+     * 任务是否就绪只看前置检查；最终版本由任务级确认负责生成，
+     * 因此“最终版本尚未生成”只用于展示，不计入 ready 判断。
+     */
+    private static List<String> prerequisiteBlockers(DocumentReadinessView view) {
+        return view.blockers().stream()
+                .filter(blocker -> !FINAL_VERSION_BLOCKER.equals(blocker))
+                .toList();
+    }
+
+    private ArbitrationCheck arbitrationCheck(List<Submission> submissions, TaskRound round) {
+        List<AdjudicationRecord> decisions = adjudicationRepository.findDecisionsByRound(round.roundId());
+        int total = decisions == null ? 0 : decisions.size();
+        int decided = 0;
+        if (decisions != null) {
+            for (AdjudicationRecord decision : decisions) {
+                if (decision != null && !isBlank(decision.result())) {
+                    decided++;
+                }
+            }
+        }
+        int conflicts = conflictCount(submissions, round);
+        int undecided = Math.max(0, conflicts - decided);
+        // 与最终版本检查保持同一口径：存在冲突时至少一条裁定，且所有裁定都有结果；
+        // 两个标注员的提交没有差异时不存在需要裁定的冲突。
+        boolean ready = conflicts == 0 || (decided > 0 && decided == total);
+        return new ArbitrationCheck(decided, undecided, ready);
+    }
+
+    private int conflictCount(List<Submission> submissions, TaskRound round) {
+        if (round == null || submissions == null || submissions.size() < 2) {
+            return 0;
+        }
+        try {
+            List<DiffItem> diffs = adjudicationRule.classify(
+                    submissions.get(0).content(), submissions.get(1).content(), round.type());
+            return diffs == null ? 0 : diffs.size();
+        } catch (RuntimeException ignored) {
+            return 0;
+        }
+    }
+
+    private boolean finalVersionExists(String taskId, String documentId, String roundId) {
+        if (!isBlank(roundId)
+                && adjudicationRepository.findFinalVersionByRound(roundId, VersionType.FINAL).isPresent()) {
+            return true;
+        }
+        if (adjudicationRepository.findFinalVersion(taskId, documentId, VersionType.FINAL).isPresent()) {
+            return true;
+        }
+        return adjudicationRepository.findFinalVersion(taskId, documentId).isPresent();
+    }
+
+    private void saveFinalVersion(
+            AnnotationTask task, String documentId, TaskRound round, CutVersion unifiedCut,
+            String confirmerId, LocalDateTime now) {
         String cutVersionId = unifiedCut == null ? null : unifiedCut.versionId();
         String elementVersionId = cutVersionId == null ? null
                 : annotationRepository.findLatestElementVersion(cutVersionId).orElse(null);
@@ -657,11 +974,10 @@ public class AdjudicationAppService {
         String diagramId = relationVersionId == null ? null
                 : annotationRepository.findDiagramByRelationVersion(relationVersionId)
                         .map(Diagram::diagramId).orElse(null);
-        LocalDateTime now = LocalDateTime.now();
         FinalVersion version = new FinalVersion(
                 null,
-                command.taskId(),
-                command.documentId(),
+                task.taskId(),
+                documentId,
                 round.roundId(),
                 VersionType.FINAL,
                 cutVersionId,
@@ -669,13 +985,72 @@ public class AdjudicationAppService {
                 relationVersionId,
                 diagramId,
                 task.guideVersion(),
-                auth.actor().user().accountId(),
+                confirmerId,
                 now,
                 "CONFIRMED");
         adjudicationRepository.saveFinalVersion(version);
-        adjudicationRepository.confirmTask(command.taskId(), auth.actor().user().accountId(), now);
-        return AppResult.ok(null,
-                ACTIONS.resolve(TaskStatus.CONFIRMED, IdentityType.ARBITER));
+    }
+
+    private static TaskWorkflow workflowOf(AnnotationTask task) {
+        TaskWorkflow workflow = task == null ? null : task.workflow();
+        if (workflow != null) {
+            return workflow;
+        }
+        // 历史任务没有 workflow 配置时按“所有环节都需要”处理，保持原先最终确认口径。
+        return TaskWorkflow.full();
+    }
+
+    private static List<String> taskDocumentIds(AnnotationTask task) {
+        if (task == null || task.documentIds() == null) {
+            return List.of();
+        }
+        return task.documentIds().stream()
+                .filter(documentId -> !isBlank(documentId))
+                .distinct()
+                .toList();
+    }
+
+    private static List<Submission> validSubmissions(List<Submission> submissions) {
+        if (submissions == null) {
+            return List.of();
+        }
+        return submissions.stream()
+                .filter(submission -> submission != null
+                        && (submission.status() == null
+                        || submission.status() == SubmissionStatus.SUBMITTED
+                        || submission.status() == SubmissionStatus.LOCKED))
+                .toList();
+    }
+
+    private static List<String> copyList(List<String> values) {
+        return values == null ? List.of() : List.copyOf(values);
+    }
+
+    private String documentTitle(String documentId) {
+        if (documentRepository == null || isBlank(documentId)) {
+            return documentId;
+        }
+        return documentRepository.findById(documentId)
+                .map(Document::title)
+                .filter(title -> !isBlank(title))
+                .orElse(documentId);
+    }
+
+    private static boolean reviewPassed(DiagramReview review) {
+        if (review == null || isBlank(review.result())) {
+            return false;
+        }
+        if (review.errors() != null && !review.errors().isEmpty()) {
+            return false;
+        }
+        String result = review.result().trim().toUpperCase(Locale.ROOT);
+        if (result.contains("不通过") || result.contains("未通过")) {
+            return false;
+        }
+        return result.contains("通过")
+                || result.equals("PASS")
+                || result.equals("PASSED")
+                || result.equals("APPROVED");
     }
 
     private AuthAttempt authenticate(String credential, IdentityType required, String forbidden) {
@@ -1210,6 +1585,49 @@ public class AdjudicationAppService {
         return null;
     }
 
+    private CutVersion cutFromSubmission(Submission submission, RoundType type) {
+        if (submission == null || isBlank(submission.content()) || payloadAdapter == null) {
+            return null;
+        }
+        try {
+            AnnotationContent content = payloadAdapter.fromStorageJson(submission.content());
+            List<Map<String, Object>> rows = content.segments().isEmpty()
+                    ? content.pieces() : content.segments();
+            if (rows.isEmpty()) {
+                return null;
+            }
+            List<String> points = new ArrayList<>();
+            List<String> paragraphIds = new ArrayList<>();
+            int offset = 0;
+            for (int i = 0; i < rows.size(); i++) {
+                Map<String, Object> row = rows.get(i);
+                if (row == null) {
+                    continue;
+                }
+                Integer start = intOf(row.get("start"));
+                Integer end = intOf(row.get("end"));
+                String text = stringOf(row.get("text"));
+                if (start != null && end != null && end > start) {
+                    offset = end;
+                } else {
+                    offset += text.length();
+                }
+                String id = stringOf(row.get("id"));
+                paragraphIds.add(id.isBlank() ? "P" + (i + 1) : id);
+                if (i + 1 < rows.size()) {
+                    points.add(String.valueOf(offset));
+                }
+            }
+            if (points.isEmpty()) {
+                return null;
+            }
+            return new CutVersion(null, submission.taskId(), submission.documentId(), null,
+                    type, submission.roundId(), points, paragraphIds, LocalDateTime.now());
+        } catch (RuntimeException ignored) {
+            return null;
+        }
+    }
+
     private String accountName(String accountId) {
         if (isBlank(accountId) || accountRepository == null) {
             return isBlank(accountId) ? "" : accountId;
@@ -1387,6 +1805,15 @@ public class AdjudicationAppService {
     }
 
     private record TaskAccess(AnnotationTask task, String error) {
+    }
+
+    private record DocumentReadiness(DocumentReadinessView view, TaskRound round) {
+    }
+
+    private record TaskReadiness(FinalReadinessView view, List<DocumentReadiness> documents) {
+    }
+
+    private record ArbitrationCheck(int decidedCount, int undecidedCount, boolean ready) {
     }
 
     private record ParsedSubmission(

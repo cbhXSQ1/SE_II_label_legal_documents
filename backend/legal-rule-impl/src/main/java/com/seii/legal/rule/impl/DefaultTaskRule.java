@@ -6,6 +6,7 @@ import com.seii.legal.data.entity.AnnotationTask;
 import com.seii.legal.data.entity.CaseInfo;
 import com.seii.legal.data.entity.Submission;
 import com.seii.legal.data.entity.TaskProgress;
+import com.seii.legal.data.entity.TaskWorkflow;
 import com.seii.legal.rule.task.TaskRule;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
@@ -151,7 +152,8 @@ public class DefaultTaskRule implements TaskRule {
         if (draft.documentIds() == null || draft.documentIds().isEmpty()) {
             missing.add("文书");
         }
-        if (!hasEnoughAnnotators(draft.annotatorIds())) {
+        TaskWorkflow workflow = draft.workflow() != null ? draft.workflow() : TaskWorkflow.full();
+        if (!hasEnoughAnnotators(draft.annotatorIds(), workflow.arbitrationRequired())) {
             missing.add("标注员");
         }
         if (!hasSingleArbiter(draft.arbiterId())) {
@@ -274,6 +276,32 @@ public class DefaultTaskRule implements TaskRule {
     @Override
     public boolean hasSingleArbiter(String arbiterId) {
         return arbiterId != null && !arbiterId.isBlank();
+    }
+
+    @Override
+    public boolean hasEnoughAnnotators(List<String> annotatorIds, boolean arbitrationRequired) {
+        return countAnnotators(annotatorIds) >= (arbitrationRequired ? 2 : 1);
+    }
+
+    @Override
+    public TaskStatus publishStatus(TaskWorkflow workflow) {
+        if (workflow != null && !workflow.cuttingRequired()) {
+            return TaskStatus.CUTTING_CONFIRMED;
+        }
+        return TaskStatus.PUBLISHED;
+    }
+
+    private static int countAnnotators(List<String> annotatorIds) {
+        if (annotatorIds == null) {
+            return 0;
+        }
+        Set<String> distinct = new LinkedHashSet<>();
+        for (String annotatorId : annotatorIds) {
+            if (annotatorId != null && !annotatorId.isBlank()) {
+                distinct.add(annotatorId);
+            }
+        }
+        return distinct.size();
     }
 
     private static boolean isCaseDocument(String documentType) {

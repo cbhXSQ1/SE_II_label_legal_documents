@@ -40,7 +40,7 @@ const routes = [
       { path: 'arbiter/compare', redirect: (to) => ({ path: '/arbiter/decide', query: to.query }) },
       { path: 'arbiter/decide', name: 'arbiter-decide', component: () => import('@/views/arbiter/DecideView.vue'), meta: { title: '比对与裁定' } },
       { path: 'arbiter/review', name: 'arbiter-review', component: () => import('@/views/arbiter/ReviewView.vue'), meta: { title: '图示审查' } },
-      { path: 'arbiter/final', name: 'arbiter-final', component: () => import('@/views/arbiter/FinalView.vue'), meta: { title: '确认最终版本' } },
+      { path: 'arbiter/final', name: 'arbiter-final', component: () => import('@/views/arbiter/FinalView.vue'), meta: { title: '最终确认' } },
       { path: 'expert/questions', name: 'expert-questions', component: () => import('@/views/arbiter/ExpertQuestionsView.vue'), meta: { title: '待回复问题' } },
 
       // —— 教师 ——

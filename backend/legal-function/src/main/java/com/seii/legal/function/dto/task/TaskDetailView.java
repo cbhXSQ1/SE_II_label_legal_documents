@@ -1,6 +1,7 @@
 package com.seii.legal.function.dto.task;
 
 import com.seii.legal.common.enums.TaskStatus;
+import com.seii.legal.data.entity.TaskWorkflow;
 import java.util.List;
 
 public record TaskDetailView(
@@ -16,6 +17,12 @@ public record TaskDetailView(
         String publisher,
         String publishedAt,
         String withdrawReason,
-        List<String> annotatorIds
+        List<String> annotatorIds,
+        TaskWorkflow workflow
 ) {
+    public TaskDetailView {
+        if (workflow == null) {
+            workflow = TaskWorkflow.full();
+        }
+    }
 }

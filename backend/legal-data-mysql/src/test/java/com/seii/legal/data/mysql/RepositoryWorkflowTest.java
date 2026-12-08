@@ -194,4 +194,24 @@ class RepositoryWorkflowTest {
         assertEquals(decision, judge.findDecisionsByRound(round).get(0).decisionId());
         assertEquals(finalId, judge.findFinalVersionByRound(round, VersionType.FINAL).orElseThrow().finalVersionId());
     }
+
+    @Test
+    void taskWorkflowPersistsAndNullDefaultsToFull() {
+        var tasks = context.getBean(TaskRepository.class);
+        var jdbc = context.getBean(JdbcTemplate.class);
+        TaskWorkflow workflow = TaskWorkflow.preset(TaskWorkflow.DIRECT_STRUCTURED, false);
+        String taskId = tasks.save(new AnnotationTask(null, SystemType.ANNOTATION, "流程任务", "", NOW,
+                "g", List.of("wdoc"), List.of("one"), "arb-w", TaskStatus.DRAFT, true,
+                "mgr-w", null, null, workflow));
+        assertEquals(workflow, tasks.findById(taskId).orElseThrow().workflow());
+
+        jdbc.update("UPDATE annotation_task SET workflow = NULL WHERE task_id = ?", taskId);
+        assertEquals(TaskWorkflow.full(), tasks.findById(taskId).orElseThrow().workflow());
+
+        TaskWorkflow light = TaskWorkflow.preset(TaskWorkflow.LIGHT, true);
+        tasks.update(taskId, new AnnotationTask(taskId, SystemType.ANNOTATION, "流程任务", "",
+                NOW, "g", List.of("wdoc"), List.of("one"), "arb-w", TaskStatus.DRAFT, true,
+                "mgr-w", null, null, light), "mgr-w", NOW);
+        assertEquals(light, tasks.findById(taskId).orElseThrow().workflow());
+    }
 }

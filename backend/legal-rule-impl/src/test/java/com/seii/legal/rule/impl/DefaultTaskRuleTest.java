@@ -8,6 +8,7 @@ import com.seii.legal.data.entity.AnnotationTask;
 import com.seii.legal.data.entity.CaseInfo;
 import com.seii.legal.data.entity.Submission;
 import com.seii.legal.data.entity.TaskProgress;
+import com.seii.legal.data.entity.TaskWorkflow;
 import com.seii.legal.rule.task.TaskRule;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -128,6 +129,61 @@ class DefaultTaskRuleTest {
                 LocalDateTime.now().minusMinutes(1), "v1", List.of("doc-1"), List.of("a", "b"),
                 "arbiter", TaskStatus.DRAFT, true, "publisher", null, null);
         assertEquals(List.of("截止时间"), rule.checkPublish(expired));
+    }
+
+    @Test
+    void workflowTemplatesDrivePublishChecksAndStatus() {
+        TaskWorkflow full = TaskWorkflow.preset(TaskWorkflow.FULL, true);
+        TaskWorkflow direct = TaskWorkflow.preset(TaskWorkflow.DIRECT_STRUCTURED, false);
+        TaskWorkflow light = TaskWorkflow.preset(TaskWorkflow.LIGHT, false);
+
+        assertTrue(full.cuttingRequired());
+        assertTrue(full.diagramReviewRequired());
+        assertFalse(direct.cuttingRequired());
+        assertTrue(direct.diagramReviewRequired());
+        assertTrue(light.cuttingRequired());
+        assertFalse(light.diagramReviewRequired());
+        assertTrue(full.finalConfirmRequired());
+        assertTrue(TaskWorkflow.full().structuredRequired());
+
+        assertEquals(TaskStatus.PUBLISHED, rule.publishStatus(full));
+        assertEquals(TaskStatus.PUBLISHED, rule.publishStatus(light));
+        assertEquals(TaskStatus.CUTTING_CONFIRMED, rule.publishStatus(direct));
+    }
+
+    @Test
+    void checkPublishUsesArbitrationRequirementForAnnotatorMinimum() {
+        AnnotationTask oneAnnotatorNoArbitration = new AnnotationTask("t1", SystemType.ANNOTATION,
+                "name", "desc", LocalDateTime.now().plusDays(1), "v1", List.of("doc-1"),
+                List.of("a"), "arbiter", TaskStatus.DRAFT, true, "publisher", null, null,
+                TaskWorkflow.preset(TaskWorkflow.DIRECT_STRUCTURED, false));
+
+        assertTrue(rule.checkPublish(oneAnnotatorNoArbitration).isEmpty());
+
+        AnnotationTask oneAnnotatorWithArbitration = new AnnotationTask("t1", SystemType.ANNOTATION,
+                "name", "desc", LocalDateTime.now().plusDays(1), "v1", List.of("doc-1"),
+                List.of("a"), "arbiter", TaskStatus.DRAFT, true, "publisher", null, null,
+                TaskWorkflow.preset(TaskWorkflow.DIRECT_STRUCTURED, true));
+
+        assertEquals(List.of("标注员"), rule.checkPublish(oneAnnotatorWithArbitration));
+    }
+
+    @Test
+    void annotatorMinimumDependsOnArbitrationFlag() {
+        assertTrue(rule.hasEnoughAnnotators(List.of("a"), false));
+        assertFalse(rule.hasEnoughAnnotators(List.of("a"), true));
+        assertTrue(rule.hasEnoughAnnotators(List.of("a", "b"), true));
+        assertFalse(rule.hasEnoughAnnotators(List.of(), false));
+        assertFalse(rule.hasEnoughAnnotators(null, false));
+    }
+
+    @Test
+    void legacyTaskWithoutWorkflowDefaultsToFull() {
+        AnnotationTask legacy = new AnnotationTask("t1", SystemType.ANNOTATION, "name", "desc",
+                LocalDateTime.now().plusDays(1), "v1", List.of("doc-1"), List.of("a", "b"),
+                "arbiter", TaskStatus.DRAFT, true, "publisher", null, null);
+
+        assertEquals(TaskWorkflow.full(), legacy.workflow());
     }
 
     @Test

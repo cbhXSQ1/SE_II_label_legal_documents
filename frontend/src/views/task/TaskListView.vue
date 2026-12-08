@@ -1,9 +1,19 @@
 <script setup>
-import { ref, reactive, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { taskApi, documentApi, userApi, guideApi } from '@/api'
 import { TASK_STATUS, TASK_STATUS_TAG } from '@/utils/dict'
+import {
+  WORKFLOW_TEMPLATES,
+  DEFAULT_WORKFLOW_TEMPLATE,
+  templateDescription,
+  buildWorkflow,
+  normalizeWorkflow,
+  workflowLabel,
+  arbitrationLabel,
+  minAnnotators
+} from '@/utils/workflow'
 
 const router = useRouter()
 const loading = ref(false)
@@ -14,7 +24,13 @@ const size = ref(10)
 const total = ref(0)
 
 const createVisible = ref(false)
-const createForm = reactive({ name: '', description: '', deadline: '', guideVersion: '', documentId: '', annotatorIds: [], arbiterId: '', draft: false })
+const createForm = reactive({
+  name: '', description: '', deadline: '', guideVersion: '', documentId: '',
+  annotatorIds: [], arbiterId: '', draft: false,
+  workflowTemplate: DEFAULT_WORKFLOW_TEMPLATE, arbitrationRequired: true
+})
+// 仲裁开关决定最少标注员数量，创建/修改时都按同一规则校验
+const createMinAnnotators = computed(() => (createForm.arbitrationRequired ? 2 : 1))
 const guides = ref([])
 const documents = ref([])
 const annotators = ref([])
@@ -25,7 +41,9 @@ const editVisible = ref(false)
 const editForm = reactive({ id: '', name: '', description: '', deadline: '', annotatorIds: [], arbiterId: '', arbiterReason: '' })
 const editOriginalDeadline = ref('')
 const editHint = ref('')
+const editWorkflow = ref(normalizeWorkflow(null))
 const editing = ref(false)
+const editMinAnnotators = computed(() => minAnnotators(editWorkflow.value))
 
 const detailVisible = ref(false)
 const detailLoading = ref(false)
@@ -36,6 +54,14 @@ const UPDATABLE = ['DRAFT', 'PUBLISHED']
 const REOPENABLE = ['CUTTING_PENDING', 'CUTTING_CONFIRMED', 'STRUCTURED_PENDING']
 function canUpdate(status) { return UPDATABLE.includes(status) }
 function canReopen(status) { return REOPENABLE.includes(status) }
+
+// 列表/详情上的流程标签；后端未返回 workflow 时显示占位符而不是误标为“完整”
+function rowWorkflowLabel(row) {
+  return row?.workflow ? workflowLabel(row.workflow) : '—'
+}
+function rowArbitrationLabel(row) {
+  return row?.workflow ? arbitrationLabel(row.workflow) : '—'
+}
 
 function isPastDeadline(value) {
   if (!value) return false
@@ -86,15 +112,17 @@ async function openCreate() {
   Object.assign(createForm, {
     name: '', description: '', deadline: '',
     guideVersion: guides.value[0]?.version || '',
-    documentId: '', annotatorIds: [], arbiterId: '', draft: false
+    documentId: '', annotatorIds: [], arbiterId: '', draft: false,
+    workflowTemplate: DEFAULT_WORKFLOW_TEMPLATE, arbitrationRequired: true
   })
   createVisible.value = true
 }
 
 async function onCreate() {
   if (creating.value) return
-  if (!createForm.name || !createForm.guideVersion || !createForm.documentId || createForm.annotatorIds.length < 2 || !createForm.arbiterId) {
-    ElMessage.warning('请填写任务名称，并选择指南版本、文书、至少两名标注员和一名仲裁员')
+  const min = createMinAnnotators.value
+  if (!createForm.name || !createForm.guideVersion || !createForm.documentId || createForm.annotatorIds.length < min || !createForm.arbiterId) {
+    ElMessage.warning(`请填写任务名称，并选择指南版本、文书、至少 ${min} 名标注员和一名仲裁员`)
     return
   }
   if (!createForm.deadline) {
@@ -107,7 +135,8 @@ async function onCreate() {
   }
   creating.value = true
   try {
-    await taskApi.create(createForm)
+    const { workflowTemplate, arbitrationRequired, ...rest } = createForm
+    await taskApi.create({ ...rest, workflow: buildWorkflow(workflowTemplate, arbitrationRequired) })
     ElMessage.success(createForm.draft ? '草稿已保存' : '任务已发布')
     createVisible.value = false
     page.value = 1
@@ -153,6 +182,7 @@ async function openEdit(t) {
       arbiterReason: ''
     })
     editOriginalDeadline.value = d.deadline || ''
+    editWorkflow.value = normalizeWorkflow(d.workflow)
     editHint.value = unmatched.length
       ? `未匹配到账号的标注员：${unmatched.join('、')}，请重新选择`
       : ''
@@ -166,8 +196,8 @@ async function onEdit() {
     ElMessage.warning('请填写任务名称')
     return
   }
-  if (editForm.annotatorIds.length < 2) {
-    ElMessage.warning('请至少选择两名标注员')
+  if (editForm.annotatorIds.length < editMinAnnotators.value) {
+    ElMessage.warning(`当前流程需至少 ${editMinAnnotators.value} 名标注员`)
     return
   }
   if (!editForm.arbiterId) {
@@ -266,6 +296,16 @@ onMounted(load)
       <el-table-column label="标注员" min-width="130">
         <template #default="{ row }">{{ (row.annotators || []).join('、') }}</template>
       </el-table-column>
+      <el-table-column label="流程" width="150">
+        <template #default="{ row }">
+          <div class="workflow-cell">
+            <el-tag size="small" effect="plain">{{ rowWorkflowLabel(row) }}</el-tag>
+            <el-tag size="small" :type="row.workflow && !normalizeWorkflow(row.workflow).arbitrationRequired ? 'info' : 'warning'" effect="plain">
+              {{ rowArbitrationLabel(row) }}
+            </el-tag>
+          </div>
+        </template>
+      </el-table-column>
       <el-table-column prop="arbiter" label="仲裁员" width="90" />
       <el-table-column label="状态" width="120">
         <template #default="{ row }">
@@ -301,6 +341,31 @@ onMounted(load)
     <el-form label-width="100px">
       <el-form-item label="任务名称" required><el-input v-model="createForm.name" /></el-form-item>
       <el-form-item label="任务说明"><el-input v-model="createForm.description" type="textarea" /></el-form-item>
+      <el-form-item label="流程模板" required>
+        <el-radio-group v-model="createForm.workflowTemplate" class="workflow-radio">
+          <el-radio v-for="t in WORKFLOW_TEMPLATES" :key="t.value" :value="t.value">{{ t.label }}</el-radio>
+        </el-radio-group>
+        <div class="form-hint">{{ templateDescription(createForm.workflowTemplate) }}</div>
+        <el-alert
+          v-if="createForm.workflowTemplate === 'DIRECT_STRUCTURED'"
+          type="info"
+          :closable="false"
+          show-icon
+          title="发布后直接从结构化标注开始"
+          class="form-alert"
+        />
+      </el-form-item>
+      <el-form-item label="需要仲裁">
+        <el-switch
+          v-model="createForm.arbitrationRequired"
+          active-text="需要仲裁"
+          inactive-text="免仲裁"
+          inline-prompt
+        />
+        <div class="form-hint">
+          {{ createForm.arbitrationRequired ? '需仲裁：至少 2 名标注员参与比对与裁定' : '免仲裁：至少 1 名标注员，无需冲突裁定' }}
+        </div>
+      </el-form-item>
       <el-form-item label="截止时间" required>
         <el-date-picker v-model="createForm.deadline" type="datetime" placeholder="选择截止时间" value-format="YYYY-MM-DD HH:mm:ss" style="width: 100%;" />
       </el-form-item>
@@ -315,9 +380,10 @@ onMounted(load)
         </el-select>
       </el-form-item>
       <el-form-item label="标注员" required>
-        <el-select v-model="createForm.annotatorIds" multiple collapse-tags style="width: 100%;" placeholder="至少选择两名标注员">
+        <el-select v-model="createForm.annotatorIds" multiple collapse-tags style="width: 100%;" :placeholder="`至少选择 ${createMinAnnotators} 名标注员`">
           <el-option v-for="a in annotators" :key="a.id" :label="a.name" :value="a.id" />
         </el-select>
+        <div class="form-hint">当前流程至少需要 {{ createMinAnnotators }} 名标注员（已选 {{ createForm.annotatorIds.length }} 名）</div>
       </el-form-item>
       <el-form-item label="仲裁员" required>
         <el-select v-model="createForm.arbiterId" style="width: 100%;" placeholder="选择一名仲裁员">
@@ -340,11 +406,20 @@ onMounted(load)
       <el-form-item label="任务说明">
         <el-input v-model="editForm.description" type="textarea" :rows="3" placeholder="任务说明" />
       </el-form-item>
+      <el-form-item label="流程">
+        <div class="workflow-cell">
+          <el-tag size="small" effect="plain">{{ workflowLabel(editWorkflow) }}</el-tag>
+          <el-tag size="small" :type="editWorkflow.arbitrationRequired ? 'warning' : 'info'" effect="plain">
+            {{ arbitrationLabel(editWorkflow) }}
+          </el-tag>
+        </div>
+        <div class="form-hint">流程模板创建后不可修改；如需调整请新建任务</div>
+      </el-form-item>
       <el-form-item label="截止时间">
         <el-date-picker v-model="editForm.deadline" type="datetime" placeholder="选择截止时间" value-format="YYYY-MM-DD HH:mm:ss" style="width: 100%;" />
       </el-form-item>
       <el-form-item label="标注员">
-        <el-select v-model="editForm.annotatorIds" multiple collapse-tags style="width: 100%;" placeholder="至少选择两名标注员">
+        <el-select v-model="editForm.annotatorIds" multiple collapse-tags style="width: 100%;" :placeholder="`当前流程至少需要 ${editMinAnnotators} 名标注员`">
           <el-option v-for="a in annotators" :key="a.id" :label="a.name" :value="a.id" />
         </el-select>
         <div v-if="editHint" class="form-hint">{{ editHint }}</div>
@@ -369,6 +444,14 @@ onMounted(load)
       <el-descriptions-item label="任务名称" :span="2">{{ taskDetail.name }}</el-descriptions-item>
       <el-descriptions-item label="任务说明" :span="2">{{ taskDetail.description || '—' }}</el-descriptions-item>
       <el-descriptions-item label="指南版本">{{ taskDetail.guideVersion || '—' }}</el-descriptions-item>
+      <el-descriptions-item label="流程">
+        <div class="workflow-cell">
+          <el-tag size="small" effect="plain">{{ rowWorkflowLabel(taskDetail) }}</el-tag>
+          <el-tag size="small" :type="taskDetail.workflow && !normalizeWorkflow(taskDetail.workflow).arbitrationRequired ? 'info' : 'warning'" effect="plain">
+            {{ rowArbitrationLabel(taskDetail) }}
+          </el-tag>
+        </div>
+      </el-descriptions-item>
       <el-descriptions-item label="截止时间">{{ taskDetail.deadline || '—' }}</el-descriptions-item>
       <el-descriptions-item label="标注员" :span="2">{{ (taskDetail.annotators || []).join('、') || '—' }}</el-descriptions-item>
       <el-descriptions-item label="仲裁员">{{ taskDetail.arbiter || '—' }}</el-descriptions-item>
@@ -393,6 +476,9 @@ onMounted(load)
 .pager { display: flex; justify-content: flex-end; margin-top: 12px; }
 .mobile-hint { display: none; }
 .form-hint { color: #e6a23c; font-size: 12px; line-height: 1.4; margin-top: 4px; }
+.workflow-cell { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.workflow-radio { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+.form-alert { margin-top: 8px; }
 @media (max-width: 600px) {
   .toolbar { flex-wrap: wrap; }
   .mobile-hint { display: block; margin-bottom: 8px; color: #909399; font-size: 12px; }

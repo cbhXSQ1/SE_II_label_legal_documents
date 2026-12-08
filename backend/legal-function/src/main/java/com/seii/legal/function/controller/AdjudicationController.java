@@ -14,10 +14,13 @@ import com.seii.legal.function.dto.adjudication.ExpertQuestionCreated;
 import com.seii.legal.function.dto.adjudication.ExpertQuestionView;
 import com.seii.legal.function.dto.adjudication.ExpertReplyCommand;
 import com.seii.legal.function.dto.adjudication.FinalConfirmCommand;
+import com.seii.legal.function.dto.adjudication.FinalConfirmTaskCommand;
 import com.seii.legal.function.dto.adjudication.FinalQuery;
+import com.seii.legal.function.dto.adjudication.FinalReadinessView;
 import com.seii.legal.function.dto.adjudication.FinalVersionView;
 import com.seii.legal.function.dto.adjudication.IntervalConflictList;
 import com.seii.legal.function.dto.adjudication.IntervalConflictQuery;
+import com.seii.legal.function.dto.adjudication.UnifiedCutCommand;
 import com.seii.legal.function.service.AdjudicationAppService;
 import java.util.Arrays;
 import java.util.List;
@@ -130,5 +133,26 @@ public class AdjudicationController {
             @RequestHeader("Authorization") String credential,
             @RequestBody FinalConfirmCommand command) {
         return adjudicationAppService.finalConfirm(credential, command);
+    }
+
+    @GetMapping("/final-readiness")
+    public AppResult<FinalReadinessView> finalReadiness(
+            @RequestHeader("Authorization") String credential,
+            @RequestParam String taskId) {
+        return adjudicationAppService.finalReadiness(credential, taskId);
+    }
+
+    @PostMapping("/unified-cut")
+    public AppResult<Void> unifiedCut(
+            @RequestHeader("Authorization") String credential,
+            @RequestBody UnifiedCutCommand command) {
+        return adjudicationAppService.unifiedCut(credential, command);
+    }
+
+    @PostMapping("/final-confirm-task")
+    public AppResult<Void> finalConfirmTask(
+            @RequestHeader("Authorization") String credential,
+            @RequestBody FinalConfirmTaskCommand command) {
+        return adjudicationAppService.finalConfirmTask(credential, command);
     }
 }

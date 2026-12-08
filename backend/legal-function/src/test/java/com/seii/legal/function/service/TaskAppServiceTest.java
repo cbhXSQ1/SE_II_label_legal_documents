@@ -27,6 +27,7 @@ import com.seii.legal.data.entity.TaskAssignment;
 import com.seii.legal.data.entity.TaskChangeLog;
 import com.seii.legal.data.entity.TaskProgress;
 import com.seii.legal.data.entity.TaskRound;
+import com.seii.legal.data.entity.TaskWorkflow;
 import com.seii.legal.data.repository.AccountRepository;
 import com.seii.legal.data.repository.AnnotationRepository;
 import com.seii.legal.data.repository.GuideRepository;
@@ -288,6 +289,175 @@ class TaskAppServiceTest {
         assertFalse(result.success());
         assertEquals("截止时间不能早于当前时间", result.message());
         assertTrue(tasks.tasks.isEmpty());
+    }
+
+    @Test
+    void createDirectStructuredDraftStartsWithStructuredRound() {
+        AppResult<TaskIdView> result = service.create("cred-mgr", createCommand(true,
+                TaskWorkflow.preset(TaskWorkflow.DIRECT_STRUCTURED, true)));
+
+        assertTrue(result.success());
+        AnnotationTask saved = tasks.tasks.get(result.data().taskId());
+        assertEquals(TaskStatus.DRAFT, saved.status());
+        assertEquals(TaskWorkflow.DIRECT_STRUCTURED, saved.workflow().template());
+        assertFalse(saved.workflow().cuttingRequired());
+        assertTrue(saved.workflow().structuredRequired());
+        assertTrue(saved.workflow().diagramReviewRequired());
+        assertTrue(saved.workflow().arbitrationRequired());
+        assertEquals(1, tasks.rounds.size());
+        TaskRound round = tasks.rounds.values().iterator().next();
+        assertEquals(RoundType.STRUCTURED, round.type());
+        assertEquals(1, round.sequence());
+    }
+
+    @Test
+    void createDirectStructuredPublishesIntoStructuredPhase() {
+        AppResult<TaskIdView> result = service.create("cred-mgr", createCommand(false,
+                TaskWorkflow.preset(TaskWorkflow.DIRECT_STRUCTURED, true)));
+
+        assertTrue(result.success());
+        AnnotationTask saved = tasks.tasks.get(result.data().taskId());
+        assertEquals(TaskStatus.CUTTING_CONFIRMED, saved.status());
+        assertNotNull(saved.publishedAt());
+        assertEquals(TaskRule.TaskAction.PUBLISH, rules.lastAction);
+        assertEquals(List.of("查看进度", "重开本轮"), result.allowedActions());
+        TaskRound round = tasks.rounds.values().iterator().next();
+        assertEquals(RoundType.STRUCTURED, round.type());
+    }
+
+    @Test
+    void createLightKeepsCuttingFirstRound() {
+        AppResult<TaskIdView> result = service.create("cred-mgr", createCommand(true,
+                TaskWorkflow.preset(TaskWorkflow.LIGHT, false)));
+
+        assertTrue(result.success());
+        AnnotationTask saved = tasks.tasks.get(result.data().taskId());
+        assertEquals(TaskStatus.DRAFT, saved.status());
+        assertEquals(TaskWorkflow.LIGHT, saved.workflow().template());
+        assertTrue(saved.workflow().cuttingRequired());
+        assertTrue(saved.workflow().structuredRequired());
+        assertFalse(saved.workflow().diagramReviewRequired());
+        assertFalse(saved.workflow().arbitrationRequired());
+        TaskRound round = tasks.rounds.values().iterator().next();
+        assertEquals(RoundType.CUTTING, round.type());
+    }
+
+    @Test
+    void createAllowsSingleAnnotatorWithoutArbitration() {
+        AppResult<TaskIdView> result = service.create("cred-mgr", new CreateTaskCommand(
+                "合同标注", "说明", "2030-01-01 10:00:00", "v1.2", "d1",
+                List.of("a1"), "arb", false,
+                TaskWorkflow.preset(TaskWorkflow.DIRECT_STRUCTURED, false)));
+
+        assertTrue(result.success());
+        AnnotationTask saved = tasks.tasks.get(result.data().taskId());
+        assertEquals(List.of("a1"), saved.annotatorIds());
+        assertFalse(saved.workflow().arbitrationRequired());
+        assertEquals(TaskStatus.CUTTING_CONFIRMED, saved.status());
+    }
+
+    @Test
+    void createRejectsSingleAnnotatorWhenArbitrationRequired() {
+        AppResult<TaskIdView> result = service.create("cred-mgr", new CreateTaskCommand(
+                "合同标注", "说明", "2030-01-01 10:00:00", "v1.2", "d1",
+                List.of("a1"), "arb", true,
+                TaskWorkflow.preset(TaskWorkflow.LIGHT, true)));
+
+        assertFalse(result.success());
+        assertEquals("至少需要两名标注员", result.message());
+        assertTrue(tasks.tasks.isEmpty());
+    }
+
+    @Test
+    void publishDirectStructuredDraftEntersStructuredPhase() {
+        tasks.put(task("t1", TaskStatus.DRAFT,
+                TaskWorkflow.preset(TaskWorkflow.DIRECT_STRUCTURED, true)));
+
+        AppResult<Void> result = service.publish("cred-mgr", "t1");
+
+        assertTrue(result.success());
+        assertEquals(TaskStatus.CUTTING_CONFIRMED, tasks.tasks.get("t1").status());
+        assertEquals(TaskStatus.CUTTING_CONFIRMED, tasks.lastStatusUpdate);
+        assertNotNull(tasks.tasks.get("t1").publishedAt());
+        assertEquals(List.of("查看进度", "重开本轮"), result.allowedActions());
+    }
+
+    @Test
+    void publishRejectsSingleAnnotatorWhenArbitrationRequired() {
+        tasks.put(task("t1", TaskStatus.DRAFT,
+                TaskWorkflow.preset(TaskWorkflow.LIGHT, true), List.of("a1")));
+
+        AppResult<Void> result = service.publish("cred-mgr", "t1");
+
+        assertFalse(result.success());
+        assertEquals("缺少：标注员", result.message());
+        assertEquals(TaskStatus.DRAFT, tasks.tasks.get("t1").status());
+    }
+
+    @Test
+    void publishAllowsSingleAnnotatorWithoutArbitration() {
+        tasks.put(task("t1", TaskStatus.DRAFT,
+                TaskWorkflow.preset(TaskWorkflow.DIRECT_STRUCTURED, false), List.of("a1")));
+
+        AppResult<Void> result = service.publish("cred-mgr", "t1");
+
+        assertTrue(result.success());
+        assertEquals(TaskStatus.CUTTING_CONFIRMED, tasks.tasks.get("t1").status());
+    }
+
+    @Test
+    void detailAndListExposeWorkflow() {
+        TaskWorkflow workflow = TaskWorkflow.preset(TaskWorkflow.LIGHT, false);
+        tasks.put(task("t1", TaskStatus.PUBLISHED, workflow));
+
+        AppResult<TaskDetailView> detail = service.detail("cred-mgr", "t1");
+        assertTrue(detail.success());
+        assertEquals(workflow, detail.data().workflow());
+
+        AppResult<TaskListView> list = service.myTasks("cred-mgr", SystemType.ANNOTATION, 1, 20);
+        assertTrue(list.success());
+        assertEquals(workflow, list.data().tasks().get(0).workflow());
+    }
+
+    @Test
+    void updateKeepsWorkflowAfterPublish() {
+        TaskWorkflow workflow = TaskWorkflow.preset(TaskWorkflow.DIRECT_STRUCTURED, true);
+        tasks.put(task("t1", TaskStatus.PUBLISHED, workflow));
+
+        AppResult<Void> result = service.update("cred-mgr", "t1", new UpdateTaskCommand(
+                null, null, null, null, null, null, null, null,
+                TaskWorkflow.preset(TaskWorkflow.LIGHT, false)));
+
+        assertTrue(result.success());
+        assertEquals(workflow, tasks.tasks.get("t1").workflow());
+    }
+
+    @Test
+    void draftUpdateCanChangeWorkflowAndFirstRound() {
+        tasks.put(task("t1", TaskStatus.DRAFT, TaskWorkflow.full()));
+        tasks.rounds.put("r1", new TaskRound("r1", "t1", "d1", RoundType.CUTTING, 1, "OPEN",
+                LocalDateTime.of(2026, 9, 1, 9, 0), null));
+
+        AppResult<Void> result = service.update("cred-mgr", "t1", new UpdateTaskCommand(
+                null, null, null, null, null, null, null, null,
+                TaskWorkflow.preset(TaskWorkflow.DIRECT_STRUCTURED, false)));
+
+        assertTrue(result.success());
+        AnnotationTask saved = tasks.tasks.get("t1");
+        assertEquals(TaskWorkflow.DIRECT_STRUCTURED, saved.workflow().template());
+        assertFalse(saved.workflow().arbitrationRequired());
+        assertTrue(tasks.closedRounds.contains("r1"));
+        TaskRound current = tasks.findCurrentRound("t1", "d1", RoundType.STRUCTURED).orElseThrow();
+        assertEquals(1, current.sequence());
+    }
+
+    @Test
+    void legacyTaskWithoutWorkflowDefaultsToFull() {
+        AnnotationTask legacy = new AnnotationTask("t1", SystemType.ANNOTATION, "合同标注", "说明",
+                LocalDateTime.of(2030, 1, 1, 10, 0), "v1.2", List.of("d1"),
+                List.of("a1", "a2"), "arb", TaskStatus.DRAFT, true, "mgr", null, null);
+
+        assertEquals(TaskWorkflow.full(), legacy.workflow());
     }
 
     @Test
@@ -579,8 +749,12 @@ class TaskAppServiceTest {
     }
 
     private CreateTaskCommand createCommand(boolean draft) {
+        return createCommand(draft, TaskWorkflow.full());
+    }
+
+    private CreateTaskCommand createCommand(boolean draft, TaskWorkflow workflow) {
         return new CreateTaskCommand("合同标注", "说明", "2030-01-01 10:00:00", "v1.2",
-                "d1", List.of("a1", "a2"), "arb", draft);
+                "d1", List.of("a1", "a2"), "arb", draft, workflow);
     }
 
     private static Account account(String id, String login, String name, IdentityType identity) {
@@ -589,9 +763,18 @@ class TaskAppServiceTest {
     }
 
     private static AnnotationTask task(String id, TaskStatus status) {
+        return task(id, status, TaskWorkflow.full());
+    }
+
+    private static AnnotationTask task(String id, TaskStatus status, TaskWorkflow workflow) {
+        return task(id, status, workflow, List.of("a1", "a2"));
+    }
+
+    private static AnnotationTask task(String id, TaskStatus status, TaskWorkflow workflow,
+                                       List<String> annotatorIds) {
         return new AnnotationTask(id, SystemType.ANNOTATION, "合同标注", "说明",
                 LocalDateTime.of(2030, 1, 1, 10, 0), "v1.2", List.of("d1"),
-                List.of("a1", "a2"), "arb", status, true, "mgr", null, null);
+                annotatorIds, "arb", status, true, "mgr", null, null, workflow);
     }
 
     private static final class FakeSessionRepository implements SessionRepository {
@@ -716,7 +899,7 @@ class TaskAppServiceTest {
             tasks.put(id, new AnnotationTask(id, task.system(), task.name(), task.description(),
                     task.deadline(), task.guideVersion(), task.documentIds(), task.annotatorIds(),
                     task.arbiterId(), task.status(), task.draftAllowed(), task.publisherId(),
-                    task.publishedAt(), task.withdrawReason()));
+                    task.publishedAt(), task.withdrawReason(), task.workflow()));
             return id;
         }
 
@@ -731,19 +914,20 @@ class TaskAppServiceTest {
             tasks.put(taskId, new AnnotationTask(taskId, old.system(), changes.name(), changes.description(),
                     changes.deadline(), changes.guideVersion(), changes.documentIds(), changes.annotatorIds(),
                     changes.arbiterId(), changes.status(), changes.draftAllowed(), old.publisherId(),
-                    changes.publishedAt(), changes.withdrawReason()));
+                    changes.publishedAt(), changes.withdrawReason(), changes.workflow()));
         }
 
         @Override
         public void updateStatus(String taskId, TaskStatus status, String operatorId, LocalDateTime time) {
             AnnotationTask old = tasks.get(taskId);
             lastStatusUpdate = status;
-            LocalDateTime publishedAt = status == TaskStatus.PUBLISHED && old.publishedAt() == null
+            LocalDateTime publishedAt = (status == TaskStatus.PUBLISHED
+                    || status == TaskStatus.CUTTING_CONFIRMED) && old.publishedAt() == null
                     ? time : old.publishedAt();
             tasks.put(taskId, new AnnotationTask(taskId, old.system(), old.name(), old.description(),
                     old.deadline(), old.guideVersion(), old.documentIds(), old.annotatorIds(),
                     old.arbiterId(), status, old.draftAllowed(), old.publisherId(),
-                    publishedAt, old.withdrawReason()));
+                    publishedAt, old.withdrawReason(), old.workflow()));
         }
 
         @Override
@@ -1053,7 +1237,16 @@ class TaskAppServiceTest {
 
         @Override
         public List<String> checkPublish(AnnotationTask draft) {
-            return missing;
+            if (!missing.isEmpty()) {
+                return missing;
+            }
+            List<String> result = new ArrayList<>();
+            if (draft.annotatorIds() == null || draft.annotatorIds().isEmpty()
+                    || (draft.workflow().arbitrationRequired()
+                    && draft.annotatorIds().stream().distinct().count() < 2)) {
+                result.add("标注员");
+            }
+            return result;
         }
 
         @Override
@@ -1067,6 +1260,12 @@ class TaskAppServiceTest {
                 case UPDATE -> current;
                 default -> current;
             };
+        }
+
+        @Override
+        public TaskStatus publishStatus(TaskWorkflow workflow) {
+            return workflow != null && !workflow.cuttingRequired()
+                    ? TaskStatus.CUTTING_CONFIRMED : TaskStatus.PUBLISHED;
         }
 
         @Override

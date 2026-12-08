@@ -1,80 +1,227 @@
 <script setup>
-import { ref, computed, onMounted, watch } from 'vue'
+import { ref, reactive, computed, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { taskApi, adjudicationApi } from '@/api'
 import { fmtDateTime } from '@/utils/format'
-import { TASK_STATUS } from '@/utils/dict'
-import { actionableTasks, matchesDocument } from '@/utils/tasks'
+import { TASK_STATUS, TASK_STATUS_TAG } from '@/utils/dict'
+import { actionableTasks } from '@/utils/tasks'
+import { normalizeWorkflow, workflowLabel, arbitrationLabel } from '@/utils/workflow'
 
 const route = useRoute()
 const router = useRouter()
-const taskId = computed(() => route.query.taskId || '')
-const documentId = computed(() => route.query.documentId || '')
-const needsPicker = computed(() => !taskId.value && !documentId.value)
-const hasPartialParams = computed(() => !!taskId.value !== !!documentId.value)
+// 最终确认改为任务级：只需 taskId，任务下的每篇文书各有检查项
+const taskId = computed(() => String(route.query.taskId || ''))
+const needsPicker = computed(() => !taskId.value)
 
 const pickerTasks = ref([])
 const loading = ref(false)
-const confirming = ref(false)
-const final = ref(null)
+const readiness = ref(null)
 const taskInfo = ref(null)
 const loadError = ref('')
+const expanded = ref([])
+const confirming = ref(false)
 
-const readOnly = computed(() => final.value?.status === 'CONFIRMED' || taskInfo.value?.status === 'CONFIRMED')
+// 按文书维护“生成统一切分”的按钮 loading 与来源标注员选择
+const cutting = reactive({})
+const source = reactive({})
+
+const finalVisible = ref(false)
+const finalLoading = ref(false)
+const finalDetail = ref(null)
+const finalDocument = ref(null)
+const finalCache = reactive({})
+
+const workflow = computed(() => normalizeWorkflow(readiness.value?.workflow))
+const confirmed = computed(() => readiness.value?.status === 'CONFIRMED')
+const documents = computed(() => (Array.isArray(readiness.value?.documents) ? readiness.value.documents : []))
+const ready = computed(() => !!readiness.value?.ready && !confirmed.value)
+// 兼容后端 final-readiness 把“最终版本尚未生成”也计入 blockers 的口径：
+// 该阻塞项会在任务级确认后自然消失，不应把确认按钮锁死。
+const onlyFinalVersionBlockers = computed(() => documents.value.length > 0 && documents.value.every(
+  (doc) => (doc.blockers || []).length === 0
+    || (doc.blockers || []).every((b) => String(b).includes('最终版本尚未生成'))
+))
+const confirmable = computed(() => !confirmed.value && (ready.value || onlyFinalVersionBlockers.value))
+
+const annotatorOptions = computed(() => {
+  const ids = Array.isArray(taskInfo.value?.annotatorIds) ? taskInfo.value.annotatorIds : []
+  const names = Array.isArray(taskInfo.value?.annotators) ? taskInfo.value.annotators : []
+  if (ids.length && ids.length === names.length) {
+    return ids.map((id, i) => ({ id, name: names[i] || id }))
+  }
+  return names.map((name, i) => ({ id: '', index: i, name: name || `标注员${i + 1}` }))
+})
+// 没有标注员账号 id 时无法指定来源，交由后端默认第一位
+const canChooseSource = computed(() => annotatorOptions.value.length > 1 && annotatorOptions.value.every((o) => o.id))
+const firstAnnotatorId = computed(() => annotatorOptions.value.find((o) => o.id)?.id || '')
+
+function docIdOf(doc) {
+  return doc?.documentId || taskInfo.value?.documentId || ''
+}
+
+// “最终版本尚未生成”由任务级确认负责生成，展示时不作为待处理项
+function displayBlockers(doc) {
+  if (confirmed.value) return []
+  return (doc?.blockers || []).filter((b) => !String(b).includes('最终版本尚未生成'))
+}
+
+function arbitrationRequiredOf(doc) {
+  return doc?.arbitrationRequired != null ? !!doc.arbitrationRequired : workflow.value.arbitrationRequired
+}
+
+function prerequisiteChecks(doc) {
+  const list = []
+  if (workflow.value.cuttingRequired) list.push(!!doc.unifiedCutReady)
+  if (arbitrationRequiredOf(doc)) list.push(!!doc.arbitrationReady)
+  if (workflow.value.diagramReviewRequired) list.push(!!doc.diagramReviewPassed)
+  return list
+}
+
+const totalChecks = computed(() => documents.value.reduce((sum, d) => sum + prerequisiteChecks(d).length, 0))
+const doneChecks = computed(() => {
+  if (confirmed.value) return totalChecks.value
+  return documents.value.reduce(
+    (sum, d) => sum + prerequisiteChecks(d).filter(Boolean).length,
+    0
+  )
+})
+const readyDocs = computed(() => confirmed.value
+  ? documents.value.length
+  : documents.value.filter((d) => displayBlockers(d).length === 0).length)
+const progressPercent = computed(() => {
+  if (!documents.value.length) return 0
+  if (totalChecks.value === 0) return confirmed.value ? 100 : 0
+  return Math.round((doneChecks.value / totalChecks.value) * 100)
+})
 
 function invalid(message) {
-  loadError.value = message || '任务/文书不存在或缺少参数'
+  loadError.value = message || '任务不存在或缺少参数'
+  readiness.value = null
   taskInfo.value = null
-  final.value = null
 }
 
 function goPicker() {
   router.push({ path: '/arbiter/final' })
 }
 
+async function loadFinalDetails() {
+  // 已确认任务：逐篇读取最终版本信息，供只读展示
+  await Promise.all(documents.value.filter((d) => d.finalVersionReady).map(async (doc) => {
+    const id = docIdOf(doc)
+    if (!id || id in finalCache) return
+    finalCache[id] = await adjudicationApi
+      .final({ taskId: taskId.value, documentId: id }, { silent: true })
+      .catch(() => null)
+  }))
+}
+
 async function load() {
   loadError.value = ''
   if (needsPicker.value) {
     loading.value = true
-    try { pickerTasks.value = actionableTasks((await taskApi.myTasks()).tasks) } catch (e) { pickerTasks.value = [] } finally { loading.value = false }
-    return
-  }
-  if (hasPartialParams.value) {
-    invalid('任务/文书不存在或缺少参数')
+    try {
+      pickerTasks.value = actionableTasks((await taskApi.myTasks()).tasks)
+    } catch (e) {
+      pickerTasks.value = []
+    } finally {
+      loading.value = false
+    }
     return
   }
 
   loading.value = true
+  readiness.value = null
+  taskInfo.value = null
+  Object.keys(finalCache).forEach((key) => delete finalCache[key])
   try {
-    const task = await taskApi.detail(taskId.value)
-    if (!task || task.id !== taskId.value || !matchesDocument(task, documentId.value)) {
-      invalid('任务/文书不存在或缺少参数')
+    const [res, detail] = await Promise.all([
+      adjudicationApi.finalReadiness({ taskId: taskId.value }, { silent: true }),
+      taskApi.detail(taskId.value, { silent: true }).catch(() => null)
+    ])
+    if (!res || res.taskId !== taskId.value) {
+      invalid('任务不存在或缺少参数')
       return
     }
-    taskInfo.value = task
-    // 尚无最终版本是正常空状态，静默请求避免弹出误导性的红色错误提示。
-    final.value = await adjudicationApi
-      .final({ taskId: taskId.value, documentId: documentId.value }, { silent: true })
-      .catch(() => null)
+    readiness.value = res
+    taskInfo.value = detail
+    const docs = Array.isArray(res.documents) ? res.documents : []
+    expanded.value = docs.map((d) => d.documentId || docIdOf(d)).filter(Boolean)
+    docs.forEach((doc) => {
+      const id = docIdOf(doc)
+      if (id && !source[id]) source[id] = firstAnnotatorId.value
+    })
+    if (res.status === 'CONFIRMED') await loadFinalDetails()
   } catch (e) {
-    invalid('任务/文书不存在或缺少参数')
+    invalid(e?.message || '任务不存在或缺少参数')
   } finally {
     loading.value = false
   }
 }
 
-async function onConfirm() {
-  if (confirming.value || readOnly.value) return
+async function onUnifiedCut(doc) {
+  const id = docIdOf(doc)
+  if (!id || confirmed.value || cutting[id]) return
+  const payload = { taskId: taskId.value, documentId: id }
+  const sourceAnnotatorId = source[id] || firstAnnotatorId.value
+  if (sourceAnnotatorId) payload.sourceAnnotatorId = sourceAnnotatorId
+  cutting[id] = true
   try {
-    await ElMessageBox.confirm('确认最终版本后保持只读，是否继续？', '确认最终版本', { type: 'warning' })
+    await adjudicationApi.unifiedCut(payload)
+    ElMessage.success('已生成统一切分')
+    await load()
+  } catch (e) {
+    // 拦截器已提示
+  } finally {
+    cutting[id] = false
+  }
+}
+
+function goDecide(doc) {
+  const id = docIdOf(doc)
+  router.push({ path: '/arbiter/decide', query: { taskId: taskId.value, ...(id ? { documentId: id } : {}) } })
+}
+
+function goReview(doc) {
+  const id = docIdOf(doc)
+  router.push({ path: '/arbiter/review', query: { taskId: taskId.value, ...(id ? { documentId: id } : {}) } })
+}
+
+async function openFinal(doc) {
+  const id = docIdOf(doc)
+  if (!id) return
+  finalDocument.value = doc
+  finalDetail.value = finalCache[id] || null
+  finalVisible.value = true
+  if (finalDetail.value) return
+  finalLoading.value = true
+  try {
+    const res = await adjudicationApi.final({ taskId: taskId.value, documentId: id }, { silent: true })
+    finalDetail.value = res
+    finalCache[id] = res
+    if (!res) ElMessage.info('该文书尚无最终版本，随任务确认后生成')
+  } catch (e) {
+    ElMessage.warning('无法读取最终版本信息，请稍后重试')
+  } finally {
+    finalLoading.value = false
+  }
+}
+
+async function onConfirm() {
+  if (confirming.value || !confirmable.value) return
+  try {
+    await ElMessageBox.confirm(
+      '确认后任务进入只读状态，全部文书的最终版本将生成，是否继续？',
+      '确认最终版本',
+      { type: 'warning' }
+    )
   } catch (e) {
     return
   }
   confirming.value = true
   try {
-    await adjudicationApi.finalConfirm({ taskId: taskId.value, documentId: documentId.value })
-    ElMessage.success('已确认最终版本')
+    await adjudicationApi.finalConfirmTask({ taskId: taskId.value })
+    ElMessage.success('任务已确认，最终版本已生成')
     await load()
   } catch (e) {
     // 拦截器已提示
@@ -84,7 +231,7 @@ async function onConfirm() {
 }
 
 onMounted(load)
-watch([taskId, documentId], load)
+watch(taskId, load)
 </script>
 
 <template>
@@ -92,51 +239,302 @@ watch([taskId, documentId], load)
     <template #header><span class="title">选择任务确认最终版本</span></template>
     <el-table :data="pickerTasks" empty-text="暂无可确认任务">
       <el-table-column prop="name" label="任务名称" min-width="220" />
-      <el-table-column label="状态" width="120">
-        <template #default="{ row }">{{ TASK_STATUS[row.status] || row.status }}</template>
+      <el-table-column label="状态" width="130">
+        <template #default="{ row }">
+          <el-tag :type="TASK_STATUS_TAG[row.status]" size="small">{{ TASK_STATUS[row.status] || row.status }}</el-tag>
+        </template>
+      </el-table-column>
+      <el-table-column label="流程" width="150">
+        <template #default="{ row }">
+          <div class="workflow-cell">
+            <el-tag size="small" effect="plain">{{ row.workflow ? workflowLabel(row.workflow) : '—' }}</el-tag>
+            <el-tag
+              size="small"
+              :type="row.workflow && !normalizeWorkflow(row.workflow).arbitrationRequired ? 'info' : 'warning'"
+              effect="plain"
+            >{{ row.workflow ? arbitrationLabel(row.workflow) : '—' }}</el-tag>
+          </div>
+        </template>
+      </el-table-column>
+      <el-table-column label="截止时间" width="150">
+        <template #default="{ row }">{{ row.due || '—' }}</template>
       </el-table-column>
       <el-table-column label="操作" width="140">
         <template #default="{ row }">
-          <el-button type="primary" size="small" @click="router.push({ path: '/arbiter/final', query: { taskId: row.id, documentId: row.documentId } })">查看最终版本</el-button>
+          <el-button type="primary" size="small" @click="router.push({ path: '/arbiter/final', query: { taskId: row.id } })">
+            进入最终确认
+          </el-button>
         </template>
       </el-table-column>
     </el-table>
   </el-card>
 
   <el-card v-else-if="loadError" shadow="never">
-    <el-result icon="warning" title="无法查看最终版本" :sub-title="loadError">
+    <el-result icon="warning" title="无法进入最终确认" :sub-title="loadError">
       <template #extra>
         <el-button type="primary" @click="goPicker">返回任务列表</el-button>
       </template>
     </el-result>
   </el-card>
 
-  <el-card v-else shadow="never" v-loading="loading">
-    <template #header>
-      <div class="head">
-        <span class="title">确认最终标注版本</span>
-        <el-button type="success" :disabled="!final || readOnly || confirming" :loading="confirming" @click="onConfirm">
-          {{ readOnly ? '已确认（只读）' : '确认最终版本' }}
-        </el-button>
-      </div>
-    </template>
-    <template v-if="final">
+  <div v-else v-loading="loading">
+    <el-card shadow="never" class="mb">
+      <template #header>
+        <div class="head">
+          <span class="title">最终确认<span v-if="readiness?.taskName" class="task-name">· {{ readiness.taskName }}</span></span>
+          <span class="head-actions">
+            <el-button @click="goPicker">切换任务</el-button>
+            <el-button
+              type="success"
+              :disabled="!confirmable || confirming"
+              :loading="confirming"
+              @click="onConfirm"
+            >
+              {{ confirmed ? '已确认（只读）' : (confirmable ? '确认最终版本' : '尚未满足确认条件') }}
+            </el-button>
+          </span>
+        </div>
+      </template>
+
+      <el-alert
+        v-if="confirmed"
+        type="success"
+        :closable="false"
+        show-icon
+        title="任务已确认，以下最终版本信息为只读状态"
+        class="mb-sm"
+      />
+      <el-alert
+        v-else-if="!confirmable"
+        type="warning"
+        :closable="false"
+        show-icon
+        title="仍有文书未完成前置检查，完成后方可确认最终版本"
+        class="mb-sm"
+      />
+
       <el-descriptions :column="2" border>
-        <el-descriptions-item label="任务">{{ taskInfo?.name || taskId }}</el-descriptions-item>
-        <el-descriptions-item label="文书">{{ documentId }}</el-descriptions-item>
-        <el-descriptions-item label="指南版本">{{ final.guideVersion }}</el-descriptions-item>
-        <el-descriptions-item label="状态">{{ final.status === 'CONFIRMED' ? '已确认' : '待确认' }}</el-descriptions-item>
-        <el-descriptions-item label="确认人">{{ final.confirmedBy || '—' }}</el-descriptions-item>
-        <el-descriptions-item label="确认时间">{{ fmtDateTime(final.confirmedAt) || '—' }}</el-descriptions-item>
+        <el-descriptions-item label="任务">{{ readiness?.taskName || taskId }}</el-descriptions-item>
+        <el-descriptions-item label="状态">
+          <el-tag :type="TASK_STATUS_TAG[readiness?.status]" size="small">
+            {{ TASK_STATUS[readiness?.status] || readiness?.status }}
+          </el-tag>
+        </el-descriptions-item>
+        <el-descriptions-item label="流程">
+          <div class="workflow-cell">
+            <el-tag size="small" effect="plain">{{ workflowLabel(workflow) }}</el-tag>
+            <el-tag size="small" :type="workflow.arbitrationRequired ? 'warning' : 'info'" effect="plain">
+              {{ arbitrationLabel(workflow) }}
+            </el-tag>
+            <el-tag v-if="!workflow.cuttingRequired" size="small" type="info" effect="plain">无需切分</el-tag>
+            <el-tag v-if="!workflow.diagramReviewRequired" size="small" type="info" effect="plain">无需图示审查</el-tag>
+          </div>
+        </el-descriptions-item>
+        <el-descriptions-item label="文书数量">{{ documents.length }} 篇</el-descriptions-item>
+        <el-descriptions-item label="总进度" :span="2">
+          <div class="progress">
+            <el-progress
+              :percentage="progressPercent"
+              :status="confirmed ? 'success' : (progressPercent === 100 ? 'success' : '')"
+              class="progress-bar"
+            />
+            <span class="progress-text">
+              前置检查 {{ doneChecks }} / {{ totalChecks }} 项通过 · 文书就绪 {{ readyDocs }} / {{ documents.length }} 篇
+            </span>
+          </div>
+        </el-descriptions-item>
       </el-descriptions>
-      <p class="hint">确认前请确保：所有冲突已裁定、图示审查已通过、统一切分版本已确认。</p>
-    </template>
-    <el-empty v-else description="该任务尚无最终版本（请先完成切分/结构化轮裁定与图示审查）" />
-  </el-card>
+    </el-card>
+
+    <el-card shadow="never">
+      <template #header>
+        <span class="title">文书检查项</span>
+      </template>
+
+      <el-empty v-if="!documents.length" description="该任务暂无可确认的文书" />
+
+      <el-collapse v-else v-model="expanded">
+        <el-collapse-item
+          v-for="doc in documents"
+          :key="docIdOf(doc)"
+          :name="docIdOf(doc)"
+        >
+          <template #title>
+            <div class="doc-title">
+              <span class="doc-name">{{ doc.documentTitle || docIdOf(doc) }}</span>
+              <span class="doc-id">{{ docIdOf(doc) }}</span>
+              <el-tag
+                size="small"
+                :type="displayBlockers(doc).length === 0 ? 'success' : 'warning'"
+              >{{ displayBlockers(doc).length === 0 ? '已就绪' : `待处理 ${displayBlockers(doc).length} 项` }}</el-tag>
+            </div>
+          </template>
+
+          <el-alert
+            v-if="displayBlockers(doc).length"
+            type="warning"
+            :closable="false"
+            show-icon
+            :title="`未完成：${displayBlockers(doc).join('、')}`"
+            class="mb-sm"
+          />
+
+          <div v-if="workflow.cuttingRequired" class="check-row">
+            <div class="check-name">统一切分</div>
+            <div class="check-state">
+              <el-tag size="small" :type="confirmed || doc.unifiedCutReady ? 'success' : 'info'">
+                {{ confirmed ? '确认时已完成' : (doc.unifiedCutReady ? '已确认' : '待确认') }}
+              </el-tag>
+            </div>
+            <div class="check-action">
+              <template v-if="!confirmed && !doc.unifiedCutReady">
+                <el-select
+                  v-if="canChooseSource"
+                  v-model="source[docIdOf(doc)]"
+                  size="small"
+                  placeholder="来源标注员"
+                  class="source-select"
+                >
+                  <el-option v-for="a in annotatorOptions" :key="a.id" :label="a.name" :value="a.id" />
+                </el-select>
+                <el-button
+                  type="primary"
+                  size="small"
+                  :loading="cutting[docIdOf(doc)]"
+                  @click="onUnifiedCut(doc)"
+                >生成统一切分</el-button>
+                <span v-if="!canChooseSource && annotatorOptions.length" class="muted">默认采用第一位标注员</span>
+              </template>
+              <span v-else class="muted">{{ confirmed ? '任务已确认' : (doc.unifiedCutReady ? '已完成' : '—') }}</span>
+            </div>
+          </div>
+
+          <div v-if="arbitrationRequiredOf(doc)" class="check-row">
+            <div class="check-name">冲突裁定</div>
+            <div class="check-state">
+              <el-tag size="small" :type="confirmed || doc.arbitrationReady ? 'success' : 'warning'">
+                {{ confirmed ? '确认时已完成' : (doc.arbitrationReady ? '已裁定完成' : '存在未裁定冲突') }}
+              </el-tag>
+              <span v-if="!confirmed" class="muted">已裁定 {{ doc.decidedCount ?? 0 }} · 未裁定 {{ doc.undecidedCount ?? 0 }}</span>
+            </div>
+            <div class="check-action">
+              <el-button
+                v-if="!confirmed && !doc.arbitrationReady"
+                size="small"
+                @click="goDecide(doc)"
+              >去裁定</el-button>
+              <el-button v-else-if="!confirmed" size="small" plain @click="goDecide(doc)">查看裁定</el-button>
+              <span v-else class="muted">任务已确认</span>
+            </div>
+          </div>
+          <div v-else class="check-row">
+            <div class="check-name">冲突裁定</div>
+            <div class="check-state"><el-tag size="small" type="info" effect="plain">免仲裁</el-tag></div>
+            <div class="check-action"><span class="muted">本流程无需冲突裁定</span></div>
+          </div>
+
+          <div v-if="workflow.diagramReviewRequired" class="check-row">
+            <div class="check-name">图示审查</div>
+            <div class="check-state">
+              <el-tag size="small" :type="confirmed || doc.diagramReviewPassed ? 'success' : 'info'">
+                {{ confirmed ? '确认时已完成' : (doc.diagramReviewPassed ? '已通过' : '待审查') }}
+              </el-tag>
+            </div>
+            <div class="check-action">
+              <el-button
+                v-if="!confirmed && !doc.diagramReviewPassed"
+                type="primary"
+                size="small"
+                plain
+                @click="goReview(doc)"
+              >去审查</el-button>
+              <el-button v-else-if="!confirmed" size="small" plain @click="goReview(doc)">查看审查</el-button>
+              <span v-else class="muted">任务已确认</span>
+            </div>
+          </div>
+          <div v-else class="check-row">
+            <div class="check-name">图示审查</div>
+            <div class="check-state"><el-tag size="small" type="info" effect="plain">免审查</el-tag></div>
+            <div class="check-action"><span class="muted">本流程不要求图示审查</span></div>
+          </div>
+
+          <div class="check-row">
+            <div class="check-name">最终版本</div>
+            <div class="check-state">
+              <el-tag size="small" :type="doc.finalVersionReady ? 'success' : 'info'">
+                {{ doc.finalVersionReady ? '已生成' : '未生成' }}
+              </el-tag>
+            </div>
+            <div class="check-action">
+              <el-button v-if="doc.finalVersionReady" size="small" plain @click="openFinal(doc)">查看最终版本</el-button>
+              <span v-else class="muted">随任务确认生成</span>
+            </div>
+          </div>
+
+          <el-descriptions
+            v-if="confirmed && finalCache[docIdOf(doc)]"
+            :column="2"
+            size="small"
+            border
+            class="final-info"
+          >
+            <el-descriptions-item label="指南版本">{{ finalCache[docIdOf(doc)].guideVersion || '—' }}</el-descriptions-item>
+            <el-descriptions-item label="状态">
+              {{ finalCache[docIdOf(doc)].status === 'CONFIRMED' ? '已确认' : '待确认' }}
+            </el-descriptions-item>
+            <el-descriptions-item label="确认人">{{ finalCache[docIdOf(doc)].confirmedBy || '—' }}</el-descriptions-item>
+            <el-descriptions-item label="确认时间">{{ fmtDateTime(finalCache[docIdOf(doc)].confirmedAt) || '—' }}</el-descriptions-item>
+          </el-descriptions>
+        </el-collapse-item>
+      </el-collapse>
+    </el-card>
+
+    <el-dialog v-model="finalVisible" title="最终版本" width="560px">
+      <div v-loading="finalLoading">
+        <el-descriptions v-if="finalDetail" :column="2" border>
+          <el-descriptions-item label="任务">{{ readiness?.taskName || taskId }}</el-descriptions-item>
+          <el-descriptions-item label="文书">{{ finalDocument?.documentTitle || docIdOf(finalDocument) }}</el-descriptions-item>
+          <el-descriptions-item label="指南版本">{{ finalDetail.guideVersion || '—' }}</el-descriptions-item>
+          <el-descriptions-item label="状态">{{ finalDetail.status === 'CONFIRMED' ? '已确认' : '待确认' }}</el-descriptions-item>
+          <el-descriptions-item label="确认人">{{ finalDetail.confirmedBy || '—' }}</el-descriptions-item>
+          <el-descriptions-item label="确认时间">{{ fmtDateTime(finalDetail.confirmedAt) || '—' }}</el-descriptions-item>
+        </el-descriptions>
+        <el-empty v-else-if="!finalLoading" description="该文书尚无最终版本" />
+      </div>
+      <template #footer>
+        <el-button @click="finalVisible = false">关闭</el-button>
+      </template>
+    </el-dialog>
+  </div>
 </template>
 
 <style scoped>
 .title { font-weight: 600; }
-.head { display: flex; justify-content: space-between; align-items: center; }
-.hint { color: #909399; font-size: 12px; margin-top: 12px; }
+.task-name { font-weight: 400; color: #606266; margin-left: 4px; }
+.head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+.head-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.mb { margin-bottom: 12px; }
+.mb-sm { margin-bottom: 10px; }
+.workflow-cell { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.progress { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; width: 100%; }
+.progress-bar { flex: 1; min-width: 180px; }
+.progress-text { color: #909399; font-size: 12px; }
+.doc-title { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.doc-name { font-weight: 600; }
+.doc-id { color: #909399; font-size: 12px; }
+.check-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 0;
+  border-bottom: 1px dashed #f0f0f0;
+  flex-wrap: wrap;
+}
+.check-row:last-of-type { border-bottom: none; }
+.check-name { width: 80px; color: #303133; font-weight: 600; flex: none; }
+.check-state { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 180px; flex-wrap: wrap; }
+.check-action { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.source-select { width: 140px; }
+.muted { color: #909399; font-size: 12px; }
+.final-info { margin-top: 10px; }
 </style>

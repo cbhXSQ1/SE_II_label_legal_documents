@@ -16,7 +16,7 @@ const ICONS = {
   账号申请: 'UserFilled', 账号列表: 'User', 标注指南: 'Document', 总体情况: 'DataAnalysis',
   任务总览: 'DataBoard', 文书列表: 'Files', 任务列表: 'List', 任务进度: 'TrendCharts', 导出: 'Download',
   我的任务: 'List', 标注工作台: 'EditPen', 比对与裁定: 'ScaleToOriginal',
-  图示审查: 'Picture', 最终版本: 'CircleCheck', 待回复问题: 'QuestionFilled',
+  图示审查: 'Picture', 最终版本: 'CircleCheck', 最终确认: 'CircleCheck', 待回复问题: 'QuestionFilled',
   上传文书: 'Upload', 知识点: 'Collection', 学习材料: 'Reading', 练习任务: 'Tickets',
   班级学习情况: 'PieChart', 针对性练习: 'Aim', 教师反馈: 'ChatDotRound',
   作答记录: 'DocumentChecked', 学习情况: 'PieChart',

@@ -218,10 +218,10 @@ const seed = {
     ]
   },
   tasks: [
-    { id: 'T1', name: '劳务合同纠纷标注（第一期）', guide: 'v1.2', documentId: 'D1', annotators: ['刘标注', '陈标注'], annotatorIds: ['u3', 'u4'], arbiter: '王仲裁', arbiterId: 'u6', managerId: 'u8', due: '2026-10-15', status: 'PUBLISHED', teaching: false, publishedAt: '2026-09-20 09:30:00' },
-    { id: 'T2', name: '买卖合同纠纷标注', guide: 'v1.2', documentId: 'D4', annotators: ['刘标注', '陈标注'], annotatorIds: ['u3', 'u4'], arbiter: '王仲裁', arbiterId: 'u6', managerId: 'u8', due: '2026-09-30', status: 'STRUCTURED_PENDING', teaching: false, publishedAt: '2026-09-15 10:00:00' },
-    { id: 'T3', name: '租赁合同纠纷标注', guide: 'v1.1', documentId: 'D6', annotators: ['刘标注', '陈标注'], annotatorIds: ['u3', 'u4'], arbiter: '王仲裁', arbiterId: 'u6', managerId: 'u8', due: '2026-09-10', status: 'CONFIRMED', teaching: false, publishedAt: '2026-09-01 08:45:00' },
-    { id: 'T4', name: '教学练习：文书一标准样例', guide: 'v1.2', documentId: 'D10', annotators: ['张三'], annotatorIds: ['u5'], arbiter: '赵老师', arbiterId: 'u2', managerId: 'u2', due: '', status: 'PUBLISHED', teaching: true, publishedAt: '2026-09-18 14:00:00' }
+    { id: 'T1', name: '劳务合同纠纷标注（第一期）', guide: 'v1.2', documentId: 'D1', annotators: ['刘标注', '陈标注'], annotatorIds: ['u3', 'u4'], arbiter: '王仲裁', arbiterId: 'u6', managerId: 'u8', due: '2026-10-15', status: 'PUBLISHED', teaching: false, publishedAt: '2026-09-20 09:30:00', workflow: { template: 'FULL', cuttingRequired: true, structuredRequired: true, diagramReviewRequired: true, arbitrationRequired: true } },
+    { id: 'T2', name: '买卖合同纠纷标注', guide: 'v1.2', documentId: 'D4', annotators: ['刘标注', '陈标注'], annotatorIds: ['u3', 'u4'], arbiter: '王仲裁', arbiterId: 'u6', managerId: 'u8', due: '2026-09-30', status: 'STRUCTURED_PENDING', teaching: false, publishedAt: '2026-09-15 10:00:00', workflow: { template: 'DIRECT_STRUCTURED', cuttingRequired: false, structuredRequired: true, diagramReviewRequired: true, arbitrationRequired: true } },
+    { id: 'T3', name: '租赁合同纠纷标注', guide: 'v1.1', documentId: 'D6', annotators: ['刘标注', '陈标注'], annotatorIds: ['u3', 'u4'], arbiter: '王仲裁', arbiterId: 'u6', managerId: 'u8', due: '2026-09-10', status: 'CONFIRMED', teaching: false, publishedAt: '2026-09-01 08:45:00', workflow: { template: 'LIGHT', cuttingRequired: true, structuredRequired: true, diagramReviewRequired: false, arbitrationRequired: true } },
+    { id: 'T4', name: '教学练习：文书一标准样例', guide: 'v1.2', documentId: 'D10', annotators: ['张三'], annotatorIds: ['u5'], arbiter: '赵老师', arbiterId: 'u2', managerId: 'u2', due: '', status: 'PUBLISHED', teaching: true, publishedAt: '2026-09-18 14:00:00', workflow: { template: 'LIGHT', cuttingRequired: true, structuredRequired: true, diagramReviewRequired: false, arbitrationRequired: false } }
   ],
   documents: [
     { id: 'D1', taskId: 'T1', title: '余某、徐某劳务合同纠纷民事一审民事判决书', caseNo: '(2023)苏0106民初18909号', type: '原始判决书' },
@@ -278,7 +278,10 @@ const seed = {
   },
   // 按任务 + 文书隔离的最终版本（对齐后端 findFinalVersion(taskId, documentId, versionType)）
   finalVersions: [
-    { taskId: 'T3', documentId: 'D6', guideVersion: 'v1.1', versionType: 'FINAL', confirmedBy: '王仲裁', confirmedAt: '2026-09-12T10:00:00', status: 'CONFIRMED' }
+    { taskId: 'T3', documentId: 'D6', guideVersion: 'v1.1', versionType: 'FINAL', confirmedBy: '王仲裁', confirmedAt: '2026-09-12T10:00:00', status: 'CONFIRMED' },
+    { taskId: 'T3', documentId: 'D7', guideVersion: 'v1.1', versionType: 'FINAL', confirmedBy: '王仲裁', confirmedAt: '2026-09-12T10:00:00', status: 'CONFIRMED' },
+    { taskId: 'T3', documentId: 'D8', guideVersion: 'v1.1', versionType: 'FINAL', confirmedBy: '王仲裁', confirmedAt: '2026-09-12T10:00:00', status: 'CONFIRMED' },
+    { taskId: 'T3', documentId: 'D9', guideVersion: 'v1.1', versionType: 'FINAL', confirmedBy: '王仲裁', confirmedAt: '2026-09-12T10:00:00', status: 'CONFIRMED' }
   ],
   applications: [
     { id: 'ap1', account: 'zhou_annotator', name: '周同学', unit: '法学院', system: 'ANNOTATION', identity: 'ANNOTATOR', studentNo: '', teacherNo: '', note: '申请成为标注员，参与课程标注', submittedAt: '2026-09-25 09:00', status: 'PENDING' },

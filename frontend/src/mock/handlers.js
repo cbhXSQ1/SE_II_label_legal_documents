@@ -8,6 +8,7 @@ import {
   extensionOf
 } from '@/utils/uploadRules'
 import { roleCombinationError } from '@/utils/roles'
+import { normalizeWorkflow, minAnnotators } from '@/utils/workflow'
 import { describeIdentity, accountOptions, makeSession, requireSession } from './db'
 
 const ok = (data, allowedActions = []) => ({ success: true, message: '成功', data, allowedActions })
@@ -168,6 +169,84 @@ function finalVersionOf(db, taskId, documentId, versionType) {
   return match || null
 }
 
+// —— 任务流程 / 任务级最终确认就绪度（对齐后端 final-readiness 契约）——
+function workflowOf(task) {
+  return normalizeWorkflow(task && task.workflow)
+}
+
+// 以任务下的文书为准；老任务只有 documentId 时回退到该文书
+function taskDocumentsOf(db, task) {
+  let docs = (db.documents || []).filter((d) => d.taskId === task.id)
+  if (!docs.length && task.documentId) {
+    const hit = (db.documents || []).find((d) => d.id === task.documentId)
+    docs = hit ? [hit] : [{ id: task.documentId, title: task.documentId }]
+  }
+  return docs
+}
+
+function readinessDocOf(db, task, doc, wf) {
+  const confirmed = task.status === 'CONFIRMED'
+  const cuttingRequired = !!wf.cuttingRequired
+  const arbitrationRequired = !!wf.arbitrationRequired
+  const diagramReviewRequired = !!wf.diagramReviewRequired
+
+  const cuts = Array.isArray(db.unifiedCuts) ? db.unifiedCuts : []
+  const hasUnifiedCut = cuts.some((c) => c.taskId === task.id && c.documentId === doc.id)
+  const cuttingAdvanced = ['CUTTING_CONFIRMED', 'STRUCTURED_PENDING', 'CONFIRMED'].includes(task.status)
+  const unifiedCutReady = !cuttingRequired || confirmed || hasUnifiedCut || cuttingAdvanced
+
+  const diffs = (db.adjudication && db.adjudication.diffs) || []
+  const decidedCount = arbitrationRequired ? diffs.filter((d) => d.resolved).length : 0
+  const undecidedCount = arbitrationRequired ? diffs.filter((d) => !d.resolved).length : 0
+  const arbitrationReady = !arbitrationRequired || confirmed || undecidedCount === 0
+
+  const review = ((db.diagramReviews || {})[task.id + ':' + doc.id]) || null
+  const diagramReviewPassed = !diagramReviewRequired || confirmed || !!(review && review.passed)
+
+  const finalVersionReady = confirmed || !!finalVersionOf(db, task.id, doc.id, 'FINAL')
+
+  const blockers = []
+  if (cuttingRequired && !unifiedCutReady) blockers.push('统一切分尚未确认')
+  if (wf.structuredRequired && !['STRUCTURED_PENDING', 'CONFIRMED'].includes(task.status)) {
+    blockers.push('结构化标注尚未完成')
+  }
+  if (arbitrationRequired && !arbitrationReady) blockers.push('存在未裁定冲突')
+  if (diagramReviewRequired && !diagramReviewPassed) blockers.push('图示审查尚未通过')
+
+  return {
+    documentId: doc.id,
+    documentTitle: doc.title || doc.id,
+    cuttingRequired,
+    unifiedCutReady,
+    arbitrationRequired,
+    decidedCount,
+    undecidedCount,
+    arbitrationReady,
+    diagramReviewRequired,
+    diagramReviewPassed,
+    finalVersionReady,
+    blockers
+  }
+}
+
+function readinessOf(db, task) {
+  const wf = workflowOf(task)
+  const documents = taskDocumentsOf(db, task).map((doc) => readinessDocOf(db, task, doc, wf))
+  return {
+    taskId: task.id,
+    taskName: task.name,
+    status: task.status,
+    workflow: wf,
+    documents,
+    ready: documents.length > 0 && documents.every((doc) => doc.blockers.length === 0)
+  }
+}
+
+function canHandleFinalTask(session, task) {
+  if (!task) return false
+  return task.arbiterId === session.accountId || task.managerId === session.accountId
+}
+
 // —— 登录与身份 ——
 function login(ctx) {
   const { account, password } = ctx.body || {}
@@ -314,7 +393,8 @@ function myTasks(ctx) {
       annotatorIds: t.annotatorIds,
       arbiter: t.arbiter,
       arbiterId: t.arbiterId,
-      documentId: t.documentId
+      documentId: t.documentId,
+      workflow: t.workflow
     })),
     total,
     page: pageNum,
@@ -560,8 +640,10 @@ function uploadDocument(ctx) {
 function createTask(ctx) {
   const r = requireSession(ctx)
   if (r.fail) return fail(r.message)
-  const { name, description, deadline, guideVersion, documentId, annotatorIds, arbiterId, draft } = ctx.body || {}
-  if (!annotatorIds || annotatorIds.length < 2) return fail('至少需要两名标注员')
+  const { name, description, deadline, guideVersion, documentId, annotatorIds, arbiterId, draft, workflow } = ctx.body || {}
+  const wf = normalizeWorkflow(workflow)
+  const min = minAnnotators(wf)
+  if (!annotatorIds || annotatorIds.length < min) return fail(`至少需要${min}名标注员`)
   if (!arbiterId) return fail('请选择一名仲裁员')
   if (!deadline) return fail('缺少：截止时间')
   const deadlineTs = new Date(String(deadline).replace(' ', 'T')).getTime()
@@ -573,6 +655,7 @@ function createTask(ctx) {
     annotatorIds, arbiter: nameOf(ctx.db, arbiterId), arbiterId,
     managerId: r.session.accountId, due: deadline,
     status: draft ? 'DRAFT' : 'PUBLISHED', teaching: false,
+    workflow: wf,
     publishedAt: draft ? '' : now()
   })
   return ok({ taskId: id })
@@ -649,9 +732,11 @@ function taskDetail(ctx, path) {
     deadline: t.due || '',
     guideVersion: t.guide || '',
     documentId: t.documentId || '',
+    annotatorIds: (t.annotatorIds || []).slice(),
     annotators: (t.annotators || []).slice(),
     arbiter: t.arbiter || '',
     status: t.status,
+    workflow: normalizeWorkflow(t.workflow),
     publisher: nameOf(ctx.db, t.managerId),
     publishedAt: t.publishedAt || '',
     withdrawReason: t.withdrawReason || ''
@@ -954,11 +1039,83 @@ function expertReply(ctx) {
 function diagramReview(ctx) {
   const r = requireSession(ctx)
   if (r.fail) return fail(r.message)
-  const { taskId, diagramId } = ctx.body || {}
+  const { taskId, documentId, diagramId, passed } = ctx.body || {}
   const task = ctx.db.tasks.find((t) => t.id === taskId)
   if (!task) return fail('任务不存在')
   if (task.status === 'CONFIRMED') return fail('任务已确认，当前为只读状态，不能继续审查图示')
   if (!diagramId) return fail('图示不存在，无法审查')
+  // 记录审查结果，供最终确认就绪度判断
+  ctx.db.diagramReviews = ctx.db.diagramReviews || {}
+  ctx.db.diagramReviews[taskId + ':' + (documentId || task.documentId || '')] = {
+    passed: !!passed,
+    diagramId,
+    reviewedAt: now()
+  }
+  return ok(null)
+}
+
+// —— 任务级最终确认 ——
+function finalReadiness(ctx) {
+  const r = requireSession(ctx)
+  if (r.fail) return fail(r.message)
+  const taskId = (ctx.params || {}).taskId || (ctx.query || {}).taskId
+  const task = ctx.db.tasks.find((t) => t.id === taskId)
+  if (!task) return fail('任务不存在')
+  if (!['ARBITER', 'TASK_MANAGER'].includes(r.session.identity)) return fail('当前身份不能确认最终版本')
+  if (!canHandleFinalTask(r.session, task)) return fail('无权确认该任务')
+  return ok(readinessOf(ctx.db, task))
+}
+
+function unifiedCut(ctx) {
+  const r = requireSession(ctx)
+  if (r.fail) return fail(r.message)
+  const { taskId, documentId, sourceAnnotatorId } = ctx.body || {}
+  const task = ctx.db.tasks.find((t) => t.id === taskId)
+  if (!task) return fail('任务不存在')
+  if (!canHandleFinalTask(r.session, task)) return fail('无权确认该任务')
+  if (task.status === 'CONFIRMED') return fail('任务已确认，当前为只读状态')
+  const wf = workflowOf(task)
+  if (!wf.cuttingRequired) return fail('当前流程无需统一切分')
+  if (!documentId) return fail('缺少文书编号')
+  const doc = taskDocumentsOf(ctx.db, task).find((d) => d.id === documentId)
+  if (!doc) return fail('文书不存在')
+  ctx.db.unifiedCuts = ctx.db.unifiedCuts || []
+  const source = sourceAnnotatorId || (task.annotatorIds || [])[0] || ''
+  if (!ctx.db.unifiedCuts.some((c) => c.taskId === task.id && c.documentId === documentId)) {
+    ctx.db.unifiedCuts.push({ taskId: task.id, documentId, sourceAnnotatorId: source, createdAt: now() })
+  }
+  return ok({ taskId: task.id, documentId, sourceAnnotatorId: source, unifiedAt: now() })
+}
+
+function finalConfirmTask(ctx) {
+  const r = requireSession(ctx)
+  if (r.fail) return fail(r.message)
+  const { taskId } = ctx.body || {}
+  const task = ctx.db.tasks.find((t) => t.id === taskId)
+  if (!task) return fail('任务不存在')
+  if (!canHandleFinalTask(r.session, task)) return fail('无权确认该任务')
+  if (task.status === 'CONFIRMED') return fail('任务已确认，当前为只读状态')
+  const readiness = readinessOf(ctx.db, task)
+  if (!readiness.ready) {
+    const blocked = readiness.documents.find((doc) => doc.blockers.length)
+    return fail('任务尚未满足最终确认条件' + (blocked ? '：' + blocked.blockers.join('、') : ''))
+  }
+  const list = ctx.db.finalVersions || (ctx.db.finalVersions = [])
+  const confirmedAt = now()
+  readiness.documents.forEach((doc) => {
+    let fv = list.find((v) =>
+      v.taskId === task.id && v.documentId === doc.documentId && (v.versionType || 'FINAL') === 'FINAL'
+    )
+    if (!fv) {
+      fv = { taskId: task.id, documentId: doc.documentId, versionType: 'FINAL' }
+      list.push(fv)
+    }
+    fv.guideVersion = task.guide || ctx.db.guide.version
+    fv.confirmedBy = r.session.name
+    fv.confirmedAt = confirmedAt
+    fv.status = 'CONFIRMED'
+  })
+  task.status = 'CONFIRMED'
   return ok(null)
 }
 
@@ -1665,6 +1822,9 @@ const routes = [
   ['get', '/adjudication/expert-questions', expertQuestions],
   ['post', '/adjudication/expert-reply', expertReply],
   ['post', '/adjudication/diagram-review', diagramReview],
+  ['get', '/adjudication/final-readiness', finalReadiness],
+  ['post', '/adjudication/unified-cut', unifiedCut],
+  ['post', '/adjudication/final-confirm-task', finalConfirmTask],
   ['get', '/adjudication/final', finalView],
   ['post', '/adjudication/final-confirm', finalConfirm],
   ['get', '/export/tasks', exportTasks],
@@ -1757,6 +1917,8 @@ const ROLE_MAP = {
   '/adjudication/compare': ['ARBITER'], '/adjudication/conflicts': ['ARBITER'], '/adjudication/interval-conflicts': ['ARBITER'], '/adjudication/decide': ['ARBITER'],
   '/adjudication/expert-question': ['ARBITER'], '/adjudication/expert-questions': ['EXPERT'], '/adjudication/expert-reply': ['EXPERT'],
   '/adjudication/diagram-review': ['ARBITER'], '/adjudication/final': ['ARBITER', 'TASK_MANAGER', 'ANNOTATOR'], '/adjudication/final-confirm': ['ARBITER'],
+  '/adjudication/final-readiness': ['ARBITER', 'TASK_MANAGER'], '/adjudication/unified-cut': ['ARBITER', 'TASK_MANAGER'],
+  '/adjudication/final-confirm-task': ['ARBITER', 'TASK_MANAGER'],
   // 导出
   '/export/tasks': ['TASK_MANAGER'], '/export/create': ['TASK_MANAGER'], '/export/import': ['TASK_MANAGER']
 }

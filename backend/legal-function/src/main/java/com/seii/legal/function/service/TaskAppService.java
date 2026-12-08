@@ -14,6 +14,7 @@ import com.seii.legal.data.entity.TaskAssignment;
 import com.seii.legal.data.entity.TaskChangeLog;
 import com.seii.legal.data.entity.TaskProgress;
 import com.seii.legal.data.entity.TaskRound;
+import com.seii.legal.data.entity.TaskWorkflow;
 import com.seii.legal.data.repository.AccountRepository;
 import com.seii.legal.data.repository.AnnotationRepository;
 import com.seii.legal.data.repository.GuideRepository;
@@ -102,9 +103,12 @@ public class TaskAppService {
         return authTemplate.execute(credential, Set.of(IdentityType.TASK_MANAGER), null, null,
                 ONLY_MANAGER, ctx -> {
                     LoginUser user = ctx.user();
+                    TaskWorkflow workflow = command.workflow() == null
+                            ? TaskWorkflow.full() : command.workflow().normalized();
                     List<String> annotatorIds = safeList(command.annotatorIds());
-                    if (!taskRule.hasEnoughAnnotators(annotatorIds)) {
-                        return AppResult.fail("至少需要两名标注员");
+                    if (!taskRule.hasEnoughAnnotators(annotatorIds, workflow.arbitrationRequired())) {
+                        return AppResult.fail(workflow.arbitrationRequired()
+                                ? "至少需要两名标注员" : "至少需要一名标注员");
                     }
                     if (!taskRule.hasSingleArbiter(command.arbiterId())) {
                         return AppResult.fail("请选择一名仲裁员");
@@ -119,7 +123,7 @@ public class TaskAppService {
                     AnnotationTask draft = new AnnotationTask(null, system, command.name(),
                             command.description(), deadline, command.guideVersion(), documentIds,
                             annotatorIds, command.arbiterId(), TaskStatus.DRAFT, true,
-                            user.accountId(), null, null);
+                            user.accountId(), null, null, workflow);
                     List<String> missing = taskRule.checkPublish(draft);
                     if (missing != null && !missing.isEmpty()) {
                         return AppResult.fail("缺少：" + String.join("、", missing));
@@ -130,20 +134,24 @@ public class TaskAppService {
                     if (!command.draft()) {
                         TaskStatus next = taskRule.nextStatus(
                                 TaskStatus.DRAFT, TaskRule.TaskAction.PUBLISH);
-                        status = next != null ? next : TaskStatus.PUBLISHED;
+                        TaskStatus published = next != null ? next : TaskStatus.PUBLISHED;
+                        status = published == TaskStatus.PUBLISHED
+                                ? taskRule.publishStatus(workflow) : published;
                         publishedAt = LocalDateTime.now();
                     }
                     AnnotationTask task = new AnnotationTask(null, system, command.name(),
                             command.description(), deadline, command.guideVersion(), documentIds,
                             annotatorIds, command.arbiterId(), status, true, user.accountId(),
-                            publishedAt, null);
+                            publishedAt, null, workflow);
                     String taskId = taskRepository.save(task);
                     LocalDateTime now = LocalDateTime.now();
                     taskRepository.saveAssignment(taskId, annotatorIds, command.arbiterId(), now);
                     guideRepository.saveReference(TASK_REFERENCE, taskId, command.guideVersion());
                     if (!documentIds.isEmpty()) {
+                        RoundType firstRound = workflow.cuttingRequired()
+                                ? RoundType.CUTTING : RoundType.STRUCTURED;
                         taskRepository.saveRound(new TaskRound(null, taskId, documentIds.get(0),
-                                RoundType.CUTTING, 1, ROUND_OPEN, now, null));
+                                firstRound, 1, ROUND_OPEN, now, null));
                     }
                     return AppResult.ok(new TaskIdView(taskId),
                             ACTIONS.resolve(status, IdentityType.TASK_MANAGER));
@@ -172,9 +180,15 @@ public class TaskAppService {
                     if (next == null) {
                         return AppResult.fail("当前状态不能发布");
                     }
-                    taskRepository.updateStatus(taskId, next, ctx.user().accountId(),
+                    List<String> missing = taskRule.checkPublish(task);
+                    if (missing != null && !missing.isEmpty()) {
+                        return AppResult.fail("缺少：" + String.join("、", missing));
+                    }
+                    TaskStatus target = next == TaskStatus.PUBLISHED
+                            ? taskRule.publishStatus(task.workflow()) : next;
+                    taskRepository.updateStatus(taskId, target, ctx.user().accountId(),
                             LocalDateTime.now());
-                    return AppResult.ok(null, ACTIONS.resolve(next, IdentityType.TASK_MANAGER));
+                    return AppResult.ok(null, ACTIONS.resolve(target, IdentityType.TASK_MANAGER));
                 });
     }
 
@@ -231,12 +245,21 @@ public class TaskAppService {
                             ? command.arbiterId() : task.arbiterId();
                     boolean draftAllowed = command.stopReceiving() != null
                             ? !command.stopReceiving() : task.draftAllowed();
+                    // 流程配置发布后锁定；草稿仍可调整。
+                    TaskWorkflow workflow = task.workflow();
+                    if (task.status() == TaskStatus.DRAFT && command.workflow() != null) {
+                        workflow = command.workflow().normalized();
+                    }
                     AnnotationTask changes = new AnnotationTask(task.taskId(), task.system(),
                             name, description, deadline, task.guideVersion(),
                             task.documentIds(), annotatorIds, arbiterId, next, draftAllowed,
-                            task.publisherId(), task.publishedAt(), task.withdrawReason());
+                            task.publisherId(), task.publishedAt(), task.withdrawReason(), workflow);
                     LocalDateTime now = LocalDateTime.now();
                     taskRepository.update(taskId, changes, ctx.user().accountId(), now);
+                    if (task.status() == TaskStatus.DRAFT
+                            && workflow.cuttingRequired() != task.workflow().cuttingRequired()) {
+                        refreshFirstRound(taskId, task.documentIds(), workflow, now);
+                    }
                     if (command.annotatorIds() != null || command.arbiterId() != null
                             || command.removeAnnotatorIds() != null
                             || command.stopReceiving() != null) {
@@ -275,7 +298,7 @@ public class TaskAppService {
                             task.name(), task.description(), task.deadline(),
                             task.guideVersion(), task.documentIds(), task.annotatorIds(),
                             task.arbiterId(), next, task.draftAllowed(), task.publisherId(),
-                            task.publishedAt(), reason);
+                            task.publishedAt(), reason, task.workflow());
                     LocalDateTime now = LocalDateTime.now();
                     taskRepository.update(taskId, changes, ctx.user().accountId(), now);
                     taskRepository.updateStatus(taskId, next, ctx.user().accountId(), now);
@@ -374,7 +397,7 @@ public class TaskAppService {
                     task.description(), formatTime(task.deadline()), task.guideVersion(),
                     documentAdapter.toDocumentId(task.documentIds()), annotators, arbiter,
                     task.status(), publisher, formatTime(task.publishedAt()),
-                    task.withdrawReason(), task.annotatorIds());
+                    task.withdrawReason(), task.annotatorIds(), task.workflow());
             return AppResult.ok(view, ACTIONS.resolve(task.status(), ctx.user().identity()));
         });
     }
@@ -490,6 +513,34 @@ public class TaskAppService {
         return current;
     }
 
+    /** 草稿调整切分要求后，保证首轮类型与流程配置一致。 */
+    private void refreshFirstRound(String taskId, List<String> documentIds,
+                                   TaskWorkflow workflow, LocalDateTime now) {
+        String documentId = documentAdapter.toDocumentId(documentIds);
+        if (documentId == null) {
+            return;
+        }
+        RoundType expected = workflow.cuttingRequired() ? RoundType.CUTTING : RoundType.STRUCTURED;
+        List<TaskRound> rounds = taskRepository.findRounds(taskId, documentId);
+        boolean openExpected = rounds.stream()
+                .anyMatch(round -> round.type() == expected && round.closedAt() == null);
+        if (openExpected) {
+            return;
+        }
+        int sequence = rounds.stream()
+                .filter(round -> round.type() == expected)
+                .mapToInt(TaskRound::sequence)
+                .max()
+                .orElse(0) + 1;
+        for (TaskRound round : rounds) {
+            if (round.closedAt() == null) {
+                taskRepository.closeRound(round.roundId(), now);
+            }
+        }
+        taskRepository.saveRound(new TaskRound(null, taskId, documentId, expected,
+                sequence, ROUND_OPEN, now, null));
+    }
+
     private Map<String, Submission> latestSubmissions(List<Submission> submissions) {
         Map<String, Submission> latest = new HashMap<>();
         for (Submission submission : submissions) {
@@ -525,7 +576,8 @@ public class TaskAppService {
         return new TaskListItem(task.taskId(), task.name(), task.guideVersion(),
                 formatTime(task.deadline()), task.status(), task.system() == SystemType.TEACHING,
                 displayNames(task.annotatorIds()), displayName(task.arbiterId()),
-                documentAdapter.toDocumentId(task.documentIds()), task.annotatorIds());
+                documentAdapter.toDocumentId(task.documentIds()), task.annotatorIds(),
+                task.workflow());
     }
 
     private List<String> displayNames(List<String> accountIds) {
