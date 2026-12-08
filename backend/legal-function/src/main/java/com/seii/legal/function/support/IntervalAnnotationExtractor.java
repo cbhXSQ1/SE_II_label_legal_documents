@@ -23,7 +23,20 @@ public final class IntervalAnnotationExtractor {
     private IntervalAnnotationExtractor() {
     }
 
+    /** 提取结果：规范化后的 annotation、按 id 索引的元素、原始 content 是否含 segment/piece。 */
+    public record Extraction(
+            IntervalAnnotation annotation,
+            Map<String, IntervalElement> elementsById,
+            boolean hasRawRows
+    ) {
+    }
+
     public static IntervalAnnotation extract(
+            String annotatorId, String annotatorName, AnnotationContent content, String documentText) {
+        return analyze(annotatorId, annotatorName, content, documentText).annotation();
+    }
+
+    public static Extraction analyze(
             String annotatorId, String annotatorName, AnnotationContent content, String documentText) {
         String text = documentText == null ? "" : documentText;
         Map<String, MutableElement> merged = new LinkedHashMap<>();
@@ -31,6 +44,7 @@ public final class IntervalAnnotationExtractor {
         appendRows(merged, content == null ? null : content.pieces());
 
         List<IntervalElement> elements = new ArrayList<>();
+        Map<String, IntervalElement> elementsById = new LinkedHashMap<>();
         int cursor = 0;
         for (Map.Entry<String, MutableElement> entry : merged.entrySet()) {
             MutableElement value = entry.getValue();
@@ -60,9 +74,18 @@ public final class IntervalAnnotationExtractor {
             if (elementText.isBlank()) {
                 elementText = text.substring(start, end);
             }
-            elements.add(new IntervalElement(start, end, elementText, value.type));
+            IntervalElement element = new IntervalElement(start, end, elementText, value.type);
+            elements.add(element);
+            elementsById.put(entry.getKey(), element);
         }
-        return new IntervalAnnotation(annotatorId, annotatorName, elements);
+        AnnotationContent effective = content == null
+                ? new AnnotationContent(List.of(), List.of(), List.of(), List.of()) : content;
+        boolean hasRawRows = (effective.segments() != null && !effective.segments().isEmpty())
+                || (effective.pieces() != null && !effective.pieces().isEmpty());
+        return new Extraction(
+                new IntervalAnnotation(annotatorId, annotatorName, elements),
+                Map.copyOf(elementsById),
+                hasRawRows);
     }
 
     private static void appendRows(Map<String, MutableElement> target, List<Map<String, Object>> rows) {

@@ -29,7 +29,7 @@ const taskInfo = ref(null)
 const loadError = ref('')
 
 function emptyData() {
-  return { annotators: [], agreement: null, difference: null, documentText: '', conflicts: [] }
+  return { annotators: [], agreement: null, difference: null, documentText: '', conflicts: [], warnings: [] }
 }
 const data = ref(emptyData())
 
@@ -228,7 +228,8 @@ async function loadConflicts(epoch = taskEpoch) {
       agreement: res?.agreement ?? null,
       difference: res?.difference ?? null,
       documentText: res?.documentText || '',
-      conflicts: res?.conflicts || []
+      conflicts: res?.conflicts || [],
+      warnings: Array.isArray(res?.warnings) ? res.warnings : []
     }
   } catch (e) {
     if (seq !== conflictSeq || epoch !== taskEpoch) return
@@ -406,6 +407,16 @@ watch([taskId, documentId], load)
   </el-card>
 
   <div v-else v-loading="loading">
+    <div v-if="data.warnings.length" class="warnings">
+      <el-alert
+        v-for="(warning, index) in data.warnings"
+        :key="index"
+        type="warning"
+        :closable="false"
+        show-icon
+        :title="warning"
+      />
+    </div>
     <el-card shadow="never" class="mb">
       <template #header>
         <div class="head">
@@ -452,6 +463,7 @@ watch([taskId, documentId], load)
       <IntervalDiffTable
         :annotators="tableAnnotators"
         :conflicts="data.conflicts"
+        :document-text="data.documentText"
         :readonly="readOnly || !stageReady"
         :show-action="true"
         :show-expert="true"
@@ -552,6 +564,7 @@ watch([taskId, documentId], load)
 .stat-label { color: #909399; font-size: 13px; margin-bottom: 4px; }
 .stat-value { font-size: 24px; font-weight: 700; line-height: 1.2; }
 .tags { display: flex; gap: 6px; flex-wrap: wrap; }
+.warnings { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
 .dialog-block { margin-bottom: 16px; }
 .dialog-label { color: #909399; font-size: 13px; margin-bottom: 4px; }
 .dialog-range { font-family: Consolas, Monaco, monospace; color: #303133; margin-bottom: 10px; }

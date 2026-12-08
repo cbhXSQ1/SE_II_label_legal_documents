@@ -6,6 +6,7 @@ import { computed } from 'vue'
 const props = defineProps({
   annotators: { type: Array, default: () => [] },
   conflicts: { type: Array, default: () => [] },
+  documentText: { type: String, default: '' },
   readonly: { type: Boolean, default: false },
   showAction: { type: Boolean, default: true },
   showExpert: { type: Boolean, default: false }
@@ -51,9 +52,10 @@ function elementBound(value) {
   return { start, end }
 }
 
-// 标注段与行区间不一致时给出提示；等于行区间或旧数据不显示。
+// 标注段与行区间不一致时给出提示；关系行、等于行区间或旧数据不显示。
 function elementHint(value, row) {
   if (!isCovered(value)) return ''
+  if (isRelationRow(row)) return ''
   const bound = elementBound(value)
   if (!bound) return ''
   if (bound.start === Number(row.start) && bound.end === Number(row.end)) return ''
@@ -75,10 +77,75 @@ function hasBoundaryDifference(row) {
   return seen && spans.size > 1
 }
 
-// 情况统计：未覆盖 → 切分不同；标注段不一致 → 边界不同；否则按 type 分布。
+// 长原文摘要：从区间起止处取最小唯一前缀/后缀，避免不同区间显示成同一段文字。
+const SUMMARY_FULL_LIMIT = 80
+const SUMMARY_MIN = 8
+const SUMMARY_MAX = 24
+const SUMMARY_FALLBACK = 20
+
+function isRelationRow(row) {
+  if (String(row?.differenceType || '').includes('关系')) return true
+  return (row?.values || []).some((item) => {
+    if (String(item?.type || '').includes('关系')) return true
+    return /^[A-Za-z]{1,4}\s*\(/.test(String(item?.type || ''))
+      || /^[A-Za-z]{1,4}\s*\(/.test(String(item?.value || ''))
+      || /^[A-Za-z]{1,4}\s*\(/.test(String(item?.formal || ''))
+  })
+}
+
+// 关系行的判定依据是完整关系式（value/formal），不能只看 type。
+function relationText(item) {
+  return String(item?.value ?? item?.formal ?? item?.type ?? '').trim()
+}
+
+// 前缀/后缀在全文中的唯一位置校验：只出现一次，且正好落在区间起止处。
+function uniqueAt(doc, text, position) {
+  if (!text || position < 0) return false
+  return doc.indexOf(text) === position && doc.lastIndexOf(text) === position
+}
+
+// 长原文截取为“开头……结尾”的唯一标识摘要；短原文或无法对齐时直接显示全文。
+function summaryText(text, row) {
+  const full = String(text ?? '')
+  if (full.length <= SUMMARY_FULL_LIMIT) return full
+  const doc = String(props.documentText || '')
+  let prefixLength = 0
+  let suffixLength = 0
+  if (doc) {
+    for (let len = SUMMARY_MIN; len <= SUMMARY_MAX && len < full.length; len++) {
+      if (uniqueAt(doc, full.slice(0, len), Number(row.start))) {
+        prefixLength = len
+        break
+      }
+    }
+    const end = Number(row.end)
+    for (let len = SUMMARY_MIN; len <= SUMMARY_MAX && len < full.length; len++) {
+      if (uniqueAt(doc, full.slice(full.length - len), end - len)) {
+        suffixLength = len
+        break
+      }
+    }
+  }
+  if (!prefixLength) prefixLength = Math.min(SUMMARY_FALLBACK, full.length)
+  if (!suffixLength) suffixLength = Math.min(SUMMARY_FALLBACK, full.length)
+  // 避免前后缀重叠，重叠时退回全文。
+  if (prefixLength + suffixLength >= full.length) return full
+  return `${full.slice(0, prefixLength)}……${full.slice(full.length - suffixLength)}`
+}
+
 function situation(row) {
   const values = row.values || []
   if (!values.length) return '无标注'
+  // 关系行：端点跨度不是切分问题，按完整关系式统计。
+  if (isRelationRow(row)) {
+    if (values.some((item) => item.covered === false)) return '缺失关系'
+    const keys = values.map((item) => relationText(item) || '未标注')
+    const counts = new Map()
+    keys.forEach((key) => counts.set(key, (counts.get(key) || 0) + 1))
+    if (counts.size <= 1) return '关系一致'
+    if (counts.size === values.length) return `${values.length}人${values.length}种`
+    return [...counts.values()].sort((a, b) => b - a).join(':')
+  }
   if (values.some((item) => item.covered === false)) return '切分不同'
   if (hasBoundaryDifference(row)) return '切分不同/边界不同'
   const keys = values.map((item) => {
@@ -94,8 +161,8 @@ function situation(row) {
 
 function situationType(row) {
   const text = situation(row)
-  if (text.endsWith('人一致')) return 'success'
-  if (text.includes('切分不同')) return 'warning'
+  if (text.endsWith('一致')) return 'success'
+  if (text.includes('切分不同') || text === '缺失关系') return 'warning'
   return 'info'
 }
 
@@ -131,9 +198,9 @@ function onExpert(row) {
       </template>
     </el-table-column>
 
-    <el-table-column label="原文" min-width="230" show-overflow-tooltip>
+    <el-table-column label="原文" min-width="260">
       <template #default="{ row }">
-        <span class="source-text">{{ row.text || '（无原文）' }}</span>
+        <span class="source-text" :title="row.text || ''">{{ row.text ? summaryText(row.text, row) : '（无原文）' }}</span>
       </template>
     </el-table-column>
 
@@ -213,9 +280,10 @@ function onExpert(row) {
 .interval-table { width: 100%; }
 .range { font-family: Consolas, Monaco, monospace; color: #303133; }
 .range-length { color: #909399; font-size: 12px; margin-top: 2px; }
-.source-text { line-height: 1.7; word-break: break-all; }
+.source-text { line-height: 1.7; word-break: break-all; white-space: pre-wrap; }
 .value-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.value-extra { color: #606266; font-size: 12px; }
+.value-head :deep(.el-tag) { max-width: 100%; height: auto; white-space: normal; line-height: 1.5; padding: 2px 6px; }
+.value-extra { color: #606266; font-size: 12px; word-break: break-all; }
 .value-element { color: #e6a23c; font-size: 12px; line-height: 1.6; margin-top: 3px; }
 .value-detail { color: #909399; font-size: 12px; line-height: 1.6; margin-top: 4px; word-break: break-all; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .muted { color: #909399; font-size: 12px; }

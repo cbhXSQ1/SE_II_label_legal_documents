@@ -28,7 +28,7 @@ const hasResult = ref(false)
 const result = ref(emptyResult())
 
 function emptyResult() {
-  return { annotators: [], agreement: null, difference: null, documentText: '', conflicts: [] }
+  return { annotators: [], agreement: null, difference: null, documentText: '', conflicts: [], warnings: [] }
 }
 
 // 当前任务实际存在的轮次：切分任务只查看切分轮，进入结构化后只看结构化轮。
@@ -149,7 +149,8 @@ async function onCompare(silent = false) {
       agreement: res?.agreement ?? null,
       difference: res?.difference ?? null,
       documentText: res?.documentText || '',
-      conflicts: res?.conflicts || []
+      conflicts: res?.conflicts || [],
+      warnings: Array.isArray(res?.warnings) ? res.warnings : []
     }
     hasResult.value = true
   } catch (e) {
@@ -214,6 +215,16 @@ watch([taskId, documentId], load)
   </el-card>
 
   <div v-else v-loading="loading">
+    <div v-if="result.warnings.length" class="warnings">
+      <el-alert
+        v-for="(warning, index) in result.warnings"
+        :key="index"
+        type="warning"
+        :closable="false"
+        show-icon
+        :title="warning"
+      />
+    </div>
     <el-card shadow="never" class="mb">
       <template #header><span class="title">查看多人标注结果</span></template>
       <div class="controls">
@@ -271,6 +282,7 @@ watch([taskId, documentId], load)
       <IntervalDiffTable
         :annotators="tableAnnotators"
         :conflicts="result.conflicts"
+        :document-text="result.documentText"
         :readonly="true"
         :show-action="false"
       />
@@ -283,6 +295,7 @@ watch([taskId, documentId], load)
 .mb { margin-bottom: 14px; }
 .controls { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .compare-error { margin-top: 12px; }
+.warnings { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
 .head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
 .summary-inline { color: #606266; font-size: 13px; }
 .summary-inline b { font-size: 16px; }

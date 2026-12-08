@@ -328,6 +328,90 @@ class AdjudicationAppServiceTest {
     }
 
     @Test
+    void intervalConflictsAddsRelationRowsWithStableKeys() {
+        login("u-arb", IdentityType.ARBITER);
+        annotator("a1", "刘标注");
+        annotator("a2", "陈标注");
+        task("t1", "u-arb", TaskStatus.STRUCTURED_PENDING, "d1");
+        round("r1", "t1", "d1", RoundType.STRUCTURED);
+        annotations.submissions = List.of(
+                submission("s1", "t1", "d1", RoundType.STRUCTURED, "r1", "a1",
+                        relationAnnotationJson("P2", 3, "丙", "S(P1, P2)")),
+                submission("s2", "t1", "d1", RoundType.STRUCTURED, "r1", "a2",
+                        relationAnnotationJson("P3", 4, "丙丁", "S(P1, P3)")));
+        intervalRule.result = new IntervalResult(100.0, 0.0, List.of());
+
+        AppResult<IntervalConflictList> result = service.intervalConflicts("cred",
+                new IntervalConflictQuery("t1", "d1", RoundType.STRUCTURED, List.of()));
+
+        assertTrue(result.success());
+        assertEquals(1, result.data().relationConflicts());
+        assertEquals(1, result.data().conflicts().size());
+        var relation = result.data().conflicts().get(0);
+        assertTrue(relation.conflictId().matches("r-0-4-[0-9a-f]{8}"));
+        assertEquals("关系", relation.differenceType());
+        assertEquals(0, relation.start());
+        assertEquals(4, relation.end());
+        assertEquals("甲乙丙丁", relation.text());
+        assertEquals(2, relation.values().size());
+        assertEquals("关系", relation.values().get(0).type());
+        assertEquals("S(P1, P2)", relation.values().get(0).value());
+        assertEquals("S(P1, P3)", relation.values().get(1).value());
+        assertTrue(relation.values().get(0).covered());
+        assertEquals(0, relation.values().get(0).elementStart());
+        assertEquals(3, relation.values().get(0).elementEnd());
+        // 关系行不改变标签加权一致度。
+        assertEquals(100.0, result.data().agreement());
+        assertEquals(0.0, result.data().difference());
+        assertTrue(result.data().warnings().isEmpty());
+
+        // 用第一次得到的稳定 conflictId 模拟已裁定记录，确认关系行也能回读。
+        String conflictId = relation.conflictId();
+        adjudications.decisionsByRound = List.of(new AdjudicationRecord(
+                "dec-relation", "t1", "d1", RoundType.STRUCTURED, "r1", conflictId,
+                "关系", "0:3", "S(P1, P2)",
+                "[{\"annotatorId\":\"a1\",\"annotatorName\":\"刘标注\",\"type\":\"关系\","
+                        + "\"value\":\"S(P1, P2)\",\"covered\":true}]",
+                "选择 刘标注", "S(P1, P2)", "u-arb", NOW,
+                null, null, null, "按关系走向裁定", null));
+        AppResult<IntervalConflictList> reread = service.intervalConflicts("cred",
+                new IntervalConflictQuery("t1", "d1", RoundType.STRUCTURED, List.of()));
+        assertTrue(reread.success());
+        var decidedRelation = reread.data().conflicts().get(0);
+        assertTrue(decidedRelation.decided());
+        assertEquals("a1", decidedRelation.selectedAnnotatorId());
+        assertEquals("S(P1, P2)", decidedRelation.selectedValue());
+        assertEquals("按关系走向裁定", decidedRelation.reason());
+    }
+
+    @Test
+    void intervalConflictsWarnsWhenSubmissionCannotAlign() {
+        login("u-arb", IdentityType.ARBITER);
+        annotator("a1", "刘标注");
+        annotator("a2", "陈标注");
+        task("t1", "u-arb", TaskStatus.STRUCTURED_PENDING, "d1");
+        round("r1", "t1", "d1", RoundType.STRUCTURED);
+        annotations.submissions = List.of(
+                // 有 pieces 但没有 offset，且文本不是原文子串，提取后元素为空。
+                submission("s1", "t1", "d1", RoundType.STRUCTURED, "r1", "a1",
+                        "{\"pieces\":[{\"id\":\"P9\",\"type\":\"SM\",\"text\":\"戊\"}]}"),
+                submission("s2", "t1", "d1", RoundType.STRUCTURED, "r1", "a2", ""));
+        intervalRule.result = new IntervalResult(100.0, 0.0, List.of());
+
+        AppResult<IntervalConflictList> result = service.intervalConflicts("cred",
+                new IntervalConflictQuery("t1", "d1", RoundType.STRUCTURED, List.of()));
+
+        assertTrue(result.success());
+        assertEquals(0, result.data().relationConflicts());
+        assertTrue(result.data().conflicts().isEmpty());
+        assertEquals(2, result.data().warnings().size());
+        assertTrue(result.data().warnings().get(0).contains("刘标注"));
+        assertTrue(result.data().warnings().get(0).contains("无法与原文对齐"));
+        assertTrue(result.data().warnings().get(1).contains("陈标注"));
+        assertTrue(result.data().warnings().get(1).contains("提交为空"));
+    }
+
+    @Test
     void intervalConflictsFiltersRequestedAnnotators() {
         login("u-arb", IdentityType.ARBITER);
         annotator("a1", "刘标注");
@@ -869,6 +953,18 @@ class AdjudicationAppServiceTest {
                 + "{\"id\":\"P2\",\"type\":\"" + secondType + "\",\"text\":\"丙\"}]}";
     }
 
+    private static String relationAnnotationJson(
+            String secondPieceId, int secondEnd, String secondText, String formal) {
+        return "{\"segments\":["
+                + "{\"id\":\"P1\",\"start\":0,\"end\":2,\"type\":\"SF\"},"
+                + "{\"id\":\"" + secondPieceId + "\",\"start\":2,\"end\":" + secondEnd + ",\"type\":\"GF\"}],"
+                + "\"pieces\":["
+                + "{\"id\":\"P1\",\"type\":\"SF\",\"text\":\"甲乙\"},"
+                + "{\"id\":\"" + secondPieceId + "\",\"type\":\"GF\",\"text\":\"" + secondText + "\"}],"
+                + "\"relations\":[{\"id\":\"R1\",\"type\":\"S\",\"members\":[\"P1\",\""
+                + secondPieceId + "\"],\"formal\":\"" + formal + "\"}]}";
+    }
+
     private void task(String taskId, String arbiterId, TaskStatus status, String documentId) {
         tasks.tasks.put(taskId, new AnnotationTask(taskId, SystemType.ANNOTATION, "任务", "说明",
                 NOW.plusDays(1), "v1", List.of(documentId), List.of("a1", "a2"), arbiterId,
@@ -899,7 +995,7 @@ class AdjudicationAppServiceTest {
 
     private static final class FakeDocumentRepository implements DocumentRepository {
         private Document document = new Document("d1", "测试文书", "（2026）测1号", "判决书",
-                "甲乙丙", null, "u1", NOW, "PRIVATE", SystemType.ANNOTATION, "甲乙丙", "0:3");
+                "甲乙丙丁", null, "u1", NOW, "PRIVATE", SystemType.ANNOTATION, "甲乙丙丁", "0:4");
 
         @Override
         public Optional<Document> findById(String documentId) {

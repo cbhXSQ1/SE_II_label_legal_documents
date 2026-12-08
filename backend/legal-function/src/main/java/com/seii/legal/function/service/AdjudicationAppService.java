@@ -66,10 +66,15 @@ import com.seii.legal.rule.interval.IntervalCell;
 import com.seii.legal.rule.interval.IntervalElement;
 import com.seii.legal.rule.interval.IntervalResult;
 import com.seii.legal.rule.interval.IntervalRule;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -276,18 +281,33 @@ public class AdjudicationAppService {
         }
         String documentText = documentText(query.documentId());
         List<IntervalAnnotation> annotations = new ArrayList<>();
+        List<ParsedSubmission> parsedSubmissions = new ArrayList<>();
+        List<String> warnings = new ArrayList<>();
         for (Submission submission : submissions) {
-            AnnotationContent content;
-            try {
-                content = payloadAdapter.fromStorageJson(submission.content());
-            } catch (RuntimeException ignored) {
-                content = payloadAdapter.empty();
+            String annotatorName = accountName(submission.annotatorId());
+            AnnotationContent content = payloadAdapter.empty();
+            boolean parsed = true;
+            if (isBlank(submission.content())) {
+                warnings.add(annotatorName + "的提交为空，已跳过");
+                parsed = false;
+            } else {
+                try {
+                    content = payloadAdapter.fromStorageJson(submission.content());
+                } catch (RuntimeException ignored) {
+                    warnings.add(annotatorName + "的提交解析失败，已跳过");
+                    content = payloadAdapter.empty();
+                    parsed = false;
+                }
             }
-            annotations.add(IntervalAnnotationExtractor.extract(
-                    submission.annotatorId(),
-                    accountName(submission.annotatorId()),
-                    content,
-                    documentText));
+            IntervalAnnotationExtractor.Extraction extraction = IntervalAnnotationExtractor.analyze(
+                    submission.annotatorId(), annotatorName, content, documentText);
+            if (parsed && extraction.hasRawRows() && extraction.annotation().elements().isEmpty()) {
+                warnings.add(annotatorName
+                        + "的提交文本无法与原文对齐（缺少有效 offset 或文本不是原文子串），已跳过");
+            }
+            annotations.add(extraction.annotation());
+            parsedSubmissions.add(new ParsedSubmission(
+                    submission, content, extraction.annotation(), extraction.elementsById()));
         }
         IntervalResult result;
         try {
@@ -332,22 +352,13 @@ public class AdjudicationAppService {
                         cell.elementStart(),
                         cell.elementEnd()));
             }
-            AdjudicationRecord decision = decisions.get(conflictId);
-            String selectedAnnotatorId = decision == null
-                    ? null : selectedAnnotatorId(decision, values);
-            conflicts.add(new IntervalConflict(
-                    conflictId,
-                    block.start(),
-                    block.end(),
+            conflicts.add(toConflict(conflictId, block.start(), block.end(),
                     block.text() == null ? "" : block.text(),
-                    IntervalAnnotationExtractor.DIFFERENCE_TYPE,
-                    List.copyOf(values),
-                    decision != null,
-                    selectedAnnotatorId,
-                    decision == null ? null : firstNonBlank(decision.result(), decision.valueA()),
-                    decision == null ? null : decision.method(),
-                    decision == null ? null : decision.reason()));
+                    IntervalAnnotationExtractor.DIFFERENCE_TYPE, values, decisions));
         }
+        List<IntervalConflict> relationRows = relationConflicts(
+                parsedSubmissions, documentText, decisions, keys);
+        conflicts.addAll(relationRows);
         List<AnnotatorSummary> annotators = annotations.stream()
                 .map(item -> new AnnotatorSummary(item.annotatorId(), item.annotatorName()))
                 .toList();
@@ -356,7 +367,9 @@ public class AdjudicationAppService {
                         result.agreement(),
                         result.difference(),
                         documentText,
-                        List.copyOf(conflicts)),
+                        List.copyOf(conflicts),
+                        relationRows.size(),
+                        List.copyOf(warnings)),
                 List.of("裁定区间冲突", "提交领域专家"));
     }
 
@@ -799,6 +812,210 @@ public class AdjudicationAppService {
         return block.text() == null ? "" : block.text();
     }
 
+    private List<IntervalConflict> relationConflicts(
+            List<ParsedSubmission> parsedSubmissions,
+            String documentText,
+            Map<String, AdjudicationRecord> decisions,
+            Set<String> keys) {
+        Map<String, List<RelationOccurrence>> groups = new LinkedHashMap<>();
+        for (ParsedSubmission parsed : parsedSubmissions) {
+            for (RelationOccurrence occurrence : relationsOf(parsed, documentText)) {
+                groups.computeIfAbsent(occurrence.relationKey(), key -> new ArrayList<>())
+                        .add(occurrence);
+            }
+        }
+        if (groups.isEmpty()) {
+            return List.of();
+        }
+        List<IntervalConflict> rows = new ArrayList<>();
+        for (Map.Entry<String, List<RelationOccurrence>> group : groups.entrySet()) {
+            List<RelationOccurrence> occurrences = group.getValue();
+            Map<String, List<RelationOccurrence>> byAnnotator = new LinkedHashMap<>();
+            Set<String> signatures = new LinkedHashSet<>();
+            for (RelationOccurrence occurrence : occurrences) {
+                byAnnotator.computeIfAbsent(occurrence.annotatorId(), key -> new ArrayList<>())
+                        .add(occurrence);
+                signatures.add(occurrence.signature());
+            }
+            boolean allPresent = parsedSubmissions.stream()
+                    .allMatch(parsed -> byAnnotator.containsKey(parsed.annotation().annotatorId()));
+            boolean identical = allPresent && signatures.size() == 1
+                    && byAnnotator.values().stream().allMatch(list -> list.size() == 1);
+            if (identical) {
+                continue;
+            }
+            int start = occurrences.stream().mapToInt(RelationOccurrence::start).min().orElse(0);
+            int end = occurrences.stream().mapToInt(RelationOccurrence::end).max().orElse(0);
+            start = Math.max(0, Math.min(start, documentText.length()));
+            end = Math.max(start, Math.min(end, documentText.length()));
+            if (end <= start) {
+                continue;
+            }
+            List<String> sortedSignatures = new ArrayList<>(signatures);
+            sortedSignatures.sort(String::compareTo);
+            String conflictId = "r-" + start + "-" + end + "-"
+                    + shortHash(group.getKey() + "|" + String.join("||", sortedSignatures));
+            if (!keys.add(conflictId)) {
+                throw new IllegalStateException("关系区间键重复: " + conflictId);
+            }
+            List<IntervalValue> values = new ArrayList<>();
+            for (ParsedSubmission parsed : parsedSubmissions) {
+                String annotatorId = parsed.annotation().annotatorId();
+                String annotatorName = parsed.annotation().annotatorName();
+                List<RelationOccurrence> own = byAnnotator.getOrDefault(annotatorId, List.of());
+                if (own.isEmpty()) {
+                    values.add(new IntervalValue(annotatorId, annotatorName, "关系",
+                            "", "", false, null, null));
+                    continue;
+                }
+                int elementStart = own.stream().mapToInt(RelationOccurrence::start).min().orElse(start);
+                int elementEnd = own.stream().mapToInt(RelationOccurrence::end).max().orElse(end);
+                values.add(new IntervalValue(
+                        annotatorId,
+                        annotatorName,
+                        "关系",
+                        distinctJoin(own.stream().map(RelationOccurrence::value).toList()),
+                        distinctJoin(own.stream().map(RelationOccurrence::detail).toList()),
+                        true,
+                        elementStart,
+                        elementEnd));
+            }
+            String text = documentText.substring(start, end);
+            rows.add(toConflict(conflictId, start, end, text, "关系", values, decisions));
+        }
+        return rows;
+    }
+
+    private static List<RelationOccurrence> relationsOf(
+            ParsedSubmission parsed, String documentText) {
+        AnnotationContent content = parsed.content();
+        if (content == null || content.relations() == null || content.relations().isEmpty()) {
+            return List.of();
+        }
+        List<RelationOccurrence> occurrences = new ArrayList<>();
+        for (Map<String, Object> relation : content.relations()) {
+            if (relation == null) {
+                continue;
+            }
+            List<String> memberIds = memberIds(relation);
+            if (memberIds.isEmpty()) {
+                continue;
+            }
+            List<MemberRange> ranges = new ArrayList<>();
+            boolean resolved = true;
+            for (String memberId : memberIds) {
+                IntervalElement element = parsed.elementsById().get(memberId);
+                if (element == null || element.start() == null || element.end() == null) {
+                    resolved = false;
+                    break;
+                }
+                ranges.add(new MemberRange(element.start(), element.end()));
+            }
+            if (!resolved || ranges.isEmpty()) {
+                continue;
+            }
+            ranges.sort(Comparator.comparingInt(MemberRange::start)
+                    .thenComparingInt(MemberRange::end));
+            int start = ranges.stream().mapToInt(MemberRange::start).min().orElse(0);
+            int end = ranges.stream().mapToInt(MemberRange::end).max().orElse(0);
+            if (end <= start) {
+                continue;
+            }
+            String type = stringOf(relation.get("type")).trim();
+            List<String> rangeTexts = ranges.stream()
+                    .map(range -> range.start() + ":" + range.end())
+                    .toList();
+            String signature = (type.isEmpty() ? "" : type) + "|" + String.join("|", rangeTexts);
+            String formal = stringOf(relation.get("formal")).trim();
+            String value = !formal.isEmpty()
+                    ? formal
+                    : (type.isEmpty() ? "关系" : type) + "(" + String.join(", ", rangeTexts) + ")";
+            String span = start >= 0 && end <= documentText.length()
+                    ? documentText.substring(start, end) : "";
+            String detail = formal.isEmpty() ? span
+                    : formal + (span.isEmpty() ? "" : "：" + span);
+            String relationId = stringOf(relation.get("id")).trim();
+            String relationKey = !relationId.isEmpty()
+                    ? "id:" + relationId : "sig:" + signature;
+            occurrences.add(new RelationOccurrence(
+                    parsed.annotation().annotatorId(),
+                    parsed.annotation().annotatorName(),
+                    relationKey, signature, value, detail, start, end));
+        }
+        return occurrences;
+    }
+
+    private static List<String> memberIds(Map<String, Object> relation) {
+        List<String> ids = new ArrayList<>();
+        Object members = relation.get("members");
+        if (members instanceof List<?> list) {
+            for (Object member : list) {
+                String id = stringOf(member).trim();
+                if (!id.isEmpty()) {
+                    ids.add(id);
+                }
+            }
+        }
+        if (ids.isEmpty()) {
+            String from = stringOf(relation.get("from")).trim();
+            String to = stringOf(relation.get("to")).trim();
+            if (!from.isEmpty()) {
+                ids.add(from);
+            }
+            if (!to.isEmpty()) {
+                ids.add(to);
+            }
+        }
+        return ids;
+    }
+
+    private IntervalConflict toConflict(
+            String conflictId,
+            int start,
+            int end,
+            String text,
+            String differenceType,
+            List<IntervalValue> values,
+            Map<String, AdjudicationRecord> decisions) {
+        AdjudicationRecord decision = decisions.get(conflictId);
+        return new IntervalConflict(
+                conflictId,
+                start,
+                end,
+                text,
+                differenceType,
+                List.copyOf(values),
+                decision != null,
+                decision == null ? null : selectedAnnotatorId(decision, values),
+                decision == null ? null : firstNonBlank(decision.result(), decision.valueA()),
+                decision == null ? null : decision.method(),
+                decision == null ? null : decision.reason());
+    }
+
+    private static String distinctJoin(List<String> values) {
+        Set<String> distinct = new LinkedHashSet<>();
+        for (String value : values) {
+            if (value != null && !value.isBlank()) {
+                distinct.add(value.trim());
+            }
+        }
+        return String.join("；", distinct);
+    }
+
+    private static String shortHash(String value) {
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256")
+                    .digest(value.getBytes(StandardCharsets.UTF_8));
+            StringBuilder builder = new StringBuilder();
+            for (int i = 0; i < 4; i++) {
+                builder.append(String.format("%02x", digest[i]));
+            }
+            return builder.toString();
+        } catch (NoSuchAlgorithmException ignored) {
+            return Integer.toHexString(value.hashCode());
+        }
+    }
+
     private String selectedAnnotatorId(AdjudicationRecord decision, List<IntervalValue> values) {
         if (decision == null) {
             return null;
@@ -1170,6 +1387,29 @@ public class AdjudicationAppService {
     }
 
     private record TaskAccess(AnnotationTask task, String error) {
+    }
+
+    private record ParsedSubmission(
+            Submission submission,
+            AnnotationContent content,
+            IntervalAnnotation annotation,
+            Map<String, IntervalElement> elementsById
+    ) {
+    }
+
+    private record RelationOccurrence(
+            String annotatorId,
+            String annotatorName,
+            String relationKey,
+            String signature,
+            String value,
+            String detail,
+            int start,
+            int end
+    ) {
+    }
+
+    private record MemberRange(int start, int end) {
     }
 
     private record Actor(LoginUser user, Account account) {
