@@ -79,7 +79,7 @@ class AdjudicationAppServiceTest {
     private final FakeAdjudicationRule rule = new FakeAdjudicationRule();
     private final FakeDiagramRule diagramRule = new FakeDiagramRule();
     private final AdjudicationAppService service = new AdjudicationAppService(
-            sessions, accounts, tasks, annotations, adjudications, identities, rule, diagramRule,
+            sessions, accounts, tasks, annotations, adjudications, null, identities, rule, diagramRule,
             new AnnotationPayloadAdapter(new ObjectMapper()));
 
     @Test

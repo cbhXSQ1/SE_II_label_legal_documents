@@ -5,6 +5,11 @@ import java.util.List;
 public record ConflictListView(
         List<ConflictView> conflicts,
         int decidedCount,
-        int undecidedCount
+        int undecidedCount,
+        String nameA,
+        String nameB,
+        String documentText,
+        List<SegmentView> segmentsA,
+        List<SegmentView> segmentsB
 ) {
 }

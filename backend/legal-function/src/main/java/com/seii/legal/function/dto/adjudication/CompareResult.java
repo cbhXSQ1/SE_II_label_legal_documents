@@ -7,7 +7,12 @@ public record CompareResult(
         double difference,
         String versionA,
         String versionB,
+        String nameA,
+        String nameB,
         List<DifferenceItemView> items,
-        boolean aboveEighty
+        boolean aboveEighty,
+        String documentText,
+        List<SegmentView> segmentsA,
+        List<SegmentView> segmentsB
 ) {
 }

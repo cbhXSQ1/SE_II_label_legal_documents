@@ -16,6 +16,7 @@ import com.seii.legal.data.entity.CutVersion;
 import com.seii.legal.data.entity.Diagram;
 import com.seii.legal.data.entity.DiagramReview;
 import com.seii.legal.data.entity.DiffItem;
+import com.seii.legal.data.entity.Document;
 import com.seii.legal.data.entity.ExpertQuestion;
 import com.seii.legal.data.entity.ExpertReply;
 import com.seii.legal.data.entity.FinalVersion;
@@ -26,6 +27,7 @@ import com.seii.legal.data.repository.AccountRepository;
 import com.seii.legal.data.repository.AdjudicationRepository;
 import com.seii.legal.data.repository.AnnotationRepository;
 import com.seii.legal.data.repository.DataConflictException;
+import com.seii.legal.data.repository.DocumentRepository;
 import com.seii.legal.data.repository.SessionRepository;
 import com.seii.legal.data.repository.TaskRepository;
 import com.seii.legal.function.dto.adjudication.CompareCommand;
@@ -45,6 +47,7 @@ import com.seii.legal.function.dto.adjudication.FinalConfirmCommand;
 import com.seii.legal.function.dto.adjudication.FinalContentView;
 import com.seii.legal.function.dto.adjudication.FinalQuery;
 import com.seii.legal.function.dto.adjudication.FinalVersionView;
+import com.seii.legal.function.dto.adjudication.SegmentView;
 import com.seii.legal.function.support.AllowedActionResolver;
 import com.seii.legal.function.support.AnnotationPayloadAdapter;
 import com.seii.legal.function.support.AnnotationPayloadAdapter.AnnotationContent;
@@ -80,6 +83,7 @@ public class AdjudicationAppService {
     private final TaskRepository taskRepository;
     private final AnnotationRepository annotationRepository;
     private final AdjudicationRepository adjudicationRepository;
+    private final DocumentRepository documentRepository;
     private final IdentityRule identityRule;
     private final AdjudicationRule adjudicationRule;
     private final DiagramRule diagramRule;
@@ -91,6 +95,7 @@ public class AdjudicationAppService {
             TaskRepository taskRepository,
             AnnotationRepository annotationRepository,
             AdjudicationRepository adjudicationRepository,
+            DocumentRepository documentRepository,
             IdentityRule identityRule,
             AdjudicationRule adjudicationRule,
             DiagramRule diagramRule,
@@ -100,6 +105,7 @@ public class AdjudicationAppService {
         this.taskRepository = taskRepository;
         this.annotationRepository = annotationRepository;
         this.adjudicationRepository = adjudicationRepository;
+        this.documentRepository = documentRepository;
         this.identityRule = identityRule;
         this.adjudicationRule = adjudicationRule;
         this.diagramRule = diagramRule;
@@ -152,8 +158,13 @@ public class AdjudicationAppService {
                 round1(agreement.difference()),
                 a.submissionId(),
                 b.submissionId(),
+                accountName(a.annotatorId()),
+                accountName(b.annotatorId()),
                 items,
-                adjudicationRule.aboveEighty(agreement));
+                adjudicationRule.aboveEighty(agreement),
+                documentText(command.documentId()),
+                segments(a),
+                segments(b));
         return AppResult.ok(result, List.of("进入裁定冲突", "切换标注员对"));
     }
 
@@ -172,7 +183,17 @@ public class AdjudicationAppService {
             return AppResult.fail("当前轮次不存在");
         }
         List<AdjudicationRecord> decisions = adjudicationRepository.findDecisionsByRound(round.roundId());
-        List<Submission> submissions = annotationRepository.findSubmissionsByRound(round.roundId(), null);
+        List<Submission> allSubmissions = annotationRepository.findSubmissionsByRound(round.roundId(), null);
+        Submission first = isBlank(query.annotatorA())
+                ? (allSubmissions.isEmpty() ? null : allSubmissions.get(0))
+                : findByAnnotator(allSubmissions, query.annotatorA());
+        Submission second = isBlank(query.annotatorB())
+                ? (allSubmissions.size() > 1 ? allSubmissions.get(1) : null)
+                : findByAnnotator(allSubmissions, query.annotatorB());
+        List<Submission> submissions = first == null || second == null
+                || first.annotatorId().equals(second.annotatorId())
+                ? List.of()
+                : List.of(first, second);
         Map<String, String> textsA = submissions.size() > 0
                 ? segmentTexts(submissions.get(0)) : Map.of();
         Map<String, String> textsB = submissions.size() > 1
@@ -205,7 +226,14 @@ public class AdjudicationAppService {
                 }
             }
         }
-        return AppResult.ok(new ConflictListView(conflicts, conflicts.size() - undecided, undecided),
+        return AppResult.ok(new ConflictListView(conflicts, conflicts.size() - undecided, undecided,
+                        submissions.size() > 0 ? accountName(submissions.get(0).annotatorId())
+                                : accountName(query.annotatorA()),
+                        submissions.size() > 1 ? accountName(submissions.get(1).annotatorId())
+                                : accountName(query.annotatorB()),
+                        documentText(query.documentId()),
+                        submissions.size() > 0 ? segments(submissions.get(0)) : List.of(),
+                        submissions.size() > 1 ? segments(submissions.get(1)) : List.of()),
                 List.of("裁定冲突", "提交领域专家"));
     }
 
@@ -678,22 +706,112 @@ public class AdjudicationAppService {
         return null;
     }
 
+    private String accountName(String accountId) {
+        if (isBlank(accountId) || accountRepository == null) {
+            return isBlank(accountId) ? "" : accountId;
+        }
+        return accountRepository.findById(accountId)
+                .map(Account::name)
+                .filter(name -> !isBlank(name))
+                .orElse(accountId);
+    }
+
+    private List<SegmentView> segments(Submission submission) {
+        if (submission == null || isBlank(submission.content()) || payloadAdapter == null) {
+            return List.of();
+        }
+        try {
+            String fallback = documentText(submission.documentId());
+            AnnotationContent content = payloadAdapter.fromStorageJson(submission.content());
+            Map<String, SegmentView> values = new LinkedHashMap<>();
+            addSegmentRows(values, content.pieces(), fallback);
+            addSegmentRows(values, content.segments(), fallback);
+            return List.copyOf(values.values());
+        } catch (RuntimeException ignored) {
+            return List.of();
+        }
+    }
+
+    private static void addSegmentRows(
+            Map<String, SegmentView> target, List<Map<String, Object>> rows, String fallback) {
+        if (rows == null) {
+            return;
+        }
+        for (Map<String, Object> row : rows) {
+            if (row == null) {
+                continue;
+            }
+            String id = stringOf(row.get("id"));
+            Integer start = intOf(row.get("start"));
+            Integer end = intOf(row.get("end"));
+            String text = stringOf(row.get("text"));
+            if (text.isBlank()) {
+                text = slice(fallback, start, end);
+            }
+            if (id.isBlank() && text.isBlank()) {
+                continue;
+            }
+            String type = stringOf(row.get("type"));
+            SegmentView existing = target.get(id);
+            if (existing == null
+                    || (existing.text() == null || existing.text().isBlank()) && !text.isBlank()) {
+                target.put(id, new SegmentView(id, text, type, start, end));
+            }
+        }
+    }
+
+    private static String slice(String text, Integer start, Integer end) {
+        if (text == null || start == null || end == null || start < 0 || end <= start || end > text.length()) {
+            return "";
+        }
+        return text.substring(start, end);
+    }
+
+    private String documentText(String documentId) {
+        if (documentRepository == null || isBlank(documentId)) {
+            return "";
+        }
+        return documentRepository.findById(documentId)
+                .map(document -> firstNonBlank(document.reasonText(), document.content()))
+                .orElse("");
+    }
+
+    private static String firstNonBlank(String first, String second) {
+        return !isBlank(first) ? first : (second == null ? "" : second);
+    }
+
+    private static Integer intOf(Object value) {
+        if (value instanceof Number number) {
+            return number.intValue();
+        }
+        if (value == null) {
+            return null;
+        }
+        try {
+            return Integer.valueOf(String.valueOf(value).trim());
+        } catch (NumberFormatException ignored) {
+            return null;
+        }
+    }
+
     private Map<String, String> segmentTexts(Submission submission) {
         if (submission == null || isBlank(submission.content()) || payloadAdapter == null) {
             return Map.of();
         }
         try {
+            String fallback = documentText(submission.documentId());
             AnnotationContent content = payloadAdapter.fromStorageJson(submission.content());
             Map<String, String> texts = new LinkedHashMap<>();
-            indexTexts(content.segments(), texts);
-            indexTexts(content.pieces(), texts);
+            indexTexts(content.segments(), texts, fallback);
+            indexTexts(content.pieces(), texts, fallback);
             return texts;
         } catch (RuntimeException ignored) {
             return Map.of();
         }
     }
 
-    private static void indexTexts(List<Map<String, Object>> rows, Map<String, String> target) {
+    private static void indexTexts(
+            List<Map<String, Object>> rows, Map<String, String> target, String fallback) {
         if (rows == null) {
             return;
         }
@@ -703,6 +821,9 @@ public class AdjudicationAppService {
             }
             String id = stringOf(row.get("id"));
             String text = stringOf(row.get("text"));
+            if (text.isBlank()) {
+                text = slice(fallback, intOf(row.get("start")), intOf(row.get("end")));
+            }
             if (!id.isBlank() && !text.isBlank()) {
                 target.putIfAbsent(id, text);
             }

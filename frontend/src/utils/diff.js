@@ -27,9 +27,23 @@ function typeLabel(code) {
   return name && name !== code ? `${code} ${name}` : code
 }
 
+export function diffIds(value) {
+  const map = parseFlatMap(value)
+  if (!map) return []
+  return [map.ID || map.ELEMENT_ID || map.NODE_ID, map.FROM || map.SOURCE, map.TO || map.TARGET]
+    .filter(Boolean)
+}
+
 export function formatDiffValue(value) {
   const raw = value == null ? '' : String(value).trim()
   if (!raw) return '—'
+  const relation = raw.match(/^([SJMAI])\s*\((.+)\)$/)
+  if (relation) {
+    const name = guideRelationName(null, relation[1])
+    const members = relation[2].split(/[,，、]\s*/).map((item) => item.trim()).filter(Boolean)
+    const separator = ['J', 'I'].includes(relation[1]) ? '、' : ' → '
+    return `${members.join(separator)}${name ? `（${relation[1]} ${name}）` : ''}`
+  }
   const map = parseFlatMap(raw)
   if (!map) return raw
 

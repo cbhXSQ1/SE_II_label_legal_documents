@@ -47,8 +47,11 @@ public class AdjudicationController {
             @RequestHeader("Authorization") String credential,
             @RequestParam String taskId,
             @RequestParam String documentId,
-            @RequestParam RoundType round) {
-        return adjudicationAppService.conflicts(credential, new ConflictQuery(taskId, documentId, round));
+            @RequestParam RoundType round,
+            @RequestParam(required = false) String annotatorA,
+            @RequestParam(required = false) String annotatorB) {
+        return adjudicationAppService.conflicts(credential,
+                new ConflictQuery(taskId, documentId, round, annotatorA, annotatorB));
     }
 
     @PostMapping("/decide")

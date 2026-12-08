@@ -1,5 +1,5 @@
 <script setup>
-import { ref, reactive, computed, onMounted, watch } from 'vue'
+import { ref, reactive, computed, onMounted, watch, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { taskApi, adjudicationApi, userApi } from '@/api'
@@ -11,19 +11,26 @@ import {
   STRUCTURED_STATUSES
 } from '@/utils/tasks'
 import { TASK_STATUS } from '@/utils/dict'
-import { formatDiffValue } from '@/utils/diff'
+import { diffIds, formatDiffValue } from '@/utils/diff'
+import ConflictContextBody from '@/components/ConflictContextBody.vue'
 
 const route = useRoute()
 const router = useRouter()
 const taskId = computed(() => route.query.taskId || '')
 const documentId = computed(() => route.query.documentId || '')
+const annotatorA = computed(() => route.query.annotatorA || '')
+const annotatorB = computed(() => route.query.annotatorB || '')
 const hasParams = computed(() => !!taskId.value && !!documentId.value)
 const hasPartialParams = computed(() => !!taskId.value !== !!documentId.value)
 const needsPicker = computed(() => !taskId.value && !documentId.value)
 
 const pickerTasks = ref([])
 const loading = ref(false)
-const data = ref({ conflicts: [], decidedCount: 0, undecidedCount: 0 })
+function emptyData() {
+  return { conflicts: [], decidedCount: 0, undecidedCount: 0, nameA: '', nameB: '', documentText: '', segmentsA: [], segmentsB: [] }
+}
+const data = ref(emptyData())
+const contextRow = ref(null)
 const round = ref('CUTTING')
 const taskInfo = ref(null)
 const loadError = ref('')
@@ -60,7 +67,7 @@ const statusHint = computed(() => {
 function invalid(message) {
   loadError.value = message || '任务/文书不存在或缺少参数'
   taskInfo.value = null
-  data.value = { conflicts: [], decidedCount: 0, undecidedCount: 0 }
+  data.value = emptyData()
 }
 
 function goPicker() {
@@ -117,7 +124,7 @@ async function load() {
     if (!availableRounds.value.includes(round.value)) {
       round.value = availableRounds.value[0] || 'CUTTING'
     }
-    data.value = { conflicts: [], decidedCount: 0, undecidedCount: 0 }
+    data.value = emptyData()
     await loadConflicts(epoch)
   } catch (e) {
     if (epoch !== taskEpoch) return
@@ -131,34 +138,56 @@ async function loadConflicts(epoch = taskEpoch) {
   if (!hasParams.value) return
   const seq = ++conflictSeq
   if (!stageReady.value) {
-    data.value = { conflicts: [], decidedCount: 0, undecidedCount: 0 }
+    data.value = emptyData()
     return
   }
-  data.value = { conflicts: [], decidedCount: 0, undecidedCount: 0 }
+  data.value = emptyData()
   try {
     const res = await adjudicationApi.conflicts({
       taskId: taskId.value,
       documentId: documentId.value,
-      round: round.value
+      round: round.value,
+      annotatorA: annotatorA.value || undefined,
+      annotatorB: annotatorB.value || undefined
     })
     // 只接受当前任务 + 最后一次请求的响应，防止快速切换轮次时旧数据覆盖新数据。
     if (seq !== conflictSeq || epoch !== taskEpoch) return
     data.value = {
       conflicts: res?.conflicts || [],
       decidedCount: res?.decidedCount || 0,
-      undecidedCount: res?.undecidedCount || 0
+      undecidedCount: res?.undecidedCount || 0,
+      nameA: res?.nameA || '',
+      nameB: res?.nameB || '',
+      documentText: res?.documentText || '',
+      segmentsA: res?.segmentsA || [],
+      segmentsB: res?.segmentsB || []
     }
+    contextRow.value = data.value.conflicts.find((item) => !item.decided)
+      || data.value.conflicts[0] || null
   } catch (e) {
     if (seq !== conflictSeq || epoch !== taskEpoch) return
-    data.value = { conflicts: [], decidedCount: 0, undecidedCount: 0 }
+    data.value = emptyData()
   }
 }
 
 function onRoundChange() {
   if (!availableRounds.value.includes(round.value)) return
   // 先清空旧轮次的行，再发请求，避免旧行短暂出现在新轮次下。
-  data.value = { conflicts: [], decidedCount: 0, undecidedCount: 0 }
+  data.value = emptyData()
   loadConflicts()
+}
+
+function annotatorName(index) {
+  if (index === 0 && data.value.nameA) return data.value.nameA
+  if (index === 1 && data.value.nameB) return data.value.nameB
+  const names = taskInfo.value?.annotators || []
+  return names[index] || (index === 0 ? '标注员一' : '标注员二')
+}
+
+async function openContext(row) {
+  contextRow.value = row
+  await nextTick()
+  document.getElementById('conflict-context')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
 }
 
 function openDecide(row) {
@@ -173,7 +202,7 @@ function openDecide(row) {
     expertId: experts.value.length === 1 ? experts.value[0].id : '',
     guideClause: '',
     conflictLabel: [row.differenceType, row.differenceObject].filter(Boolean).join(' / '),
-    annotatorResults: `甲：${formatDiffValue(row.valueA)}${row.detailA ? `（${row.detailA}）` : ''}；乙：${formatDiffValue(row.valueB)}${row.detailB ? `（${row.detailB}）` : ''}`,
+    annotatorResults: `${annotatorName(0)}：${formatDiffValue(row.valueA)}${row.detailA ? `（${row.detailA}）` : ''}；${annotatorName(1)}：${formatDiffValue(row.valueB)}${row.detailB ? `（${row.detailB}）` : ''}`,
     note: ''
   })
   decideVisible.value = true
@@ -281,7 +310,7 @@ onMounted(() => {
   load()
   loadExperts()
 })
-watch([taskId, documentId], load)
+watch([taskId, documentId, annotatorA, annotatorB], load)
 </script>
 
 <template>
@@ -332,7 +361,7 @@ watch([taskId, documentId], load)
     <el-table :data="data.conflicts" empty-text="暂无待裁定冲突">
       <el-table-column prop="differenceType" label="差异类型" width="110" />
       <el-table-column prop="differenceObject" label="差异对象" width="90" />
-      <el-table-column label="甲的值" min-width="190">
+      <el-table-column :label="annotatorName(0) + ' 的值'" min-width="190">
         <template #default="{ row }">
           <el-tooltip :content="String(row.valueA ?? '')" placement="top">
             <span>{{ formatDiffValue(row.valueA) }}</span>
@@ -340,7 +369,7 @@ watch([taskId, documentId], load)
           <div v-if="row.detailA" class="diff-detail">{{ row.detailA }}</div>
         </template>
       </el-table-column>
-      <el-table-column label="乙的值" min-width="190">
+      <el-table-column :label="annotatorName(1) + ' 的值'" min-width="190">
         <template #default="{ row }">
           <el-tooltip :content="String(row.valueB ?? '')" placement="top">
             <span>{{ formatDiffValue(row.valueB) }}</span>
@@ -358,8 +387,9 @@ watch([taskId, documentId], load)
       <el-table-column label="裁定理由" min-width="180">
         <template #default="{ row }">{{ row.reason || '—' }}</template>
       </el-table-column>
-      <el-table-column label="操作" width="100">
+      <el-table-column label="操作" width="150">
         <template #default="{ row }">
+          <el-button link type="primary" size="small" @click="openContext(row)">原文</el-button>
           <el-button type="primary" size="small" :disabled="row.decided || readOnly || !stageReady" @click="openDecide(row)">
             {{ row.decided ? '已裁定' : '裁定' }}
           </el-button>
@@ -368,13 +398,32 @@ watch([taskId, documentId], load)
     </el-table>
   </el-card>
 
+  <el-card v-if="!needsPicker && !loadError" id="conflict-context" shadow="never" class="context-card">
+    <template #header>
+      <div class="head">
+        <span class="title">标注员标注情况</span>
+        <span class="context-tip">点击上方「原文」可高亮差异段落</span>
+      </div>
+    </template>
+    <ConflictContextBody
+      :document-text="data.documentText"
+      :segments-a="data.segmentsA"
+      :segments-b="data.segmentsB"
+      :name-a="annotatorName(0)"
+      :name-b="annotatorName(1)"
+      :highlight-a="diffIds(contextRow && contextRow.valueA)"
+      :highlight-b="diffIds(contextRow && contextRow.valueB)"
+      :row="contextRow"
+    />
+  </el-card>
+
   <el-dialog v-model="decideVisible" title="裁定冲突" width="520px">
     <template v-if="current">
       <p><b>差异对象：</b>{{ current.differenceObject }}</p>
-      <p><b>甲的值：</b>{{ formatDiffValue(current.valueA) }}</p>
-      <p v-if="current.detailA" class="diff-detail"><b>甲原文：</b>{{ current.detailA }}</p>
-      <p><b>乙的值：</b>{{ formatDiffValue(current.valueB) }}</p>
-      <p v-if="current.detailB" class="diff-detail"><b>乙原文：</b>{{ current.detailB }}</p>
+      <p><b>{{ annotatorName(0) }} 的值：</b>{{ formatDiffValue(current.valueA) }}</p>
+      <p v-if="current.detailA" class="diff-detail"><b>{{ annotatorName(0) }} 原文：</b>{{ current.detailA }}</p>
+      <p><b>{{ annotatorName(1) }} 的值：</b>{{ formatDiffValue(current.valueB) }}</p>
+      <p v-if="current.detailB" class="diff-detail"><b>{{ annotatorName(1) }} 原文：</b>{{ current.detailB }}</p>
       <el-form label-width="110px">
         <el-form-item label="裁定理由" required>
           <el-input v-model="reason" type="textarea" :rows="3" placeholder="写明认可/重新标注/提交专家的依据" />
@@ -425,5 +474,7 @@ watch([taskId, documentId], load)
 .red { color: #f56c6c; }
 .hint { color: #e6a23c; font-size: 12px; }
 .diff-detail { color: #909399; font-size: 12px; line-height: 1.6; margin-top: 2px; word-break: break-all; }
+.context-card { margin-top: 14px; }
+.context-tip { color: #909399; font-size: 12px; }
 .mb { margin-bottom: 12px; }
 </style>
