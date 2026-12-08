@@ -41,7 +41,7 @@ final class MysqlTestSchema {
                     "V005__identity_documents_adjudication.sql", "V006__answer_items_and_timing.sql",
                     "V007__learning_record_first_read.sql", "V008__exercise_answers_published.sql",
                     "V009__import_fingerprint.sql", "V010__backfill_task_published_at.sql",
-                    "V011__adjudication_decision_unique.sql"}) {
+                    "V011__adjudication_decision_unique.sql", "V012__structured_guide_content.sql"}) {
                 scripts.addScript(new ClassPathResource("db/mysql/" + script));
             }
             scripts.execute(db);

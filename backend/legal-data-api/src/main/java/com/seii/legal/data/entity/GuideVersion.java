@@ -9,10 +9,10 @@ public record GuideVersion(
         LocalDateTime importedAt,
         String operatorId,
         String status,
-        List<String> nonPropositionTypes,
-        List<String> propositionTypes,
-        List<String> relationTypes,
-        String diagramRules,
+        List<GuideTypeItem> nonPropositionTypes,
+        List<GuideTypeItem> propositionTypes,
+        List<GuideRelationItem> relationTypes,
+        GuideDiagramRules diagramRules,
         String fileId
 ) {
 }

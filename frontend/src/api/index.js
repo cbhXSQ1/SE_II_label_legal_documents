@@ -19,6 +19,7 @@ export const adminApi = {
   parseGuide: (payload) => request.post('/admin/guide/parse', payload),
   importGuide: (payload) => request.post('/admin/guide/import', payload),
   guide: () => request.get('/admin/guide'),
+  guideDetail: (version) => request.get(`/admin/guide/${encodeURIComponent(version)}`),
   overview: (params) => request.get('/admin/overview', { params })
 }
 

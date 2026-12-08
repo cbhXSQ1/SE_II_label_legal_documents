@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { taskApi, annotationApi, adjudicationApi } from '@/api'
 import ArgumentDiagram from '@/components/ArgumentDiagram.vue'
+import { normalizeGuideContent } from '@/utils/guide'
 import { actionableTasks, matchesDocument } from '@/utils/tasks'
 import { TASK_STATUS } from '@/utils/dict'
 
@@ -19,6 +20,7 @@ const loading = ref(false)
 const relations = ref([])
 const diagram = ref([])
 const taskInfo = ref(null)
+const guideContent = ref(normalizeGuideContent(null))
 const loadError = ref('')
 const errorVisible = ref(false)
 const errors = ref('')
@@ -71,14 +73,19 @@ async function load() {
     return
   }
   taskInfo.value = task
+  const guideRes = await annotationApi
+    .guide(taskId.value, { silentError: true })
+    .catch(() => null)
+  if (guideRes) guideContent.value = normalizeGuideContent(guideRes)
   try {
     const ann = await annotationApi.load(taskId.value, documentId.value)
     const content = ann?.content || {}
     relations.value = content.relations || []
+    const typeMap = Object.fromEntries((content.segments || []).map((s) => [s.id, s.type || '']))
     // 兼容后端返回的图示缺少某些字段的情况，避免 ArgumentDiagram 渲染时报错。
     diagram.value = (content.diagram || []).filter(Boolean).map((item) => ({
       ...item,
-      nodes: item.nodes || [],
+      nodes: (item.nodes || []).map((node) => ({ ...node, type: node.type || typeMap[node.id] || '' })),
       relNodes: item.relNodes || [],
       edges: item.edges || []
     }))
@@ -207,7 +214,7 @@ watch([taskId, documentId], load)
       <template #header>
         <span class="title">论证图示<template v-if="diagramId">（{{ diagramId }}）</template></span>
       </template>
-      <ArgumentDiagram :diagrams="diagram" />
+      <ArgumentDiagram :diagrams="diagram" :rules="guideContent.diagramRules" />
     </el-card>
 
     <el-card shadow="never">

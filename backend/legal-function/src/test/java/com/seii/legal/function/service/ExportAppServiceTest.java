@@ -24,6 +24,7 @@ import com.seii.legal.data.entity.ExpertReply;
 import com.seii.legal.data.entity.ExportFile;
 import com.seii.legal.data.entity.ExportRecord;
 import com.seii.legal.data.entity.FinalVersion;
+import com.seii.legal.data.entity.GuideCatalog;
 import com.seii.legal.data.entity.GuideVersion;
 import com.seii.legal.data.entity.ImportPreviewRecord;
 import com.seii.legal.data.entity.ReadingRecord;
@@ -388,7 +389,7 @@ class ExportAppServiceTest {
         login("u-mgr", IdentityType.TASK_MANAGER);
         files.files.put("f1", storedFile("f1"));
         guides.versions.add(new GuideVersion("v1.2", "课程组", NOW, "admin", "ACTIVE",
-                List.of(), List.of(), List.of(), "", null));
+                List.of(), List.of(), List.of(), GuideCatalog.diagramRules(), null));
         rule.preview = new ExportRule.ImportPreview(
                 "期末练习", 1, 1, false, List.of(),
                 "t1", "v1.1", "v1.2", "d1", "判决书",

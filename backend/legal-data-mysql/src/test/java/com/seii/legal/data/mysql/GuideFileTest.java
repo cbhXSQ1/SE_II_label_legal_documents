@@ -1,5 +1,7 @@
 package com.seii.legal.data.mysql;
 
+import com.seii.legal.data.entity.GuideCatalog;
+import com.seii.legal.data.entity.GuideTypeItem;
 import com.seii.legal.data.entity.GuideVersion;
 import com.seii.legal.data.entity.ReadingRecord;
 import com.seii.legal.data.entity.StoredFile;
@@ -36,10 +38,12 @@ class GuideFileTest {
 
     private static GuideVersion guide(String id, String status, LocalDateTime time, String file) {
         return new GuideVersion(id, "标注", time, "admin", status,
-                List.of("甲,乙", "\"𠮷\"", "甲,乙"),
-                List.of("事实命题", "评价命题"),
-                List.of("支持", "反驳"),
-                "第一行\n第二行", file);
+                List.of(new GuideTypeItem("IS", "争议焦点", "非命题"),
+                        new GuideTypeItem("Non-O", "其他非论证成分", "非命题")),
+                List.of(new GuideTypeItem("SF", "个别事实判断", "事实"),
+                        new GuideTypeItem("GM-L", "法律条文", "一般规范")),
+                GuideCatalog.relationTypes(),
+                GuideCatalog.diagramRules(), file);
     }
 
     @Test

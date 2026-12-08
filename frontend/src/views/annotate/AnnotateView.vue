@@ -4,7 +4,13 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { documentApi, annotationApi, taskApi, adjudicationApi } from '@/api'
 import { useAuthStore } from '@/store/auth'
-import { NON_PROP_TYPES, PROP_TYPES, GM_SUBTYPES, SM_SUBTYPES, SUBTYPE_NAME, REL_TYPES } from '@/utils/dict'
+import {
+  normalizeGuideContent,
+  basePropTypes,
+  subtypeItems,
+  guideTypeName,
+  guideRelationName
+} from '@/utils/guide'
 import ArgumentDiagram from '@/components/ArgumentDiagram.vue'
 
 const auth = useAuthStore()
@@ -37,6 +43,14 @@ const taskInfo = ref(null)
 const finalInfo = ref(null)
 const guideInfo = ref({ version: 'v1.2', scope: '全部任务', confirmed: false })
 const guideChecked = ref(false)
+const guideContent = ref(normalizeGuideContent(null))
+const nonPropOptions = computed(() => guideContent.value.nonProps)
+const propOptions = computed(() => basePropTypes(guideContent.value))
+const relationOptions = computed(() => guideContent.value.relations)
+const diagramRules = computed(() => guideContent.value.diagramRules)
+const nonPropText = computed(() => guideContent.value.nonProps.map((t) => `${t.code} ${t.name}`).join('、'))
+const propText = computed(() => guideContent.value.props.map((t) => `${t.code} ${t.name}`).join('、'))
+const relationText = computed(() => guideContent.value.relations.map((t) => `${t.code} ${t.name}`).join('、'))
 
 // 已提交 / 任务已确认 / 存在最终版本时统一只读
 const taskConfirmed = computed(() => taskInfo.value?.status === 'CONFIRMED' || !!finalInfo.value)
@@ -105,8 +119,8 @@ const actionBlockedReason = computed(() => {
 const pickerTasks = ref([])
 const pickerLoading = ref(false)
 
-const PROP_CODES = new Set(['SF', 'GF', 'SM', 'GM', 'SM-C', 'GM-L', 'GM-I', 'GM-U', 'GM-M', 'GM-O'])
-const isProp = (t) => PROP_CODES.has(t)
+const PROP_CODES = computed(() => new Set(guideContent.value.props.map((item) => item.code)))
+const isProp = (t) => PROP_CODES.value.has(t)
 
 function baseType(t) {
   if (!t) return ''
@@ -116,16 +130,13 @@ function baseType(t) {
   return t
 }
 function subtypeOptions(t) {
-  const b = baseType(t)
-  if (b === 'GM') return GM_SUBTYPES
-  if (b === 'SM') return SM_SUBTYPES
-  return []
+  return subtypeItems(guideContent.value, baseType(t))
 }
 function typeName(t) {
-  if (NON_PROP_TYPES.some((x) => x.code === t)) return NON_PROP_TYPES.find((x) => x.code === t).name
-  if (PROP_TYPES.some((x) => x.code === t)) return PROP_TYPES.find((x) => x.code === t).name
-  if (SUBTYPE_NAME[t]) return SUBTYPE_NAME[t]
-  return t || '未标'
+  return guideTypeName(guideContent.value, t)
+}
+function relationName(t) {
+  return guideRelationName(guideContent.value, t)
 }
 
 // —— 兼容历史/不完整标注内容 ——
@@ -267,6 +278,7 @@ async function load() {
         scope: guideRes.scope || '全部任务',
         confirmed: !!guideRes.confirmed
       }
+      guideContent.value = normalizeGuideContent(guideRes)
       guideChecked.value = !!guideRes.confirmed
     } else if (taskRes?.guideVersion) {
       guideInfo.value = { ...guideInfo.value, version: taskRes.guideVersion }
@@ -310,17 +322,9 @@ function toggleSelect(id) {
 function renumber() {
   segments.value.forEach((s, i) => { s.id = 'P' + (i + 1) })
 }
-function splitClauses(text) {
-  const out = []
-  let cur = ''
-  for (const ch of text) {
-    cur += ch
-    if (['，', '；', '、'].includes(ch)) { out.push(cur); cur = '' }
-  }
-  if (cur) out.push(cur)
-  return out
-}
 const SENTENCE_END = new Set(['。', '！', '？', '；', '!', '?', ';', '…'])
+const PUNCTUATION = new Set([...SENTENCE_END, '，', '、', '：', ',', ':', '—'])
+const CLOSERS = new Set(['”', '’', '」', '』', '）', ')', '】', '》', '"', "'"])
 function splitSentences(text) {
   const source = String(text || '').replace(/\r\n?/g, '\n')
   const parts = []
@@ -340,17 +344,69 @@ function splitSentences(text) {
   flush()
   return parts
 }
+function splitAtPunctuation(text) {
+  const source = String(text || '')
+  const parts = []
+  let current = ''
+  for (let i = 0; i < source.length; i++) {
+    const ch = source[i]
+    current += ch
+    if (!PUNCTUATION.has(ch)) continue
+    while (i + 1 < source.length && CLOSERS.has(source[i + 1])) {
+      current += source[++i]
+    }
+    if (current.trim()) parts.push(current)
+    current = ''
+  }
+  if (current.trim()) parts.push(current)
+  return parts
+}
+function splitAtSentenceEnd(text) {
+  const source = String(text || '')
+  const parts = []
+  let current = ''
+  let inQuote = false
+  for (let i = 0; i < source.length; i++) {
+    const ch = source[i]
+    if (ch === '“' || ch === '「') inQuote = true
+    current += ch
+    if (ch === '”' || ch === '」') { inQuote = false; continue }
+    if (ch === '"') { inQuote = !inQuote; continue }
+    if (inQuote || !SENTENCE_END.has(ch)) continue
+    while (i + 1 < source.length && CLOSERS.has(source[i + 1])) {
+      current += source[++i]
+    }
+    if (current.trim()) parts.push(current)
+    current = ''
+  }
+  if (current.trim()) parts.push(current)
+  return parts
+}
+// 后端要求每句句号/分号后都有切分点；这里提前标出还没断开的段落
+function hasUncutSentence(text) {
+  const source = String(text || '')
+  let inQuote = false
+  for (let i = 0; i < source.length; i++) {
+    const ch = source[i]
+    if (ch === '“' || ch === '「') { inQuote = true; continue }
+    if (ch === '”' || ch === '」') { inQuote = false; continue }
+    if (ch === '"') { inQuote = !inQuote; continue }
+    if (inQuote) continue
+    if ((ch === '。' || ch === '；' || ch === ';') && i + 1 < source.length) return true
+  }
+  return false
+}
 // 空文书（尤其切分轮）没有段落时，按原文标点自动生成段落
 function autoSegment() {
   if (!canEdit.value) return
   if (segments.value.length) {
-    ElMessage.info('已有段落，可通过拆分或合并继续调整')
+    ElMessage.info('已有段落，可在「自由拆分」中按标点、光标位置或换行继续调整')
     return
   }
   const source = doc.value?.reasonText || doc.value?.content || ''
   const parts = splitSentences(source)
   if (parts.length === 0) {
-    ElMessage.warning('原文为空或没有可切分的内容，无法自动生成段落')
+    ElMessage.warning('原文为空或没有可切分的内容，无法自动生成初稿')
     return
   }
   const hadRelations = relations.value.length > 0 || diagram.value.length > 0
@@ -362,7 +418,7 @@ function autoSegment() {
   selected.value = []
   ElMessage.success(hadRelations
     ? `已生成 ${parts.length} 个段落，原有关系与图示已清空`
-    : `已生成 ${parts.length} 个段落，可继续拆分或合并`)
+    : `已生成 ${parts.length} 个段落，可继续自由拆分或合并`)
 }
 function mergeSegments() {
   if (!canEdit.value) return
@@ -378,18 +434,90 @@ function mergeSegments() {
   selected.value = []
   ElMessage.warning('段落已重排，请检查已建立的关系是否受影响')
 }
-function splitSegment() {
+
+// 自由拆分：可以把光标放在任意位置，或直接插入换行一次拆成多段
+const splitDialogVisible = ref(false)
+const splitDialogText = ref('')
+const splitTargetId = ref('')
+const splitCursor = ref(0)
+
+function firstSentenceCut(text) {
+  for (let i = 0; i < text.length; i++) {
+    if (SENTENCE_END.has(text[i]) && i + 1 < text.length) return i + 1
+  }
+  for (let i = 0; i < text.length; i++) {
+    if (PUNCTUATION.has(text[i]) && i + 1 < text.length) return i + 1
+  }
+  return Math.floor(text.length / 2)
+}
+function openSplitDialog() {
   if (!canEdit.value) return
   if (selected.value.length !== 1) { ElMessage.warning('请选择一个段落进行拆分'); return }
   const seg = segments.value.find((s) => s.id === selected.value[0])
-  const parts = splitClauses(seg.text)
-  if (parts.length < 2) { ElMessage.warning('该段落没有可拆分的子句'); return }
-  const idx = segments.value.findIndex((s) => s.id === seg.id)
-  const news = parts.map((t) => ({ id: '', text: t, type: '' }))
+  if (!seg) return
+  splitTargetId.value = seg.id
+  splitDialogText.value = seg.text
+  splitCursor.value = firstSentenceCut(seg.text)
+  splitDialogVisible.value = true
+}
+function updateSplitCursor(event) {
+  splitCursor.value = Number(event?.target?.selectionStart ?? 0)
+}
+function applySplitParts(parts) {
+  if (!canEdit.value) return
+  const values = (parts || []).map((v) => String(v).trim()).filter(Boolean)
+  if (values.length < 2) {
+    ElMessage.warning('没有产生新的段落，请检查拆分位置')
+    return
+  }
+  const idx = segments.value.findIndex((s) => s.id === splitTargetId.value)
+  if (idx < 0) return
+  const news = values.map((text) => ({ id: '', text, type: '' }))
   segments.value.splice(idx, 1, ...news)
   renumber()
   selected.value = []
+  splitDialogVisible.value = false
   ElMessage.warning('段落已重排，请检查已建立的关系是否受影响')
+}
+function applySplitAtCursor() {
+  const text = splitDialogText.value
+  const pos = splitCursor.value
+  if (pos <= 0 || pos >= text.length) {
+    ElMessage.warning('请先在文本框中点选一个拆分位置')
+    return
+  }
+  applySplitParts([text.slice(0, pos), text.slice(pos)])
+}
+function applySplitByPunctuation() {
+  applySplitParts(splitAtPunctuation(splitDialogText.value))
+}
+function applySplitByLines() {
+  applySplitParts(splitDialogText.value.split(/\r?\n/))
+}
+// 一键把每个段落内部所有句号/分号后补齐切分点，解决“存在未切分位置”
+function completeSentenceCuts() {
+  if (!canEdit.value) return
+  const next = []
+  let changed = false
+  for (const seg of segments.value) {
+    const parts = splitAtSentenceEnd(seg.text)
+    if (parts.length > 1) {
+      changed = true
+      for (const text of parts) next.push({ id: '', text, type: '' })
+    } else {
+      next.push(seg)
+    }
+  }
+  if (!changed) {
+    ElMessage.info('当前段落在句号/分号后都已断开，不需要补齐')
+    return
+  }
+  segments.value = next
+  renumber()
+  selected.value = []
+  relations.value = []
+  diagram.value = []
+  ElMessage.warning('已按句号/分号补齐切分，原有关系与图示已清空，请重新建立')
 }
 
 // —— 要素 ——
@@ -439,8 +567,14 @@ function autoLayout(rels, segs) {
   }
   rels.forEach((r) => r.members.forEach((m) => expand(m)))
   const props = [...propSet].sort((a, b) => pNum(a) - pNum(b))
+  const typeOf = Object.fromEntries((segs || []).map((s) => [s.id, s.type || '']))
   const COLS = 3
-  const nodes = props.map((p, i) => ({ id: p, x: 130 + (i % COLS) * 230, y: 120 + Math.floor(i / COLS) * 150 }))
+  const nodes = props.map((p, i) => ({
+    id: p,
+    type: typeOf[p] || '',
+    x: 130 + (i % COLS) * 230,
+    y: 120 + Math.floor(i / COLS) * 150
+  }))
   const posMap = Object.fromEntries(nodes.map((n) => [n.id, n]))
   const relNodes = []
   const edges = []
@@ -451,9 +585,11 @@ function autoLayout(rels, segs) {
     const cy = members.reduce((s, m) => s + posMap[m].y, 0) / members.length
     const rid = 'rn' + (i + 1)
     const kind = r.type === 'S' ? 'support' : r.type === 'A' ? 'attack' : 'plus'
-    relNodes.push({ id: rid, kind, x: Math.round(cx), y: Math.round(cy) - 42 })
-    members.forEach((m) => edges.push({ from: m, to: rid }))
-    if (['S', 'A', 'M'].includes(r.type) && members.length >= 2) edges.push({ from: rid, to: members[1], arrow: true })
+    relNodes.push({ id: rid, kind, type: r.type, x: Math.round(cx), y: Math.round(cy) - 42 })
+    members.forEach((m) => edges.push({ from: m, to: rid, type: r.type, arrow: false }))
+    if (['S', 'A', 'M'].includes(r.type) && members.length >= 2) {
+      edges.push({ from: rid, to: members[1], type: r.type, arrow: true })
+    }
   })
   return [{ id: 'auto', title: '论证图示（自动布局）', nodes, relNodes, edges }]
 }
@@ -475,7 +611,13 @@ function validateBeforeSubmit(target) {
     .filter((s) => !String(s.text || '').trim())
     .map((s) => s.id)
   if (blank.length) return `存在空段落：${blank.join('、')}，请先合并或拆分调整`
-  if (target === 'CUTTING') return ''
+  if (target === 'CUTTING') {
+    const uncut = segments.value.filter((s) => hasUncutSentence(s.text)).map((s) => s.id)
+    if (uncut.length) {
+      return `以下段落内部还有句号或分号，必须继续拆分：${uncut.join('、')}`
+    }
+    return ''
+  }
   const untyped = segments.value.filter((s) => !s.type).map((s) => s.id)
   if (untyped.length) return `存在未标注要素类型的段落：${untyped.join('、')}`
   if (propositions.value.length === 0) return '请至少将一个段落标注为命题要素'
@@ -486,6 +628,7 @@ function validateBeforeSubmit(target) {
 async function saveDraft() {
   if (savingDraft.value) return
   if (readOnly.value) { ElMessage.warning('当前为只读状态，不能保存草稿'); return }
+  if (!guideInfo.value.confirmed) { guideBlocked(); return }
   if (!canSaveDraft.value) { ElMessage.warning('当前任务状态不能保存草稿'); return }
   savingDraft.value = true
   try {
@@ -502,6 +645,7 @@ async function submit() {
   // 轮次由后端 load 决定，避免使用前端切换后的错误轮次
   const target = round.value
   if (readOnly.value) { ElMessage.warning('当前为只读状态，不能重复提交'); return }
+  if (!guideInfo.value.confirmed) { guideBlocked(); return }
   if (!canSubmitRound(target)) {
     ElMessage.warning(target === 'CUTTING' ? '当前任务状态不能提交切分' : '当前任务状态不能提交结构化标注')
     return
@@ -542,7 +686,12 @@ async function submit() {
 // —— 指南 ——
 const guideVisible = ref(false)
 function openGuide() {
+  guideChecked.value = !!guideInfo.value.confirmed
   guideVisible.value = true
+}
+function guideBlocked() {
+  ElMessage.warning('请先阅读并确认本任务指南，再保存或提交')
+  openGuide()
 }
 async function onConfirmGuide() {
   if (!guideChecked.value) { ElMessage.warning('请先勾选“我已阅读并理解”'); return }
@@ -615,6 +764,17 @@ async function onConfirmGuide() {
       </template>
     </el-alert>
 
+    <el-alert
+      v-if="!guideInfo.confirmed && !readOnly"
+      class="readonly-tip"
+      type="warning"
+      :closable="false"
+      show-icon
+      title="尚未确认本任务指南，保存和提交会被阻止"
+    >
+      <el-button link type="primary" @click="openGuide">阅读并确认指南</el-button>
+    </el-alert>
+
     <div class="three-col">
       <!-- 左：原文 + 要素列表 -->
       <div class="col left">
@@ -627,7 +787,7 @@ async function onConfirmGuide() {
         <div class="seg-list scroll">
           <div v-for="s in segments" :key="s.id" class="seg-row">
             <span class="seg-id">{{ s.id }}</span>
-            <el-tag v-if="s.type" size="small" :type="isProp(s.type) ? 'primary' : 'success'">{{ s.type }}</el-tag>
+            <el-tag v-if="s.type" size="small" :type="isProp(s.type) ? 'primary' : 'success'">{{ s.type }} {{ typeName(s.type) }}</el-tag>
             <span v-else class="untag">未标</span>
             <span class="seg-text">{{ s.text }}</span>
           </div>
@@ -639,22 +799,24 @@ async function onConfirmGuide() {
         <el-tabs v-model="activeTab">
           <!-- 切分 -->
           <el-tab-pane label="切分" name="cut">
-            <div class="tab-tip">已按原文顺序编号，可合并相邻段落或按逗号/分号拆分；点击段落选中。</div>
+            <div class="tab-tip">每句句号/分号后必须有切分点。选中段落可「自由拆分」：把光标放到任意位置、按所有标点或按换行拆成多段；也可「按句号/分号补齐」。</div>
             <div v-if="!segments.length" class="empty-cut">
-              <div>当前文书还没有段落。可按原文标点自动生成段落，再继续拆分或合并。</div>
-              <el-button v-if="canEdit" type="primary" size="small" @click="autoSegment">按标点自动生成段落</el-button>
+              <div>当前文书还没有段落。可先生成初稿，再继续自由拆分或合并。</div>
+              <el-button v-if="canEdit" type="primary" size="small" @click="autoSegment">按句号/分号生成初稿</el-button>
             </div>
             <div class="seg-list scroll" style="max-height: 60vh;">
               <div v-for="s in segments" :key="s.id" class="cut-row"
                    :class="{ selected: selected.includes(s.id) }" @click="toggleSelect(s.id)">
                 <span class="seg-id">{{ s.id }}</span>
                 <span class="seg-text">{{ s.text }}</span>
+                <el-tag v-if="hasUncutSentence(s.text)" size="small" type="warning">句号/分号后未拆</el-tag>
                 <span class="count">{{ s.text.length }} 字</span>
               </div>
             </div>
             <div class="bar">
               <el-button size="small" :disabled="!canEdit" @click="mergeSegments">合并相邻</el-button>
-              <el-button size="small" :disabled="!canEdit" @click="splitSegment">拆分</el-button>
+              <el-button size="small" type="primary" plain :disabled="!canEdit" @click="openSplitDialog">自由拆分</el-button>
+              <el-button size="small" :disabled="!canEdit" @click="completeSentenceCuts">按句号/分号补齐</el-button>
             </div>
           </el-tab-pane>
 
@@ -667,15 +829,15 @@ async function onConfirmGuide() {
                 <span class="seg-text">{{ s.text }}</span>
                 <el-select :model-value="baseType(s.type)" placeholder="类型" size="small" style="width: 120px;" :disabled="!canEdit" @change="(v) => onBaseChange(s, v)">
                   <el-option-group label="非命题要素">
-                    <el-option v-for="t in NON_PROP_TYPES" :key="t.code" :label="t.code + ' ' + t.name" :value="t.code" />
+                    <el-option v-for="t in nonPropOptions" :key="t.code" :label="t.code + ' ' + t.name" :value="t.code" />
                   </el-option-group>
                   <el-option-group label="命题要素">
-                    <el-option v-for="t in PROP_TYPES" :key="t.code" :label="t.code + ' ' + t.name" :value="t.code" />
+                    <el-option v-for="t in propOptions" :key="t.code" :label="t.code + ' ' + t.name" :value="t.code" />
                   </el-option-group>
                 </el-select>
-                <el-select v-if="subtypeOptions(s.type).length" :model-value="s.type" size="small" style="width: 160px;" :disabled="!canEdit"
+                <el-select v-if="subtypeOptions(s.type).length" :model-value="s.type" size="small" style="width: 180px;" :disabled="!canEdit"
                            @change="(v) => { if (canEdit) s.type = v }">
-                  <el-option v-for="st in subtypeOptions(s.type)" :key="st" :label="st + ' ' + (SUBTYPE_NAME[st] || '')" :value="st" />
+                  <el-option v-for="st in subtypeOptions(s.type)" :key="st.code" :label="st.code + ' ' + st.name" :value="st.code" />
                 </el-select>
               </div>
             </div>
@@ -686,7 +848,7 @@ async function onConfirmGuide() {
             <div class="tab-tip">按支持 → 组合 → 匹配，同时标同一与反对的顺序建立关系。</div>
             <div class="rel-form">
               <el-radio-group v-model="relForm.type" size="small" :disabled="!canEdit">
-                <el-radio-button v-for="r in REL_TYPES" :key="r.code" :value="r.code">{{ r.code }}</el-radio-button>
+                <el-radio-button v-for="r in relationOptions" :key="r.code" :value="r.code">{{ r.code }}</el-radio-button>
               </el-radio-group>
               <template v-if="['S', 'A', 'M'].includes(relForm.type)">
                 <el-select v-model="relForm.src" placeholder="命题一" size="small" style="width: 120px;" :disabled="!canEdit">
@@ -706,7 +868,7 @@ async function onConfirmGuide() {
               <div v-for="r in relations" :key="r.id" class="rel-row">
                 <span class="rid">{{ r.id }}</span>
                 <code>{{ r.formal }}</code>
-                <el-tag size="small">{{ r.type }}</el-tag>
+                <el-tag size="small">{{ r.type }} {{ relationName(r.type) }}</el-tag>
                 <el-button link type="danger" size="small" :disabled="!canEdit" @click="deleteRelation(r.id)">删除</el-button>
               </div>
             </div>
@@ -716,7 +878,7 @@ async function onConfirmGuide() {
           <el-tab-pane v-if="round === 'STRUCTURED'" label="图示" name="diagram">
             <div class="tab-tip">按关系区生成论证图示，支持拖动节点与缩放。</div>
             <el-button size="small" type="primary" style="margin-bottom:8px;" :disabled="!canEdit" @click="regenerate">重新生成</el-button>
-            <ArgumentDiagram :diagrams="diagram" :readonly="!canEdit" />
+            <ArgumentDiagram :diagrams="diagram" :rules="diagramRules" :readonly="!canEdit" />
           </el-tab-pane>
         </el-tabs>
       </div>
@@ -724,16 +886,41 @@ async function onConfirmGuide() {
       <!-- 右：论证图示 -->
       <div class="col right">
         <div class="seg-title">论证图示</div>
-        <ArgumentDiagram :diagrams="diagram" :readonly="!canEdit" />
+        <ArgumentDiagram :diagrams="diagram" :rules="diagramRules" :readonly="!canEdit" />
       </div>
     </div>
 
-    <el-dialog v-model="guideVisible" :title="`标注指南（${guideInfo.version}）`" width="560px">
+    <el-dialog v-model="splitDialogVisible" title="自由拆分段落" width="680px" top="6vh">
+      <div class="split-tip">
+        在下面文本里点一下要断开的位置，再点「在光标处拆分」；也可以直接插入换行，一次拆成多段。
+      </div>
+      <el-input
+        v-model="splitDialogText"
+        type="textarea"
+        :rows="9"
+        @click="updateSplitCursor"
+        @keyup="updateSplitCursor"
+        @select="updateSplitCursor"
+      />
+      <div class="split-meta">当前光标位置：{{ splitCursor }} / {{ splitDialogText.length }}</div>
+      <div class="split-preview" v-if="splitCursor > 0 && splitCursor < splitDialogText.length">
+        <div><b>前一段：</b>{{ splitDialogText.slice(0, splitCursor) }}</div>
+        <div><b>后一段：</b>{{ splitDialogText.slice(splitCursor) }}</div>
+      </div>
+      <template #footer>
+        <el-button @click="splitDialogVisible = false">取消</el-button>
+        <el-button @click="applySplitByPunctuation">按标点拆分</el-button>
+        <el-button v-if="splitDialogText.includes('\n')" @click="applySplitByLines">按换行拆分</el-button>
+        <el-button type="primary" :disabled="splitCursor <= 0 || splitCursor >= splitDialogText.length" @click="applySplitAtCursor">在光标处拆分</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="guideVisible" :title="`标注指南（${guideInfo.version}）`" width="560px" @closed="guideChecked = !!guideInfo.confirmed">
       <p><b>适用范围：</b>{{ guideInfo.scope }}</p>
       <p><b>阅读确认：</b><el-tag size="small" :type="guideInfo.confirmed ? 'success' : 'warning'">{{ guideInfo.confirmed ? '已确认' : '未确认' }}</el-tag></p>
-      <p><b>非命题要素：</b>争议焦点 IS、态度声明 AS、总结性陈述 SS、判决依据 JG、判决结果 JD、其他 Non-O</p>
-      <p><b>命题要素：</b>SF 个别事实判断、GF 一般事实判断、SM 个别规范判断、GM 一般规范判断；GM 分 GM-L/I/U/M/O，SM 分 SM / SM-C</p>
-      <p><b>关系：</b>S 支持、A 反对、J 组合、M 匹配、I 同一</p>
+      <p><b>非命题要素：</b>{{ nonPropText }}</p>
+      <p><b>命题要素：</b>{{ propText }}</p>
+      <p><b>关系：</b>{{ relationText }}</p>
       <el-checkbox v-model="guideChecked">我已阅读并理解</el-checkbox>
       <template #footer>
         <el-button @click="guideVisible = false">取消</el-button>
@@ -772,6 +959,10 @@ async function onConfirmGuide() {
 .rel-row { display: flex; align-items: center; gap: 8px; padding: 4px 0; border-bottom: 1px dashed #f0f0f0; }
 .rid { font-weight: 700; color: #e6a23c; }
 .hint { color: #e6a23c; font-size: 12px; padding: 8px 0; }
+.split-tip { color: #606266; font-size: 13px; margin-bottom: 8px; line-height: 1.6; }
+.split-meta { color: #909399; font-size: 12px; margin-top: 6px; }
+.split-preview { margin-top: 10px; padding: 8px 10px; background: #f5f7fa; border-radius: 6px; font-size: 13px; line-height: 1.7; word-break: break-all; }
+.split-preview b { color: #409eff; }
 
 /* 窄屏：三栏改为纵向堆叠，顶栏换行，提交按钮始终可达 */
 @media (max-width: 1280px) {

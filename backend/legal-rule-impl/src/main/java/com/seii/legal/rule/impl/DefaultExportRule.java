@@ -520,10 +520,10 @@ public class DefaultExportRule implements ExportRule {
             root.put("operatorId", value(guide.operatorId()));
             root.put("status", value(guide.status()));
             root.put("fileId", value(guide.fileId()));
-            root.put("diagramRules", value(guide.diagramRules()));
-            root.set("nonPropositionTypes", textArray(guide.nonPropositionTypes()));
-            root.set("propositionTypes", textArray(guide.propositionTypes()));
-            root.set("relationTypes", textArray(guide.relationTypes()));
+            root.set("diagramRules", OBJECT_MAPPER.valueToTree(guide.diagramRules()));
+            root.set("nonPropositionTypes", OBJECT_MAPPER.valueToTree(guide.nonPropositionTypes()));
+            root.set("propositionTypes", OBJECT_MAPPER.valueToTree(guide.propositionTypes()));
+            root.set("relationTypes", OBJECT_MAPPER.valueToTree(guide.relationTypes()));
         }
         return pretty(root);
     }
@@ -544,18 +544,6 @@ public class DefaultExportRule implements ExportRule {
             builder.append("如需位图或 SVG 图片，请在标注界面重新生成图示后导出。\n");
         }
         return builder.toString();
-    }
-
-    private ArrayNode textArray(List<String> values) {
-        ArrayNode array = OBJECT_MAPPER.createArrayNode();
-        if (values != null) {
-            for (String value : values) {
-                if (value != null) {
-                    array.add(value);
-                }
-            }
-        }
-        return array;
     }
 
     private void writeEntry(ZipOutputStream zip, String name, String content) throws IOException {

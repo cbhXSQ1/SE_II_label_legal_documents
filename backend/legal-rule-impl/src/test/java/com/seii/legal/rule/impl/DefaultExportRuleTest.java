@@ -15,6 +15,8 @@ import com.seii.legal.data.entity.CutVersion;
 import com.seii.legal.data.entity.Diagram;
 import com.seii.legal.data.entity.Element;
 import com.seii.legal.data.entity.FinalVersion;
+import com.seii.legal.data.entity.GuideCatalog;
+import com.seii.legal.data.entity.GuideTypeItem;
 import com.seii.legal.data.entity.GuideVersion;
 import com.seii.legal.data.entity.Relation;
 import com.seii.legal.data.entity.Submission;
@@ -207,6 +209,11 @@ class DefaultExportRuleTest {
         JsonNode guide = OBJECT_MAPPER.readTree(entries.get("guide.json"));
         assertEquals("v1.2", guide.path("version").asText());
         assertTrue(guide.path("available").asBoolean());
+        assertEquals("IS", guide.path("nonPropositionTypes").get(0).path("code").asText());
+        assertEquals("争议焦点", guide.path("nonPropositionTypes").get(0).path("name").asText());
+        assertEquals("SF", guide.path("propositionTypes").get(0).path("code").asText());
+        assertEquals("solid", guide.path("diagramRules").path("edges").path("S").path("nodeFill").asText());
+        assertEquals("plus", guide.path("diagramRules").path("edges").path("M").path("nodeFill").asText());
         assertTrue(OBJECT_MAPPER.readTree(entries.get("annotations.json"))
                 .path("taskName").asText().contains("期末练习"));
     }
@@ -329,8 +336,10 @@ class DefaultExportRuleTest {
                         new ExportRule.Annotator("u2", "李四")),
                 new ExportRule.Annotator("arb", "王五"),
                 new GuideVersion("v1.2", "课程组", LocalDateTime.of(2026, 11, 1, 9, 0),
-                        "admin", "ACTIVE", List.of("非命题"), List.of("命题"),
-                        List.of("支持"), "规则说明", null),
+                        "admin", "ACTIVE",
+                        List.of(new GuideTypeItem("IS", "争议焦点", "非命题")),
+                        List.of(new GuideTypeItem("SF", "个别事实判断", "事实")),
+                        GuideCatalog.relationTypes(), GuideCatalog.diagramRules(), null),
                 exportedAt,
                 dataFormat,
                 "PNG",

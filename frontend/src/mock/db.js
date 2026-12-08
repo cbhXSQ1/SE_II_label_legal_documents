@@ -1,6 +1,7 @@
 // 内置 Mock 数据库：种子数据复用原型，结构对齐后端《功能层对下接口》里的实体。
 import { getSession, saveSession, clearSession } from '@/utils/session'
 import { IDENTITIES, IDENTITY_SYSTEM, SYSTEMS, IDENTITY_DESC } from '@/utils/dict'
+import { DEFAULT_GUIDE_CONTENT } from '@/utils/guide'
 
 const D1_REASON =
   '本院认为，依法成立的合同，自成立时生效。当事人应当按照约定全面履行自己的义务。' +
@@ -210,11 +211,7 @@ const seed = {
       { version: 'v1.2', importedAt: '2026-09-20 10:12', operator: '李管理', scope: '全部任务', status: 'ACTIVE' },
       { version: 'v1.1', importedAt: '2026-04-14 00:00', operator: '李管理', scope: '全部任务', status: 'ACTIVE' }
     ],
-    parsed: {
-      nonProps: ['争议焦点（IS）', '态度声明', '总结性陈述', '判决依据', '判决结果', '其他非论证成分'],
-      props: ['SF', 'GF', 'SM', 'SM-C', 'GM-L', 'GM-I', 'GM-U', 'GM-M', 'GM-O'],
-      relations: ['S 支持关系', 'A 反对关系', 'J 组合关系', 'M 匹配关系', 'I 同一关系']
-    },
+    parsed: JSON.parse(JSON.stringify(DEFAULT_GUIDE_CONTENT)),
     history: [
       { version: 'v1.1', date: '2026-04-14', operator: '李管理', note: '初版试用' },
       { version: 'v1.2', date: '2026-09-18', operator: '李管理', note: '六类非论证成分、SM-C 调整、图示规范' }

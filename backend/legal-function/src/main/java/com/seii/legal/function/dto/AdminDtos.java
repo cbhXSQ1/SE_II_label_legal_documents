@@ -4,6 +4,9 @@ import com.seii.legal.common.enums.AccountStatus;
 import com.seii.legal.common.enums.ApplicationStatus;
 import com.seii.legal.common.enums.IdentityType;
 import com.seii.legal.common.enums.SystemType;
+import com.seii.legal.data.entity.GuideDiagramRules;
+import com.seii.legal.data.entity.GuideRelationItem;
+import com.seii.legal.data.entity.GuideTypeItem;
 import com.seii.legal.rule.identity.AccountRule;
 import java.util.List;
 
@@ -61,10 +64,10 @@ public final class AdminDtos {
     }
 
     public record GuideContentPayload(
-            List<String> nonProps,
-            List<String> props,
-            List<String> relations,
-            List<String> diagramRules
+            List<GuideTypeItem> nonProps,
+            List<GuideTypeItem> props,
+            List<GuideRelationItem> relations,
+            GuideDiagramRules diagramRules
     ) {
     }
 
@@ -86,11 +89,26 @@ public final class AdminDtos {
             String fileId,
             String fileName,
             String format,
-            List<String> nonProps,
-            List<String> props,
-            List<String> relations,
-            List<String> diagramRules,
+            List<GuideTypeItem> nonProps,
+            List<GuideTypeItem> props,
+            List<GuideRelationItem> relations,
+            GuideDiagramRules diagramRules,
             GuideContentPayload content
+    ) {
+    }
+
+    public record GuideDetailResponse(
+            String version,
+            String scope,
+            String importedAt,
+            String operator,
+            String status,
+            String fileId,
+            String fileName,
+            List<GuideTypeItem> nonProps,
+            List<GuideTypeItem> props,
+            List<GuideRelationItem> relations,
+            GuideDiagramRules diagramRules
     ) {
     }
 

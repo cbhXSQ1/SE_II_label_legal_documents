@@ -58,7 +58,15 @@ public class AnnotationGuideAppService {
                             .map(ReadingRecord::confirmed)
                             .orElse(false);
                     String scope = guide == null ? "全部任务" : guide.scope();
-                    return AppResult.ok(new TaskGuideView(version, scope, confirmed));
+                    List<com.seii.legal.data.entity.GuideTypeItem> nonProps = guide == null
+                            ? List.of() : safeList(guide.nonPropositionTypes());
+                    List<com.seii.legal.data.entity.GuideTypeItem> props = guide == null
+                            ? List.of() : safeList(guide.propositionTypes());
+                    List<com.seii.legal.data.entity.GuideRelationItem> relations = guide == null
+                            ? List.of() : safeList(guide.relationTypes());
+                    return AppResult.ok(new TaskGuideView(version, scope, confirmed,
+                            nonProps, props, relations,
+                            guide == null ? null : guide.diagramRules()));
                 });
     }
 
@@ -85,5 +93,9 @@ public class AnnotationGuideAppService {
                             command.confirmed() ? now : null, command.confirmed()));
                     return AppResult.ok(null, List.of("进入标注工作台"));
                 });
+    }
+
+    private static <T> List<T> safeList(List<T> input) {
+        return input == null ? List.of() : input;
     }
 }

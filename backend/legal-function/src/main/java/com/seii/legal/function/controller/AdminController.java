@@ -6,6 +6,7 @@ import com.seii.legal.common.result.AppResult;
 import com.seii.legal.function.dto.AdminDtos;
 import com.seii.legal.function.service.AdminAppService;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
@@ -77,6 +78,13 @@ public class AdminController {
     public AppResult<AdminDtos.GuideListResponse> guides(
             @RequestHeader("Authorization") String credential) {
         return adminAppService.listGuides(credential);
+    }
+
+    @GetMapping("/guide/{version}")
+    public AppResult<AdminDtos.GuideDetailResponse> guideDetail(
+            @RequestHeader("Authorization") String credential,
+            @PathVariable String version) {
+        return adminAppService.guideDetail(credential, version);
     }
 
     @GetMapping("/overview")

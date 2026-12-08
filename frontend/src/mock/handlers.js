@@ -420,7 +420,8 @@ function taskGuide(ctx) {
   return ok({
     version,
     scope: guide ? guide.scope : '全部任务',
-    confirmed: !!(record && record.confirmed)
+    confirmed: !!(record && record.confirmed),
+    ...(ctx.db.guide.parsed || {})
   })
 }
 
@@ -1028,6 +1029,19 @@ function adminGuide(ctx) {
   const versions = guideVersionsOf(ctx.db)
   return ok({ versions, list: versions, latest: versions[0] ? versions[0].version : null })
 }
+function adminGuideDetail(ctx) {
+  const r = requireSession(ctx)
+  if (r.fail) return fail(r.message)
+  const version = (ctx.params || {}).version
+  const found = findGuideVersion(ctx.db, version)
+  if (!found) return fail('指南版本不存在')
+  return ok({
+    ...found,
+    fileId: null,
+    fileName: null,
+    ...(ctx.db.guide.parsed || {})
+  })
+}
 function adminImportGuide(ctx) {
   const r = requireSession(ctx)
   if (r.fail) return fail(r.message)
@@ -1594,6 +1608,7 @@ const routes = [
   ['post', '/admin/applications/review', adminReview],
   ['get', '/admin/accounts', adminAccounts],
   ['post', '/admin/accounts/roles', adminUpdateRoles],
+  ['get', '/admin/guide/:version', adminGuideDetail],
   ['get', '/admin/guide', adminGuide],
   ['post', '/admin/guide/import', adminImportGuide],
   ['get', '/admin/overview', adminOverview],
@@ -1640,7 +1655,7 @@ const ROLE_MAP = {
   // 管理后台
   '/admin/applications': ['ADMIN'], '/admin/applications/review': ['ADMIN'], '/admin/accounts': ['ADMIN'],
   '/admin/accounts/roles': ['ADMIN'], '/admin/guide/parse': ['ADMIN'], '/admin/guide/import': ['ADMIN'],
-  '/admin/guide': ['ADMIN'], '/admin/overview': ['ADMIN'],
+  '/admin/guide': ['ADMIN'], '/admin/guide/:version': ['ADMIN'], '/admin/overview': ['ADMIN'],
   // 教师
   '/teacher/points': ['TEACHER'], '/teacher/points/delete': ['TEACHER'], '/teacher/materials': ['TEACHER'],
   '/teacher/materials/status': ['TEACHER'], '/teacher/questions': ['TEACHER'], '/teacher/exercises': ['TEACHER'],

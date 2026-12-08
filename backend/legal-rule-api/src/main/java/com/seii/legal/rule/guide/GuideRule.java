@@ -1,5 +1,8 @@
 package com.seii.legal.rule.guide;
 
+import com.seii.legal.data.entity.GuideDiagramRules;
+import com.seii.legal.data.entity.GuideRelationItem;
+import com.seii.legal.data.entity.GuideTypeItem;
 import com.seii.legal.data.entity.GuideVersion;
 import java.util.List;
 
@@ -13,10 +16,10 @@ public interface GuideRule {
     void registerReference(String objectType, String objectId, String version);
 
     record GuideContent(
-            List<String> nonPropositionTypes,
-            List<String> propositionTypes,
-            List<String> relationTypes,
-            List<String> diagramRules
+            List<GuideTypeItem> nonPropositionTypes,
+            List<GuideTypeItem> propositionTypes,
+            List<GuideRelationItem> relationTypes,
+            GuideDiagramRules diagramRules
     ) {
     }
 }

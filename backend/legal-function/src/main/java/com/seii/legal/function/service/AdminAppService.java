@@ -12,6 +12,12 @@ import com.seii.legal.data.entity.AccountApplication;
 import com.seii.legal.data.entity.AccountChangeLog;
 import com.seii.legal.data.entity.AnnotationTask;
 import com.seii.legal.data.entity.ApprovalRecord;
+import com.seii.legal.data.entity.GuideCatalog;
+import com.seii.legal.data.entity.GuideDiagramRules;
+import com.seii.legal.data.entity.GuideEdgeRule;
+import com.seii.legal.data.entity.GuideNodeRule;
+import com.seii.legal.data.entity.GuideRelationItem;
+import com.seii.legal.data.entity.GuideTypeItem;
 import com.seii.legal.data.entity.GuideVersion;
 import com.seii.legal.data.entity.Role;
 import com.seii.legal.data.entity.StoredFile;
@@ -30,7 +36,9 @@ import com.seii.legal.rule.guide.GuideRule;
 import com.seii.legal.rule.identity.AccountRule;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import org.springframework.context.ApplicationEventPublisher;
@@ -302,15 +310,15 @@ public class AdminAppService {
                 return AppResult.fail("版本号已存在");
             }
 
-            List<String> nonProps;
-            List<String> props;
-            List<String> relations;
-            List<String> diagramRules;
+            List<GuideTypeItem> nonProps;
+            List<GuideTypeItem> props;
+            List<GuideRelationItem> relations;
+            GuideDiagramRules diagramRules;
             if (request.content() != null) {
                 nonProps = safeList(request.content().nonProps());
                 props = safeList(request.content().props());
                 relations = safeList(request.content().relations());
-                diagramRules = safeList(request.content().diagramRules());
+                diagramRules = request.content().diagramRules();
             } else if (request.fileId() != null && !request.fileId().isBlank()) {
                 StoredFile file = fileRepository.find(request.fileId())
                         .orElseThrow(() -> new BusinessException("指南文件不存在"));
@@ -318,10 +326,26 @@ public class AdminAppService {
                 nonProps = safeList(parsed.nonPropositionTypes());
                 props = safeList(parsed.propositionTypes());
                 relations = safeList(parsed.relationTypes());
-                diagramRules = safeList(parsed.diagramRules());
+                diagramRules = parsed.diagramRules();
             } else {
                 return AppResult.fail("请上传指南文件或提供解析后的标签内容");
             }
+            if (nonProps.isEmpty() && props.isEmpty() && relations.isEmpty()) {
+                return AppResult.fail("没有可保存的指南标签，请先解析文件或手工填写");
+            }
+            if (nonProps.isEmpty()) {
+                nonProps = GuideCatalog.nonPropositionTypes();
+            }
+            if (props.isEmpty()) {
+                props = GuideCatalog.propositionTypes();
+            }
+            if (relations.isEmpty()) {
+                relations = GuideCatalog.relationTypes();
+            }
+            if (!uniqueCodes(props) || !uniqueCodes(nonProps) || !uniqueRelationCodes(relations)) {
+                return AppResult.fail("指南标签代码不能重复");
+            }
+            GuideDiagramRules normalizedRules = normalizeDiagramRules(diagramRules, props, relations);
 
             GuideVersion version = new GuideVersion(
                     request.version().trim(),
@@ -332,7 +356,7 @@ public class AdminAppService {
                     nonProps,
                     props,
                     relations,
-                    String.join("\n", diagramRules),
+                    normalizedRules,
                     request.fileId()
             );
             guideRule.ensureReadOnly(version);
@@ -351,15 +375,42 @@ public class AdminAppService {
             StoredFile file = fileRepository.find(request.fileId())
                     .orElseThrow(() -> new BusinessException("指南文件不存在"));
             GuideRule.GuideContent parsed = guideRule.readLabels(file.content(), file.format());
-            List<String> nonProps = safeList(parsed.nonPropositionTypes());
-            List<String> props = safeList(parsed.propositionTypes());
-            List<String> relations = safeList(parsed.relationTypes());
-            List<String> diagramRules = safeList(parsed.diagramRules());
+            List<GuideTypeItem> nonProps = safeList(parsed.nonPropositionTypes());
+            List<GuideTypeItem> props = safeList(parsed.propositionTypes());
+            List<GuideRelationItem> relations = safeList(parsed.relationTypes());
+            GuideDiagramRules diagramRules = normalizeDiagramRules(
+                    parsed.diagramRules(), props, relations);
             AdminDtos.GuideContentPayload content = new AdminDtos.GuideContentPayload(
                     nonProps, props, relations, diagramRules);
             return AppResult.ok(new AdminDtos.GuideParseResponse(
                     file.fileId(), file.fileName(), file.format(),
                     nonProps, props, relations, diagramRules, content));
+        });
+    }
+
+    @Transactional(readOnly = true)
+    public AppResult<AdminDtos.GuideDetailResponse> guideDetail(
+            String credential, String version) {
+        return authTemplate.execute(credential, ADMIN_ONLY, null, null, "仅管理员可查看指南版本", ctx -> {
+            GuideVersion guide = guideRepository.findVersion(version).orElse(null);
+            if (guide == null) {
+                return AppResult.fail("指南版本不存在");
+            }
+            String fileName = guide.fileId() == null ? null
+                    : fileRepository.find(guide.fileId()).map(StoredFile::fileName).orElse(null);
+            return AppResult.ok(new AdminDtos.GuideDetailResponse(
+                    guide.version(),
+                    guide.scope(),
+                    TimeFormats.format(guide.importedAt()),
+                    resolveUserName(guide.operatorId()),
+                    guide.status(),
+                    guide.fileId(),
+                    fileName,
+                    guide.nonPropositionTypes(),
+                    guide.propositionTypes(),
+                    guide.relationTypes(),
+                    guide.diagramRules()
+            ));
         });
     }
 
@@ -460,7 +511,68 @@ public class AdminAppService {
         };
     }
 
-    private List<String> safeList(List<String> input) {
+    private static boolean uniqueCodes(List<GuideTypeItem> items) {
+        Set<String> seen = new java.util.HashSet<>();
+        for (GuideTypeItem item : items) {
+            if (item == null || item.code() == null || item.code().isBlank()) {
+                return false;
+            }
+            if (!seen.add(item.code().trim())) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean uniqueRelationCodes(List<GuideRelationItem> items) {
+        Set<String> seen = new java.util.HashSet<>();
+        for (GuideRelationItem item : items) {
+            if (item == null || item.code() == null || item.code().isBlank()) {
+                return false;
+            }
+            if (!seen.add(item.code().trim())) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static GuideDiagramRules normalizeDiagramRules(
+            GuideDiagramRules rules, List<GuideTypeItem> props, List<GuideRelationItem> relations) {
+        GuideDiagramRules defaults = GuideCatalog.diagramRules();
+        Map<String, GuideNodeRule> nodes = new LinkedHashMap<>(defaults.nodes());
+        for (GuideTypeItem item : props) {
+            nodes.putIfAbsent(item.code(), new GuideNodeRule(
+                    "rect", "light", "#409eff", item.name()));
+        }
+        Map<String, GuideEdgeRule> edges = new LinkedHashMap<>(defaults.edges());
+        for (GuideRelationItem item : relations) {
+            edges.putIfAbsent(item.code(), new GuideEdgeRule(
+                    item.lineStyle(), item.arrow(), item.color(),
+                    "circle", "hollow", item.name()));
+        }
+        if (rules != null) {
+            if (rules.nodes() != null) {
+                rules.nodes().forEach((code, rule) -> {
+                    if (code != null && rule != null) {
+                        nodes.put(code, rule);
+                    }
+                });
+            }
+            if (rules.edges() != null) {
+                rules.edges().forEach((code, rule) -> {
+                    if (code != null && rule != null) {
+                        edges.put(code, rule);
+                    }
+                });
+            }
+        }
+        List<String> legend = rules == null || rules.legend() == null || rules.legend().isEmpty()
+                ? defaults.legend() : List.copyOf(rules.legend());
+        return new GuideDiagramRules(Map.copyOf(nodes), Map.copyOf(edges), legend);
+    }
+
+    private <T> List<T> safeList(List<T> input) {
         return input == null ? List.of() : input;
     }
 }

@@ -1,6 +1,10 @@
 package com.seii.legal.rule.impl;
 
 import com.seii.legal.common.exception.BusinessException;
+import com.seii.legal.data.entity.GuideCatalog;
+import com.seii.legal.data.entity.GuideDiagramRules;
+import com.seii.legal.data.entity.GuideRelationItem;
+import com.seii.legal.data.entity.GuideTypeItem;
 import com.seii.legal.data.entity.GuideVersion;
 import com.seii.legal.rule.guide.GuideRule;
 import java.io.ByteArrayOutputStream;
@@ -14,6 +18,7 @@ import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -30,30 +35,47 @@ class DefaultGuideRuleTest {
 
         GuideRule.GuideContent content = rule.readLabels(text.getBytes(StandardCharsets.UTF_8), "txt");
 
-        assertEquals(List.of("IS", "AS", "SS"), content.nonPropositionTypes());
-        assertEquals(List.of("SF", "GF", "SM", "GM"), content.propositionTypes());
-        assertEquals(List.of("S", "J", "M", "A", "I"), content.relationTypes());
-        assertEquals(List.of("支持关系用实心圆"), content.diagramRules());
+        assertEquals(List.of("IS", "AS", "SS"), codes(content.nonPropositionTypes()));
+        assertEquals(List.of("SF", "GF", "SM", "GM"), codes(content.propositionTypes()));
+        assertEquals(List.of("S", "A", "J", "M", "I"), relationCodes(content.relationTypes()));
+        assertNotNull(content.diagramRules());
+        assertFalse(content.diagramRules().legend().isEmpty());
+        assertEquals("争议焦点", content.nonPropositionTypes().get(0).name());
+    }
+
+    @Test
+    void readLabelsParsesNameAndCodePairs() {
+        String text = "命题要素：SF（个别事实判断）、GM-L（法律条文）\n"
+                + "关系类型：S（支持关系）、A（反对关系）\n";
+
+        GuideRule.GuideContent content = rule.readLabels(text.getBytes(StandardCharsets.UTF_8), "txt");
+
+        assertEquals(List.of("SF", "GM-L"), codes(content.propositionTypes()));
+        assertEquals("法律条文", content.propositionTypes().get(1).name());
+        assertEquals("一般规范", content.propositionTypes().get(1).group());
+        assertEquals(List.of("S", "A"), relationCodes(content.relationTypes()));
     }
 
     @Test
     void readLabelsFallsBackToDefaultListsWhenEmpty() {
         GuideRule.GuideContent content = rule.readLabels(new byte[0], "txt");
 
-        assertTrue(content.nonPropositionTypes().contains("IS"));
-        assertTrue(content.propositionTypes().contains("SF"));
-        assertTrue(content.relationTypes().contains("S"));
-        assertFalse(content.diagramRules().isEmpty());
+        assertTrue(codes(content.nonPropositionTypes()).contains("IS"));
+        assertTrue(codes(content.propositionTypes()).contains("SF"));
+        assertTrue(relationCodes(content.relationTypes()).contains("S"));
+        assertNotNull(content.diagramRules());
+        assertFalse(content.diagramRules().nodes().isEmpty());
+        assertFalse(content.diagramRules().edges().isEmpty());
     }
 
     @Test
     void readLabelsHandlesNullFileAndBom() {
         GuideRule.GuideContent nullContent = rule.readLabels(null, null);
-        assertTrue(nullContent.nonPropositionTypes().contains("Non-O"));
+        assertTrue(codes(nullContent.nonPropositionTypes()).contains("Non-O"));
 
         String text = "\uFEFF关系类型：S、J\n";
         GuideRule.GuideContent content = rule.readLabels(text.getBytes(StandardCharsets.UTF_8), "txt");
-        assertEquals(List.of("S", "J"), content.relationTypes());
+        assertEquals(List.of("S", "J"), relationCodes(content.relationTypes()));
     }
 
     @Test
@@ -68,9 +90,71 @@ class DefaultGuideRuleTest {
 
         GuideRule.GuideContent content = rule.readLabels(docx, "docx");
 
-        assertEquals(List.of("IS", "AS", "SS"), content.nonPropositionTypes());
-        assertEquals(List.of("SF", "GF", "SM"), content.propositionTypes());
-        assertEquals(List.of("S", "J"), content.relationTypes());
+        assertEquals(List.of("IS", "AS", "SS"), codes(content.nonPropositionTypes()));
+        assertEquals(List.of("SF", "GF", "SM"), codes(content.propositionTypes()));
+        assertEquals(List.of("S", "J"), relationCodes(content.relationTypes()));
+    }
+
+    @Test
+    void readLabelsParsesDocxTablesWithNamesDescriptionsAndDiagramRules() throws IOException {
+        byte[] docx = docx("""
+                <w:document><w:body>
+                <w:tbl>
+                  <w:tr><w:tc><w:p><w:r><w:t>代码</w:t></w:r></w:p></w:tc>
+                    <w:tc><w:p><w:r><w:t>名称</w:t></w:r></w:p></w:tc>
+                    <w:tc><w:p><w:r><w:t>定义说明</w:t></w:r></w:p></w:tc></w:tr>
+                  <w:tr><w:tc><w:p><w:r><w:t>IS</w:t></w:r></w:p></w:tc>
+                    <w:tc><w:p><w:r><w:t>争议焦点</w:t></w:r></w:p></w:tc>
+                    <w:tc><w:p><w:r><w:t>法院对争议的概括表达</w:t></w:r></w:p></w:tc></w:tr>
+                </w:tbl>
+                <w:tbl>
+                  <w:tr><w:tc><w:p><w:r><w:t>事实</w:t></w:r></w:p></w:tc>
+                    <w:tc><w:p><w:r><w:t>个别事实判断（SF）</w:t></w:r></w:p></w:tc>
+                    <w:tc><w:p><w:r><w:t>一般事实判断（GF）</w:t></w:r></w:p></w:tc></w:tr>
+                  <w:tr><w:tc><w:p><w:r><w:t>规范</w:t></w:r></w:p></w:tc>
+                    <w:tc><w:p><w:r><w:t>个别规范判断（SM）</w:t></w:r></w:p></w:tc>
+                    <w:tc><w:p><w:r><w:t>一般规范判断（GM）</w:t></w:r></w:p></w:tc></w:tr>
+                  <w:tr><w:tc><w:p><w:r><w:t>GM-L</w:t></w:r></w:p></w:tc>
+                    <w:tc><w:p><w:r><w:t>法律条文</w:t></w:r></w:p></w:tc>
+                    <w:tc><w:p><w:r><w:t>直接引用法条</w:t></w:r></w:p></w:tc></w:tr>
+                </w:tbl>
+                <w:tbl>
+                  <w:tr><w:tc><w:p><w:r><w:t>关系类型</w:t></w:r></w:p></w:tc>
+                    <w:tc><w:p><w:r><w:t>基本结构</w:t></w:r></w:p></w:tc>
+                    <w:tc><w:p><w:r><w:t>表达形式</w:t></w:r></w:p></w:tc></w:tr>
+                  <w:tr><w:tc><w:p><w:r><w:t>支持关系（Support，S）</w:t></w:r></w:p></w:tc>
+                    <w:tc><w:p><w:r><w:t>任意两个命题的有序对</w:t></w:r></w:p></w:tc>
+                    <w:tc><w:p><w:r><w:t>S(pi, pj)</w:t></w:r></w:p></w:tc></w:tr>
+                  <w:tr><w:tc><w:p><w:r><w:t>反对关系（Attack，A）</w:t></w:r></w:p></w:tc>
+                    <w:tc><w:p><w:r><w:t>任意两个命题的有序对</w:t></w:r></w:p></w:tc>
+                    <w:tc><w:p><w:r><w:t>A(po, pc)</w:t></w:r></w:p></w:tc></w:tr>
+                </w:tbl>
+                <w:tbl>
+                  <w:tr><w:tc><w:p><w:r><w:t>关系类型</w:t></w:r></w:p></w:tc>
+                    <w:tc><w:p><w:r><w:t>图示方法</w:t></w:r></w:p></w:tc></w:tr>
+                  <w:tr><w:tc><w:p><w:r><w:t>支持关系</w:t></w:r></w:p></w:tc>
+                    <w:tc><w:p><w:r><w:t>使用带实心圆节点的有向边表示</w:t></w:r></w:p></w:tc></w:tr>
+                  <w:tr><w:tc><w:p><w:r><w:t>反对关系</w:t></w:r></w:p></w:tc>
+                    <w:tc><w:p><w:r><w:t>使用带空心圆节点的有向边表示</w:t></w:r></w:p></w:tc></w:tr>
+                </w:tbl>
+                </w:body></w:document>
+                """);
+
+        GuideRule.GuideContent content = rule.readLabels(docx, "docx");
+
+        assertEquals("争议焦点", content.nonPropositionTypes().get(0).name());
+        assertEquals("法院对争议的概括表达", content.nonPropositionTypes().get(0).description());
+        assertEquals(List.of("SF", "GF", "SM", "GM", "GM-L"), codes(content.propositionTypes()));
+        assertEquals("事实", content.propositionTypes().get(0).group());
+        assertEquals("一般规范", content.propositionTypes().get(3).group());
+        assertEquals("法律条文", content.propositionTypes().get(4).name());
+        assertEquals(List.of("S", "A"), relationCodes(content.relationTypes()));
+        assertEquals("支持关系", content.relationTypes().get(0).name());
+        GuideDiagramRules rules = content.diagramRules();
+        assertEquals("solid", rules.edges().get("S").nodeFill());
+        assertEquals("hollow", rules.edges().get("A").nodeFill());
+        assertTrue(rules.edges().get("S").arrow());
+        assertFalse(rules.legend().isEmpty());
     }
 
     @Test
@@ -96,7 +180,7 @@ class DefaultGuideRuleTest {
     @Test
     void canSaveVersionRejectsDuplicateAndBlankVersions() {
         GuideVersion existing = new GuideVersion("v1.0", "scope", LocalDateTime.now(), "op",
-                "ACTIVE", List.of(), List.of(), List.of(), "", null);
+                "ACTIVE", List.of(), List.of(), List.of(), GuideCatalog.diagramRules(), null);
 
         assertFalse(rule.canSaveVersion("v1.0", List.of(existing)));
         assertFalse(rule.canSaveVersion(" V1.0 ", List.of(existing)));
@@ -109,12 +193,20 @@ class DefaultGuideRuleTest {
     @Test
     void readOnlyAndReferenceHooksAreNoOps() {
         GuideVersion version = new GuideVersion("v1.0", "scope", LocalDateTime.now(), "op",
-                "ACTIVE", List.of(), List.of(), List.of(), "", null);
+                "ACTIVE", List.of(), List.of(), List.of(), GuideCatalog.diagramRules(), null);
 
         rule.ensureReadOnly(version);
         rule.registerReference("TASK", "t1", "v1.0");
         rule.ensureReadOnly(null);
         rule.registerReference(null, null, null);
+    }
+
+    private static List<String> codes(List<GuideTypeItem> items) {
+        return items.stream().map(GuideTypeItem::code).toList();
+    }
+
+    private static List<String> relationCodes(List<GuideRelationItem> items) {
+        return items.stream().map(GuideRelationItem::code).toList();
     }
 
     private static byte[] docx(String documentXml) throws IOException {

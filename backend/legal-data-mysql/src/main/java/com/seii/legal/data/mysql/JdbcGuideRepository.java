@@ -22,10 +22,10 @@ public class JdbcGuideRepository implements GuideRepository {
     private static final RowMapper<GuideVersion> VERSION_ROW = (rs, index) -> new GuideVersion(
             rs.getString("version"), rs.getString("scope"), rs.getObject("imported_at", LocalDateTime.class),
             rs.getString("operator_id"), rs.getString("status"),
-            JsonLists.decode(rs.getString("non_proposition_types"), JsonLists.STRINGS),
-            JsonLists.decode(rs.getString("proposition_types"), JsonLists.STRINGS),
-            JsonLists.decode(rs.getString("relation_types"), JsonLists.STRINGS),
-            rs.getString("diagram_rules"), rs.getString("file_id"));
+            GuideJson.decodeTypes(rs.getString("non_proposition_types")),
+            GuideJson.decodeTypes(rs.getString("proposition_types")),
+            GuideJson.decodeRelations(rs.getString("relation_types")),
+            GuideJson.decodeRules(rs.getString("diagram_rules")), rs.getString("file_id"));
 
     private final JdbcTemplate jdbc;
 
@@ -54,9 +54,9 @@ public class JdbcGuideRepository implements GuideRepository {
                                               diagram_rules, file_id)
                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """, version.version(), version.scope(), version.importedAt(), version.operatorId(),
-                    version.status(), JsonLists.encode(version.nonPropositionTypes()),
-                    JsonLists.encode(version.propositionTypes()), JsonLists.encode(version.relationTypes()),
-                    version.diagramRules(), fileId == null || fileId.isBlank() ? null : fileId);
+                    version.status(), GuideJson.encode(version.nonPropositionTypes()),
+                    GuideJson.encode(version.propositionTypes()), GuideJson.encode(version.relationTypes()),
+                    GuideJson.encode(version.diagramRules()), fileId == null || fileId.isBlank() ? null : fileId);
         } catch (DuplicateKeyException duplicate) {
             throw new DataConflictException("版本号已存在");
         }

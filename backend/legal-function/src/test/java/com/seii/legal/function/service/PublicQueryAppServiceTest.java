@@ -9,6 +9,7 @@ import com.seii.legal.common.page.PageResult;
 import com.seii.legal.common.result.AppResult;
 import com.seii.legal.data.entity.Account;
 import com.seii.legal.data.entity.AccountChangeLog;
+import com.seii.legal.data.entity.GuideCatalog;
 import com.seii.legal.data.entity.GuideVersion;
 import com.seii.legal.data.entity.ReadingRecord;
 import com.seii.legal.data.entity.Role;
@@ -98,7 +99,7 @@ class PublicQueryAppServiceTest {
     @Test
     void listGuidesMapsAvailableVersions() {
         guides.available.add(new GuideVersion("v1.2", "全部", LocalDateTime.of(2026, 11, 27, 10, 30),
-                "admin", "AVAILABLE", List.of(), List.of(), List.of(), null, "f1"));
+                "admin", "AVAILABLE", List.of(), List.of(), List.of(), GuideCatalog.diagramRules(), "f1"));
 
         AppResult<GuideListResult> result = service.listGuides("cred-1");
 
