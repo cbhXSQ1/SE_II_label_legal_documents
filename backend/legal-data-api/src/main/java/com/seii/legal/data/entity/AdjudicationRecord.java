@@ -23,6 +23,7 @@ public record AdjudicationRecord(
         String elementVersionId,
         String relationVersionId,
         String diagramId,
+        String reason,
         String expertReplyId
 ) {
 }

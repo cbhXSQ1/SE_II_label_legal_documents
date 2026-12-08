@@ -46,7 +46,8 @@ class BackendFlowIntegrationTest {
             "V009__import_fingerprint.sql",
             "V010__backfill_task_published_at.sql",
             "V011__adjudication_decision_unique.sql",
-            "V012__structured_guide_content.sql"
+            "V012__structured_guide_content.sql",
+            "V013__adjudication_reason.sql"
     };
 
     @Autowired

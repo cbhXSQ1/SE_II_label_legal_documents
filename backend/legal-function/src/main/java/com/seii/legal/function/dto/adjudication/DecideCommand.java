@@ -13,6 +13,7 @@ public record DecideCommand(
         String valueB,
         String method,
         String result,
+        String reason,
         String expertReplyId
 ) {
 }

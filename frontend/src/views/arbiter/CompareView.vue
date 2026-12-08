@@ -5,7 +5,8 @@ import { ElMessage } from 'element-plus'
 import { taskApi, adjudicationApi } from '@/api'
 import { percent } from '@/utils/format'
 import { TASK_STATUS } from '@/utils/dict'
-import { actionableTasks, defaultRound, isActionableTask, matchesDocument } from '@/utils/tasks'
+import { formatDiffValue } from '@/utils/diff'
+import { actionableTasks, defaultRound, isActionableTask, matchesDocument, STRUCTURED_STATUSES } from '@/utils/tasks'
 
 const route = useRoute()
 const router = useRouter()
@@ -25,6 +26,13 @@ const resultContext = ref(null)
 const annotators = ref([])
 const taskInfo = ref(null)
 const invalidMessage = ref('')
+const compareError = ref('')
+
+// 当前任务实际存在的轮次：切分任务只比对切分轮，进入结构化后只比对结构化轮。
+const availableRounds = computed(() => {
+  if (!taskInfo.value) return []
+  return STRUCTURED_STATUSES.includes(taskInfo.value.status) ? ['STRUCTURED'] : ['CUTTING']
+})
 
 // 结果必须与当前任务/文书/轮次/标注员对完全匹配才展示，避免切换后残留上一次的结果。
 const resultMatches = computed(() => {
@@ -62,6 +70,7 @@ function goPicker() {
 
 async function load() {
   invalidMessage.value = ''
+  compareError.value = ''
   invalidateResult()
   annotators.value = []
   annotatorA.value = ''
@@ -99,6 +108,9 @@ async function load() {
     annotatorA.value = annotators.value[0]?.id || ''
     annotatorB.value = annotators.value[1]?.id || ''
     round.value = defaultRound(task.status)
+    if (!availableRounds.value.includes(round.value)) {
+      round.value = availableRounds.value[0] || 'CUTTING'
+    }
   } catch (e) {
     if (epoch === taskEpoch) invalid(e?.message || '任务/文书不存在或缺少参数')
   } finally {
@@ -187,8 +199,8 @@ watch([round, annotatorA, annotatorB], invalidateResult)
       <template #header><span class="title">查看并比对多人标注结果</span></template>
       <div class="pair">
         <el-radio-group v-model="round" size="small">
-          <el-radio-button value="CUTTING">切分轮</el-radio-button>
-          <el-radio-button value="STRUCTURED">结构化轮</el-radio-button>
+          <el-radio-button value="CUTTING" :disabled="!availableRounds.includes('CUTTING')">切分轮</el-radio-button>
+          <el-radio-button value="STRUCTURED" :disabled="!availableRounds.includes('STRUCTURED')">结构化轮</el-radio-button>
         </el-radio-group>
         <el-select v-model="annotatorA" style="width: 160px;">
           <el-option v-for="a in annotators" :key="a.id" :label="a.name" :value="a.id" />
@@ -212,8 +224,22 @@ watch([round, annotatorA, annotatorB], invalidateResult)
       <el-table :data="result.items || []">
         <el-table-column prop="type" label="差异类型" width="110" />
         <el-table-column prop="object" label="差异对象" width="90" />
-        <el-table-column prop="valueA" label="甲的值" width="160" />
-        <el-table-column prop="valueB" label="乙的值" width="160" />
+        <el-table-column label="甲的值" min-width="180">
+          <template #default="{ row }">
+            <el-tooltip :content="String(row.valueA ?? '')" placement="top">
+              <span>{{ formatDiffValue(row.valueA) }}</span>
+            </el-tooltip>
+            <div v-if="row.detailA" class="diff-detail">{{ row.detailA }}</div>
+          </template>
+        </el-table-column>
+        <el-table-column label="乙的值" min-width="180">
+          <template #default="{ row }">
+            <el-tooltip :content="String(row.valueB ?? '')" placement="top">
+              <span>{{ formatDiffValue(row.valueB) }}</span>
+            </el-tooltip>
+            <div v-if="row.detailB" class="diff-detail">{{ row.detailB }}</div>
+          </template>
+        </el-table-column>
         <el-table-column prop="note" label="判定说明" min-width="220" />
       </el-table>
     </el-card>
@@ -229,4 +255,5 @@ watch([round, annotatorA, annotatorB], invalidateResult)
 .summary b { font-size: 18px; }
 .summary .sep { margin-left: 20px; }
 .red { color: #f56c6c; }
+.diff-detail { color: #909399; font-size: 12px; line-height: 1.6; margin-top: 2px; word-break: break-all; }
 </style>

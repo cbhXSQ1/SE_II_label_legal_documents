@@ -471,17 +471,19 @@ function compare(ctx) {
 function decide(ctx) {
   const r = requireSession(ctx)
   if (r.fail) return fail(r.message)
-  const { taskId, conflictId, method, result } = ctx.body || {}
+  const { taskId, conflictId, method, result, reason } = ctx.body || {}
   const task = ctx.db.tasks.find((t) => t.id === taskId)
   if (!task) return fail('任务不存在')
   if (task.status === 'CONFIRMED') return fail('任务已确认，当前为只读状态，不能继续裁定冲突')
   if (!conflictId) return fail('缺少冲突编号')
+  if (!String(reason || '').trim()) return fail('请填写裁定理由')
   const diff = (ctx.db.adjudication.diffs || []).find((d) => d.id === conflictId)
   if (!diff) return fail('冲突不存在')
   if (diff.resolved) return fail('该冲突已经裁定')
   diff.resolved = true
   diff.method = method || ''
   diff.result = result || ''
+  diff.reason = reason || ''
   diff.decidedAt = now()
   return ok(null, ['继续裁定', '查看未裁定项'])
 }
@@ -810,6 +812,7 @@ function conflicts(ctx) {
     note: d.desc,
     method: d.method || '',
     result: d.result || '',
+    reason: d.reason || '',
     decided: !!d.resolved
   }))
   return ok({ conflicts, decidedCount: conflicts.filter((c) => c.decided).length, undecidedCount: conflicts.filter((c) => !c.decided).length })

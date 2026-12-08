@@ -30,7 +30,8 @@ public class JdbcAdjudicationRepository implements AdjudicationRepository {
             rs.getString("value_a"), rs.getString("value_b"), rs.getString("decision_method"),
             rs.getString("outcome"), rs.getString("arbiter_id"),
             rs.getObject("decided_at", LocalDateTime.class), rs.getString("element_version_id"),
-            rs.getString("relation_version_id"), rs.getString("diagram_id"), rs.getString("expert_reply_id"));
+            rs.getString("relation_version_id"), rs.getString("diagram_id"),
+            rs.getString("reason"), rs.getString("expert_reply_id"));
 
     private static final RowMapper<ExpertQuestion> EXPERT_QUESTION = (rs, index) -> new ExpertQuestion(
             rs.getString("question_id"), rs.getString("task_id"), rs.getString("document_id"),
@@ -87,14 +88,14 @@ public class JdbcAdjudicationRepository implements AdjudicationRepository {
         try {
             jdbc.update("""
                     INSERT INTO adjudication_decision
-                        (decision_id, task_id, document_id, round_type, round_id, conflict_id, difference_type, difference_object, value_a, value_b, decision_method, outcome, arbiter_id, decided_at, element_version_id, relation_version_id, diagram_id, expert_reply_id)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        (decision_id, task_id, document_id, round_type, round_id, conflict_id, difference_type, difference_object, value_a, value_b, decision_method, outcome, arbiter_id, decided_at, element_version_id, relation_version_id, diagram_id, reason, expert_reply_id)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     id, record.taskId(), record.documentId(), record.round() == null ? null : record.round().name(),
                     record.roundId(), record.conflictId(), record.differenceType(), record.differenceObject(),
                     record.valueA(), record.valueB(), record.method(), record.result(), record.arbiterId(),
                     record.decidedAt(), record.elementVersionId(), record.relationVersionId(), record.diagramId(),
-                    record.expertReplyId());
+                    record.reason(), record.expertReplyId());
         } catch (DuplicateKeyException duplicate) {
             throw new DataConflictException("该冲突已经裁定");
         }

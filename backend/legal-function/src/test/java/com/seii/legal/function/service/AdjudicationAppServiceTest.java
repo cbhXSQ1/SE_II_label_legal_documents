@@ -1,5 +1,6 @@
 package com.seii.legal.function.service;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.seii.legal.common.enums.AccountStatus;
 import com.seii.legal.common.enums.DataScope;
 import com.seii.legal.common.enums.IdentityType;
@@ -46,6 +47,7 @@ import com.seii.legal.function.dto.adjudication.ExpertReplyCommand;
 import com.seii.legal.function.dto.adjudication.FinalConfirmCommand;
 import com.seii.legal.function.dto.adjudication.FinalQuery;
 import com.seii.legal.function.dto.adjudication.FinalVersionView;
+import com.seii.legal.function.support.AnnotationPayloadAdapter;
 import com.seii.legal.rule.adjudication.AdjudicationRule;
 import com.seii.legal.rule.annotation.DiagramRule;
 import com.seii.legal.rule.identity.IdentityRule;
@@ -77,7 +79,8 @@ class AdjudicationAppServiceTest {
     private final FakeAdjudicationRule rule = new FakeAdjudicationRule();
     private final FakeDiagramRule diagramRule = new FakeDiagramRule();
     private final AdjudicationAppService service = new AdjudicationAppService(
-            sessions, accounts, tasks, annotations, adjudications, identities, rule, diagramRule);
+            sessions, accounts, tasks, annotations, adjudications, identities, rule, diagramRule,
+            new AnnotationPayloadAdapter(new ObjectMapper()));
 
     @Test
     void compareUsesCurrentRoundAndReportsDifferences() {
@@ -192,7 +195,7 @@ class AdjudicationAppServiceTest {
 
         AppResult<Void> result = service.decide("cred", new DecideCommand(
                 "t1", "d1", RoundType.STRUCTURED, "d1", "标签选择", "P4",
-                "SM", "SF", "认可甲", "SM", null));
+                "SM", "SF", "认可甲", "SM", "理由", null));
 
         assertTrue(result.success());
         AdjudicationRecord saved = adjudications.lastDecision;
@@ -203,13 +206,27 @@ class AdjudicationAppServiceTest {
     }
 
     @Test
-    void decideRejectsNonArbiter() {
+    void decideRequiresReason() {
         login("u-arb", IdentityType.ARBITER);
+        task("t1", "u-arb", TaskStatus.STRUCTURED_PENDING, "d1");
+        round("r1", "t1", "d1", RoundType.STRUCTURED);
+
+        AppResult<Void> result = service.decide("cred", new DecideCommand(
+                "t1", "d1", RoundType.STRUCTURED, "d1", "标签选择", "P4",
+                "SM", "SF", "认可甲", "SM", " ", null));
+
+        assertFalse(result.success());
+        assertEquals("请填写裁定理由", result.message());
+        assertNull(adjudications.lastDecision);
+    }
+
+    @Test
+    void decideRejectsNonArbiter() {        login("u-arb", IdentityType.ARBITER);
         task("t1", "u-other", TaskStatus.STRUCTURED_PENDING, "d1");
 
         AppResult<Void> result = service.decide("cred", new DecideCommand(
                 "t1", "d1", RoundType.STRUCTURED, "d1", "标签选择", "P4",
-                "SM", "SF", "认可甲", "SM", null));
+                "SM", "SF", "认可甲", "SM", "理由", null));
 
         assertFalse(result.success());
         assertEquals("只有本任务仲裁员可以裁定", result.message());
@@ -225,7 +242,7 @@ class AdjudicationAppServiceTest {
 
         AppResult<Void> result = service.decide("cred", new DecideCommand(
                 "t1", "d1", RoundType.STRUCTURED, "d1", "标签选择", "P4",
-                "SM", "SF", "认可甲", "SM", null));
+                "SM", "SF", "认可甲", "SM", "理由", null));
 
         assertFalse(result.success());
         assertEquals("该冲突已经裁定", result.message());
@@ -241,7 +258,7 @@ class AdjudicationAppServiceTest {
 
         AppResult<Void> result = service.decide("cred", new DecideCommand(
                 "t1", "d1", RoundType.STRUCTURED, "d1", "标签选择", "P4",
-                "SM", "SF", "认可甲", "SM", null));
+                "SM", "SF", "认可甲", "SM", "理由", null));
 
         assertFalse(result.success());
         assertEquals("该冲突已经裁定", result.message());
@@ -256,7 +273,7 @@ class AdjudicationAppServiceTest {
 
         AppResult<Void> result = service.decide("cred", new DecideCommand(
                 "t1", "d1", RoundType.STRUCTURED, "d1", "标签选择", "P4",
-                "SM", "SF", "认可甲", "SM", null));
+                "SM", "SF", "认可甲", "SM", "理由", null));
 
         assertFalse(result.success());
         assertTrue(result.message().contains("任务已确认"));
@@ -597,7 +614,7 @@ class AdjudicationAppServiceTest {
                                                String roundId, String arbiterId) {
         return new AdjudicationRecord("dec-" + conflictId, taskId, documentId, RoundType.STRUCTURED,
                 roundId, conflictId, "标签选择", "P4", "SM", "SF", "认可甲", "SM", arbiterId, NOW,
-                null, null, null, null);
+                null, null, null, "理由", null);
     }
 
     private static ExpertQuestion question(String id, String expertId) {

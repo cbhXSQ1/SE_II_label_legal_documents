@@ -8,6 +8,9 @@ public record ConflictView(
         String valueB,
         String method,
         String result,
-        boolean decided
+        String reason,
+        boolean decided,
+        String detailA,
+        String detailB
 ) {
 }

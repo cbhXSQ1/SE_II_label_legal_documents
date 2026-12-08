@@ -6,6 +6,8 @@ public record DifferenceItemView(
         String object,
         String valueA,
         String valueB,
-        String note
+        String note,
+        String detailA,
+        String detailB
 ) {
 }

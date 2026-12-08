@@ -100,7 +100,7 @@ class DefaultAdjudicationRuleTest {
         AdjudicationRecord decision = new AdjudicationRecord(
                 "d1", "t1", "doc1", RoundType.STRUCTURED, "r1", "c1",
                 "标注边界", "P1", "10", "11", "认可甲", "10",
-                "u1", LocalDateTime.now(), null, null, null, null);
+                "u1", LocalDateTime.now(), null, null, null, "理由", null);
         DiagramReview review = new DiagramReview(
                 "v1", "t1", "doc1", "diagram1", "u1", LocalDateTime.now(), "通过", List.of());
         CutVersion cut = new CutVersion(

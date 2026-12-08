@@ -172,7 +172,7 @@ class RepositoryWorkflowTest {
         judge.updateQuestionStatus(question, QuestionStatus.NEED_MORE);
         assertEquals(QuestionStatus.NEED_MORE, judge.findExpertQuestion(question).orElseThrow().status());
         String decision = judge.saveDecision(new AdjudicationRecord(null, task, "adoc", RoundType.STRUCTURED, round,
-                "c", "标签", "第一段", "A", "B", "裁定", "A", "arb2", NOW, null, null, null, reply));
+                "c", "标签", "第一段", "A", "B", "裁定", "A", "arb2", NOW, null, null, null, "理由", reply));
         assertEquals(decision, judge.findDecisions(task, "adoc", RoundType.STRUCTURED).get(0).decisionId());
         String cut = annotations.saveCutVersion(new CutVersion(null, task, "adoc", null, RoundType.STRUCTURED, round, List.of(), List.of(), NOW));
         String elem = annotations.saveElements(cut, List.of());

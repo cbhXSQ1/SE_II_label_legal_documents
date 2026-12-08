@@ -46,14 +46,20 @@ import com.seii.legal.function.dto.adjudication.FinalContentView;
 import com.seii.legal.function.dto.adjudication.FinalQuery;
 import com.seii.legal.function.dto.adjudication.FinalVersionView;
 import com.seii.legal.function.support.AllowedActionResolver;
+import com.seii.legal.function.support.AnnotationPayloadAdapter;
+import com.seii.legal.function.support.AnnotationPayloadAdapter.AnnotationContent;
 import com.seii.legal.rule.adjudication.AdjudicationRule;
 import com.seii.legal.rule.annotation.DiagramRule;
 import com.seii.legal.rule.identity.IdentityRule;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -66,6 +72,8 @@ public class AdjudicationAppService {
     private static final String CONFIRMED_READONLY = "任务已确认，当前为只读状态";
     private static final String DUPLICATE_DECISION = "该冲突已经裁定";
     private static final AllowedActionResolver ACTIONS = new AllowedActionResolver();
+    private static final Pattern TOKEN_FIELD = Pattern.compile(
+            "(?:^|[,{])([A-Za-z_][A-Za-z0-9_]*)=([^,}]*)");
 
     private final SessionRepository sessionRepository;
     private final AccountRepository accountRepository;
@@ -75,6 +83,7 @@ public class AdjudicationAppService {
     private final IdentityRule identityRule;
     private final AdjudicationRule adjudicationRule;
     private final DiagramRule diagramRule;
+    private final AnnotationPayloadAdapter payloadAdapter;
 
     public AdjudicationAppService(
             SessionRepository sessionRepository,
@@ -84,7 +93,8 @@ public class AdjudicationAppService {
             AdjudicationRepository adjudicationRepository,
             IdentityRule identityRule,
             AdjudicationRule adjudicationRule,
-            DiagramRule diagramRule) {
+            DiagramRule diagramRule,
+            AnnotationPayloadAdapter payloadAdapter) {
         this.sessionRepository = sessionRepository;
         this.accountRepository = accountRepository;
         this.taskRepository = taskRepository;
@@ -93,6 +103,7 @@ public class AdjudicationAppService {
         this.identityRule = identityRule;
         this.adjudicationRule = adjudicationRule;
         this.diagramRule = diagramRule;
+        this.payloadAdapter = payloadAdapter;
     }
 
     @Transactional(readOnly = true)
@@ -125,12 +136,15 @@ public class AdjudicationAppService {
             return AppResult.fail("乙的提交不存在");
         }
         Agreement agreement = adjudicationRule.difference(a.content(), b.content(), command.round());
+        Map<String, String> textsA = segmentTexts(a);
+        Map<String, String> textsB = segmentTexts(b);
         List<DifferenceItemView> items = new ArrayList<>();
         if (agreement.items() != null) {
             for (int i = 0; i < agreement.items().size(); i++) {
                 DiffItem item = agreement.items().get(i);
                 items.add(new DifferenceItemView("d" + (i + 1), item.type(), item.object(),
-                        item.valueA(), item.valueB(), item.note()));
+                        item.valueA(), item.valueB(), item.note(),
+                        detailOf(item.valueA(), textsA), detailOf(item.valueB(), textsB)));
             }
         }
         CompareResult result = new CompareResult(
@@ -158,6 +172,11 @@ public class AdjudicationAppService {
             return AppResult.fail("当前轮次不存在");
         }
         List<AdjudicationRecord> decisions = adjudicationRepository.findDecisionsByRound(round.roundId());
+        List<Submission> submissions = annotationRepository.findSubmissionsByRound(round.roundId(), null);
+        Map<String, String> textsA = submissions.size() > 0
+                ? segmentTexts(submissions.get(0)) : Map.of();
+        Map<String, String> textsB = submissions.size() > 1
+                ? segmentTexts(submissions.get(1)) : Map.of();
         List<ConflictView> conflicts = new ArrayList<>();
         Set<String> decidedIds = decisions.stream()
                 .map(AdjudicationRecord::conflictId)
@@ -165,9 +184,9 @@ public class AdjudicationAppService {
         for (AdjudicationRecord decision : decisions) {
             conflicts.add(new ConflictView(decision.conflictId(), decision.differenceType(),
                     decision.differenceObject(), decision.valueA(), decision.valueB(),
-                    decision.method(), decision.result(), true));
+                    decision.method(), decision.result(), decision.reason(), true,
+                    detailOf(decision.valueA(), textsA), detailOf(decision.valueB(), textsB)));
         }
-        List<Submission> submissions = annotationRepository.findSubmissionsByRound(round.roundId(), null);
         int undecided = 0;
         if (submissions.size() >= 2) {
             List<DiffItem> diffs = adjudicationRule.classify(
@@ -180,7 +199,8 @@ public class AdjudicationAppService {
                     }
                     DiffItem item = diffs.get(i);
                     conflicts.add(new ConflictView(conflictId, item.type(), item.object(),
-                            item.valueA(), item.valueB(), null, null, false));
+                            item.valueA(), item.valueB(), null, null, null, false,
+                            detailOf(item.valueA(), textsA), detailOf(item.valueB(), textsB)));
                     undecided++;
                 }
             }
@@ -204,6 +224,9 @@ public class AdjudicationAppService {
         }
         if (isBlank(command.conflictId())) {
             return AppResult.fail("缺少冲突编号");
+        }
+        if (isBlank(command.reason())) {
+            return AppResult.fail("请填写裁定理由");
         }
         TaskRound round = currentRound(command.taskId(), command.documentId(), command.round());
         if (round == null) {
@@ -233,6 +256,7 @@ public class AdjudicationAppService {
                 null,
                 null,
                 null,
+                command.reason(),
                 command.expertReplyId());
         try {
             adjudicationRepository.saveDecision(record);
@@ -652,6 +676,81 @@ public class AdjudicationAppService {
             }
         }
         return null;
+    }
+
+    private Map<String, String> segmentTexts(Submission submission) {
+        if (submission == null || isBlank(submission.content()) || payloadAdapter == null) {
+            return Map.of();
+        }
+        try {
+            AnnotationContent content = payloadAdapter.fromStorageJson(submission.content());
+            Map<String, String> texts = new LinkedHashMap<>();
+            indexTexts(content.segments(), texts);
+            indexTexts(content.pieces(), texts);
+            return texts;
+        } catch (RuntimeException ignored) {
+            return Map.of();
+        }
+    }
+
+    private static void indexTexts(List<Map<String, Object>> rows, Map<String, String> target) {
+        if (rows == null) {
+            return;
+        }
+        for (Map<String, Object> row : rows) {
+            if (row == null) {
+                continue;
+            }
+            String id = stringOf(row.get("id"));
+            String text = stringOf(row.get("text"));
+            if (!id.isBlank() && !text.isBlank()) {
+                target.putIfAbsent(id, text);
+            }
+        }
+    }
+
+    private static String detailOf(String value, Map<String, String> texts) {
+        if (isBlank(value) || texts == null || texts.isEmpty()) {
+            return "";
+        }
+        Map<String, String> fields = new LinkedHashMap<>();
+        Matcher matcher = TOKEN_FIELD.matcher(value);
+        while (matcher.find()) {
+            fields.put(matcher.group(1).toUpperCase(), matcher.group(2).trim());
+        }
+        if (fields.isEmpty()) {
+            return "";
+        }
+        String from = fields.get("FROM");
+        String to = fields.get("TO");
+        if (!isBlank(from) && !isBlank(to)) {
+            return from + quoteText(texts.get(from)) + " → " + to + quoteText(texts.get(to));
+        }
+        String id = fields.get("ID");
+        if (!isBlank(id)) {
+            String text = texts.get(id);
+            if (isBlank(text)) {
+                text = fields.get("TEXT");
+            }
+            return id + quoteText(text);
+        }
+        String text = fields.get("TEXT");
+        return isBlank(text) ? "" : quoteText(text);
+    }
+
+    private static String quoteText(String text) {
+        if (isBlank(text)) {
+            return "";
+        }
+        String value = text.replaceAll("\\s+", " ").trim();
+        if (value.length() > 120) {
+            value = value.substring(0, 120) + "…";
+        }
+        return "「" + value + "」";
+    }
+
+    private static String stringOf(Object value) {
+        return value == null ? "" : String.valueOf(value);
     }
 
     private static boolean isBlank(String value) {

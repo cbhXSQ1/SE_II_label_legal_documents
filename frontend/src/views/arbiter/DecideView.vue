@@ -7,9 +7,11 @@ import {
   actionableTasks,
   CONFLICT_STAGE_STATUSES,
   defaultRound,
-  matchesDocument
+  matchesDocument,
+  STRUCTURED_STATUSES
 } from '@/utils/tasks'
 import { TASK_STATUS } from '@/utils/dict'
+import { formatDiffValue } from '@/utils/diff'
 
 const route = useRoute()
 const router = useRouter()
@@ -29,6 +31,7 @@ const loadError = ref('')
 const decideVisible = ref(false)
 const current = ref(null)
 const method = ref('认可甲')
+const reason = ref('')
 const experts = ref([])
 const submitting = ref(false)
 const expertForm = reactive({
@@ -41,6 +44,10 @@ const expertForm = reactive({
 
 const readOnly = computed(() => taskInfo.value?.status === 'CONFIRMED')
 const stageReady = computed(() => CONFLICT_STAGE_STATUSES.includes(taskInfo.value?.status))
+const availableRounds = computed(() => {
+  if (!taskInfo.value) return []
+  return STRUCTURED_STATUSES.includes(taskInfo.value.status) ? ['STRUCTURED'] : ['CUTTING']
+})
 const statusHint = computed(() => {
   if (loadError.value) return loadError.value
   if (!taskInfo.value) return '正在加载任务信息…'
@@ -107,6 +114,9 @@ async function load() {
     taskInfo.value = task
     // 与 CompareView 一致：根据任务状态选中真实存在的轮次，避免默认 STRUCTURED 触发“当前轮次不存在”。
     round.value = defaultRound(task.status)
+    if (!availableRounds.value.includes(round.value)) {
+      round.value = availableRounds.value[0] || 'CUTTING'
+    }
     data.value = { conflicts: [], decidedCount: 0, undecidedCount: 0 }
     await loadConflicts(epoch)
   } catch (e) {
@@ -145,6 +155,7 @@ async function loadConflicts(epoch = taskEpoch) {
 }
 
 function onRoundChange() {
+  if (!availableRounds.value.includes(round.value)) return
   // 先清空旧轮次的行，再发请求，避免旧行短暂出现在新轮次下。
   data.value = { conflicts: [], decidedCount: 0, undecidedCount: 0 }
   loadConflicts()
@@ -157,11 +168,12 @@ function openDecide(row) {
   }
   current.value = row
   method.value = '认可甲'
+  reason.value = ''
   Object.assign(expertForm, {
     expertId: experts.value.length === 1 ? experts.value[0].id : '',
     guideClause: '',
     conflictLabel: [row.differenceType, row.differenceObject].filter(Boolean).join(' / '),
-    annotatorResults: `甲：${row.valueA ?? ''}；乙：${row.valueB ?? ''}`,
+    annotatorResults: `甲：${formatDiffValue(row.valueA)}${row.detailA ? `（${row.detailA}）` : ''}；乙：${formatDiffValue(row.valueB)}${row.detailB ? `（${row.detailB}）` : ''}`,
     note: ''
   })
   decideVisible.value = true
@@ -177,6 +189,7 @@ function decidePayload(extra = {}) {
     differenceObject: current.value.differenceObject,
     valueA: current.value.valueA,
     valueB: current.value.valueB,
+    reason: reason.value.trim(),
     ...extra
   }
 }
@@ -186,6 +199,10 @@ async function onDecide() {
   if (!current.value) return
   if (readOnly.value) {
     ElMessage.warning('任务已确认，当前为只读状态，不能继续裁定冲突')
+    return
+  }
+  if (!reason.value.trim()) {
+    ElMessage.warning('请填写裁定理由')
     return
   }
   // 单选项的值是“提交专家”，历史代码误写成“提交领域专家”，导致直接走 decide 且不创建专家问题。
@@ -297,8 +314,8 @@ watch([taskId, documentId], load)
         <span class="title">
           裁定冲突
           <el-radio-group v-model="round" size="small" style="margin-left: 12px;" :disabled="!stageReady" @change="onRoundChange">
-            <el-radio-button value="CUTTING">切分轮</el-radio-button>
-            <el-radio-button value="STRUCTURED">结构化轮</el-radio-button>
+            <el-radio-button value="CUTTING" :disabled="!availableRounds.includes('CUTTING')">切分轮</el-radio-button>
+            <el-radio-button value="STRUCTURED" :disabled="!availableRounds.includes('STRUCTURED')">结构化轮</el-radio-button>
           </el-radio-group>
         </span>
         <span class="stat">已裁定 <b class="green">{{ data.decidedCount }}</b>　未裁定 <b class="red">{{ data.undecidedCount }}</b></span>
@@ -315,14 +332,31 @@ watch([taskId, documentId], load)
     <el-table :data="data.conflicts" empty-text="暂无待裁定冲突">
       <el-table-column prop="differenceType" label="差异类型" width="110" />
       <el-table-column prop="differenceObject" label="差异对象" width="90" />
-      <el-table-column prop="valueA" label="甲的值" width="160" />
-      <el-table-column prop="valueB" label="乙的值" width="160" />
+      <el-table-column label="甲的值" min-width="190">
+        <template #default="{ row }">
+          <el-tooltip :content="String(row.valueA ?? '')" placement="top">
+            <span>{{ formatDiffValue(row.valueA) }}</span>
+          </el-tooltip>
+          <div v-if="row.detailA" class="diff-detail">{{ row.detailA }}</div>
+        </template>
+      </el-table-column>
+      <el-table-column label="乙的值" min-width="190">
+        <template #default="{ row }">
+          <el-tooltip :content="String(row.valueB ?? '')" placement="top">
+            <span>{{ formatDiffValue(row.valueB) }}</span>
+          </el-tooltip>
+          <div v-if="row.detailB" class="diff-detail">{{ row.detailB }}</div>
+        </template>
+      </el-table-column>
       <el-table-column prop="note" label="判定说明" min-width="200" />
       <el-table-column prop="method" label="裁定方式" width="110">
         <template #default="{ row }">{{ row.method || '—' }}</template>
       </el-table-column>
       <el-table-column prop="result" label="裁定结果" min-width="140">
-        <template #default="{ row }">{{ row.result || '—' }}</template>
+        <template #default="{ row }">{{ formatDiffValue(row.result) }}</template>
+      </el-table-column>
+      <el-table-column label="裁定理由" min-width="180">
+        <template #default="{ row }">{{ row.reason || '—' }}</template>
       </el-table-column>
       <el-table-column label="操作" width="100">
         <template #default="{ row }">
@@ -337,9 +371,14 @@ watch([taskId, documentId], load)
   <el-dialog v-model="decideVisible" title="裁定冲突" width="520px">
     <template v-if="current">
       <p><b>差异对象：</b>{{ current.differenceObject }}</p>
-      <p><b>甲的值：</b>{{ current.valueA }}</p>
-      <p><b>乙的值：</b>{{ current.valueB }}</p>
+      <p><b>甲的值：</b>{{ formatDiffValue(current.valueA) }}</p>
+      <p v-if="current.detailA" class="diff-detail"><b>甲原文：</b>{{ current.detailA }}</p>
+      <p><b>乙的值：</b>{{ formatDiffValue(current.valueB) }}</p>
+      <p v-if="current.detailB" class="diff-detail"><b>乙原文：</b>{{ current.detailB }}</p>
       <el-form label-width="110px">
+        <el-form-item label="裁定理由" required>
+          <el-input v-model="reason" type="textarea" :rows="3" placeholder="写明认可/重新标注/提交专家的依据" />
+        </el-form-item>
         <el-form-item label="裁定方式">
           <el-radio-group v-model="method">
             <el-radio value="认可甲">认可甲</el-radio>
@@ -385,5 +424,6 @@ watch([taskId, documentId], load)
 .green { color: #67c23a; }
 .red { color: #f56c6c; }
 .hint { color: #e6a23c; font-size: 12px; }
+.diff-detail { color: #909399; font-size: 12px; line-height: 1.6; margin-top: 2px; word-break: break-all; }
 .mb { margin-bottom: 12px; }
 </style>
