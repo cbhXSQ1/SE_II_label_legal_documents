@@ -8,6 +8,13 @@ import App from './App.vue'
 import router from './router'
 import './styles/index.css'
 
+// 多标签页共享 localStorage：其他标签页切换账号/退出后，本页立即刷新，避免界面身份与请求凭证错位。
+window.addEventListener('storage', (event) => {
+  if (event.key === 'seii.session') {
+    location.reload()
+  }
+})
+
 const app = createApp(App)
 app.use(createPinia())
 app.use(router)

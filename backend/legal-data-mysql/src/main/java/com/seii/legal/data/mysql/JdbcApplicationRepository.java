@@ -93,6 +93,19 @@ public class JdbcApplicationRepository implements ApplicationRepository {
     }
 
     @Override
+    public Optional<AccountApplication> findLatestByAccount(String account) {
+        if (account == null || account.isBlank()) {
+            return Optional.empty();
+        }
+        return jdbc.query("""
+                        SELECT * FROM account_application
+                        WHERE login_name=?
+                        ORDER BY applied_at DESC, application_id DESC LIMIT 1
+                        """,
+                applicationRow(false), account.trim()).stream().findFirst();
+    }
+
+    @Override
     public void updateStatus(String applicationId, ApplicationStatus status, String approverId, LocalDateTime time, String note) {
         if (status == ApplicationStatus.PENDING) throw new IllegalArgumentException("请选择审批结果");
         int changed = jdbc.update("""

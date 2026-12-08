@@ -368,4 +368,9 @@ public class JdbcAnnotationRepository implements AnnotationRepository {
     public Optional<Draft> findDraftByRound(String roundId, String annotatorId) {
         return jdbc.query("SELECT * FROM annotation_draft WHERE round_id=? AND annotator_id=?", DRAFT, roundId, annotatorId).stream().findFirst();
     }
+
+    @Override
+    public void deleteDraftByRound(String roundId, String annotatorId) {
+        jdbc.update("DELETE FROM annotation_draft WHERE round_id=? AND annotator_id=?", roundId, annotatorId);
+    }
 }

@@ -7,12 +7,14 @@ import com.seii.legal.function.dto.LoginCommand;
 import com.seii.legal.function.dto.OptionsView;
 import com.seii.legal.function.dto.SelectCommand;
 import com.seii.legal.function.dto.SessionView;
+import com.seii.legal.function.dto.teachingadmin.ApplicationView;
 import com.seii.legal.function.service.AuthAppService;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
@@ -45,6 +47,13 @@ public class AuthController {
     @PostMapping("/apply")
     public AppResult<ApplyResult> apply(@RequestBody ApplyCommand command) {
         return authAppService.apply(command);
+    }
+
+    @GetMapping("/application")
+    public AppResult<ApplicationView> application(
+            @RequestParam(value = "applicationId", required = false) String applicationId,
+            @RequestParam(value = "account", required = false) String account) {
+        return authAppService.applicationStatus(applicationId, account);
     }
 
     @GetMapping("/options")

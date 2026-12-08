@@ -275,6 +275,11 @@ class AuthAppServiceTest {
         }
 
         @Override
+        public Optional<AccountApplication> findLatestByAccount(String account) {
+            return findPendingByAccount(account);
+        }
+
+        @Override
         public Optional<AccountApplication> findPendingByAccount(String account) {
             if (pendingLogin != null && pendingLogin.equals(account)) {
                 return Optional.of(new AccountApplication(

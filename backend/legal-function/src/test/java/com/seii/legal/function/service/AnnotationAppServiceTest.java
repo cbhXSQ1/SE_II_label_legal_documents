@@ -766,6 +766,11 @@ class AnnotationAppServiceTest {
         }
 
         @Override
+        public void deleteDraftByRound(String roundId, String annotatorId) {
+            drafts.removeIf(d -> d.roundId().equals(roundId) && d.annotatorId().equals(annotatorId));
+        }
+
+        @Override
         public String saveSubmission(Submission submission, String requestId) {
             if (saveSubmissionError != null) {
                 throw saveSubmissionError;

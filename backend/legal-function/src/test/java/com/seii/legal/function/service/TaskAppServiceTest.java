@@ -963,6 +963,11 @@ class TaskAppServiceTest {
         }
 
         @Override
+        public void deleteDraftByRound(String roundId, String annotatorId) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
         public String saveSubmission(Submission submission, String requestId) {
             throw new UnsupportedOperationException();
         }

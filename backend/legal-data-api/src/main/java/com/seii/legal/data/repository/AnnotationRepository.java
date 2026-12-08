@@ -48,6 +48,8 @@ public interface AnnotationRepository {
 
     Optional<Draft> findDraftByRound(String roundId, String annotatorId);
 
+    void deleteDraftByRound(String roundId, String annotatorId);
+
     String saveSubmission(Submission submission, String requestId);
 
     List<Submission> findSubmissions(String taskId, String documentId, RoundType round, String annotatorId);

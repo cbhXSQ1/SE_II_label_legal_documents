@@ -6,6 +6,7 @@ export const authApi = {
   select: (system, identity) => request.post('/auth/select', { system, identity }),
   logout: () => request.post('/auth/logout'),
   apply: (form) => request.post('/auth/apply', form),
+  applicationStatus: (params) => request.get('/auth/application', { params }),
   options: () => request.get('/auth/options')
 }
 

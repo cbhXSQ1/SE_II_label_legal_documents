@@ -33,6 +33,11 @@ public interface ApplicationRepository {
      */
     Optional<AccountApplication> findPendingByAccount(String account);
 
+    /**
+     * 按登录名查询最近一次申请（任意状态），用于申请人自查审批结果。
+     */
+    Optional<AccountApplication> findLatestByAccount(String account);
+
     void updateStatus(String applicationId, ApplicationStatus status, String approverId, LocalDateTime time, String note);
 
     void saveApproval(ApprovalRecord record);

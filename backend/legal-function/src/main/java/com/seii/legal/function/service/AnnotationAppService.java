@@ -262,6 +262,7 @@ public class AnnotationAppService {
                     } catch (DataConflictException e) {
                         return AppResult.fail(e.getMessage());
                     }
+                    annotationRepository.deleteDraftByRound(current.roundId(), accountId);
                     advanceIfAllSubmitted(task, current, accountId, now);
                     return AppResult.ok(new SubmitView(submissionId, format(now)));
                 });

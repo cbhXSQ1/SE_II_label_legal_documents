@@ -38,6 +38,27 @@ const emptyApplyForm = () => ({ name: '', unit: '', account: '', system: '', ide
 const applyForm = reactive(emptyApplyForm())
 const availableIdentities = computed(() => Object.keys(IDENTITY_SYSTEM).filter((id) => !applyForm.system || IDENTITY_SYSTEM[id] === applyForm.system))
 const applying = ref(false)
+const queryVisible = ref(false)
+const queryLoading = ref(false)
+const queryForm = reactive({ applicationId: '', account: '' })
+const queryResult = ref(null)
+const STATUS_TEXT = { PENDING: '待审批', APPROVED: '已通过', REJECTED: '已拒绝', RETURNED: '已退回补充' }
+async function onQueryApplication() {
+  if (!queryForm.applicationId.trim() && !queryForm.account.trim()) {
+    ElMessage.warning('请输入申请编号或登录账号')
+    return
+  }
+  queryLoading.value = true
+  queryResult.value = null
+  try {
+    queryResult.value = await authApi.applicationStatus({
+      applicationId: queryForm.applicationId.trim() || undefined,
+      account: queryForm.account.trim() || undefined
+    })
+  } catch (e) { /* 拦截器已提示 */ } finally {
+    queryLoading.value = false
+  }
+}
 onMounted(() => {
   if (route.query.expired) {
     ElMessage.error('登录已失效，请重新登录')
@@ -133,6 +154,7 @@ async function onSubmitApply() {
       </el-form>
       <div class="foot">
         <el-link type="primary" underline="never" @click="openApply">申请账号</el-link>
+        <el-link type="primary" underline="never" @click="queryVisible = true">查询申请结果</el-link>
         <span class="hint">演示账号：admin / liu / qian / wang 等，密码均为 123456</span>
       </div>
     </el-card>
@@ -168,6 +190,35 @@ async function onSubmitApply() {
         <div class="dialog-actions">
           <el-button :disabled="applying" @click="applyVisible = false">取消</el-button>
           <el-button type="primary" :loading="applying" @click="onSubmitApply">提交</el-button>
+        </div>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="queryVisible" title="查询申请结果" width="min(460px, 94vw)">
+      <el-form label-width="90px">
+        <el-form-item label="申请编号">
+          <el-input v-model="queryForm.applicationId" placeholder="申请时返回的编号" />
+        </el-form-item>
+        <el-form-item label="登录账号">
+          <el-input v-model="queryForm.account" placeholder="或填写申请时使用的登录账号" />
+        </el-form-item>
+      </el-form>
+      <el-alert
+        v-if="queryResult"
+        type="success"
+        :closable="false"
+        show-icon
+        :title="'申请状态：' + (STATUS_TEXT[queryResult.status] || queryResult.status)"
+      >
+        <div>申请人：{{ queryResult.name }}</div>
+        <div>申请身份：{{ queryResult.system }} · {{ queryResult.identity }}</div>
+        <div>申请时间：{{ queryResult.submittedAt || queryResult.appliedAt }}</div>
+        <div v-if="queryResult.reason">审批说明：{{ queryResult.reason }}</div>
+      </el-alert>
+      <template #footer>
+        <div class="dialog-actions">
+          <el-button @click="queryVisible = false">关闭</el-button>
+          <el-button type="primary" :loading="queryLoading" @click="onQueryApplication">查询</el-button>
         </div>
       </template>
     </el-dialog>

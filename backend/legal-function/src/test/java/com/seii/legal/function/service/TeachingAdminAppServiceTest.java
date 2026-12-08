@@ -702,6 +702,13 @@ class TeachingAdminAppServiceTest {
         }
 
         @Override
+        public Optional<AccountApplication> findLatestByAccount(String account) {
+            return applications.values().stream()
+                    .filter(item -> account != null && account.equals(item.account()))
+                    .findFirst();
+        }
+
+        @Override
         public void updateStatus(String applicationId, ApplicationStatus status, String approverId,
                                  LocalDateTime time, String note) {
             lastStatus = status;

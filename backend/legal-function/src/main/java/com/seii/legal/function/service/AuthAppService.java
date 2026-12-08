@@ -17,6 +17,8 @@ import com.seii.legal.function.dto.LoginCommand;
 import com.seii.legal.function.dto.OptionsView;
 import com.seii.legal.function.dto.SelectCommand;
 import com.seii.legal.function.dto.SessionView;
+import com.seii.legal.function.dto.teachingadmin.ApplicationView;
+import com.seii.legal.function.support.TimeFormats;
 import com.seii.legal.rule.identity.IdentityRule;
 import java.time.LocalDateTime;
 import java.util.Arrays;
@@ -134,6 +136,23 @@ public class AuthAppService {
     public AppResult<Void> logout(String credential) {
         sessionRepository.delete(credential);
         return AppResult.ok(null);
+    }
+
+    @Transactional(readOnly = true)
+    public AppResult<ApplicationView> applicationStatus(String applicationId, String account) {
+        AccountApplication app = null;
+        if (applicationId != null && !applicationId.isBlank()) {
+            app = applicationRepository.findById(applicationId.trim()).orElse(null);
+        } else if (account != null && !account.isBlank()) {
+            app = applicationRepository.findLatestByAccount(account.trim()).orElse(null);
+        }
+        if (app == null) {
+            return AppResult.fail("申请记录不存在，请检查申请编号或登录账号");
+        }
+        return AppResult.ok(new ApplicationView(
+                app.applicationId(), app.applicationId(), app.name(), app.unit(),
+                app.system(), app.identity(), app.status(), app.note(),
+                TimeFormats.format(app.appliedAt()), TimeFormats.format(app.appliedAt())));
     }
 
     @Transactional
