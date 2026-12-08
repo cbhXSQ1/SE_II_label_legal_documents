@@ -30,8 +30,8 @@ function onReSelect() {
   router.push('/select')
 }
 async function onLogout() {
+  await router.replace('/login')
   await auth.logout()
-  router.push('/login')
 }
 </script>
 

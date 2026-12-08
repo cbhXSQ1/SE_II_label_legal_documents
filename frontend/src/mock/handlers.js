@@ -10,6 +10,7 @@ import {
 import { roleCombinationError } from '@/utils/roles'
 import { normalizeWorkflow, minAnnotators } from '@/utils/workflow'
 import { describeIdentity, accountOptions, makeSession, requireSession } from './db'
+import { buildZipBlob } from './zipBuilder'
 
 const ok = (data, allowedActions = []) => ({ success: true, message: '成功', data, allowedActions })
 const fail = (message) => ({ success: false, message, data: null, allowedActions: [] })
@@ -802,8 +803,61 @@ function exportTasks(ctx) {
 function exportCreate(ctx) {
   const r = requireSession(ctx)
   if (r.fail) return fail(r.message)
-  const { fileName } = ctx.body || {}
-  return ok({ exportId: 'e' + Date.now(), downloadUrl: '/mock/' + (fileName || 'export') + '.zip' })
+  const { taskId, content = '标注数据', dataFormat = 'Excel', diagramFormat = 'PNG', fileName } = ctx.body || {}
+  const task = (ctx.db.tasks || []).find((t) => t.id === taskId) || (ctx.db.tasks || [])[0] || { id: taskId || 'T3', name: '标注导出任务', guide: 'v1.2' }
+  const sample = ctx.db.D1 || { segments: [], relations: [], caseInfo: {} }
+  const finalName = (fileName || (task.id + '_标注导出.zip')).replace(/(\.zip)+$/i, '') + '.zip'
+
+  const files = [
+    {
+      name: 'manifest.json',
+      content: JSON.stringify({
+        taskId: task.id,
+        taskName: task.name,
+        guideVersion: task.guide || 'v1.2',
+        content,
+        dataFormat,
+        diagramFormat,
+        exportedAt: new Date().toISOString().slice(0, 19).replace('T', ' ')
+      }, null, 2)
+    }
+  ]
+
+  const includeData = content !== '论证图示'
+  const includeDiagram = content !== '标注数据'
+
+  if (includeData && (dataFormat === 'JSON' || dataFormat === '两者' || dataFormat === 'Both')) {
+    files.push({
+      name: 'annotation.json',
+      content: JSON.stringify({
+        taskId: task.id,
+        taskName: task.name,
+        caseInfo: sample.caseInfo || {},
+        segments: sample.segments || [],
+        relations: sample.relations || []
+      }, null, 2)
+    })
+  }
+
+  if (includeData && (dataFormat === 'Excel' || dataFormat === '两者' || dataFormat === 'Both')) {
+    const rows = ['序号,类型,内容']
+    for (const s of (sample.segments || [])) {
+      const text = String(s.text || '').replace(/"/g, '""')
+      rows.push(`${s.id || ''},${s.type || ''},"${text}"`)
+    }
+    files.push({ name: 'annotation.csv', content: '\uFEFF' + rows.join('\r\n') })
+  }
+
+  if (includeDiagram) {
+    files.push({
+      name: 'diagram.svg',
+      content: '<svg xmlns="http://www.w3.org/2000/svg" width="480" height="160"><rect width="100%" height="100%" fill="#f8fafc"/><text x="24" y="48" font-size="16" fill="#1b365d">法律论证结构图示（' + task.id + '）</text><rect x="24" y="72" width="140" height="44" rx="6" fill="#e6f0fa" stroke="#1b365d"/><text x="48" y="99" font-size="13" fill="#1b365d">P4 (SM)</text><line x1="164" y1="94" x2="256" y2="94" stroke="#1b365d" stroke-width="2"/><rect x="256" y="72" width="160" height="44" rx="6" fill="#eef7ed" stroke="#2e7d32"/><text x="280" y="99" font-size="13" fill="#2e7d32">P6 (结论 SM)</text></svg>'
+    })
+  }
+
+  const blob = buildZipBlob(files)
+  const downloadUrl = typeof URL !== 'undefined' && URL.createObjectURL ? URL.createObjectURL(blob) : ''
+  return ok({ exportId: 'e' + Date.now(), fileName: finalName, downloadUrl })
 }
 
 function exportImport(ctx) {
