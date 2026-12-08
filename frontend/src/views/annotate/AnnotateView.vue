@@ -783,12 +783,12 @@ async function onConfirmGuide() {
             <div class="reason-text scroll">{{ doc?.reasonText }}</div>
           </el-collapse-item>
         </el-collapse>
-        <div class="seg-title">要素列表（{{ segments.length }}）</div>
+        <div class="seg-title">{{ round === 'CUTTING' ? '切分结果' : '要素列表' }}（{{ segments.length }}）</div>
         <div class="seg-list scroll">
           <div v-for="s in segments" :key="s.id" class="seg-row">
             <span class="seg-id">{{ s.id }}</span>
-            <el-tag v-if="s.type" size="small" :type="isProp(s.type) ? 'primary' : 'success'">{{ s.type }} {{ typeName(s.type) }}</el-tag>
-            <span v-else class="untag">未标</span>
+            <el-tag v-if="s.type && round !== 'CUTTING'" size="small" :type="isProp(s.type) ? 'primary' : 'success'">{{ s.type }} {{ typeName(s.type) }}</el-tag>
+            <span v-else-if="round !== 'CUTTING'" class="untag">未标</span>
             <span class="seg-text">{{ s.text }}</span>
           </div>
         </div>
