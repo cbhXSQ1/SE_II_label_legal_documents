@@ -110,6 +110,11 @@ public class JdbcAnnotationRepository implements AnnotationRepository {
                     """, String.class, submission.roundId(), submission.annotatorId()).isEmpty();
             throw new DataConflictException(alreadySubmitted ? "本轮已经提交" : "提交标识重复");
         }
+        jdbc.update("""
+                INSERT INTO submission_status_log(submission_id, old_status, new_status, reason, audit_note, changed_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """, id, "NONE", SubmissionStatus.SUBMITTED.name(), "提交标注", null,
+                submission.submittedAt());
         return id;
     }
 
