@@ -800,12 +800,56 @@ function exportTasks(ctx) {
   return ok({ tasks: tasks.map((t) => ({ id: t.id, name: t.name, confirmedAt: '2026-09-15 10:00', annotatorCount: (t.annotators || []).length, guideVersion: t.guide })) })
 }
 
-function exportCreate(ctx) {
+const DIAGRAM_MIME = { PNG: 'image/png', JPG: 'image/jpeg', SVG: 'image/svg+xml' }
+const DIAGRAM_EXT = { PNG: 'png', JPG: 'jpg', SVG: 'svg' }
+
+// Mock 模式下用浏览器 canvas 把 SVG 图示转成 PNG/JPG，保证导出格式与勾选一致。
+// 转换失败（如运行环境没有 DOM）时回退为 SVG，并在 manifest 中标注实际格式。
+function svgToRasterBytes(svg, mime) {
+  return new Promise((resolve) => {
+    if (typeof document === 'undefined' || typeof Image === 'undefined') {
+      resolve(null)
+      return
+    }
+    const img = new Image()
+    img.onload = () => {
+      try {
+        const canvas = document.createElement('canvas')
+        canvas.width = img.width || 480
+        canvas.height = img.height || 160
+        const c2d = canvas.getContext('2d')
+        c2d.fillStyle = '#ffffff'
+        c2d.fillRect(0, 0, canvas.width, canvas.height)
+        c2d.drawImage(img, 0, 0)
+        canvas.toBlob(async (blob) => {
+          try {
+            resolve(blob ? new Uint8Array(await blob.arrayBuffer()) : null)
+          } catch (e) {
+            resolve(null)
+          }
+        }, mime, 0.92)
+      } catch (e) {
+        resolve(null)
+      }
+    }
+    img.onerror = () => resolve(null)
+    img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg)
+  })
+}
+
+async function exportCreate(ctx) {
   const r = requireSession(ctx)
   if (r.fail) return fail(r.message)
   const { taskId, content = '标注数据', dataFormat = 'Excel', diagramFormat = 'PNG', fileName } = ctx.body || {}
   const task = (ctx.db.tasks || []).find((t) => t.id === taskId) || (ctx.db.tasks || [])[0] || { id: taskId || 'T3', name: '标注导出任务', guide: 'v1.2' }
-  const sample = ctx.db.D1 || { segments: [], relations: [], caseInfo: {} }
+  // 按任务关联的文书取标注数据，而不是固定用 D1。
+  const documentId = task.documentId
+    || ((ctx.db.documents || []).find((d) => d.taskId === task.id) || {}).id
+    || 'D1'
+  const segPairs = ctx.db.docSegmentsOf ? ctx.db.docSegmentsOf(documentId) : []
+  const sample = segPairs.length && ctx.db.buildAnnotation
+    ? { ...ctx.db.buildAnnotation(segPairs), caseInfo: documentId === 'D1' ? (ctx.db.D1 || {}).caseInfo || {} : {} }
+    : (ctx.db.D1 || { segments: [], relations: [], caseInfo: {} })
   const finalName = (fileName || (task.id + '_标注导出.zip')).replace(/(\.zip)+$/i, '') + '.zip'
 
   const files = [
@@ -814,6 +858,7 @@ function exportCreate(ctx) {
       content: JSON.stringify({
         taskId: task.id,
         taskName: task.name,
+        documentId,
         guideVersion: task.guide || 'v1.2',
         content,
         dataFormat,
@@ -832,6 +877,7 @@ function exportCreate(ctx) {
       content: JSON.stringify({
         taskId: task.id,
         taskName: task.name,
+        documentId,
         caseInfo: sample.caseInfo || {},
         segments: sample.segments || [],
         relations: sample.relations || []
@@ -849,10 +895,28 @@ function exportCreate(ctx) {
   }
 
   if (includeDiagram) {
-    files.push({
-      name: 'diagram.svg',
-      content: '<svg xmlns="http://www.w3.org/2000/svg" width="480" height="160"><rect width="100%" height="100%" fill="#f8fafc"/><text x="24" y="48" font-size="16" fill="#1b365d">法律论证结构图示（' + task.id + '）</text><rect x="24" y="72" width="140" height="44" rx="6" fill="#e6f0fa" stroke="#1b365d"/><text x="48" y="99" font-size="13" fill="#1b365d">P4 (SM)</text><line x1="164" y1="94" x2="256" y2="94" stroke="#1b365d" stroke-width="2"/><rect x="256" y="72" width="160" height="44" rx="6" fill="#eef7ed" stroke="#2e7d32"/><text x="280" y="99" font-size="13" fill="#2e7d32">P6 (结论 SM)</text></svg>'
-    })
+    const segments = sample.segments || []
+    const labelA = segments[0] ? `${segments[0].id || 'P1'}${segments[0].type ? ' (' + segments[0].type + ')' : ''}` : 'P1'
+    const labelB = segments[1] ? `${segments[1].id || 'P2'}${segments[1].type ? ' (' + segments[1].type + ')' : ''}` : 'P2'
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="480" height="160"><rect width="100%" height="100%" fill="#f8fafc"/><text x="24" y="48" font-size="16" fill="#1b365d">法律论证结构图示（' + task.id + '）</text><rect x="24" y="72" width="140" height="44" rx="6" fill="#e6f0fa" stroke="#1b365d"/><text x="48" y="99" font-size="13" fill="#1b365d">' + labelA + '</text><line x1="164" y1="94" x2="256" y2="94" stroke="#1b365d" stroke-width="2"/><rect x="256" y="72" width="160" height="44" rx="6" fill="#eef7ed" stroke="#2e7d32"/><text x="280" y="99" font-size="13" fill="#2e7d32">' + labelB + '</text></svg>'
+    const wantFormat = DIAGRAM_EXT[diagramFormat] ? diagramFormat : 'SVG'
+    let diagramContent = svg
+    let actualFormat = 'SVG'
+    if (wantFormat !== 'SVG') {
+      const raster = await svgToRasterBytes(svg, DIAGRAM_MIME[wantFormat])
+      if (raster) {
+        diagramContent = raster
+        actualFormat = wantFormat
+      }
+    }
+    files.push({ name: 'diagram.' + DIAGRAM_EXT[actualFormat], content: diagramContent })
+    if (actualFormat !== wantFormat) {
+      // 回退时同步修正 manifest，避免声明的格式与实际文件不一致。
+      const manifest = JSON.parse(files[0].content)
+      manifest.diagramFormat = actualFormat
+      manifest.diagramFormatFallback = wantFormat
+      files[0].content = JSON.stringify(manifest, null, 2)
+    }
   }
 
   const blob = buildZipBlob(files)

@@ -40,6 +40,15 @@
 
 ---
 
+### 补充修复（合并前 review）：导出数据按任务文书取 + 图示格式真实生效
+
+1. **导出内容固定取 D1**：`exportCreate` 原先把 `ctx.db.D1` 当作全部任务的数据源，导出 T2/T3 时包内仍是 D1 的段落。现按 `task.documentId` 调用 `ctx.db.docSegmentsOf(...)` 生成标注数据（T3 → D6，T2 → D4），并在 `manifest.json` 与 `annotation.json` 中写入 `documentId`。
+2. **图示格式未生效**：原来无论勾选 PNG / JPG / SVG 都输出 `diagram.svg`。现在 SVG 直接输出；PNG / JPG 通过浏览器 canvas 转换后输出 `diagram.png` / `diagram.jpg`；转换失败时回退 SVG，并在 manifest 中写入 `diagramFormatFallback` 说明实际格式。
+
+验证：Mock 模式下直接调用导出处理器并解包校验——T3 的 `documentId` 为 `D6`、首段为「出租人应当按照约定将租赁物交付承租人」；PNG 文件头 `89 50 4e 47`，JPG 文件头 `ff d8 ff e0`，SVG 文件头 `3c 73 76 67`；`zipfile.testzip()` 均为 `None`。UI 端 `qian` 登录后导出 T3 成功提示正常、控制台 0 报错。
+
+---
+
 ## 二、测试中发现的其余待优化项（仅记录，未改动原有业务主逻辑）
 
 1. **仲裁页 `/arbiter/decide`「原文」列显示冲突描述（Mock 数据）**：在 `T2/D4` 裁定弹窗与区间对照表中，`原文` 列目前展示的是冲突描述文本（如 `P4 的要素类型不一致`），而非裁判文书对应区间的原文片段。
