@@ -775,23 +775,14 @@ async function onConfirmGuide() {
       <el-button link type="primary" @click="openGuide">阅读并确认指南</el-button>
     </el-alert>
 
-    <div class="three-col">
-      <!-- 左：原文 + 要素列表 -->
+    <div class="three-col" :class="{ 'two-col': round === 'CUTTING' }">
+      <!-- 左：原文 -->
       <div class="col left">
         <el-collapse v-model="activeCollapse">
           <el-collapse-item title="裁判理由原文" name="origin">
             <div class="reason-text scroll">{{ doc?.reasonText }}</div>
           </el-collapse-item>
         </el-collapse>
-        <div class="seg-title">{{ round === 'CUTTING' ? '切分结果' : '要素列表' }}（{{ segments.length }}）</div>
-        <div class="seg-list scroll">
-          <div v-for="s in segments" :key="s.id" class="seg-row">
-            <span class="seg-id">{{ s.id }}</span>
-            <el-tag v-if="s.type && round !== 'CUTTING'" size="small" :type="isProp(s.type) ? 'primary' : 'success'">{{ s.type }} {{ typeName(s.type) }}</el-tag>
-            <span v-else-if="round !== 'CUTTING'" class="untag">未标</span>
-            <span class="seg-text">{{ s.text }}</span>
-          </div>
-        </div>
       </div>
 
       <!-- 中：标注操作 -->
@@ -884,7 +875,7 @@ async function onConfirmGuide() {
       </div>
 
       <!-- 右：论证图示 -->
-      <div class="col right">
+      <div v-if="round === 'STRUCTURED'" class="col right">
         <div class="seg-title">论证图示</div>
         <ArgumentDiagram :diagrams="diagram" :rules="diagramRules" :readonly="!canEdit" />
       </div>
@@ -938,6 +929,7 @@ async function onConfirmGuide() {
 .actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .readonly-tip { margin-bottom: 12px; }
 .three-col { flex: 1; display: grid; grid-template-columns: 300px 1fr 1.1fr; gap: 12px; min-height: 0; }
+.three-col.two-col { grid-template-columns: 300px minmax(0, 1fr); }
 .col { background: #fff; border-radius: 8px; padding: 12px; overflow: hidden; display: flex; flex-direction: column; min-width: 0; }
 .seg-title { font-weight: 600; margin: 10px 0 8px; }
 .scroll { overflow: auto; }
@@ -968,6 +960,7 @@ async function onConfirmGuide() {
 @media (max-width: 1280px) {
   .workbench { height: auto; min-height: 100%; }
   .three-col { grid-template-columns: minmax(0, 1fr); }
+  .three-col.two-col { grid-template-columns: minmax(0, 1fr); }
   .col { overflow: visible; }
   .seg-list { max-height: 320px; }
 }
