@@ -16,7 +16,11 @@ import com.seii.legal.function.dto.adjudication.ExpertReplyCommand;
 import com.seii.legal.function.dto.adjudication.FinalConfirmCommand;
 import com.seii.legal.function.dto.adjudication.FinalQuery;
 import com.seii.legal.function.dto.adjudication.FinalVersionView;
+import com.seii.legal.function.dto.adjudication.IntervalConflictList;
+import com.seii.legal.function.dto.adjudication.IntervalConflictQuery;
 import com.seii.legal.function.service.AdjudicationAppService;
+import java.util.Arrays;
+import java.util.List;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -52,6 +56,28 @@ public class AdjudicationController {
             @RequestParam(required = false) String annotatorB) {
         return adjudicationAppService.conflicts(credential,
                 new ConflictQuery(taskId, documentId, round, annotatorA, annotatorB));
+    }
+
+    @GetMapping("/interval-conflicts")
+    public AppResult<IntervalConflictList> intervalConflicts(
+            @RequestHeader("Authorization") String credential,
+            @RequestParam String taskId,
+            @RequestParam String documentId,
+            @RequestParam RoundType round,
+            @RequestParam(required = false) String annotatorIds) {
+        return adjudicationAppService.intervalConflicts(credential,
+                new IntervalConflictQuery(taskId, documentId, round, splitIds(annotatorIds)));
+    }
+
+    private static List<String> splitIds(String annotatorIds) {
+        if (annotatorIds == null || annotatorIds.isBlank()) {
+            return List.of();
+        }
+        return Arrays.stream(annotatorIds.split(","))
+                .map(String::trim)
+                .filter(value -> !value.isBlank())
+                .distinct()
+                .toList();
     }
 
     @PostMapping("/decide")

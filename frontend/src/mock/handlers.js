@@ -471,7 +471,7 @@ function compare(ctx) {
 function decide(ctx) {
   const r = requireSession(ctx)
   if (r.fail) return fail(r.message)
-  const { taskId, conflictId, method, result, reason } = ctx.body || {}
+  const { taskId, conflictId, method, result, reason, valueB } = ctx.body || {}
   const task = ctx.db.tasks.find((t) => t.id === taskId)
   if (!task) return fail('任务不存在')
   if (task.status === 'CONFIRMED') return fail('任务已确认，当前为只读状态，不能继续裁定冲突')
@@ -485,6 +485,19 @@ function decide(ctx) {
   diff.result = result || ''
   diff.reason = reason || ''
   diff.decidedAt = now()
+  // 区间多人裁定把选中人和各标注员取值放在 valueB（JSON），回填被采用的人。
+  try {
+    const parsed = JSON.parse(valueB || '{}')
+    if (parsed && typeof parsed === 'object' && Array.isArray(parsed.values)) {
+      diff.selectedAnnotatorId = parsed.selectedAnnotatorId || ''
+    } else if (parsed && typeof parsed === 'object') {
+      diff.selectedAnnotatorId = Object.keys(parsed).find((key) => parsed[key] === result) || ''
+    } else {
+      diff.selectedAnnotatorId = ''
+    }
+  } catch (e) {
+    diff.selectedAnnotatorId = ''
+  }
   return ok(null, ['继续裁定', '查看未裁定项'])
 }
 
@@ -816,6 +829,60 @@ function conflicts(ctx) {
     decided: !!d.resolved
   }))
   return ok({ conflicts, decidedCount: conflicts.filter((c) => c.decided).length, undecidedCount: conflicts.filter((c) => !c.decided).length })
+}
+
+// 按原文区间对齐所有标注员，供 CompareView / DecideView 的多人表使用。
+function intervalConflicts(ctx) {
+  const r = requireSession(ctx)
+  if (r.fail) return fail(r.message)
+  const { taskId } = ctx.params || {}
+  const task = ctx.db.tasks.find((t) => t.id === taskId)
+  if (!task) return fail('任务不存在')
+  const ids = task.annotatorIds || []
+  const names = task.annotators || []
+  const annotators = ids.map((id, i) => ({ id, name: names[i] || nameOf(ctx.db, id) }))
+  const doc = ctx.db[task.documentId]
+  const documentText = (doc && (doc.reasonText || doc.text)) || ''
+  const diffs = ctx.db.adjudication.diffs || []
+  const conflicts = diffs.map((d, i) => {
+    const start = 5 + i * 16
+    const end = start + 10
+    const values = annotators.map((a, idx) => {
+      const value = idx === 0 ? d.a : d.b
+      return {
+        annotatorId: a.id,
+        annotatorName: a.name,
+        type: value,
+        value,
+        detail: d.desc,
+        covered: true,
+        elementStart: start,
+        elementEnd: end
+      }
+    })
+    return {
+      conflictId: d.id,
+      start,
+      end,
+      text: d.desc,
+      differenceType: '区间标注',
+      values,
+      decided: !!d.resolved,
+      selectedAnnotatorId: d.selectedAnnotatorId || '',
+      selectedValue: d.result || '',
+      method: d.method || '',
+      reason: d.reason || ''
+    }
+  })
+  const consistent = conflicts.filter((c) => new Set(c.values.map((v) => v.type)).size <= 1).length
+  const agreement = conflicts.length ? Math.round((consistent / conflicts.length) * 1000) / 10 : 100
+  return ok({
+    annotators,
+    agreement,
+    difference: Math.round((100 - agreement) * 10) / 10,
+    documentText,
+    conflicts
+  })
 }
 
 function expertQuestions(ctx) {
@@ -1593,6 +1660,7 @@ const routes = [
   ['post', '/adjudication/compare', compare],
   ['post', '/adjudication/decide', decide],
   ['get', '/adjudication/conflicts', conflicts],
+  ['get', '/adjudication/interval-conflicts', intervalConflicts],
   ['post', '/adjudication/expert-question', expertQuestion],
   ['get', '/adjudication/expert-questions', expertQuestions],
   ['post', '/adjudication/expert-reply', expertReply],
@@ -1686,7 +1754,7 @@ const ROLE_MAP = {
   '/annotation/guide': ['ANNOTATOR', 'TASK_MANAGER', 'ARBITER'], '/annotation/confirm-guide': ['ANNOTATOR'],
   '/annotation/load': ['ANNOTATOR', 'ARBITER'], '/annotation/draft': ['ANNOTATOR'], '/annotation/submit': ['ANNOTATOR'],
   // 裁定
-  '/adjudication/compare': ['ARBITER'], '/adjudication/conflicts': ['ARBITER'], '/adjudication/decide': ['ARBITER'],
+  '/adjudication/compare': ['ARBITER'], '/adjudication/conflicts': ['ARBITER'], '/adjudication/interval-conflicts': ['ARBITER'], '/adjudication/decide': ['ARBITER'],
   '/adjudication/expert-question': ['ARBITER'], '/adjudication/expert-questions': ['EXPERT'], '/adjudication/expert-reply': ['EXPERT'],
   '/adjudication/diagram-review': ['ARBITER'], '/adjudication/final': ['ARBITER', 'TASK_MANAGER', 'ANNOTATOR'], '/adjudication/final-confirm': ['ARBITER'],
   // 导出

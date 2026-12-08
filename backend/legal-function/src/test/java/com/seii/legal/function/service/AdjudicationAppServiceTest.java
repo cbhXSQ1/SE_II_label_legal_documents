@@ -16,10 +16,12 @@ import com.seii.legal.data.entity.Account;
 import com.seii.legal.data.entity.AdjudicationRecord;
 import com.seii.legal.data.entity.Agreement;
 import com.seii.legal.data.entity.AnnotationTask;
+import com.seii.legal.data.entity.CaseInfo;
 import com.seii.legal.data.entity.CutVersion;
 import com.seii.legal.data.entity.Diagram;
 import com.seii.legal.data.entity.DiagramReview;
 import com.seii.legal.data.entity.DiffItem;
+import com.seii.legal.data.entity.Document;
 import com.seii.legal.data.entity.ExpertQuestion;
 import com.seii.legal.data.entity.ExpertReply;
 import com.seii.legal.data.entity.FinalVersion;
@@ -31,6 +33,7 @@ import com.seii.legal.data.repository.AccountRepository;
 import com.seii.legal.data.repository.AdjudicationRepository;
 import com.seii.legal.data.repository.AnnotationRepository;
 import com.seii.legal.data.repository.DataConflictException;
+import com.seii.legal.data.repository.DocumentRepository;
 import com.seii.legal.data.repository.SessionRepository;
 import com.seii.legal.data.repository.TaskRepository;
 import com.seii.legal.function.dto.adjudication.CompareCommand;
@@ -47,10 +50,18 @@ import com.seii.legal.function.dto.adjudication.ExpertReplyCommand;
 import com.seii.legal.function.dto.adjudication.FinalConfirmCommand;
 import com.seii.legal.function.dto.adjudication.FinalQuery;
 import com.seii.legal.function.dto.adjudication.FinalVersionView;
+import com.seii.legal.function.dto.adjudication.IntervalConflictList;
+import com.seii.legal.function.dto.adjudication.IntervalConflictQuery;
+import com.seii.legal.function.dto.adjudication.IntervalValue;
 import com.seii.legal.function.support.AnnotationPayloadAdapter;
 import com.seii.legal.rule.adjudication.AdjudicationRule;
 import com.seii.legal.rule.annotation.DiagramRule;
 import com.seii.legal.rule.identity.IdentityRule;
+import com.seii.legal.rule.interval.IntervalAnnotation;
+import com.seii.legal.rule.interval.IntervalBlock;
+import com.seii.legal.rule.interval.IntervalCell;
+import com.seii.legal.rule.interval.IntervalResult;
+import com.seii.legal.rule.interval.IntervalRule;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -75,12 +86,14 @@ class AdjudicationAppServiceTest {
     private final FakeTaskRepository tasks = new FakeTaskRepository();
     private final FakeAnnotationRepository annotations = new FakeAnnotationRepository();
     private final FakeAdjudicationRepository adjudications = new FakeAdjudicationRepository();
+    private final FakeDocumentRepository documents = new FakeDocumentRepository();
     private final FakeIdentityRule identities = new FakeIdentityRule();
     private final FakeAdjudicationRule rule = new FakeAdjudicationRule();
     private final FakeDiagramRule diagramRule = new FakeDiagramRule();
+    private final FakeIntervalRule intervalRule = new FakeIntervalRule();
     private final AdjudicationAppService service = new AdjudicationAppService(
-            sessions, accounts, tasks, annotations, adjudications, null, identities, rule, diagramRule,
-            new AnnotationPayloadAdapter(new ObjectMapper()));
+            sessions, accounts, tasks, annotations, adjudications, documents, identities, rule, diagramRule,
+            new AnnotationPayloadAdapter(new ObjectMapper()), intervalRule);
 
     @Test
     void compareUsesCurrentRoundAndReportsDifferences() {
@@ -185,6 +198,254 @@ class AdjudicationAppServiceTest {
         assertEquals(1, result.data().decidedCount());
         assertEquals(1, result.data().undecidedCount());
         assertEquals("r1", annotations.lastSubmissionRoundId);
+    }
+
+    @Test
+    void intervalConflictsMapsBlocksValuesAndRealNames() {
+        login("u-arb", IdentityType.ARBITER);
+        annotator("a1", "刘标注");
+        annotator("a2", "陈标注");
+        task("t1", "u-arb", TaskStatus.STRUCTURED_PENDING, "d1");
+        round("r1", "t1", "d1", RoundType.STRUCTURED);
+        annotations.submissions = List.of(
+                submission("s1", "t1", "d1", RoundType.STRUCTURED, "r1", "a1", annotationJson("SF", "GF")),
+                submission("s2", "t1", "d1", RoundType.STRUCTURED, "r1", "a2", annotationJson("SF", "SM")));
+        intervalRule.result = new IntervalResult(66.7, 33.3, List.of(new IntervalBlock(2, 3, "丙",
+                List.of(new IntervalCell("a1", "刘标注", "GF", true, 2, 3),
+                        new IntervalCell("a2", "陈标注", "SM", true, 2, 3)))));
+
+        AppResult<IntervalConflictList> result = service.intervalConflicts("cred",
+                new IntervalConflictQuery("t1", "d1", RoundType.STRUCTURED, List.of()));
+
+        assertTrue(result.success());
+        assertEquals(2, result.data().annotators().size());
+        assertEquals("刘标注", result.data().annotators().get(0).name());
+        assertEquals("陈标注", result.data().annotators().get(1).name());
+        assertEquals(66.7, result.data().agreement());
+        assertEquals(33.3, result.data().difference());
+        assertEquals(1, result.data().conflicts().size());
+        var conflict = result.data().conflicts().get(0);
+        assertEquals("i-2-3", conflict.conflictId());
+        assertEquals(2, conflict.start());
+        assertEquals(3, conflict.end());
+        assertEquals("丙", conflict.text());
+        assertEquals("区间标注", conflict.differenceType());
+        assertEquals("a1", conflict.values().get(0).annotatorId());
+        assertEquals("GF", conflict.values().get(0).type());
+        assertEquals("丙", conflict.values().get(0).detail());
+        assertEquals(2, conflict.values().get(0).elementStart());
+        assertEquals(3, conflict.values().get(0).elementEnd());
+        assertEquals("SM", conflict.values().get(1).value());
+        assertFalse(conflict.decided());
+        assertEquals(2, intervalRule.lastAnnotations.size());
+        assertEquals(2, intervalRule.lastAnnotations.get(0).elements().size());
+    }
+
+    @Test
+    void intervalConflictsMapsElementBoundariesWhenTypeIsSame() {
+        login("u-arb", IdentityType.ARBITER);
+        annotator("a1", "刘标注");
+        annotator("a2", "陈标注");
+        task("t1", "u-arb", TaskStatus.STRUCTURED_PENDING, "d1");
+        round("r1", "t1", "d1", RoundType.STRUCTURED);
+        annotations.submissions = List.of(
+                submission("s1", "t1", "d1", RoundType.STRUCTURED, "r1", "a1", annotationJson("SF", "SM")),
+                submission("s2", "t1", "d1", RoundType.STRUCTURED, "r1", "a2", annotationJson("SF", "SM")));
+        // 类型相同但 element 边界不同：规则层也会输出 block，功能层需保留真实边界。
+        intervalRule.result = new IntervalResult(80.0, 20.0, List.of(new IntervalBlock(2, 3, "丙",
+                List.of(new IntervalCell("a1", "刘标注", "SM", true, 1, 3),
+                        new IntervalCell("a2", "陈标注", "SM", true, 2, 4)))));
+
+        AppResult<IntervalConflictList> result = service.intervalConflicts("cred",
+                new IntervalConflictQuery("t1", "d1", RoundType.STRUCTURED, List.of()));
+
+        assertTrue(result.success());
+        var values = result.data().conflicts().get(0).values();
+        assertEquals("SM", values.get(0).type());
+        assertEquals("SM", values.get(1).type());
+        assertEquals(1, values.get(0).elementStart());
+        assertEquals(3, values.get(0).elementEnd());
+        assertEquals(2, values.get(1).elementStart());
+        assertEquals(4, values.get(1).elementEnd());
+    }
+
+    @Test
+    void intervalConflictsUsesCutLabelWhenCellTypeIsEmpty() {
+        login("u-arb", IdentityType.ARBITER);
+        annotator("a1", "刘标注");
+        annotator("a2", "陈标注");
+        task("t1", "u-arb", TaskStatus.STRUCTURED_PENDING, "d1");
+        round("r1", "t1", "d1", RoundType.CUTTING);
+        annotations.submissions = List.of(
+                submission("s1", "t1", "d1", RoundType.CUTTING, "r1", "a1", annotationJson("", "")),
+                submission("s2", "t1", "d1", RoundType.CUTTING, "r1", "a2", annotationJson("", "")));
+        intervalRule.result = new IntervalResult(50.0, 50.0, List.of(new IntervalBlock(0, 2, "甲乙",
+                List.of(new IntervalCell("a1", "刘标注", null, true, 0, 2),
+                        new IntervalCell("a2", "陈标注", null, false, null, null)))));
+
+        AppResult<IntervalConflictList> result = service.intervalConflicts("cred",
+                new IntervalConflictQuery("t1", "d1", RoundType.CUTTING, List.of()));
+
+        assertTrue(result.success());
+        var values = result.data().conflicts().get(0).values();
+        assertEquals("切分", values.get(0).type());
+        assertEquals("切分 [0,2)", values.get(0).value());
+        assertTrue(values.get(0).covered());
+        assertEquals("", values.get(1).value());
+        assertFalse(values.get(1).covered());
+    }
+
+    @Test
+    void intervalConflictsReadsSelectedAnnotatorFromObjectValueB() {
+        login("u-arb", IdentityType.ARBITER);
+        annotator("a1", "刘标注");
+        annotator("a2", "陈标注");
+        task("t1", "u-arb", TaskStatus.STRUCTURED_PENDING, "d1");
+        round("r1", "t1", "d1", RoundType.STRUCTURED);
+        annotations.submissions = List.of(
+                submission("s1", "t1", "d1", RoundType.STRUCTURED, "r1", "a1", annotationJson("SF", "SM")),
+                submission("s2", "t1", "d1", RoundType.STRUCTURED, "r1", "a2", annotationJson("SF", "GF")));
+        intervalRule.result = new IntervalResult(66.7, 33.3, List.of(new IntervalBlock(2, 3, "丙",
+                List.of(new IntervalCell("a1", "刘标注", "SM", true, 2, 3),
+                        new IntervalCell("a2", "陈标注", "GF", true, 2, 3)))));
+        adjudications.decisionsByRound = List.of(new AdjudicationRecord(
+                "dec-object", "t1", "d1", RoundType.STRUCTURED, "r1", "i-2-3",
+                "区间标注", "2:3", "GF",
+                "{\"selectedAnnotatorId\":\"a2\",\"selectedValue\":\"GF\",\"values\":["
+                        + "{\"annotatorId\":\"a1\",\"annotatorName\":\"刘标注\",\"type\":\"SM\",\"value\":\"SM\"},"
+                        + "{\"annotatorId\":\"a2\",\"annotatorName\":\"陈标注\",\"type\":\"GF\",\"value\":\"GF\"}]}",
+                // method 故意写成另一位标注员，验证 valueB 的 selectedAnnotatorId 优先。
+                "选择 刘标注", "GF", "u-arb", NOW,
+                null, null, null, "按结构化载荷回读", null));
+
+        AppResult<IntervalConflictList> result = service.intervalConflicts("cred",
+                new IntervalConflictQuery("t1", "d1", RoundType.STRUCTURED, List.of()));
+
+        assertTrue(result.success());
+        var conflict = result.data().conflicts().get(0);
+        assertEquals("a2", conflict.selectedAnnotatorId());
+        assertEquals("GF", conflict.selectedValue());
+    }
+
+    @Test
+    void intervalConflictsFiltersRequestedAnnotators() {
+        login("u-arb", IdentityType.ARBITER);
+        annotator("a1", "刘标注");
+        annotator("a2", "陈标注");
+        task("t1", "u-arb", TaskStatus.STRUCTURED_PENDING, "d1");
+        round("r1", "t1", "d1", RoundType.STRUCTURED);
+        annotations.submissions = List.of(
+                submission("s1", "t1", "d1", RoundType.STRUCTURED, "r1", "a1", annotationJson("SF", "GF")),
+                submission("s2", "t1", "d1", RoundType.STRUCTURED, "r1", "a2", annotationJson("SF", "SM")));
+
+        AppResult<IntervalConflictList> result = service.intervalConflicts("cred",
+                new IntervalConflictQuery("t1", "d1", RoundType.STRUCTURED, List.of("a2")));
+
+        assertTrue(result.success());
+        assertEquals(1, result.data().annotators().size());
+        assertEquals("a2", result.data().annotators().get(0).id());
+        assertEquals(1, intervalRule.lastAnnotations.size());
+        assertEquals("a2", intervalRule.lastAnnotations.get(0).annotatorId());
+    }
+
+    @Test
+    void intervalConflictsBackfillsDecisionSelectionAndReason() {
+        login("u-arb", IdentityType.ARBITER);
+        annotator("a1", "刘标注");
+        annotator("a2", "陈标注");
+        task("t1", "u-arb", TaskStatus.STRUCTURED_PENDING, "d1");
+        round("r1", "t1", "d1", RoundType.STRUCTURED);
+        annotations.submissions = List.of(
+                submission("s1", "t1", "d1", RoundType.STRUCTURED, "r1", "a1", annotationJson("SF", "GF")),
+                submission("s2", "t1", "d1", RoundType.STRUCTURED, "r1", "a2", annotationJson("SF", "SM")));
+        intervalRule.result = new IntervalResult(66.7, 33.3, List.of(new IntervalBlock(2, 3, "丙",
+                List.of(new IntervalCell("a1", "刘标注", "GF", true, 2, 3),
+                        new IntervalCell("a2", "陈标注", "SM", true, 2, 3)))));
+        adjudications.decisionsByRound = List.of(new AdjudicationRecord(
+                "dec-i-2-3", "t1", "d1", RoundType.STRUCTURED, "r1", "i-2-3",
+                "区间标注", "2:3", "GF",
+                "[{\"annotatorId\":\"a1\",\"annotatorName\":\"刘标注\",\"type\":\"GF\",\"value\":\"GF\",\"covered\":true},"
+                        + "{\"annotatorId\":\"a2\",\"annotatorName\":\"陈标注\",\"type\":\"SM\",\"value\":\"SM\",\"covered\":true}]",
+                "选择 刘标注", "GF", "u-arb", NOW, null, null, null, "按指南应为一般事实判断", null));
+
+        AppResult<IntervalConflictList> result = service.intervalConflicts("cred",
+                new IntervalConflictQuery("t1", "d1", RoundType.STRUCTURED, List.of()));
+
+        assertTrue(result.success());
+        var conflict = result.data().conflicts().get(0);
+        assertTrue(conflict.decided());
+        assertEquals("a1", conflict.selectedAnnotatorId());
+        assertEquals("GF", conflict.selectedValue());
+        assertEquals("选择 刘标注", conflict.method());
+        assertEquals("按指南应为一般事实判断", conflict.reason());
+    }
+
+    @Test
+    void intervalDecisionCanBeReadBackAfterDecide() {
+        login("u-arb", IdentityType.ARBITER);
+        annotator("a1", "刘标注");
+        annotator("a2", "陈标注");
+        task("t1", "u-arb", TaskStatus.STRUCTURED_PENDING, "d1");
+        round("r1", "t1", "d1", RoundType.STRUCTURED);
+        annotations.submissions = List.of(
+                submission("s1", "t1", "d1", RoundType.STRUCTURED, "r1", "a1", annotationJson("SF", "SM")),
+                submission("s2", "t1", "d1", RoundType.STRUCTURED, "r1", "a2", annotationJson("SF", "GF")));
+        intervalRule.result = new IntervalResult(66.7, 33.3, List.of(new IntervalBlock(2, 3, "丙",
+                List.of(new IntervalCell("a1", "刘标注", "SM", true, 2, 3),
+                        new IntervalCell("a2", "陈标注", "GF", true, 2, 3)))));
+        AppResult<IntervalConflictList> before = service.intervalConflicts("cred",
+                new IntervalConflictQuery("t1", "d1", RoundType.STRUCTURED, List.of()));
+        assertTrue(before.success());
+        var row = before.data().conflicts().get(0);
+        assertFalse(row.decided());
+
+        String valuesJson = "[{\"annotatorId\":\"a1\",\"annotatorName\":\"刘标注\",\"type\":\"SM\",\"value\":\"SM\",\"covered\":true},"
+                + "{\"annotatorId\":\"a2\",\"annotatorName\":\"陈标注\",\"type\":\"GF\",\"value\":\"GF\",\"covered\":true}]";
+        AppResult<Void> decided = service.decide("cred", new DecideCommand(
+                "t1", "d1", RoundType.STRUCTURED, row.conflictId(), "区间标注", "2:3",
+                "GF", valuesJson, "选择 陈标注", "GF", "按指南应为一般事实判断", null));
+
+        assertTrue(decided.success());
+        assertEquals("i-2-3", adjudications.lastDecision.conflictId());
+        assertEquals("2:3", adjudications.lastDecision.differenceObject());
+        assertEquals("GF", adjudications.lastDecision.valueA());
+
+        AppResult<IntervalConflictList> after = service.intervalConflicts("cred",
+                new IntervalConflictQuery("t1", "d1", RoundType.STRUCTURED, List.of()));
+        assertTrue(after.success());
+        var reread = after.data().conflicts().get(0);
+        assertTrue(reread.decided());
+        assertEquals("a2", reread.selectedAnnotatorId());
+        assertEquals("GF", reread.selectedValue());
+        assertEquals("选择 陈标注", reread.method());
+        assertEquals("按指南应为一般事实判断", reread.reason());
+    }
+
+    @Test
+    void intervalConflictsRequiresSubmissions() {
+        login("u-arb", IdentityType.ARBITER);
+        task("t1", "u-arb", TaskStatus.STRUCTURED_PENDING, "d1");
+        round("r1", "t1", "d1", RoundType.STRUCTURED);
+        annotations.submissions = List.of();
+
+        AppResult<IntervalConflictList> result = service.intervalConflicts("cred",
+                new IntervalConflictQuery("t1", "d1", RoundType.STRUCTURED, List.of()));
+
+        assertFalse(result.success());
+        assertEquals("本轮没有可用提交", result.message());
+    }
+
+    @Test
+    void intervalConflictsRejectsNonArbiterOfTask() {
+        login("u-arb", IdentityType.ARBITER);
+        task("t1", "u-other", TaskStatus.STRUCTURED_PENDING, "d1");
+        round("r1", "t1", "d1", RoundType.STRUCTURED);
+
+        AppResult<IntervalConflictList> result = service.intervalConflicts("cred",
+                new IntervalConflictQuery("t1", "d1", RoundType.STRUCTURED, List.of()));
+
+        assertFalse(result.success());
+        assertEquals("只有本任务仲裁员可以裁定", result.message());
     }
 
     @Test
@@ -593,6 +854,21 @@ class AdjudicationAppServiceTest {
         identities.roles = Set.of(identity);
     }
 
+    private void annotator(String accountId, String name) {
+        accounts.accounts.put(accountId, new Account(accountId, accountId, "pw", name, "课程组",
+                AccountStatus.ENABLED,
+                List.of(new Role("ANNOTATOR", "标注员", SystemType.ANNOTATION))));
+    }
+
+    private static String annotationJson(String firstType, String secondType) {
+        return "{\"segments\":["
+                + "{\"id\":\"P1\",\"start\":0,\"end\":2,\"type\":\"" + firstType + "\"},"
+                + "{\"id\":\"P2\",\"start\":2,\"end\":3,\"type\":\"" + firstType + "\"}],"
+                + "\"pieces\":["
+                + "{\"id\":\"P1\",\"type\":\"" + firstType + "\",\"text\":\"甲乙\"},"
+                + "{\"id\":\"P2\",\"type\":\"" + secondType + "\",\"text\":\"丙\"}]}";
+    }
+
     private void task(String taskId, String arbiterId, TaskStatus status, String documentId) {
         tasks.tasks.put(taskId, new AnnotationTask(taskId, SystemType.ANNOTATION, "任务", "说明",
                 NOW.plusDays(1), "v1", List.of(documentId), List.of("a1", "a2"), arbiterId,
@@ -619,6 +895,51 @@ class AdjudicationAppServiceTest {
 
     private static ExpertQuestion question(String id, String expertId) {
         return new ExpertQuestion(id, "t1", "d1", "d1", expertId, "问题", QuestionStatus.PENDING, NOW, null);
+    }
+
+    private static final class FakeDocumentRepository implements DocumentRepository {
+        private Document document = new Document("d1", "测试文书", "（2026）测1号", "判决书",
+                "甲乙丙", null, "u1", NOW, "PRIVATE", SystemType.ANNOTATION, "甲乙丙", "0:3");
+
+        @Override
+        public Optional<Document> findById(String documentId) {
+            if (document == null || !document.documentId().equals(documentId)) {
+                return Optional.empty();
+            }
+            return Optional.of(document);
+        }
+
+        @Override
+        public String save(Document value) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public Optional<Document> findByCaseNo(String caseNo) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public PageResult<Document> search(String keyword, SystemType system, int page, int size) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public void saveCaseInfo(String documentId, CaseInfo caseInfo, boolean autoParsed,
+                                 boolean manualEdited, String operatorId, LocalDateTime time) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public Optional<CaseInfo> findCaseInfo(String documentId) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public void saveRangeChange(String documentId, String beforeRange, String afterRange,
+                                    String operatorId, LocalDateTime time) {
+            throw new UnsupportedOperationException();
+        }
     }
 
     private static final class FakeSessionRepository implements SessionRepository {
@@ -959,6 +1280,8 @@ class AdjudicationAppServiceTest {
                 throw saveDecisionError;
             }
             lastDecision = record;
+            decisionsByRound = new ArrayList<>(decisionsByRound);
+            decisionsByRound.add(record);
             return "dec-1";
         }
 
@@ -1092,6 +1415,17 @@ class AdjudicationAppServiceTest {
         @Override
         public boolean singleAnnotator(int submissionCount) {
             return submissionCount < 2;
+        }
+    }
+
+    private static final class FakeIntervalRule implements IntervalRule {
+        private IntervalResult result = new IntervalResult(100.0, 0.0, List.of());
+        private List<IntervalAnnotation> lastAnnotations = List.of();
+
+        @Override
+        public IntervalResult analyze(List<IntervalAnnotation> annotations, String documentText) {
+            lastAnnotations = annotations;
+            return result;
         }
     }
 

@@ -47,15 +47,28 @@ import com.seii.legal.function.dto.adjudication.FinalConfirmCommand;
 import com.seii.legal.function.dto.adjudication.FinalContentView;
 import com.seii.legal.function.dto.adjudication.FinalQuery;
 import com.seii.legal.function.dto.adjudication.FinalVersionView;
+import com.seii.legal.function.dto.adjudication.AnnotatorSummary;
+import com.seii.legal.function.dto.adjudication.IntervalConflict;
+import com.seii.legal.function.dto.adjudication.IntervalConflictList;
+import com.seii.legal.function.dto.adjudication.IntervalConflictQuery;
+import com.seii.legal.function.dto.adjudication.IntervalValue;
 import com.seii.legal.function.dto.adjudication.SegmentView;
 import com.seii.legal.function.support.AllowedActionResolver;
 import com.seii.legal.function.support.AnnotationPayloadAdapter;
 import com.seii.legal.function.support.AnnotationPayloadAdapter.AnnotationContent;
+import com.seii.legal.function.support.IntervalAnnotationExtractor;
 import com.seii.legal.rule.adjudication.AdjudicationRule;
 import com.seii.legal.rule.annotation.DiagramRule;
 import com.seii.legal.rule.identity.IdentityRule;
+import com.seii.legal.rule.interval.IntervalAnnotation;
+import com.seii.legal.rule.interval.IntervalBlock;
+import com.seii.legal.rule.interval.IntervalCell;
+import com.seii.legal.rule.interval.IntervalElement;
+import com.seii.legal.rule.interval.IntervalResult;
+import com.seii.legal.rule.interval.IntervalRule;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -88,6 +101,7 @@ public class AdjudicationAppService {
     private final AdjudicationRule adjudicationRule;
     private final DiagramRule diagramRule;
     private final AnnotationPayloadAdapter payloadAdapter;
+    private final IntervalRule intervalRule;
 
     public AdjudicationAppService(
             SessionRepository sessionRepository,
@@ -99,7 +113,8 @@ public class AdjudicationAppService {
             IdentityRule identityRule,
             AdjudicationRule adjudicationRule,
             DiagramRule diagramRule,
-            AnnotationPayloadAdapter payloadAdapter) {
+            AnnotationPayloadAdapter payloadAdapter,
+            IntervalRule intervalRule) {
         this.sessionRepository = sessionRepository;
         this.accountRepository = accountRepository;
         this.taskRepository = taskRepository;
@@ -110,6 +125,7 @@ public class AdjudicationAppService {
         this.adjudicationRule = adjudicationRule;
         this.diagramRule = diagramRule;
         this.payloadAdapter = payloadAdapter;
+        this.intervalRule = intervalRule;
     }
 
     @Transactional(readOnly = true)
@@ -235,6 +251,113 @@ public class AdjudicationAppService {
                         submissions.size() > 0 ? segments(submissions.get(0)) : List.of(),
                         submissions.size() > 1 ? segments(submissions.get(1)) : List.of()),
                 List.of("裁定冲突", "提交领域专家"));
+    }
+
+    @Transactional(readOnly = true)
+    public AppResult<IntervalConflictList> intervalConflicts(
+            String credential, IntervalConflictQuery query) {
+        AuthAttempt auth = authenticate(credential, IdentityType.ARBITER, ARBITER_FORBIDDEN);
+        if (auth.error() != null) {
+            return AppResult.fail(auth.error());
+        }
+        TaskAccess access = arbiterTask(query.taskId(), auth.actor().user().accountId());
+        if (access.error() != null) {
+            return AppResult.fail(access.error());
+        }
+        TaskRound round = currentRound(query.taskId(), query.documentId(), query.round());
+        if (round == null) {
+            return AppResult.fail("当前轮次不存在");
+        }
+        List<Submission> submissions = selectSubmissions(
+                annotationRepository.findSubmissionsByRound(round.roundId(), null),
+                query.annotatorIds());
+        if (submissions.isEmpty()) {
+            return AppResult.fail("本轮没有可用提交");
+        }
+        String documentText = documentText(query.documentId());
+        List<IntervalAnnotation> annotations = new ArrayList<>();
+        for (Submission submission : submissions) {
+            AnnotationContent content;
+            try {
+                content = payloadAdapter.fromStorageJson(submission.content());
+            } catch (RuntimeException ignored) {
+                content = payloadAdapter.empty();
+            }
+            annotations.add(IntervalAnnotationExtractor.extract(
+                    submission.annotatorId(),
+                    accountName(submission.annotatorId()),
+                    content,
+                    documentText));
+        }
+        IntervalResult result;
+        try {
+            result = intervalRule.analyze(annotations, documentText);
+        } catch (RuntimeException failure) {
+            return AppResult.fail("区间比对失败：" + failure.getMessage());
+        }
+        if (result == null) {
+            return AppResult.fail("区间比对失败：没有返回结果");
+        }
+        Map<String, AdjudicationRecord> decisions = new LinkedHashMap<>();
+        for (AdjudicationRecord decision : adjudicationRepository.findDecisionsByRound(round.roundId())) {
+            decisions.putIfAbsent(decision.conflictId(), decision);
+        }
+        List<IntervalConflict> conflicts = new ArrayList<>();
+        Set<String> keys = new HashSet<>();
+        for (IntervalBlock block : result.blocks()) {
+            String conflictId = "i-" + block.start() + "-" + block.end();
+            if (!keys.add(conflictId)) {
+                throw new IllegalStateException("区间键重复: " + block.start() + ":" + block.end());
+            }
+            List<IntervalValue> values = new ArrayList<>();
+            for (IntervalCell cell : block.cells()) {
+                String rawType = cell.type() == null ? "" : cell.type().trim();
+                String type = rawType;
+                String value = cell.covered() ? rawType : "";
+                if (cell.covered() && rawType.isEmpty()) {
+                    // CUTTING 轮的 type 全为空，必须给出可选择的稳定值，否则裁定结果为空。
+                    type = "切分";
+                    String range = cell.elementStart() != null && cell.elementEnd() != null
+                            ? cell.elementStart() + "," + cell.elementEnd()
+                            : block.start() + ":" + block.end();
+                    value = "切分 [" + range + ")";
+                }
+                values.add(new IntervalValue(
+                        cell.annotatorId(),
+                        cell.annotatorName(),
+                        type,
+                        value,
+                        detailOf(annotations, cell.annotatorId(), block),
+                        cell.covered(),
+                        cell.elementStart(),
+                        cell.elementEnd()));
+            }
+            AdjudicationRecord decision = decisions.get(conflictId);
+            String selectedAnnotatorId = decision == null
+                    ? null : selectedAnnotatorId(decision, values);
+            conflicts.add(new IntervalConflict(
+                    conflictId,
+                    block.start(),
+                    block.end(),
+                    block.text() == null ? "" : block.text(),
+                    IntervalAnnotationExtractor.DIFFERENCE_TYPE,
+                    List.copyOf(values),
+                    decision != null,
+                    selectedAnnotatorId,
+                    decision == null ? null : firstNonBlank(decision.result(), decision.valueA()),
+                    decision == null ? null : decision.method(),
+                    decision == null ? null : decision.reason()));
+        }
+        List<AnnotatorSummary> annotators = annotations.stream()
+                .map(item -> new AnnotatorSummary(item.annotatorId(), item.annotatorName()))
+                .toList();
+        return AppResult.ok(new IntervalConflictList(
+                        annotators,
+                        result.agreement(),
+                        result.difference(),
+                        documentText,
+                        List.copyOf(conflicts)),
+                List.of("裁定区间冲突", "提交领域专家"));
     }
 
     @Transactional
@@ -623,6 +746,170 @@ public class AdjudicationAppService {
                 .filter(item -> item.annotatorId().equals(annotatorId))
                 .findFirst()
                 .orElse(null);
+    }
+
+    private static List<Submission> selectSubmissions(List<Submission> all, List<String> annotatorIds) {
+        List<Submission> submissions = all == null ? List.of() : all;
+        if (annotatorIds == null || annotatorIds.isEmpty()) {
+            return submissions;
+        }
+        Map<String, Submission> byAnnotator = new LinkedHashMap<>();
+        for (Submission submission : submissions) {
+            byAnnotator.putIfAbsent(submission.annotatorId(), submission);
+        }
+        List<Submission> selected = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        for (String annotatorId : annotatorIds) {
+            if (isBlank(annotatorId) || !seen.add(annotatorId)) {
+                continue;
+            }
+            Submission submission = byAnnotator.get(annotatorId);
+            if (submission != null) {
+                selected.add(submission);
+            }
+        }
+        return selected;
+    }
+
+    private static String detailOf(
+            List<IntervalAnnotation> annotations, String annotatorId, IntervalBlock block) {
+        if (annotations == null || isBlank(annotatorId) || block == null) {
+            return "";
+        }
+        for (IntervalAnnotation annotation : annotations) {
+            if (!annotatorId.equals(annotation.annotatorId()) || annotation.elements() == null) {
+                continue;
+            }
+            IntervalElement best = null;
+            for (IntervalElement element : annotation.elements()) {
+                if (element == null || element.start() == null || element.end() == null) {
+                    continue;
+                }
+                if (element.start() <= block.start() && element.end() >= block.end()) {
+                    if (best == null
+                            || (element.end() - element.start()) < (best.end() - best.start())) {
+                        best = element;
+                    }
+                }
+            }
+            if (best != null && best.text() != null && !best.text().isBlank()) {
+                return best.text();
+            }
+        }
+        return block.text() == null ? "" : block.text();
+    }
+
+    private String selectedAnnotatorId(AdjudicationRecord decision, List<IntervalValue> values) {
+        if (decision == null) {
+            return null;
+        }
+        String chosenName = chosenName(decision.method());
+        String result = firstNonBlank(decision.result(), decision.valueA());
+        // 优先从 valueB 的结构化载荷里直接取 selectedAnnotatorId，避免仅靠姓名/值反查。
+        String fromPayload = selectedAnnotatorIdFromPayload(decision.valueB(), result);
+        if (!isBlank(fromPayload)) {
+            return fromPayload;
+        }
+        if (!isBlank(chosenName) && values != null) {
+            for (IntervalValue value : values) {
+                if (chosenName.equals(value.annotatorName())) {
+                    return value.annotatorId();
+                }
+            }
+        }
+        if (!isBlank(result) && values != null) {
+            for (IntervalValue value : values) {
+                if (result.equals(value.value())) {
+                    return value.annotatorId();
+                }
+            }
+        }
+        return null;
+    }
+
+    private String selectedAnnotatorIdFromPayload(String valueB, String result) {
+        if (isBlank(valueB)) {
+            return null;
+        }
+        String text = valueB.trim();
+        try {
+            if (text.startsWith("{")) {
+                Map<String, Object> payload = payloadAdapter.mapFromJson(text);
+                String direct = stringOf(payload.get("selectedAnnotatorId"));
+                if (!isBlank(direct)) {
+                    return direct;
+                }
+                String selectedValue = stringOf(payload.get("selectedValue"));
+                Object nested = payload.get("values");
+                if (nested instanceof List<?> list) {
+                    String byValue = annotatorIdInValues(list, selectedValue, result);
+                    if (!isBlank(byValue)) {
+                        return byValue;
+                    }
+                }
+                // 旧格式：{annotatorId: value}，用裁定结果匹配唯一的 key。
+                if (!isBlank(result)) {
+                    for (Map.Entry<String, Object> entry : payload.entrySet()) {
+                        if (result.equals(stringOf(entry.getValue()))) {
+                            return entry.getKey();
+                        }
+                    }
+                }
+                return null;
+            }
+            if (text.startsWith("[")) {
+                List<Map<String, Object>> items = payloadAdapter.listFromJson(text);
+                for (Map<String, Object> item : items) {
+                    if (Boolean.TRUE.equals(item.get("selected"))) {
+                        String id = stringOf(item.get("annotatorId"));
+                        if (!isBlank(id)) {
+                            return id;
+                        }
+                    }
+                }
+                return annotatorIdInValues(items, "", result);
+            }
+        } catch (RuntimeException ignored) {
+            // 旧裁定记录可能不是 JSON，继续回退到 method/result 匹配。
+        }
+        return null;
+    }
+
+    private static String annotatorIdInValues(
+            List<?> items, String selectedValue, String result) {
+        if (items == null) {
+            return null;
+        }
+        String fallback = null;
+        for (Object item : items) {
+            if (!(item instanceof Map<?, ?> map)) {
+                continue;
+            }
+            String id = stringOf(map.get("annotatorId"));
+            String value = stringOf(map.get("value"));
+            String type = stringOf(map.get("type"));
+            if (!isBlank(selectedValue)
+                    && (selectedValue.equals(value) || selectedValue.equals(type))) {
+                return id;
+            }
+            if (!isBlank(result)
+                    && (result.equals(value) || result.equals(type))
+                    && isBlank(fallback)) {
+                fallback = id;
+            }
+        }
+        return fallback;
+    }
+
+    private static String chosenName(String method) {
+        if (isBlank(method)) {
+            return "";
+        }
+        String value = method.trim();
+        if (value.startsWith("选择")) {
+            value = value.substring(2).trim();
+        }
+        return value;
     }
 
     private boolean involvedInTask(AnnotationTask task, LoginUser user) {

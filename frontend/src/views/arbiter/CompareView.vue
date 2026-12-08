@@ -5,8 +5,7 @@ import { ElMessage } from 'element-plus'
 import { taskApi, adjudicationApi } from '@/api'
 import { percent } from '@/utils/format'
 import { TASK_STATUS } from '@/utils/dict'
-import { diffIds, formatDiffValue } from '@/utils/diff'
-import ConflictContextDialog from '@/components/ConflictContextDialog.vue'
+import IntervalDiffTable from '@/components/IntervalDiffTable.vue'
 import { actionableTasks, defaultRound, isActionableTask, matchesDocument, STRUCTURED_STATUSES } from '@/utils/tasks'
 
 const route = useRoute()
@@ -21,32 +20,40 @@ const loading = ref(false)
 const comparing = ref(false)
 const round = ref('CUTTING')
 const selectedAnnotators = ref([])
-const compareResults = ref([])
-const activeKey = ref('')
-const contextVisible = ref(false)
-const contextRow = ref(null)
 const annotators = ref([])
 const taskInfo = ref(null)
 const invalidMessage = ref('')
 const compareError = ref('')
+const hasResult = ref(false)
+const result = ref(emptyResult())
 
-const activeResult = computed(() => compareResults.value.find((item) => item.key === activeKey.value)
-  || compareResults.value[0] || null)
+function emptyResult() {
+  return { annotators: [], agreement: null, difference: null, documentText: '', conflicts: [] }
+}
 
-// 当前任务实际存在的轮次：切分任务只比对切分轮，进入结构化后只比对结构化轮。
+// 当前任务实际存在的轮次：切分任务只查看切分轮，进入结构化后只看结构化轮。
 const availableRounds = computed(() => {
   if (!taskInfo.value) return []
   return STRUCTURED_STATUSES.includes(taskInfo.value.status) ? ['STRUCTURED'] : ['CUTTING']
 })
 
+// 优先使用接口返回的标注员（含真实姓名），回退到任务里的名单。
+const tableAnnotators = computed(() => {
+  if (result.value.annotators?.length) return result.value.annotators
+  return annotators.value.filter((item) => selectedAnnotators.value.includes(item.id))
+})
+
+const decidedCount = computed(() => (result.value.conflicts || []).filter((item) => item.decided).length)
+
 let taskEpoch = 0
 let compareSeq = 0
 
 function invalidateResult() {
-  // 让仍在途的比对请求失效，并清空旧结果。
+  // 让仍在途的请求失效，并清空旧结果，避免旧区间挂在新轮次/新标注员组合下。
   compareSeq++
-  compareResults.value = []
-  activeKey.value = ''
+  comparing.value = false
+  result.value = emptyResult()
+  hasResult.value = false
 }
 
 function invalid(message) {
@@ -102,6 +109,8 @@ async function load() {
     if (!availableRounds.value.includes(round.value)) {
       round.value = availableRounds.value[0] || 'CUTTING'
     }
+    loading.value = false
+    await onCompare(true)
   } catch (e) {
     if (epoch === taskEpoch) invalid(e?.message || '任务/文书不存在或缺少参数')
   } finally {
@@ -113,87 +122,70 @@ function nameOf(id) {
   return annotators.value.find((item) => item.id === id)?.name || id
 }
 
-function pairsOf(ids) {
-  const pairs = []
-  for (let i = 0; i < ids.length; i++) {
-    for (let j = i + 1; j < ids.length; j++) {
-      pairs.push([ids[i], ids[j]])
-    }
-  }
-  return pairs
-}
-
-async function onCompare() {
+async function onCompare(silent = false) {
   if (comparing.value) return
   if (invalidMessage.value) return
   const ids = [...selectedAnnotators.value]
   if (ids.length < 2) {
-    ElMessage.warning('请至少选择两个标注员')
+    if (!silent) ElMessage.warning('请至少选择两个标注员')
     return
   }
-  const pairs = pairsOf(ids)
   const seq = ++compareSeq
   comparing.value = true
-  compareResults.value = []
-  activeKey.value = ''
   compareError.value = ''
+  hasResult.value = false
   try {
-    const responses = await Promise.all(pairs.map(([annotatorA, annotatorB]) =>
-      adjudicationApi.compare({
-        taskId: taskId.value,
-        documentId: documentId.value,
-        round: round.value,
-        annotatorA,
-        annotatorB
-      })
-    ))
+    const res = await adjudicationApi.intervalConflicts({
+      taskId: taskId.value,
+      documentId: documentId.value,
+      round: round.value,
+      annotatorIds: ids.join(',')
+    })
     if (seq !== compareSeq) return
-    compareResults.value = pairs.map(([annotatorA, annotatorB], index) => ({
-      ...responses[index],
-      key: annotatorA + '|' + annotatorB,
-      annotatorA,
-      annotatorB,
-      nameA: responses[index]?.nameA || nameOf(annotatorA),
-      nameB: responses[index]?.nameB || nameOf(annotatorB)
-    }))
-    activeKey.value = compareResults.value[0]?.key || ''
+    result.value = {
+      annotators: Array.isArray(res?.annotators) && res.annotators.length
+        ? res.annotators
+        : ids.map((id) => ({ id, name: nameOf(id) })),
+      agreement: res?.agreement ?? null,
+      difference: res?.difference ?? null,
+      documentText: res?.documentText || '',
+      conflicts: res?.conflicts || []
+    }
+    hasResult.value = true
   } catch (e) {
     if (seq !== compareSeq) return
-    compareResults.value = []
+    result.value = emptyResult()
     compareError.value = e?.message || '比对失败，请稍后重试'
   } finally {
     if (seq === compareSeq) comparing.value = false
   }
 }
 
+function onAnnotatorChange() {
+  invalidateResult()
+  if (selectedAnnotators.value.length >= 2) onCompare(true)
+}
+
+function onRoundChange() {
+  if (!availableRounds.value.includes(round.value)) return
+  invalidateResult()
+  onCompare(true)
+}
+
 function toDecide() {
-  if (!activeResult.value || selectedAnnotators.value.length !== 2) return
   router.push({
     path: '/arbiter/decide',
     query: {
       taskId: taskId.value,
       documentId: documentId.value,
-      annotatorA: activeResult.value.annotatorA,
-      annotatorB: activeResult.value.annotatorB
+      round: round.value,
+      annotatorIds: selectedAnnotators.value.join(',')
     }
   })
 }
 
-function annotatorName(index) {
-  if (index === 0 && activeResult.value?.nameA) return activeResult.value.nameA
-  if (index === 1 && activeResult.value?.nameB) return activeResult.value.nameB
-  const names = taskInfo.value?.annotators || []
-  return names[index] || (index === 0 ? '标注员一' : '标注员二')
-}
-
-function openContext(row) {
-  contextRow.value = row
-  contextVisible.value = true
-}
-
 onMounted(load)
 watch([taskId, documentId], load)
-watch([round, () => selectedAnnotators.value.join(',')], invalidateResult)
 </script>
 
 <template>
@@ -223,98 +215,84 @@ watch([round, () => selectedAnnotators.value.join(',')], invalidateResult)
 
   <div v-else v-loading="loading">
     <el-card shadow="never" class="mb">
-      <template #header><span class="title">查看并比对多人标注结果</span></template>
-      <div class="pair">
-        <el-radio-group v-model="round" size="small">
+      <template #header><span class="title">查看多人标注结果</span></template>
+      <div class="controls">
+        <el-radio-group v-model="round" size="small" @change="onRoundChange">
           <el-radio-button value="CUTTING" :disabled="!availableRounds.includes('CUTTING')">切分轮</el-radio-button>
           <el-radio-button value="STRUCTURED" :disabled="!availableRounds.includes('STRUCTURED')">结构化轮</el-radio-button>
         </el-radio-group>
-        <el-select v-model="selectedAnnotators" multiple collapse-tags placeholder="选择标注员（至少两人）" style="width: 280px;">
+        <el-select
+          v-model="selectedAnnotators"
+          multiple
+          collapse-tags
+          collapse-tags-tooltip
+          placeholder="选择标注员（至少两人）"
+          style="width: 300px;"
+          @change="onAnnotatorChange"
+        >
           <el-option v-for="a in annotators" :key="a.id" :label="a.name" :value="a.id" />
         </el-select>
-        <el-button type="primary" :loading="comparing" :disabled="selectedAnnotators.length < 2" @click="onCompare">比对</el-button>
-        <el-button type="success" :disabled="compareResults.length !== 1 || selectedAnnotators.length !== 2" @click="toDecide">进入裁定冲突</el-button>
+        <el-button type="primary" :loading="comparing" :disabled="selectedAnnotators.length < 2" @click="onCompare()">重新比对</el-button>
+        <el-button type="success" :disabled="!hasResult || !result.conflicts.length" @click="toDecide">进入裁定冲突</el-button>
       </div>
       <el-alert v-if="compareError" class="compare-error" type="error" :closable="false" show-icon :title="compareError" />
-      <div v-if="compareResults.length" class="summary">
-        <span>比对组合：</span>
-        <el-tag
-          v-for="item in compareResults"
-          :key="item.key"
-          class="pair-tag"
-          :type="item.key === activeResult?.key ? 'primary' : 'info'"
-          @click="activeKey = item.key"
-        >
-          {{ item.nameA }} vs {{ item.nameB }} · 一致度 {{ percent(item.agreement) }}
-        </el-tag>
-      </div>
     </el-card>
 
-    <el-card v-if="activeResult" shadow="never">
+    <el-card v-if="hasResult" shadow="never" class="mb">
       <template #header>
         <div class="head">
-          <span class="title">差异明细（{{ annotatorName(0) }} vs {{ annotatorName(1) }}）</span>
+          <span class="title">区间一致度</span>
           <span class="summary-inline">
-            一致度 <b>{{ percent(activeResult.agreement) }}</b>
-            <span class="sep">差异度 <b class="red">{{ percent(activeResult.difference) }}</b></span>
-            <span class="sep">差异项 <b>{{ (activeResult.items || []).length }}</b> 条</span>
+            共 <b>{{ result.conflicts.length }}</b> 个区间
+            <span class="sep">已裁定 <b>{{ decidedCount }}</b> / 未裁定 <b class="red">{{ result.conflicts.length - decidedCount }}</b></span>
           </span>
         </div>
       </template>
-      <el-table :data="activeResult.items || []">
-        <el-table-column prop="type" label="差异类型" width="110" />
-        <el-table-column prop="object" label="差异对象" width="90" />
-        <el-table-column :label="annotatorName(0) + ' 的值'" min-width="180">
-          <template #default="{ row }">
-            <el-tooltip :content="String(row.valueA ?? '')" placement="top">
-              <span>{{ formatDiffValue(row.valueA) }}</span>
-            </el-tooltip>
-            <div v-if="row.detailA" class="diff-detail">{{ row.detailA }}</div>
-          </template>
-        </el-table-column>
-        <el-table-column :label="annotatorName(1) + ' 的值'" min-width="180">
-          <template #default="{ row }">
-            <el-tooltip :content="String(row.valueB ?? '')" placement="top">
-              <span>{{ formatDiffValue(row.valueB) }}</span>
-            </el-tooltip>
-            <div v-if="row.detailB" class="diff-detail">{{ row.detailB }}</div>
-          </template>
-        </el-table-column>
-        <el-table-column prop="note" label="判定说明" min-width="220" />
-        <el-table-column label="操作" width="90">
-          <template #default="{ row }">
-            <el-button link type="primary" size="small" @click="openContext(row)">原文</el-button>
-          </template>
-        </el-table-column>
-      </el-table>
+      <div class="stat-row">
+        <div class="stat-block">
+          <div class="stat-label">平均一致度</div>
+          <div class="stat-value green">{{ percent(result.agreement) }}</div>
+        </div>
+        <div class="stat-block">
+          <div class="stat-label">平均差异度</div>
+          <div class="stat-value red">{{ percent(result.difference) }}</div>
+        </div>
+        <div class="annotator-list">
+          <span class="stat-label">参与标注员</span>
+          <div class="tags">
+            <el-tag v-for="a in tableAnnotators" :key="a.id" size="small" effect="plain">{{ a.name }}</el-tag>
+          </div>
+        </div>
+      </div>
+    </el-card>
+
+    <el-card v-if="hasResult" shadow="never">
+      <template #header><span class="title">区间对照（按原文位置对齐）</span></template>
+      <IntervalDiffTable
+        :annotators="tableAnnotators"
+        :conflicts="result.conflicts"
+        :readonly="true"
+        :show-action="false"
+      />
     </el-card>
   </div>
-
-  <ConflictContextDialog
-    v-model="contextVisible"
-    :document-text="activeResult?.documentText || ''"
-    :segments-a="activeResult?.segmentsA || []"
-    :segments-b="activeResult?.segmentsB || []"
-    :name-a="annotatorName(0)"
-    :name-b="annotatorName(1)"
-    :highlight-a="diffIds(contextRow && contextRow.valueA)"
-    :highlight-b="diffIds(contextRow && contextRow.valueB)"
-    :row="contextRow"
-  />
 </template>
 
 <style scoped>
 .title { font-weight: 600; }
 .mb { margin-bottom: 14px; }
-.pair { display: flex; align-items: center; gap: 10px; }
-.vs { color: #909399; }
-.summary { margin-top: 12px; color: #606266; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.summary b { font-size: 18px; }
-.summary .sep { margin-left: 20px; }
-.pair-tag { cursor: pointer; }
+.controls { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .compare-error { margin-top: 12px; }
-.head { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
 .summary-inline { color: #606266; font-size: 13px; }
+.summary-inline b { font-size: 16px; }
+.summary-inline .sep { margin-left: 16px; }
 .red { color: #f56c6c; }
-.diff-detail { color: #909399; font-size: 12px; line-height: 1.6; margin-top: 2px; word-break: break-all; }
+.green { color: #67c23a; }
+.stat-row { display: flex; align-items: center; gap: 40px; flex-wrap: wrap; }
+.stat-block { min-width: 120px; }
+.stat-label { color: #909399; font-size: 13px; margin-bottom: 4px; }
+.stat-value { font-size: 26px; font-weight: 700; line-height: 1.2; }
+.annotator-list { display: flex; flex-direction: column; gap: 6px; }
+.tags { display: flex; gap: 6px; flex-wrap: wrap; }
 </style>

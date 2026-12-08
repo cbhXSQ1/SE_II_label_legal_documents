@@ -1,5 +1,5 @@
 <script setup>
-import { ref, reactive, computed, onMounted, watch, nextTick } from 'vue'
+import { ref, reactive, computed, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { taskApi, adjudicationApi, userApi } from '@/api'
@@ -11,36 +11,35 @@ import {
   STRUCTURED_STATUSES
 } from '@/utils/tasks'
 import { TASK_STATUS } from '@/utils/dict'
-import { diffIds, formatDiffValue } from '@/utils/diff'
-import ConflictContextBody from '@/components/ConflictContextBody.vue'
+import { percent } from '@/utils/format'
+import IntervalDiffTable from '@/components/IntervalDiffTable.vue'
 
 const route = useRoute()
 const router = useRouter()
 const taskId = computed(() => route.query.taskId || '')
 const documentId = computed(() => route.query.documentId || '')
-const annotatorA = computed(() => route.query.annotatorA || '')
-const annotatorB = computed(() => route.query.annotatorB || '')
 const hasParams = computed(() => !!taskId.value && !!documentId.value)
 const hasPartialParams = computed(() => !!taskId.value !== !!documentId.value)
 const needsPicker = computed(() => !taskId.value && !documentId.value)
 
 const pickerTasks = ref([])
 const loading = ref(false)
-function emptyData() {
-  return { conflicts: [], decidedCount: 0, undecidedCount: 0, nameA: '', nameB: '', documentText: '', segmentsA: [], segmentsB: [] }
-}
-const data = ref(emptyData())
-const contextRow = ref(null)
 const round = ref('CUTTING')
 const taskInfo = ref(null)
 const loadError = ref('')
 
+function emptyData() {
+  return { annotators: [], agreement: null, difference: null, documentText: '', conflicts: [] }
+}
+const data = ref(emptyData())
+
 const decideVisible = ref(false)
 const current = ref(null)
-const method = ref('认可甲')
+const mode = ref('adopt')
+const selectedAnnotatorId = ref('')
 const reason = ref('')
-const experts = ref([])
 const submitting = ref(false)
+const experts = ref([])
 const expertForm = reactive({
   expertId: '',
   guideClause: '',
@@ -63,6 +62,46 @@ const statusHint = computed(() => {
   return ''
 })
 
+const tableAnnotators = computed(() => {
+  if (data.value.annotators?.length) return data.value.annotators
+  const ids = taskInfo.value?.annotatorIds || []
+  const names = taskInfo.value?.annotators || []
+  return ids.map((id, i) => ({ id, name: names[i] || id }))
+})
+const decidedCount = computed(() => (data.value.conflicts || []).filter((item) => item.decided).length)
+const undecidedCount = computed(() => (data.value.conflicts || []).filter((item) => !item.decided).length)
+
+const selectedValue = computed(() => {
+  if (!current.value) return null
+  return (current.value.values || []).find((item) => item.annotatorId === selectedAnnotatorId.value) || null
+})
+
+function isCuttingValue(value) {
+  const type = String(value?.type || '').trim()
+  if (type === '切分') return true
+  return !type && /^切分\s*\[/.test(String(value?.value || '').trim())
+}
+
+// 采用值：优先后端给的 value，type 为空或 value 缺失时回退 type，避免切分轮被误判为空。
+function adoptValue(value) {
+  const text = String(value?.value ?? '').trim()
+  if (text) return text
+  return String(value?.type ?? '').trim()
+}
+
+function valueText(value) {
+  if (!value) return '未标注'
+  if (isCuttingValue(value)) return adoptValue(value) || '切分'
+  return value.type || value.value || '未标注'
+}
+
+function annotatorName(id) {
+  const byTask = tableAnnotators.value.find((item) => item.id === id)?.name
+  if (byTask) return byTask
+  const hit = (current.value?.values || []).find((item) => item.annotatorId === id)
+  return hit?.annotatorName || id || '—'
+}
+
 // 深链校验：参数缺失/任务不存在/文书不匹配时给出明确提示，而不是空白页。
 function invalid(message) {
   loadError.value = message || '任务/文书不存在或缺少参数'
@@ -80,6 +119,38 @@ async function loadExperts() {
     experts.value = (res?.users || []).filter((u) => !u.identity || u.identity === 'EXPERT')
   } catch (e) {
     experts.value = []
+  }
+}
+
+// 把区间上的多人取值拼成文本，供专家问题留档。
+function annotatorResultsText(row) {
+  return (row?.values || []).map((item) => {
+    const name = item.annotatorName || annotatorName(item.annotatorId)
+    const text = item.covered === false ? '不同切分/未覆盖' : valueText(item)
+    return `${name}：${text}${item.detail ? `（${item.detail}）` : ''}`
+  }).join('；')
+}
+
+// 各标注员取值对象，作为 decide 的 valueB 一并提交，便于后端精确回读。
+function annotatorValuesPayload(row, selectedId = '', selectedValue = '') {
+  return JSON.stringify({
+    selectedAnnotatorId: selectedId || '',
+    selectedValue: selectedValue || '',
+    values: row?.values || []
+  })
+}
+
+function baseDecidePayload(row, selectedId = '', selectedValue = '') {
+  const first = row?.values?.[0]
+  return {
+    taskId: taskId.value,
+    documentId: documentId.value,
+    round: round.value,
+    conflictId: row.conflictId,
+    differenceType: row.differenceType || '区间标注',
+    differenceObject: `${row.start}:${row.end}`,
+    valueA: selectedValue || (first ? adoptValue(first) : ''),
+    valueB: annotatorValuesPayload(row, selectedId, selectedValue)
   }
 }
 
@@ -119,12 +190,14 @@ async function load() {
       return
     }
     taskInfo.value = task
-    // 与 CompareView 一致：根据任务状态选中真实存在的轮次，避免默认 STRUCTURED 触发“当前轮次不存在”。
-    round.value = defaultRound(task.status)
+    // 根据任务状态选中真实存在的轮次，避免默认值触发“当前轮次不存在”。
+    const preferred = route.query.round
+    round.value = availableRounds.value.includes(preferred) ? preferred : defaultRound(task.status)
     if (!availableRounds.value.includes(round.value)) {
       round.value = availableRounds.value[0] || 'CUTTING'
     }
     data.value = emptyData()
+    loading.value = false
     await loadConflicts(epoch)
   } catch (e) {
     if (epoch !== taskEpoch) return
@@ -143,27 +216,20 @@ async function loadConflicts(epoch = taskEpoch) {
   }
   data.value = emptyData()
   try {
-    const res = await adjudicationApi.conflicts({
+    const res = await adjudicationApi.intervalConflicts({
       taskId: taskId.value,
       documentId: documentId.value,
-      round: round.value,
-      annotatorA: annotatorA.value || undefined,
-      annotatorB: annotatorB.value || undefined
+      round: round.value
     })
     // 只接受当前任务 + 最后一次请求的响应，防止快速切换轮次时旧数据覆盖新数据。
     if (seq !== conflictSeq || epoch !== taskEpoch) return
     data.value = {
-      conflicts: res?.conflicts || [],
-      decidedCount: res?.decidedCount || 0,
-      undecidedCount: res?.undecidedCount || 0,
-      nameA: res?.nameA || '',
-      nameB: res?.nameB || '',
+      annotators: Array.isArray(res?.annotators) ? res.annotators : [],
+      agreement: res?.agreement ?? null,
+      difference: res?.difference ?? null,
       documentText: res?.documentText || '',
-      segmentsA: res?.segmentsA || [],
-      segmentsB: res?.segmentsB || []
+      conflicts: res?.conflicts || []
     }
-    contextRow.value = data.value.conflicts.find((item) => !item.decided)
-      || data.value.conflicts[0] || null
   } catch (e) {
     if (seq !== conflictSeq || epoch !== taskEpoch) return
     data.value = emptyData()
@@ -177,77 +243,76 @@ function onRoundChange() {
   loadConflicts()
 }
 
-function annotatorName(index) {
-  if (index === 0 && data.value.nameA) return data.value.nameA
-  if (index === 1 && data.value.nameB) return data.value.nameB
-  const names = taskInfo.value?.annotators || []
-  return names[index] || (index === 0 ? '标注员一' : '标注员二')
-}
-
-async function openContext(row) {
-  contextRow.value = row
-  await nextTick()
-  document.getElementById('conflict-context')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-}
-
-function openDecide(row) {
-  if (readOnly.value) {
-    ElMessage.warning('任务已确认，当前为只读状态，不能继续裁定冲突')
+function openRow(row, nextMode) {
+  if (readOnly.value || !stageReady.value) {
+    ElMessage.warning(readOnly.value ? '任务已确认，当前为只读状态，不能继续裁定冲突' : '任务尚未进入裁定阶段')
     return
   }
   current.value = row
-  method.value = '认可甲'
+  mode.value = nextMode
   reason.value = ''
+  const preferred = (row.values || []).find((item) => item.covered !== false && adoptValue(item))
+    || (row.values || [])[0]
+  selectedAnnotatorId.value = preferred?.annotatorId || ''
   Object.assign(expertForm, {
     expertId: experts.value.length === 1 ? experts.value[0].id : '',
     guideClause: '',
-    conflictLabel: [row.differenceType, row.differenceObject].filter(Boolean).join(' / '),
-    annotatorResults: `${annotatorName(0)}：${formatDiffValue(row.valueA)}${row.detailA ? `（${row.detailA}）` : ''}；${annotatorName(1)}：${formatDiffValue(row.valueB)}${row.detailB ? `（${row.detailB}）` : ''}`,
+    conflictLabel: [row.differenceType, `${row.start}:${row.end}`].filter(Boolean).join(' / '),
+    annotatorResults: annotatorResultsText(row),
     note: ''
   })
   decideVisible.value = true
 }
 
-function decidePayload(extra = {}) {
-  return {
-    taskId: taskId.value,
-    documentId: documentId.value,
-    round: round.value,
-    conflictId: current.value.conflictId,
-    differenceType: current.value.differenceType,
-    differenceObject: current.value.differenceObject,
-    valueA: current.value.valueA,
-    valueB: current.value.valueB,
-    reason: reason.value.trim(),
-    ...extra
-  }
+function openDecide(row) {
+  openRow(row, 'adopt')
+}
+
+function openExpert(row) {
+  openRow(row, 'expert')
+}
+
+function onSubmit() {
+  if (mode.value === 'expert') return onAskExpert()
+  return onDecide()
 }
 
 async function onDecide() {
-  if (submitting.value) return
-  if (!current.value) return
+  if (submitting.value || !current.value) return
   if (readOnly.value) {
     ElMessage.warning('任务已确认，当前为只读状态，不能继续裁定冲突')
+    return
+  }
+  const picked = selectedValue.value
+  if (!picked) {
+    ElMessage.warning('请选择要采用的标注员结果')
+    return
+  }
+  if (picked.covered === false) {
+    ElMessage.warning('该标注员在此区间为不同切分或未覆盖，请选择其他标注员')
+    return
+  }
+  const result = adoptValue(picked)
+  if (!result) {
+    ElMessage.warning('该标注员在此区间没有可采用的标注值，请选择其他标注员')
     return
   }
   if (!reason.value.trim()) {
     ElMessage.warning('请填写裁定理由')
     return
   }
-  // 单选项的值是“提交专家”，历史代码误写成“提交领域专家”，导致直接走 decide 且不创建专家问题。
-  if (method.value === '提交专家') {
-    return onAskExpert()
-  }
+  const name = picked.annotatorName || annotatorName(picked.annotatorId)
   submitting.value = true
   try {
-    const result = method.value === '认可甲'
-      ? current.value.valueA
-      : method.value === '认可乙'
-        ? current.value.valueB
-        : method.value
-    await adjudicationApi.decide(decidePayload({ method: method.value, result }))
+    await adjudicationApi.decide({
+      ...baseDecidePayload(current.value, picked.annotatorId, result),
+      valueA: result,
+      method: `选择 ${name}`,
+      result,
+      reason: reason.value.trim()
+    })
     decideVisible.value = false
-    ElMessage.success('已裁定')
+    ElMessage.success('已保存裁定结果')
     await loadConflicts()
   } catch (e) {
     // 拦截器已提示（如“该冲突已经裁定”）
@@ -257,10 +322,13 @@ async function onDecide() {
 }
 
 async function onAskExpert() {
-  if (submitting.value) return
-  if (!current.value) return
+  if (submitting.value || !current.value) return
   if (readOnly.value) {
-    ElMessage.warning('任务已确认，当前为只读状态，不能提交领域专家')
+    ElMessage.warning('任务已确认，当前为只读状态，不能继续提交领域专家')
+    return
+  }
+  if (!reason.value.trim()) {
+    ElMessage.warning('请填写裁定理由')
     return
   }
   if (!expertForm.expertId) {
@@ -269,7 +337,7 @@ async function onAskExpert() {
   }
   const guideClause = expertForm.guideClause.trim()
   const conflictLabel = expertForm.conflictLabel.trim()
-  // 指南条款与冲突标签至少填写一项，绝不静默变成一条“提交专家”的裁定记录。
+  // 指南条款与冲突标签至少填写一项，避免生成一条没有依据的专家问题。
   if (!guideClause && !conflictLabel) {
     ElMessage.warning('请填写指南条款或冲突标签后再提交领域专家')
     return
@@ -285,14 +353,14 @@ async function onAskExpert() {
       expertId: expertForm.expertId,
       note: expertForm.note
     })
-    // 问题创建成功后，再把冲突标记为“提交专家”，保证不会出现没有专家问题的裁定记录。
+    // 问题创建成功后再标记冲突，保证不会出现没有专家问题的“提交专家”裁定记录。
     try {
-      await adjudicationApi.decide(decidePayload({
+      await adjudicationApi.decide({
+        ...baseDecidePayload(current.value),
         method: '提交专家',
         result: '已提交领域专家',
-        differenceType: current.value.differenceType,
-        differenceObject: conflictLabel || current.value.differenceObject
-      }))
+        reason: reason.value.trim()
+      })
     } catch (decideError) {
       ElMessage.warning('专家问题已创建，但冲突状态更新失败，请刷新后确认')
     }
@@ -310,7 +378,7 @@ onMounted(() => {
   load()
   loadExperts()
 })
-watch([taskId, documentId, annotatorA, annotatorB], load)
+watch([taskId, documentId], load)
 </script>
 
 <template>
@@ -337,113 +405,107 @@ watch([taskId, documentId, annotatorA, annotatorB], load)
     </el-result>
   </el-card>
 
-  <el-card v-else shadow="never" v-loading="loading">
-    <template #header>
-      <div class="head">
-        <span class="title">
-          裁定冲突
-          <el-radio-group v-model="round" size="small" style="margin-left: 12px;" :disabled="!stageReady" @change="onRoundChange">
-            <el-radio-button value="CUTTING" :disabled="!availableRounds.includes('CUTTING')">切分轮</el-radio-button>
-            <el-radio-button value="STRUCTURED" :disabled="!availableRounds.includes('STRUCTURED')">结构化轮</el-radio-button>
-          </el-radio-group>
-        </span>
-        <span class="stat">已裁定 <b class="green">{{ data.decidedCount }}</b>　未裁定 <b class="red">{{ data.undecidedCount }}</b></span>
+  <div v-else v-loading="loading">
+    <el-card shadow="never" class="mb">
+      <template #header>
+        <div class="head">
+          <span class="title">
+            裁定冲突
+            <el-radio-group v-model="round" size="small" class="round-group" :disabled="!stageReady" @change="onRoundChange">
+              <el-radio-button value="CUTTING" :disabled="!availableRounds.includes('CUTTING')">切分轮</el-radio-button>
+              <el-radio-button value="STRUCTURED" :disabled="!availableRounds.includes('STRUCTURED')">结构化轮</el-radio-button>
+            </el-radio-group>
+          </span>
+          <span class="stat">
+            已裁定 <b class="green">{{ decidedCount }}</b>　未裁定 <b class="red">{{ undecidedCount }}</b>
+          </span>
+        </div>
+      </template>
+      <el-alert
+        v-if="statusHint"
+        :type="readOnly ? 'info' : 'warning'"
+        :closable="false"
+        show-icon
+        :title="statusHint"
+        class="mb"
+      />
+      <div class="stat-row">
+        <div class="stat-block">
+          <div class="stat-label">平均一致度</div>
+          <div class="stat-value green">{{ percent(data.agreement) }}</div>
+        </div>
+        <div class="stat-block">
+          <div class="stat-label">平均差异度</div>
+          <div class="stat-value red">{{ percent(data.difference) }}</div>
+        </div>
+        <div class="stat-block annotators">
+          <div class="stat-label">参与标注员</div>
+          <div class="tags">
+            <el-tag v-for="a in tableAnnotators" :key="a.id" size="small" effect="plain">{{ a.name }}</el-tag>
+          </div>
+        </div>
       </div>
-    </template>
-    <el-alert
-      v-if="statusHint"
-      :type="readOnly ? 'info' : 'warning'"
-      :closable="false"
-      show-icon
-      :title="statusHint"
-      class="mb"
-    />
-    <el-table :data="data.conflicts" empty-text="暂无待裁定冲突">
-      <el-table-column prop="differenceType" label="差异类型" width="110" />
-      <el-table-column prop="differenceObject" label="差异对象" width="90" />
-      <el-table-column :label="annotatorName(0) + ' 的值'" min-width="190">
-        <template #default="{ row }">
-          <el-tooltip :content="String(row.valueA ?? '')" placement="top">
-            <span>{{ formatDiffValue(row.valueA) }}</span>
-          </el-tooltip>
-          <div v-if="row.detailA" class="diff-detail">{{ row.detailA }}</div>
-        </template>
-      </el-table-column>
-      <el-table-column :label="annotatorName(1) + ' 的值'" min-width="190">
-        <template #default="{ row }">
-          <el-tooltip :content="String(row.valueB ?? '')" placement="top">
-            <span>{{ formatDiffValue(row.valueB) }}</span>
-          </el-tooltip>
-          <div v-if="row.detailB" class="diff-detail">{{ row.detailB }}</div>
-        </template>
-      </el-table-column>
-      <el-table-column prop="note" label="判定说明" min-width="200" />
-      <el-table-column prop="method" label="裁定方式" width="110">
-        <template #default="{ row }">{{ row.method || '—' }}</template>
-      </el-table-column>
-      <el-table-column prop="result" label="裁定结果" min-width="140">
-        <template #default="{ row }">{{ formatDiffValue(row.result) }}</template>
-      </el-table-column>
-      <el-table-column label="裁定理由" min-width="180">
-        <template #default="{ row }">{{ row.reason || '—' }}</template>
-      </el-table-column>
-      <el-table-column label="操作" width="150">
-        <template #default="{ row }">
-          <el-button link type="primary" size="small" @click="openContext(row)">原文</el-button>
-          <el-button type="primary" size="small" :disabled="row.decided || readOnly || !stageReady" @click="openDecide(row)">
-            {{ row.decided ? '已裁定' : '裁定' }}
-          </el-button>
-        </template>
-      </el-table-column>
-    </el-table>
-  </el-card>
+    </el-card>
 
-  <el-card v-if="!needsPicker && !loadError" id="conflict-context" shadow="never" class="context-card">
-    <template #header>
-      <div class="head">
-        <span class="title">标注员标注情况</span>
-        <span class="context-tip">点击上方「原文」可高亮差异段落</span>
-      </div>
-    </template>
-    <ConflictContextBody
-      :document-text="data.documentText"
-      :segments-a="data.segmentsA"
-      :segments-b="data.segmentsB"
-      :name-a="annotatorName(0)"
-      :name-b="annotatorName(1)"
-      :highlight-a="diffIds(contextRow && contextRow.valueA)"
-      :highlight-b="diffIds(contextRow && contextRow.valueB)"
-      :row="contextRow"
-    />
-  </el-card>
+    <el-card shadow="never">
+      <template #header><span class="title">区间对照（按原文位置对齐）</span></template>
+      <IntervalDiffTable
+        :annotators="tableAnnotators"
+        :conflicts="data.conflicts"
+        :readonly="readOnly || !stageReady"
+        :show-action="true"
+        :show-expert="true"
+        @decide="openDecide"
+        @expert="openExpert"
+      />
+    </el-card>
+  </div>
 
-  <el-dialog v-model="decideVisible" title="裁定冲突" width="520px">
+  <el-dialog v-model="decideVisible" title="裁定区间差异" width="620px" top="6vh">
     <template v-if="current">
-      <p><b>差异对象：</b>{{ current.differenceObject }}</p>
-      <p><b>{{ annotatorName(0) }} 的值：</b>{{ formatDiffValue(current.valueA) }}</p>
-      <p v-if="current.detailA" class="diff-detail"><b>{{ annotatorName(0) }} 原文：</b>{{ current.detailA }}</p>
-      <p><b>{{ annotatorName(1) }} 的值：</b>{{ formatDiffValue(current.valueB) }}</p>
-      <p v-if="current.detailB" class="diff-detail"><b>{{ annotatorName(1) }} 原文：</b>{{ current.detailB }}</p>
-      <el-form label-width="110px">
-        <el-form-item label="裁定理由" required>
-          <el-input v-model="reason" type="textarea" :rows="3" placeholder="写明认可/重新标注/提交专家的依据" />
-        </el-form-item>
-        <el-form-item label="裁定方式">
-          <el-radio-group v-model="method">
-            <el-radio value="认可甲">认可甲</el-radio>
-            <el-radio value="认可乙">认可乙</el-radio>
-            <el-radio value="重新标注">重新标注</el-radio>
-            <el-radio value="提交专家">提交领域专家</el-radio>
+      <div class="dialog-block">
+        <div class="dialog-label">区间</div>
+        <div class="dialog-range">[{{ current.start }}, {{ current.end }})</div>
+        <div class="dialog-label">原文</div>
+        <div class="dialog-text">{{ current.text || '（无原文）' }}</div>
+      </div>
+      <el-form label-width="90px">
+        <el-form-item label="处理方式">
+          <el-radio-group v-model="mode">
+            <el-radio value="adopt">采纳标注员结果</el-radio>
+            <el-radio value="expert">提交领域专家</el-radio>
           </el-radio-group>
         </el-form-item>
-        <template v-if="method === '提交专家'">
+
+        <template v-if="mode === 'adopt'">
+          <el-form-item label="采用标注" required>
+            <el-radio-group v-model="selectedAnnotatorId" class="value-radio">
+              <el-radio
+                v-for="item in current.values || []"
+                :key="item.annotatorId"
+                :value="item.annotatorId"
+                class="value-radio-item"
+              >
+                <span class="radio-name">{{ item.annotatorName || annotatorName(item.annotatorId) }}</span>
+                <template v-if="item.covered !== false">
+                  <el-tag size="small" effect="plain">{{ valueText(item) }}</el-tag>
+                  <span v-if="item.detail" class="radio-detail">{{ item.detail }}</span>
+                </template>
+                <el-tag v-else size="small" type="warning" effect="plain">不同切分/未覆盖</el-tag>
+              </el-radio>
+              <span v-if="!(current.values || []).length" class="muted">该区间没有标注员结果</span>
+            </el-radio-group>
+          </el-form-item>
+        </template>
+
+        <template v-else>
           <el-form-item label="领域专家" required>
             <el-select v-model="expertForm.expertId" placeholder="请选择领域专家" style="width: 100%;">
               <el-option v-for="u in experts" :key="u.id" :label="u.name" :value="u.id" />
             </el-select>
             <div v-if="experts.length === 0" class="hint">暂无可用领域专家</div>
           </el-form-item>
-          <el-form-item label="指南条款" required>
+          <el-form-item label="指南条款">
             <el-input v-model="expertForm.guideClause" placeholder="如：指南 8.2.4 关系类型判定" />
             <div class="hint">指南条款与冲突标签至少填写一项</div>
           </el-form-item>
@@ -457,24 +519,58 @@ watch([taskId, documentId, annotatorA, annotatorB], load)
             <el-input v-model="expertForm.note" type="textarea" :rows="2" placeholder="补充说明" />
           </el-form-item>
         </template>
+
+        <el-form-item label="裁定理由" required>
+          <el-input
+            v-model="reason"
+            type="textarea"
+            :rows="3"
+            maxlength="300"
+            show-word-limit
+            :placeholder="mode === 'expert' ? '写明提交领域专家的依据' : '写明采纳该标注员标注结果的依据'"
+          />
+        </el-form-item>
       </el-form>
     </template>
     <template #footer>
       <el-button :disabled="submitting" @click="decideVisible = false">取消</el-button>
-      <el-button type="primary" :loading="submitting" @click="onDecide">{{ method === '提交专家' ? '提交专家' : '确认裁定' }}</el-button>
+      <el-button type="primary" :loading="submitting" @click="onSubmit">{{ mode === 'expert' ? '提交专家' : '保存裁定' }}</el-button>
     </template>
   </el-dialog>
 </template>
 
 <style scoped>
 .title { font-weight: 600; }
-.head { display: flex; justify-content: space-between; align-items: center; }
+.head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+.round-group { margin-left: 12px; }
 .stat { color: #606266; }
+.stat b { font-size: 16px; }
 .green { color: #67c23a; }
 .red { color: #f56c6c; }
+.stat-row { display: flex; align-items: center; gap: 40px; flex-wrap: wrap; }
+.stat-block { min-width: 110px; }
+.stat-label { color: #909399; font-size: 13px; margin-bottom: 4px; }
+.stat-value { font-size: 24px; font-weight: 700; line-height: 1.2; }
+.tags { display: flex; gap: 6px; flex-wrap: wrap; }
+.dialog-block { margin-bottom: 16px; }
+.dialog-label { color: #909399; font-size: 13px; margin-bottom: 4px; }
+.dialog-range { font-family: Consolas, Monaco, monospace; color: #303133; margin-bottom: 10px; }
+.dialog-text {
+  background: #f5f7fa;
+  border: 1px solid #ebeef5;
+  border-radius: 6px;
+  padding: 8px 10px;
+  line-height: 1.8;
+  font-size: 13px;
+  color: #303133;
+  word-break: break-all;
+}
+.value-radio { display: flex; flex-direction: column; align-items: stretch; gap: 6px; width: 100%; }
+.value-radio :deep(.el-radio) { display: flex; align-items: flex-start; height: auto; margin-right: 0; padding: 4px 0; }
+.value-radio :deep(.el-radio__label) { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; white-space: normal; line-height: 1.6; }
+.radio-name { color: #303133; font-weight: 600; }
+.radio-detail { color: #909399; font-size: 12px; }
+.muted { color: #909399; font-size: 12px; }
 .hint { color: #e6a23c; font-size: 12px; }
-.diff-detail { color: #909399; font-size: 12px; line-height: 1.6; margin-top: 2px; word-break: break-all; }
-.context-card { margin-top: 14px; }
-.context-tip { color: #909399; font-size: 12px; }
 .mb { margin-bottom: 12px; }
 </style>

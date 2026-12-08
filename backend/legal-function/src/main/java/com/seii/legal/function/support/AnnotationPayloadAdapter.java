@@ -13,6 +13,9 @@ public class AnnotationPayloadAdapter {
     private static final TypeReference<List<Map<String, Object>>> LIST_TYPE =
             new TypeReference<>() {
             };
+    private static final TypeReference<Map<String, Object>> MAP_TYPE =
+            new TypeReference<>() {
+            };
 
     private final ObjectMapper objectMapper;
 
@@ -63,6 +66,18 @@ public class AnnotationPayloadAdapter {
         try {
             List<Map<String, Object>> parsed = objectMapper.readValue(json, LIST_TYPE);
             return parsed == null ? List.of() : parsed;
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException("标注内容解析失败");
+        }
+    }
+
+    public Map<String, Object> mapFromJson(String json) {
+        if (json == null || json.isBlank()) {
+            return Map.of();
+        }
+        try {
+            Map<String, Object> parsed = objectMapper.readValue(json, MAP_TYPE);
+            return parsed == null ? Map.of() : parsed;
         } catch (JsonProcessingException e) {
             throw new IllegalStateException("标注内容解析失败");
         }
