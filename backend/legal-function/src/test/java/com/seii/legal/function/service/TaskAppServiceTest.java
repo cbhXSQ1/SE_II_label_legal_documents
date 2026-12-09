@@ -8,6 +8,7 @@ import com.seii.legal.common.enums.RoundType;
 import com.seii.legal.common.enums.SubmissionStatus;
 import com.seii.legal.common.enums.SystemType;
 import com.seii.legal.common.enums.TaskStatus;
+import com.seii.legal.common.exception.AuthException;
 import com.seii.legal.common.page.PageResult;
 import com.seii.legal.common.result.AppResult;
 import com.seii.legal.data.entity.Account;
@@ -742,7 +743,7 @@ class TaskAppServiceTest {
 
     @Test
     void missingCredentialThrowsSessionExpired() {
-        IllegalStateException error = assertThrows(IllegalStateException.class,
+        AuthException error = assertThrows(AuthException.class,
                 () -> service.detail("no-such-cred", "t1"));
 
         assertEquals("登录已失效，请重新登录", error.getMessage());

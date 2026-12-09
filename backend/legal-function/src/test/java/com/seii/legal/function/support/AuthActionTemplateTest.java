@@ -4,6 +4,7 @@ import com.seii.legal.common.enums.AccountStatus;
 import com.seii.legal.common.enums.IdentityType;
 import com.seii.legal.common.enums.LoginUser;
 import com.seii.legal.common.enums.SystemType;
+import com.seii.legal.common.exception.AuthException;
 import com.seii.legal.common.result.AppResult;
 import com.seii.legal.data.entity.Account;
 import com.seii.legal.data.repository.AccountRepository;
@@ -32,7 +33,7 @@ class AuthActionTemplateTest {
 
     @Test
     void blankCredentialIsRejectedBeforeLookup() {
-        assertThrows(IllegalStateException.class,
+        assertThrows(AuthException.class,
                 () -> template.executeAuthenticated(" ", context -> AppResult.ok("unused")));
     }
 

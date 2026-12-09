@@ -4,6 +4,7 @@ import com.seii.legal.common.enums.IdentityType;
 import com.seii.legal.common.enums.RoundType;
 import com.seii.legal.common.enums.SubmissionStatus;
 import com.seii.legal.common.enums.TaskStatus;
+import com.seii.legal.common.exception.AuthException;
 import com.seii.legal.common.result.AppResult;
 import com.seii.legal.data.entity.AnnotationTask;
 import com.seii.legal.data.entity.Diagram;
@@ -315,11 +316,8 @@ public class AnnotationAppService {
         try {
             return authTemplate.execute(credential, Set.of(IdentityType.ANNOTATOR),
                     taskId, null, ANNOTATOR_FORBIDDEN, action);
-        } catch (IllegalStateException e) {
-            if (SESSION_EXPIRED.equals(e.getMessage()) || ACCOUNT_MISSING.equals(e.getMessage())) {
-                return AppResult.fail(e.getMessage());
-            }
-            throw e;
+        } catch (AuthException e) {
+            return AppResult.fail(e.getMessage());
         }
     }
 
@@ -331,11 +329,8 @@ public class AnnotationAppService {
             return authTemplate.execute(credential,
                     Set.of(IdentityType.ANNOTATOR, IdentityType.ARBITER),
                     taskId, null, ANNOTATOR_FORBIDDEN, action);
-        } catch (IllegalStateException e) {
-            if (SESSION_EXPIRED.equals(e.getMessage()) || ACCOUNT_MISSING.equals(e.getMessage())) {
-                return AppResult.fail(e.getMessage());
-            }
-            throw e;
+        } catch (AuthException e) {
+            return AppResult.fail(e.getMessage());
         }
     }
 

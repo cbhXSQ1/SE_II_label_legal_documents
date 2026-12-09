@@ -4,10 +4,13 @@ import com.seii.legal.common.exception.AuthException;
 import com.seii.legal.common.exception.BusinessException;
 import com.seii.legal.common.result.AppResult;
 import com.seii.legal.data.repository.DataConflictException;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.bind.MissingRequestHeaderException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 
 /**
@@ -17,6 +20,7 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 public class GlobalExceptionHandler {
 
     @ExceptionHandler(AuthException.class)
+    @ResponseStatus(HttpStatus.UNAUTHORIZED)
     public AppResult<Void> handleAuth(AuthException ex) {
         return AppResult.fail(ex.getMessage());
     }
@@ -42,11 +46,12 @@ public class GlobalExceptionHandler {
     }
 
     @ExceptionHandler(MissingRequestHeaderException.class)
-    public AppResult<Void> handleMissingHeader(MissingRequestHeaderException ex) {
+    public ResponseEntity<AppResult<Void>> handleMissingHeader(MissingRequestHeaderException ex) {
         if ("Authorization".equalsIgnoreCase(ex.getHeaderName())) {
-            return AppResult.fail("登录已失效，请重新登录");
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+                    .body(AppResult.fail("登录已失效，请重新登录"));
         }
-        return AppResult.fail("缺少请求头：" + ex.getHeaderName());
+        return ResponseEntity.ok(AppResult.fail("缺少请求头：" + ex.getHeaderName()));
     }
 
     @ExceptionHandler(MissingServletRequestParameterException.class)

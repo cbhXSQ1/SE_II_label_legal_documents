@@ -3,6 +3,7 @@ package com.seii.legal.function.controller;
 import com.seii.legal.common.result.AppResult;
 import com.seii.legal.data.entity.StoredFile;
 import com.seii.legal.data.repository.FileRepository;
+import com.seii.legal.function.support.AuthActionTemplate;
 import com.seii.legal.function.support.FileUploadValidator;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -28,41 +29,44 @@ public class FileController {
     private static final String DEFAULT_UPLOADER = "anonymous";
 
     private final FileRepository fileRepository;
+    private final AuthActionTemplate authTemplate;
 
-    public FileController(FileRepository fileRepository) {
+    public FileController(FileRepository fileRepository, AuthActionTemplate authTemplate) {
         this.fileRepository = fileRepository;
+        this.authTemplate = authTemplate;
     }
 
     @PostMapping("/upload")
     public AppResult<FileUploadResult> upload(
+            @RequestHeader("Authorization") String credential,
             @RequestParam("file") MultipartFile file,
-            @RequestParam(value = "type", required = false) String type,
-            @RequestParam(value = "uploaderId", required = false) String uploaderId,
-            @RequestHeader(value = "X-Account-Id", required = false) String accountIdHeader) {
-        if (file == null) {
-            return AppResult.fail("请选择要上传的文件");
-        }
-        if (file.isEmpty()) {
-            return AppResult.fail(FileUploadValidator.EMPTY_CONTENT);
-        }
-        String fileName = fileName(file.getOriginalFilename());
-        String format = format(fileName, file.getContentType());
-        byte[] content;
-        try {
-            content = file.getBytes();
-        } catch (IOException exception) {
-            return AppResult.fail("文件读取失败");
-        }
-        String fileType = firstNonBlank(type, "OTHER");
-        String invalid = FileUploadValidator.validateUpload(
-                fileType, fileName, file.getContentType(), content);
-        if (invalid != null) {
-            return AppResult.fail(invalid);
-        }
-        String uploader = firstNonBlank(uploaderId, accountIdHeader, DEFAULT_UPLOADER);
-        String fileId = fileRepository.save(fileName, format, content, uploader,
-                LocalDateTime.now(), fileType);
-        return AppResult.ok(new FileUploadResult(fileId, fileName, format));
+            @RequestParam(value = "type", required = false) String type) {
+        return authTemplate.executeAuthenticated(credential, context -> {
+            if (file == null) {
+                return AppResult.fail("请选择要上传的文件");
+            }
+            if (file.isEmpty()) {
+                return AppResult.fail(FileUploadValidator.EMPTY_CONTENT);
+            }
+            String fileName = fileName(file.getOriginalFilename());
+            String format = format(fileName, file.getContentType());
+            byte[] content;
+            try {
+                content = file.getBytes();
+            } catch (IOException exception) {
+                return AppResult.fail("文件读取失败");
+            }
+            String fileType = firstNonBlank(type, "OTHER");
+            String invalid = FileUploadValidator.validateUpload(
+                    fileType, fileName, file.getContentType(), content);
+            if (invalid != null) {
+                return AppResult.fail(invalid);
+            }
+            String uploader = firstNonBlank(context.user().accountId(), DEFAULT_UPLOADER);
+            String fileId = fileRepository.save(fileName, format, content, uploader,
+                    LocalDateTime.now(), fileType);
+            return AppResult.ok(new FileUploadResult(fileId, fileName, format));
+        });
     }
 
     @GetMapping("/{fileId}")

@@ -6,6 +6,7 @@ import com.seii.legal.common.enums.DataScope;
 import com.seii.legal.common.enums.IdentityType;
 import com.seii.legal.common.enums.LoginUser;
 import com.seii.legal.common.enums.SystemType;
+import com.seii.legal.common.exception.AuthException;
 import com.seii.legal.common.page.PageResult;
 import com.seii.legal.common.result.AppResult;
 import com.seii.legal.data.entity.Account;
@@ -427,9 +428,9 @@ public class TeachingAdminAppService {
 
     private AuthOutcome authorize(String credential, String forbidden, String classId) {
         LoginUser user = sessionRepository.findByCredential(credential)
-                .orElseThrow(() -> new IllegalStateException("登录已失效，请重新登录"));
+                .orElseThrow(() -> new AuthException("登录已失效，请重新登录"));
         Account account = accountRepository.findById(user.accountId())
-                .orElseThrow(() -> new IllegalStateException("账号不存在"));
+                .orElseThrow(() -> new AuthException("账号不存在"));
         if (!identityRule.isEnabled(account)) {
             return new AuthOutcome(false, "账号已停用，请联系管理员", user);
         }

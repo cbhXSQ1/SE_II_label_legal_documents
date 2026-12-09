@@ -55,3 +55,25 @@
 
 - **生产构建**：`npm --prefix frontend run build` 通过（9.63s，0 错误）。
 - **端到端复测**：上述 4 个 P0 与核心 P1 在 `http://localhost:5173/` 全量复测 **8/8 通过**，0 JS/API 报错。
+
+---
+
+## 四、整体架构优化与安全加固
+
+在不破坏现有前后端接口与页面交互的前提下，按“分步实施 + 每步回归”完成两阶段架构优化：
+
+### 1. 第一阶段（零接口破坏优化）
+- **前端构建分包（`frontend/vite.config.js`）**：配置 `build.rollupOptions.output.manualChunks`，将 `vue-vendor`（`vue`/`vue-router`/`pinia`/`axios`，174.70 kB）与 `element-plus`（1,097.52 kB）独立拆包，业务主入口 `index` 降至 105.39 kB。
+- **后端鉴权异常规范化**：将 `AuthActionTemplate`、`AuthAppService`、`NotificationAppService`、`TeachingAdminAppService` 中的鉴权失效/账号缺失异常统一改抛 `AuthException`，并在 `AnnotationAppService` 中由字符串比对改为精确捕获 `AuthException`；同步更新 `AuthActionTemplateTest` 与 `TaskAppServiceTest` 断言。
+- **过期 Session 定时清理**：在 `SessionRepository` 新增默认方法 `deleteExpired()`，在 `JdbcSessionRepository` 实现 `DELETE FROM login_session WHERE expires_at<=CURRENT_TIMESTAMP(6)`；新增 `SessionCleanupScheduler` 并在 `LegalApplication` 启用 `@EnableScheduling`（默认每小时清理一次，支持 `legal.session.cleanup-interval-ms` 配置）。
+
+### 2. 第二阶段（安全边界与状态码规范）
+- **文件上传接口鉴权加固（`FileController`）**：`POST /app/file/upload` 接入 `Authorization` 请求头与 `AuthActionTemplate.executeAuthenticated(...)` 登录态校验，上传人取自已认证会话 `accountId`，不再信任外部传入的 `uploaderId` / `X-Account-Id`。为兼容 `ExportView.vue` 原生 `<a href>` 导出下载，`GET /app/file/{fileId}` 保持不变。新增 `FileControllerTest` 覆盖鉴权拦截与账号归属验证。
+- **鉴权失效统一返回 HTTP 401（`GlobalExceptionHandler`）**：`AuthException` 与缺失 `Authorization` 请求头统一返回 HTTP 401（`HttpStatus.UNAUTHORIZED`）及 `AppResult.fail(...)`，与前端 `request.js` 的 401 失效跳转逻辑对齐；业务异常继续保持 HTTP 200。新增 `GlobalExceptionHandlerTest`（MockMvc）验证状态码与返回体。
+
+### 3. 本阶段回归验证结果
+- `mvn -f backend/pom.xml -pl legal-function -am test -q`：全部通过（含新增 `FileControllerTest`、`GlobalExceptionHandlerTest`）。
+- `mvn -f backend/pom.xml -pl legal-rule-impl -am test -q`：全部通过。
+- `mvn -f backend/pom.xml test-compile -q`：全后端测试编译通过。
+- `npm --prefix frontend run build`：前端生产构建通过。
+- *(注：依赖本地 MySQL 的 `legal-data-mysql` / `legal-app` 集成测试未在本次环境运行。)*

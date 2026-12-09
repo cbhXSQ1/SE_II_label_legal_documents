@@ -3,6 +3,7 @@ package com.seii.legal.function.support;
 import com.seii.legal.common.enums.DataScope;
 import com.seii.legal.common.enums.IdentityType;
 import com.seii.legal.common.enums.LoginUser;
+import com.seii.legal.common.exception.AuthException;
 import com.seii.legal.common.result.AppResult;
 import com.seii.legal.data.entity.Account;
 import com.seii.legal.data.repository.AccountRepository;
@@ -45,12 +46,12 @@ public class AuthActionTemplate {
             String forbiddenMessage,
             Function<AuthContext, AppResult<T>> action) {
         if (credential == null || credential.isBlank()) {
-            throw new IllegalStateException("登录已失效，请重新登录");
+            throw new AuthException("登录已失效，请重新登录");
         }
         LoginUser user = sessionRepository.findByCredential(credential)
-                .orElseThrow(() -> new IllegalStateException("登录已失效，请重新登录"));
+                .orElseThrow(() -> new AuthException("登录已失效，请重新登录"));
         Account account = accountRepository.findById(user.accountId())
-                .orElseThrow(() -> new IllegalStateException("账号不存在"));
+                .orElseThrow(() -> new AuthException("账号不存在"));
         if (!identityRule.isEnabled(account)) {
             return AppResult.fail("账号已停用，请联系管理员");
         }

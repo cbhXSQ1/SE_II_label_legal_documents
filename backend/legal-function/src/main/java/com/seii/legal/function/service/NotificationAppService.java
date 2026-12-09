@@ -1,6 +1,7 @@
 package com.seii.legal.function.service;
 
 import com.seii.legal.common.enums.LoginUser;
+import com.seii.legal.common.exception.AuthException;
 import com.seii.legal.common.page.PageResult;
 import com.seii.legal.common.result.AppResult;
 import com.seii.legal.data.entity.Notification;
@@ -52,6 +53,6 @@ public class NotificationAppService {
 
     private LoginUser currentUser(String credential) {
         return sessionRepository.findByCredential(credential)
-                .orElseThrow(() -> new IllegalStateException("登录已失效，请重新登录"));
+                .orElseThrow(() -> new AuthException("登录已失效，请重新登录"));
     }
 }

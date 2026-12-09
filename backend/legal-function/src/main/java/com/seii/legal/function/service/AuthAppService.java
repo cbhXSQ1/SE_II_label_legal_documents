@@ -4,6 +4,7 @@ import com.seii.legal.common.enums.ApplicationStatus;
 import com.seii.legal.common.enums.IdentityType;
 import com.seii.legal.common.enums.LoginUser;
 import com.seii.legal.common.enums.SystemType;
+import com.seii.legal.common.exception.AuthException;
 import com.seii.legal.common.result.AppResult;
 import com.seii.legal.data.entity.Account;
 import com.seii.legal.data.entity.AccountApplication;
@@ -99,9 +100,9 @@ public class AuthAppService {
     @Transactional
     public AppResult<SessionView> select(String credential, SelectCommand command) {
         LoginUser user = sessionRepository.findByCredential(credential)
-                .orElseThrow(() -> new IllegalStateException("登录已失效，请重新登录"));
+                .orElseThrow(() -> new AuthException("登录已失效，请重新登录"));
         Account account = accountRepository.findById(user.accountId())
-                .orElseThrow(() -> new IllegalStateException("账号不存在"));
+                .orElseThrow(() -> new AuthException("账号不存在"));
         List<IdentityRule.IdentityOption> options = availableOptions(account);
         IdentityRule.IdentityOption selected = options.stream()
                 .filter(option -> option.system() == command.system() && option.identity() == command.identity())
@@ -251,9 +252,9 @@ public class AuthAppService {
     @Transactional(readOnly = true)
     public AppResult<OptionsView> options(String credential) {
         LoginUser user = sessionRepository.findByCredential(credential)
-                .orElseThrow(() -> new IllegalStateException("登录已失效，请重新登录"));
+                .orElseThrow(() -> new AuthException("登录已失效，请重新登录"));
         Account account = accountRepository.findById(user.accountId())
-                .orElseThrow(() -> new IllegalStateException("账号不存在"));
+                .orElseThrow(() -> new AuthException("账号不存在"));
         List<IdentityOptionView> views = availableOptions(account).stream()
                 .map(AuthAppService::toView)
                 .toList();

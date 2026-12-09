@@ -71,4 +71,9 @@ public class JdbcSessionRepository implements SessionRepository {
     public void delete(String credential) {
         jdbc.update("DELETE FROM login_session WHERE token_hash=UNHEX(SHA2(?,256))", credential);
     }
+
+    @Override
+    public int deleteExpired() {
+        return jdbc.update("DELETE FROM login_session WHERE expires_at<=CURRENT_TIMESTAMP(6)");
+    }
 }

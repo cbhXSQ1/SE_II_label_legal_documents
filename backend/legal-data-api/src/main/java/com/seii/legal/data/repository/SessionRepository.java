@@ -9,4 +9,8 @@ public interface SessionRepository {
     Optional<LoginUser> findByCredential(String credential);
 
     void delete(String credential);
+
+    default int deleteExpired() {
+        return 0;
+    }
 }
