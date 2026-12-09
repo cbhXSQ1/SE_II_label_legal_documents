@@ -104,19 +104,17 @@ async function onUpload() {
   if (!uploadFile.value) { ElMessage.warning('请选择文书文件'); return }
   const invalid = validateUploadFile(uploadFile.value, DOCUMENT_EXTENSIONS, DOCUMENT_UNSUPPORTED)
   if (invalid) { ElMessage.error(invalid); return }
+  const title = (uploadForm.title || '').trim()
+  if (!title) { ElMessage.warning('请填写文书标题'); return }
   uploading.value = true
   try {
     const formData = new FormData()
     formData.append('file', uploadFile.value)
     formData.append('type', 'DOCUMENT')
     const uploaded = await fileApi.upload(formData)
-    if (!uploadForm.title || !uploadForm.title.trim()) {
-      ElMessage.warning('请填写文书标题')
-      return
-    }
     const payload = { fileId: uploaded.fileId, type: uploadForm.type }
     // 后端 DOC-01 以 fileId+type 为主，标题/案号仅在填写时作为兜底传入
-    payload.title = uploadForm.title.trim()
+    payload.title = title
     if (uploadForm.caseNo) payload.caseNo = uploadForm.caseNo
     const r = await documentApi.upload(payload)
     if (r.duplicated) {

@@ -69,10 +69,21 @@ function onGuideExceed() {
   ElMessage.warning('一次只能上传一个指南文件，请先移除已选文件')
 }
 
+function notifyUploadError(options, message) {
+  // 必须让上传组件收到 onError，否则文件会一直停留在“上传中”状态；
+  // 包一层 try/catch，避免组件回调内部异常冒泡成未捕获错误。
+  try {
+    options.onError(new Error(message))
+  } catch (e) {
+    /* 忽略组件回调异常 */
+  }
+}
+
 function uploadFile(options) {
   const error = validateUploadFile(options.file, ['docx'], '仅支持 Word（.docx）文件')
   if (error) {
     ElMessage.error(error)
+    notifyUploadError(options, error)
     return
   }
   const formData = new FormData()
@@ -82,7 +93,10 @@ function uploadFile(options) {
     fileId.value = r.fileId
     fileName.value = (options.file && options.file.name) || r.fileName
     options.onSuccess(r)
-  }).catch(() => ElMessage.error('上传失败'))
+  }).catch(() => {
+    ElMessage.error('上传失败')
+    notifyUploadError(options, '上传失败')
+  })
 }
 
 async function onParse() {

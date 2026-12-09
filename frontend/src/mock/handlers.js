@@ -1908,7 +1908,8 @@ function teachingAdminImport(ctx) {
     { studentNo: '2026002', name: '李四' }
   ]
   for (const row of rows) {
-    let acc = ctx.db.accounts.find((a) => a.account === row.studentNo || a.name === row.name)
+    // 只按学号匹配账号，禁止按姓名匹配，避免同名同姓被错误合并。
+    let acc = ctx.db.accounts.find((a) => a.account === row.studentNo)
     if (!acc) {
       acc = {
         id: 'u_imp_' + row.studentNo,
@@ -1921,7 +1922,11 @@ function teachingAdminImport(ctx) {
       }
       ctx.db.accounts.push(acc)
     }
-    if (!ctx.db.classMembers.some((m) => m.classId === cls.id && m.studentId === acc.id)) {
+    const member = ctx.db.classMembers.find((m) => m.classId === cls.id && m.studentNo === row.studentNo)
+    if (member) {
+      member.studentId = acc.id
+      member.status = '在班'
+    } else {
       ctx.db.classMembers.push({ classId: cls.id, studentId: acc.id, studentNo: row.studentNo, joinedAt: now(), status: '在班' })
     }
   }

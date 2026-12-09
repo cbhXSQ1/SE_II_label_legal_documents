@@ -77,3 +77,12 @@
 - `mvn -f backend/pom.xml test-compile -q`：全后端测试编译通过。
 - `npm --prefix frontend run build`：前端生产构建通过。
 - *(注：依赖本地 MySQL 的 `legal-data-mysql` / `legal-app` 集成测试未在本次环境运行。)*
+---
+
+## 五、合并前 review 补充修复
+
+- **导入只按学号匹配**：`teachingAdminImport` 原先按「学号或姓名」查找账号，`2026001 / 张三` 会复用已有账号 `u5`，导致该学号未进入班级名单。现改为只匹配 `account === studentNo`，姓名不再参与匹配；成员按 `classId + studentNo` 去重或更新。
+- **非法指南文件不再卡在上传中**：`GuideView` 恢复 `options.onError`（包在 try/catch 中），让上传组件正常结束状态，同时不产生未捕获异常。
+- **文书标题先校验再上传**：`DocumentListView` 将标题非空校验移到 `fileApi.upload` 之前，避免空标题时留下孤儿文件。
+
+验证：Mock 模式下导入后新增 `2026001`、`2026002` 两个账号与班级成员，班级人数包含原有学生为 3；`npm run build` 通过。
