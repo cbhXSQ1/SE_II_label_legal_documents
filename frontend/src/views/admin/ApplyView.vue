@@ -43,6 +43,10 @@ function openReview(row, act) {
 
 async function onReview() {
   if (submitting.value || !current.value) return
+  if (action.value === 'RETURN' && !note.value.trim()) {
+    ElMessage.warning('退回补充时请填写退回原因')
+    return
+  }
   submitting.value = true
   try {
     await adminApi.review({

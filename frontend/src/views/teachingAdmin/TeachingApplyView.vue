@@ -10,6 +10,7 @@ const list = ref([])
 const reviewVisible = ref(false)
 const current = ref(null)
 const action = ref('APPROVE')
+const note = ref('')
 
 async function load() {
   loading.value = true
@@ -26,17 +27,23 @@ function openReview(row, act) {
   if (submitting.value) return
   current.value = row
   action.value = act
+  note.value = ''
   reviewVisible.value = true
 }
 
 async function onReview() {
   if (!current.value || submitting.value) return
+  if (action.value === 'RETURN' && !note.value.trim()) {
+    ElMessage.warning('退回补充时请填写退回原因')
+    return
+  }
   submitting.value = true
   try {
     await teachingAdminApi.review({
       applicationId: current.value.applicationId || current.value.id,
       action: action.value,
-      identity: current.value.identity
+      identity: current.value.identity,
+      note: note.value.trim()
     })
     reviewVisible.value = false
     ElMessage.success('已处理')
@@ -78,8 +85,11 @@ onMounted(load)
     </el-table>
   </el-card>
 
-  <el-dialog v-model="reviewVisible" :title="action === 'APPROVE' ? '批准申请' : action === 'REJECT' ? '拒绝申请' : '退回补充'" width="420px">
-    <template v-if="current"><p>确认处理 <b>{{ current.name }}</b> 的 {{ IDENTITIES[current.identity] }} 申请？</p></template>
+  <el-dialog v-model="reviewVisible" :title="action === 'APPROVE' ? '批准申请' : action === 'REJECT' ? '拒绝申请' : '退回补充'" width="440px">
+    <template v-if="current">
+      <p>确认处理 <b>{{ current.name }}</b> 的 {{ IDENTITIES[current.identity] }} 申请？</p>
+      <el-input v-model="note" type="textarea" maxlength="500" show-word-limit :rows="3" placeholder="审批说明（退回补充时必填）" />
+    </template>
     <template #footer>
       <el-button :disabled="submitting" @click="reviewVisible = false">取消</el-button>
       <el-button type="primary" :loading="submitting" @click="onReview">确认</el-button>

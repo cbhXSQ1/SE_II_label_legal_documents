@@ -289,7 +289,11 @@ onMounted(load)
       </el-form-item>
       <el-form-item v-if="['单选', '多选'].includes(questionForm.type)" label="选项">
         <div class="opts">
-          <el-input v-for="(o, i) in questionForm.options" :key="i" v-model="questionForm.options[i]" size="small" class="opt" :placeholder="'选项 ' + (i + 1)" />
+          <div v-for="(o, i) in questionForm.options" :key="i" style="display: flex; align-items: center; gap: 6px; margin-bottom: 6px; width: 100%;">
+            <el-input v-model="questionForm.options[i]" size="small" class="opt" :placeholder="'选项 ' + (i + 1)" />
+            <el-button v-if="questionForm.options.length > 2" link type="danger" size="small" @click="questionForm.options.splice(i, 1)">删除</el-button>
+          </div>
+          <el-button v-if="questionForm.options.length < 6" size="small" plain @click="questionForm.options.push('')">+ 添加选项</el-button>
         </div>
       </el-form-item>
       <el-form-item v-if="OBJECTIVE_TYPES.includes(questionForm.type)" label="正确答案">

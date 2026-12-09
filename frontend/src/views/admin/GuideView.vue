@@ -73,7 +73,6 @@ function uploadFile(options) {
   const error = validateUploadFile(options.file, ['docx'], '仅支持 Word（.docx）文件')
   if (error) {
     ElMessage.error(error)
-    options.onError(new Error(error))
     return
   }
   const formData = new FormData()
@@ -81,9 +80,9 @@ function uploadFile(options) {
   formData.append('type', 'docx')
   fileApi.upload(formData).then((r) => {
     fileId.value = r.fileId
-    fileName.value = r.fileName
+    fileName.value = (options.file && options.file.name) || r.fileName
     options.onSuccess(r)
-  }).catch(() => options.onError(new Error('上传失败')))
+  }).catch(() => ElMessage.error('上传失败'))
 }
 
 async function onParse() {

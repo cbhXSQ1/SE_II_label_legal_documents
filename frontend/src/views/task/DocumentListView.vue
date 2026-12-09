@@ -110,9 +110,13 @@ async function onUpload() {
     formData.append('file', uploadFile.value)
     formData.append('type', 'DOCUMENT')
     const uploaded = await fileApi.upload(formData)
+    if (!uploadForm.title || !uploadForm.title.trim()) {
+      ElMessage.warning('请填写文书标题')
+      return
+    }
     const payload = { fileId: uploaded.fileId, type: uploadForm.type }
     // 后端 DOC-01 以 fileId+type 为主，标题/案号仅在填写时作为兜底传入
-    if (uploadForm.title) payload.title = uploadForm.title
+    payload.title = uploadForm.title.trim()
     if (uploadForm.caseNo) payload.caseNo = uploadForm.caseNo
     const r = await documentApi.upload(payload)
     if (r.duplicated) {

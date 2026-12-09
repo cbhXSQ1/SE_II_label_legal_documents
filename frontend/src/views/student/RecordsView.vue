@@ -89,7 +89,7 @@ onMounted(load)
   <el-dialog v-model="detailVisible" title="作答差异与反馈" width="min(920px, 94vw)" class="records-detail-dialog">
     <template v-if="detail">
       <p><b>系统反馈：</b>{{ detail.systemFeedback || '—' }}</p>
-      <p><b>教师反馈：</b>{{ detail.teacherFeedback?.content || '教师还没有填写反馈' }}</p>
+      <p><b>教师反馈：</b>{{ detail.teacherFeedback?.content || detail.teacherFeedback?.text || '教师还没有填写反馈' }}</p>
       <p v-if="detail.timing">
         <b>用时：</b>{{ formatDuration(detail.timing.durationSeconds) }}
         <span v-if="detail.timing.startedAt">（开始 {{ formatTime(detail.timing.startedAt) }}，完成 {{ formatTime(detail.timing.completedAt) }}）</span>

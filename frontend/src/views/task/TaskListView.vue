@@ -337,8 +337,8 @@ onMounted(load)
     </div>
   </el-card>
 
-  <el-dialog v-model="createVisible" title="新建任务" width="620px">
-    <el-form label-width="100px">
+  <el-dialog v-model="createVisible" title="新建任务" width="620px" top="4vh">
+    <el-form label-width="100px" @submit.prevent>
       <el-form-item label="任务名称" required><el-input v-model="createForm.name" /></el-form-item>
       <el-form-item label="任务说明"><el-input v-model="createForm.description" type="textarea" /></el-form-item>
       <el-form-item label="流程模板" required>
@@ -398,8 +398,8 @@ onMounted(load)
     </template>
   </el-dialog>
 
-  <el-dialog v-model="editVisible" title="修改任务" width="620px">
-    <el-form label-width="110px">
+  <el-dialog v-model="editVisible" title="修改任务" width="620px" top="4vh">
+    <el-form label-width="110px" @submit.prevent>
       <el-form-item label="任务名称" required>
         <el-input v-model="editForm.name" placeholder="任务名称" />
       </el-form-item>

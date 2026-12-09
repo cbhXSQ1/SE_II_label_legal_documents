@@ -29,7 +29,7 @@ export function createMockAdapter(db) {
   return function adapter(config) {
     return new Promise((resolve, reject) => {
       // 模拟网络延迟
-      setTimeout(() => {
+      setTimeout(async () => {
         try {
           const method = (config.method || 'get').toLowerCase()
           const url = (config.url || '').split('?')[0]
@@ -50,7 +50,7 @@ export function createMockAdapter(db) {
           if (!handler) {
             result = { success: false, message: `接口不存在：${method.toUpperCase()} ${url}`, data: null, allowedActions: [] }
           } else {
-            result = handler(ctx)
+            result = await handler(ctx)
           }
           resolve({ data: result, status: 200, statusText: 'OK', headers: {}, config })
         } catch (e) {

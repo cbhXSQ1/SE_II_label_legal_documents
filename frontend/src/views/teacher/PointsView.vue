@@ -67,9 +67,9 @@ async function onDelete(row) {
     ? `该知识点关联${relation}。删除知识点后这些关联关系会去掉，学习材料和题目保留。是否继续？`
     : '删除后关联的学习材料和题目保留，是否继续？'
   try { await ElMessageBox.confirm(message, '删除知识点', { type: 'warning' }) } catch (e) { return }
-  await teacherApi.deletePoint({ id: row.pointId })
+  await teacherApi.deletePoint({ id: row.pointId || row.id })
   ElMessage.success('已删除')
-  load()
+  await load()
 }
 onMounted(load)
 </script>

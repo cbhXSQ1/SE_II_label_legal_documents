@@ -409,8 +409,26 @@ function documentDetail(ctx, path) {
   if (r.fail) return fail(r.message)
   const doc = ctx.db.documents.find((d) => d.id === path.id)
   if (!doc) return fail('文书不存在')
-  const reasonText = path.id === 'D1' ? ctx.db.D1.reasonText : ctx.db.docSegmentsOf(path.id).map((p) => p[0]).join('')
-  return ok({ ...doc, reasonText, caseInfo: path.id === 'D1' ? ctx.db.D1.caseInfo : null })
+  const reasonText = doc.reasonText != null
+    ? doc.reasonText
+    : (path.id === 'D1' ? ctx.db.D1.reasonText : ctx.db.docSegmentsOf(path.id).map((p) => p[0]).join(''))
+  const caseInfo = doc.caseInfo || (path.id === 'D1' ? ctx.db.D1.caseInfo : null)
+  return ok({ ...doc, reasonText, caseInfo })
+}
+
+function documentSaveCaseInfo(ctx, path) {
+  const r = requireSession(ctx)
+  if (r.fail) return fail(r.message)
+  const doc = ctx.db.documents.find((d) => d.id === path.id)
+  if (!doc) return fail('文书不存在')
+  const payload = (ctx.body && ctx.body.caseInfo) ? ctx.body.caseInfo : (ctx.body || {})
+  const merged = { ...(doc.caseInfo || (path.id === 'D1' ? ctx.db.D1.caseInfo : {})), ...payload }
+  doc.caseInfo = merged
+  if (path.id === 'D1' && ctx.db.D1) {
+    ctx.db.D1.caseInfo = merged
+  }
+  if (merged.caseNo) doc.caseNo = merged.caseNo
+  return ok(null)
 }
 
 // —— 标注 ——
@@ -1582,8 +1600,8 @@ function teacherFeedback(ctx) {
   if (existing && existing.text === content && Number(a.score) === Number(existing.score)) {
     return ok(null)
   }
-  const time = '2026-09-22 21:05'
-  a.teacherFeedback = { teacher: r.session.name, time, text: content, score: Number(a.score) }
+  const time = now()
+  a.teacherFeedback = { teacher: r.session.name, time, content, text: content, score: Number(a.score) }
   a.status = '已批改'
   ctx.db.notifications = ctx.db.notifications || []
   ctx.db.notifications.push({
@@ -1735,8 +1753,34 @@ function studentExerciseDetail(ctx, path) {
 function studentAnswerSubmit(ctx) {
   const r = requireSession(ctx)
   if (r.fail) return fail(r.message)
+  const body = ctx.body || {}
+  const exercise = (ctx.db.exercises || []).find((e) => e.id === body.exerciseId)
+  const submittedAnswers = Array.isArray(body.answers) ? body.answers : []
+  const items = submittedAnswers.map((ans) => {
+    const q = (ctx.db.questions || []).find((x) => x.id === ans.questionId || x.questionId === ans.questionId)
+    return {
+      questionId: ans.questionId,
+      type: (q && q.type) || '单选',
+      stem: (q && q.stem) || ans.questionId,
+      answer: ans.content,
+      score: 90,
+      differences: [],
+      questionVersion: (q && q.version) || 1
+    }
+  })
   const id = 'a' + (ctx.db.answers.length + 1)
-  ctx.db.answers.push({ id, studentId: r.session.accountId, exerciseId: (ctx.body || {}).exerciseId, score: 90, status: '待教师批改', submittedAt: '2026-09-22 20:18', differences: [], systemFeedback: '自动比对完成', teacherFeedback: null })
+  ctx.db.answers.push({
+    id,
+    studentId: r.session.accountId,
+    exerciseId: body.exerciseId || (exercise && exercise.id) || 'e1',
+    score: 90,
+    status: '待教师批改',
+    submittedAt: now(),
+    items,
+    differences: [],
+    systemFeedback: '自动比对完成',
+    teacherFeedback: null
+  })
   return ok({ answerId: id, score: 90, status: '待教师批改', differences: [], systemFeedback: '自动比对完成' })
 }
 function studentAnswerDraft(ctx) {
@@ -1744,7 +1788,7 @@ function studentAnswerDraft(ctx) {
   if (r.fail) return fail(r.message)
   ctx.db.studentDrafts = ctx.db.studentDrafts || {}
   ctx.db.studentDrafts[r.session.accountId + ':' + (ctx.body || {}).exerciseId] = (ctx.body || {}).answers || []
-  return ok({ savedAt: '2026-09-22 19:00' })
+  return ok({ savedAt: now() })
 }
 function studentAnswerDraftGet(ctx) {
   const r = requireSession(ctx)
@@ -1752,34 +1796,64 @@ function studentAnswerDraftGet(ctx) {
   ctx.db.studentDrafts = ctx.db.studentDrafts || {}
   const key = r.session.accountId + ':' + ((ctx.query || {}).exerciseId || '')
   const answers = ctx.db.studentDrafts[key] || []
-  return ok({ answers, savedAt: answers.length ? '2026-09-22 19:00' : null })
+  return ok({ answers, savedAt: answers.length ? now() : null })
 }
 function studentAnswers(ctx) {
   const r = requireSession(ctx)
   if (r.fail) return fail(r.message)
   return ok({ answers: ctx.db.answers.filter((a) => a.studentId === r.session.accountId) })
 }
+function normalizeDiffItem(d) {
+  return {
+    type: d.type || d.dimension || d.kind || '差异',
+    object: d.object || d.target || '',
+    valueA: d.valueA ?? d.standard ?? d.a ?? '',
+    valueB: d.valueB ?? d.student ?? d.b ?? '',
+    note: d.note || d.desc || ''
+  }
+}
 function studentAnswerDetail(ctx, path) {
   const r = requireSession(ctx)
   if (r.fail) return fail(r.message)
   const a = ctx.db.answers.find((x) => x.id === path.id || x.answerId === path.id)
   if (!a) return fail('作答记录不存在')
-  const items = (a.items || []).map((item) => ({
+  const normalizedDiffs = (a.differences || []).map(normalizeDiffItem)
+  let rawItems = a.items || []
+  if (!rawItems.length) {
+    const ex = (ctx.db.exercises || []).find((e) => e.id === a.exerciseId)
+    const qids = (ex && ex.questionIds) || []
+    rawItems = qids.map((qid) => {
+      const q = (ctx.db.questions || []).find((x) => x.id === qid)
+      return {
+        questionId: qid,
+        type: (q && q.type) || '单选',
+        stem: (q && q.stem) || qid,
+        answer: (q && q.options && q.options[1]) || '已作答',
+        score: a.score,
+        differences: normalizedDiffs,
+        questionVersion: (q && q.version) || 1
+      }
+    })
+  }
+  const items = rawItems.map((item) => ({
     questionId: item.questionId,
     type: item.type || '单选',
     stem: item.stem || '',
     answer: item.answer,
     score: item.score,
-    differences: item.differences || [],
+    differences: (item.differences || []).map(normalizeDiffItem),
     questionVersion: item.questionVersion || 0,
     standardAnswer: null
   }))
+  const tf = a.teacherFeedback
+    ? { ...a.teacherFeedback, content: a.teacherFeedback.content || a.teacherFeedback.text || '' }
+    : null
   return ok({
     answer: a,
     items,
-    differences: a.differences || [],
+    differences: normalizedDiffs,
     systemFeedback: a.systemFeedback,
-    teacherFeedback: a.teacherFeedback,
+    teacherFeedback: tf,
     timing: a.timing || null
   })
 }
@@ -1825,7 +1899,34 @@ function studentLearning(ctx) {
 function teachingAdminImport(ctx) {
   const r = requireSession(ctx)
   if (r.fail) return fail(r.message)
-  return ok({ importId: 'im' + Date.now(), classCount: 1, studentCount: 2, duplicateStudentNos: [], missingRows: [], unmatchedTeachers: [] })
+  ctx.db.classes = ctx.db.classes || []
+  ctx.db.classMembers = ctx.db.classMembers || []
+  const cls = ctx.db.classes[0] || { id: 'c1', code: 'LAW-2501', name: '法学2501班', term: '2026-2027-1', teacherId: 'u2', studentCount: 0 }
+  if (!ctx.db.classes.length) ctx.db.classes.push(cls)
+  const rows = [
+    { studentNo: '2026001', name: '张三' },
+    { studentNo: '2026002', name: '李四' }
+  ]
+  for (const row of rows) {
+    let acc = ctx.db.accounts.find((a) => a.account === row.studentNo || a.name === row.name)
+    if (!acc) {
+      acc = {
+        id: 'u_imp_' + row.studentNo,
+        account: row.studentNo,
+        password: '123456',
+        name: row.name,
+        unit: '法学院',
+        status: 'ENABLED',
+        roles: ['STUDENT']
+      }
+      ctx.db.accounts.push(acc)
+    }
+    if (!ctx.db.classMembers.some((m) => m.classId === cls.id && m.studentId === acc.id)) {
+      ctx.db.classMembers.push({ classId: cls.id, studentId: acc.id, studentNo: row.studentNo, joinedAt: now(), status: '在班' })
+    }
+  }
+  cls.studentCount = ctx.db.classMembers.filter((m) => m.classId === cls.id).length
+  return ok({ importId: 'im' + Date.now(), classCount: 1, studentCount: rows.length, duplicateStudentNos: [], missingRows: [], unmatchedTeachers: [] })
 }
 function teachingAdminPreview(ctx) {
   const r = requireSession(ctx)
@@ -1864,7 +1965,15 @@ function teachingAdminClasses(ctx) {
 function teachingAdminAccounts(ctx) {
   const r = requireSession(ctx)
   if (r.fail) return fail(r.message)
-  const list = ctx.db.accounts.filter((a) => a.roles.some((role) => role === 'TEACHER' || role === 'STUDENT')).map((a) => ({ id: a.id, account: a.account, name: a.name, identity: a.roles[0], status: a.status, className: '法学2501班' }))
+  const members = ctx.db.classMembers || []
+  const classes = ctx.db.classes || []
+  const list = ctx.db.accounts
+    .filter((a) => a.roles.some((role) => role === 'TEACHER' || role === 'STUDENT'))
+    .map((a) => {
+      const m = members.find((cm) => cm.studentId === a.id)
+      const cls = m ? classes.find((c) => c.id === m.classId) : classes.find((c) => c.teacherId === a.id)
+      return { id: a.id, account: a.account, name: a.name, identity: a.roles[0], status: a.status, className: cls ? cls.name : '法学2501班' }
+    })
   return ok(page(list))
 }
 function teachingAdminApplications(ctx) {
@@ -1927,6 +2036,7 @@ const routes = [
   ['get', '/document/list', documentList],
   ['post', '/document/upload', uploadDocument],
   ['get', '/document/:id', documentDetail],
+  ['post', '/document/:id/case-info', documentSaveCaseInfo],
   ['get', '/annotation/guide', taskGuide],
   ['post', '/annotation/confirm-guide', confirmGuide],
   ['get', '/annotation/load', loadAnnotation],
@@ -2028,6 +2138,7 @@ const ROLE_MAP = {
   // 文书
   '/document/list': ['TASK_MANAGER', 'TEACHER'], '/document/upload': ['TASK_MANAGER', 'TEACHER'],
   '/document/:id': ['TASK_MANAGER', 'TEACHER', 'ANNOTATOR', 'ARBITER'],
+  '/document/:id/case-info': ['TASK_MANAGER', 'TEACHER', 'ADMIN'],
   // 标注
   '/annotation/guide': ['ANNOTATOR', 'TASK_MANAGER', 'ARBITER'], '/annotation/confirm-guide': ['ANNOTATOR'],
   '/annotation/load': ['ANNOTATOR', 'ARBITER'], '/annotation/draft': ['ANNOTATOR'], '/annotation/submit': ['ANNOTATOR'],

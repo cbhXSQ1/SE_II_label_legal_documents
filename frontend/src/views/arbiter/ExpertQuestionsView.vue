@@ -33,7 +33,10 @@ function statusTag(status) {
 }
 function replyText(row) {
   if (!row) return '—'
-  const merged = [row.replyContent, row.conclusion, row.reason]
+  if (row.replyContent != null && String(row.replyContent).trim() !== '') {
+    return String(row.replyContent).trim()
+  }
+  const merged = [row.conclusion, row.reason]
     .filter((value) => value != null && String(value).trim() !== '')
     .join('；')
   return merged || '—'
