@@ -212,16 +212,21 @@ const seed = {
       { version: 'v1.1', importedAt: '2026-04-14 00:00', operator: '李管理', scope: '全部任务', status: 'ACTIVE' }
     ],
     parsed: JSON.parse(JSON.stringify(DEFAULT_GUIDE_CONTENT)),
+    // 指南解析内容按版本保存：导入新版本时只覆盖对应版本，任务读取时取 task.guide 对应版本。
+    parsedByVersion: {
+      'v1.1': JSON.parse(JSON.stringify(DEFAULT_GUIDE_CONTENT)),
+      'v1.2': JSON.parse(JSON.stringify(DEFAULT_GUIDE_CONTENT))
+    },
     history: [
       { version: 'v1.1', date: '2026-04-14', operator: '李管理', note: '初版试用' },
       { version: 'v1.2', date: '2026-09-18', operator: '李管理', note: '六类非论证成分、SM-C 调整、图示规范' }
     ]
   },
   tasks: [
-    { id: 'T1', name: '劳务合同纠纷标注（第一期）', guide: 'v1.2', documentId: 'D1', annotators: ['刘标注', '陈标注'], annotatorIds: ['u3', 'u4'], arbiter: '王仲裁', arbiterId: 'u6', managerId: 'u8', due: '2026-10-15', status: 'PUBLISHED', teaching: false, publishedAt: '2026-09-20 09:30:00', workflow: { template: 'FULL', cuttingRequired: true, structuredRequired: true, diagramReviewRequired: true, arbitrationRequired: true } },
-    { id: 'T2', name: '买卖合同纠纷标注', guide: 'v1.2', documentId: 'D4', annotators: ['刘标注', '陈标注'], annotatorIds: ['u3', 'u4'], arbiter: '王仲裁', arbiterId: 'u6', managerId: 'u8', due: '2026-09-30', status: 'STRUCTURED_PENDING', teaching: false, publishedAt: '2026-09-15 10:00:00', workflow: { template: 'DIRECT_STRUCTURED', cuttingRequired: false, structuredRequired: true, diagramReviewRequired: true, arbitrationRequired: true } },
-    { id: 'T3', name: '租赁合同纠纷标注', guide: 'v1.1', documentId: 'D6', annotators: ['刘标注', '陈标注'], annotatorIds: ['u3', 'u4'], arbiter: '王仲裁', arbiterId: 'u6', managerId: 'u8', due: '2026-09-10', status: 'CONFIRMED', teaching: false, publishedAt: '2026-09-01 08:45:00', workflow: { template: 'LIGHT', cuttingRequired: true, structuredRequired: true, diagramReviewRequired: false, arbitrationRequired: true } },
-    { id: 'T4', name: '教学练习：文书一标准样例', guide: 'v1.2', documentId: 'D10', annotators: ['张三'], annotatorIds: ['u5'], arbiter: '赵老师', arbiterId: 'u2', managerId: 'u2', due: '', status: 'PUBLISHED', teaching: true, publishedAt: '2026-09-18 14:00:00', workflow: { template: 'LIGHT', cuttingRequired: true, structuredRequired: true, diagramReviewRequired: false, arbitrationRequired: false } }
+    { id: 'T1', name: '劳务合同纠纷标注（第一期）', guide: 'v1.2', documentId: 'D1', annotators: ['刘标注', '陈标注'], annotatorIds: ['u3', 'u4'], arbiter: '王仲裁', arbiterId: 'u6', managerId: 'u8', due: '2027-01-15 23:59:00', status: 'PUBLISHED', teaching: false, publishedAt: '2026-09-20 09:30:00', workflow: { template: 'FULL', cuttingRequired: true, structuredRequired: true, diagramReviewRequired: true, arbitrationRequired: true } },
+    { id: 'T2', name: '买卖合同纠纷标注', guide: 'v1.2', documentId: 'D4', annotators: ['刘标注', '陈标注'], annotatorIds: ['u3', 'u4'], arbiter: '王仲裁', arbiterId: 'u6', managerId: 'u8', due: '2027-02-15 23:59:00', status: 'STRUCTURED_PENDING', teaching: false, publishedAt: '2026-09-15 10:00:00', workflow: { template: 'DIRECT_STRUCTURED', cuttingRequired: false, structuredRequired: true, diagramReviewRequired: true, arbitrationRequired: true } },
+    { id: 'T3', name: '租赁合同纠纷标注', guide: 'v1.1', documentId: 'D6', annotators: ['刘标注', '陈标注'], annotatorIds: ['u3', 'u4'], arbiter: '王仲裁', arbiterId: 'u6', managerId: 'u8', due: '2026-11-30 23:59:00', status: 'CONFIRMED', teaching: false, publishedAt: '2026-09-01 08:45:00', workflow: { template: 'LIGHT', cuttingRequired: true, structuredRequired: true, diagramReviewRequired: false, arbitrationRequired: true } },
+    { id: 'T4', name: '教学练习：文书一标准样例', guide: 'v1.2', documentId: 'D10', annotators: ['张三'], annotatorIds: ['u5'], arbiter: '赵老师', arbiterId: 'u2', managerId: 'u2', due: '2027-06-30 23:59:00', status: 'PUBLISHED', teaching: true, publishedAt: '2026-09-18 14:00:00', workflow: { template: 'LIGHT', cuttingRequired: true, structuredRequired: true, diagramReviewRequired: false, arbitrationRequired: false } }
   ],
   documents: [
     { id: 'D1', taskId: 'T1', title: '余某、徐某劳务合同纠纷民事一审民事判决书', caseNo: '(2023)苏0106民初18909号', type: '原始判决书' },
@@ -297,7 +302,7 @@ const seed = {
     { id: 'kp3', teacherId: 'u2', name: '文本切割', category: '文本切割', description: '按句号/分号/逗号切分', difficulty: '易', materialCount: 0, questionCount: 1 }
   ],
   materials: [
-    { id: 'm1', teacherId: 'u2', title: '指南讲解：命题要素', type: '指南讲解', guideVersion: 'v1.2', points: ['kp1'], classId: 'c1', status: '已发布', publishedAt: '2026-09-20 10:00' }
+    { id: 'm1', materialId: 'm1', teacherId: 'u2', title: '指南讲解：命题要素', type: '指南讲解', guideVersion: 'v1.2', points: ['kp1'], pointIds: ['kp1'], classId: 'c1', content: '', fileId: '', status: '已发布', publishedAt: '2026-09-20 10:00' }
   ],
   questions: [
     { id: 'q1', classId: 'c1', teacherId: 'u2', type: '单选', stem: '“应当理解为”最可能对应哪一标签？', difficulty: '中', points: ['kp1'], options: ['GM-L 法律条文', 'GM-I 法律解释', 'GM-U 习惯与行业惯例'], answer: 1, version: 1, status: '已发布' },
@@ -310,10 +315,17 @@ const seed = {
     { id: 'a1', studentId: 'u5', exerciseId: 'e1', score: 87.5, status: '已批改', submittedAt: '2026-09-22 20:18', differences: [{ dimension: '标签选择', object: 'P4', standard: 'SM', student: 'SF', note: '类型不一致' }], systemFeedback: '整体良好', teacherFeedback: { teacher: '赵老师', time: '2026-09-22 21:05', text: '注意道义概念是规范判断标志' } }
   ],
   classes: [
-    { id: 'c1', code: 'LAW-2501', name: '法学2501班', term: '2026-2027-1', teacherId: 'u2', studentCount: 1 }
+    { id: 'c1', classId: 'c1', code: 'LAW-2501', classCode: 'LAW-2501', name: '法学2501班', term: '2026-2027-1', teacherId: 'u2', studentCount: 1 }
   ],
   classMembers: [
     { classId: 'c1', studentId: 'u5', studentNo: '20250001', joinedAt: '2026-09-01', status: '在班' }
+  ],
+  // 已确认任务对应的统一切分（演示数据）
+  unifiedCuts: [
+    { taskId: 'T3', documentId: 'D6', round: 'CUTTING', sourceAnnotatorId: 'u3', createdAt: '2026-09-05 10:00:00' },
+    { taskId: 'T3', documentId: 'D7', round: 'CUTTING', sourceAnnotatorId: 'u3', createdAt: '2026-09-05 10:00:00' },
+    { taskId: 'T3', documentId: 'D8', round: 'CUTTING', sourceAnnotatorId: 'u3', createdAt: '2026-09-05 10:00:00' },
+    { taskId: 'T3', documentId: 'D9', round: 'CUTTING', sourceAnnotatorId: 'u3', createdAt: '2026-09-05 10:00:00' }
   ]
 }
 
@@ -344,9 +356,19 @@ const db = {
   answers: seed.answers,
   classes: seed.classes,
   classMembers: seed.classMembers,
+  unifiedCuts: seed.unifiedCuts,
   annotations,
   guideReadings: {},
   materialReadings: {},
+  // 运行时新增状态：冲突集合、图示审查记录、上传文件、导入去重指纹等
+  conflictSets: {},
+  diagramReviews: {},
+  uploadedFiles: {},
+  importedFiles: [],
+  importedFingerprints: [],
+  studentDrafts: {},
+  teacherThresholds: {},
+  importRecords: {},
   session: getSession() || null,
   docSegmentsOf,
   buildAnnotation,
@@ -394,7 +416,18 @@ export function requireSession(ctx) {
   if (!s || !cred || cred !== s.credential) {
     return { fail: true, message: '登录已失效，请重新登录' }
   }
-  return { fail: false, session: s, account: currentAccount(ctx.db) }
+  const account = currentAccount(ctx.db)
+  if (!account) {
+    return { fail: true, message: '账号不存在' }
+  }
+  if (account.status !== 'ENABLED') {
+    return { fail: true, message: '账号已停用，请联系管理员' }
+  }
+  // 管理员可能在会话存续期间收回身份，必须每次校验账号当前角色。
+  if (s.identity && !account.roles.includes(s.identity)) {
+    return { fail: true, message: '当前账号已失去该身份，请重新登录' }
+  }
+  return { fail: false, session: s, account }
 }
 
 let _db = null

@@ -16,7 +16,13 @@ function parseBody(data) {
   if (typeof FormData !== 'undefined' && data instanceof FormData) {
     const body = {}
     data.forEach((value, key) => {
-      body[key] = value && typeof value === 'object' && 'name' in value ? value.name : value
+      // File/Blob 需要保留原始内容，Mock 层才能解析上传的 XLSX / ZIP；
+      // 其余对象（例如 { name } 形式）仍降级为文件名，保持旧契约。
+      if (typeof Blob !== 'undefined' && value instanceof Blob) {
+        body[key] = value
+      } else {
+        body[key] = value && typeof value === 'object' && 'name' in value ? value.name : value
+      }
     })
     return body
   }
@@ -51,6 +57,17 @@ export function createMockAdapter(db) {
             result = { success: false, message: `接口不存在：${method.toUpperCase()} ${url}`, data: null, allowedActions: [] }
           } else {
             result = await handler(ctx)
+          }
+          // 文件下载等接口需要返回原始内容（Blob/文本），不能包装成 AppResult 后被拦截器解包。
+          if (result && result.__mockRaw) {
+            resolve({
+              data: result.body,
+              status: result.status || 200,
+              statusText: 'OK',
+              headers: result.headers || {},
+              config
+            })
+            return
           }
           resolve({ data: result, status: 200, statusText: 'OK', headers: {}, config })
         } catch (e) {
