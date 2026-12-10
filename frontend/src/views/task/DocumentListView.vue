@@ -133,24 +133,22 @@ async function openDetail(row) {
   detailVisible.value = true
 }
 
-// 未引用文书直接删除；已被任务引用的文书后端会作废并保留历史标注
+// 统一为“删除”：未引用文书物理删除；已被任务引用的文书由后端归档并隐藏，保留历史
 async function onRemoveDocument(row) {
   if (removingId.value) return
-  const inUse = !!row.taskId
-  const actionText = inUse ? '作废' : '删除'
   try {
     await ElMessageBox.confirm(
-      inUse
-        ? `文书「${row.title}」已被任务引用，将执行作废处理并保留历史标注数据，确认继续？`
+      row.taskId
+        ? `文书「${row.title}」已被任务引用，删除后将保留历史标注并从列表隐藏。确认继续？`
         : `确认删除文书「${row.title}」？删除后不可恢复。`,
-      actionText + '文书',
-      { type: 'warning', confirmButtonText: actionText, cancelButtonText: '取消' }
+      '删除文书',
+      { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' }
     )
   } catch (e) { return }
   removingId.value = row.id
   try {
-    await documentApi.remove(row.id, { reason: `任务管理者${actionText}文书` })
-    ElMessage.success(`文书已${actionText}`)
+    await documentApi.remove(row.id, { reason: '任务管理者删除文书' })
+    ElMessage.success('文书已删除')
     if (docs.value.length === 1 && page.value > 1) page.value -= 1
     load()
   } catch (e) { /* 拦截器已提示 */ } finally {
@@ -223,15 +221,6 @@ onMounted(load)
         <template #default="{ row }">
           <el-button link type="primary" size="small" @click="openDetail(row)">查看</el-button>
           <el-button
-            v-if="row.taskId"
-            link
-            type="warning"
-            size="small"
-            :loading="removingId === row.id"
-            @click="onRemoveDocument(row)"
-          >作废</el-button>
-          <el-button
-            v-else
             link
             type="danger"
             size="small"

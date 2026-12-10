@@ -70,7 +70,7 @@ describe('mock 鉴权与新增契约', () => {
     expect(denied.message).toContain('作答')
   })
 
-  it('已引用文书作废后从列表隐藏', () => {
+  it('已引用文书删除后从列表隐藏', () => {
     const manager = { accountId: 'u8', identity: 'TASK_MANAGER', name: '钱任务' }
     const before = call('get', '/document/list', {
       session: manager,

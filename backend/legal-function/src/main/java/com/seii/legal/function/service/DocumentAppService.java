@@ -237,7 +237,7 @@ public class DocumentAppService {
             String reason = command == null || command.reason() == null
                     ? "" : command.reason().trim();
             documentRepository.archive(documentId, auth.user().accountId(),
-                    reason.isBlank() ? "文书已作废" : reason, LocalDateTime.now());
+                    reason.isBlank() ? "文书已删除（归档）" : reason, LocalDateTime.now());
             return AppResult.ok(null, List.of("查看文书列表"));
         }
         documentRepository.delete(documentId);

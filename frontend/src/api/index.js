@@ -29,7 +29,7 @@ export const documentApi = {
   upload: (payload) => request.post('/document/upload', payload),
   detail: (documentId) => request.get(`/document/${documentId}`),
   saveCaseInfo: (documentId, payload) => request.post(`/document/${documentId}/case-info`, payload),
-  // 未引用文书直接删除；已被任务引用的文书由后端作废（保留历史标注）
+  // 统一删除：未引用文书物理删除，已引用文书由后端归档并保留历史
   remove: (documentId, payload = {}) => request.post(`/document/${documentId}/delete`, payload)
 }
 
