@@ -11,7 +11,7 @@ import {
   STRUCTURED_STATUSES
 } from '@/utils/tasks'
 import { TASK_STATUS } from '@/utils/dict'
-import { percent } from '@/utils/format'
+import { percent, fmtDateTime } from '@/utils/format'
 import IntervalDiffTable from '@/components/IntervalDiffTable.vue'
 
 const route = useRoute()
@@ -40,12 +40,71 @@ const selectedAnnotatorId = ref('')
 const reason = ref('')
 const submitting = ref(false)
 const experts = ref([])
+const expertQuestions = ref([])
+const expertLoading = ref(false)
+const expertReplyId = ref('')
 const expertForm = reactive({
   expertId: '',
   guideClause: '',
   conflictLabel: '',
   annotatorResults: '',
   note: ''
+})
+
+const QUESTION_STATUS_LABEL = {
+  PENDING: '待回复',
+  REPLIED: '已回复',
+  NEED_MORE: '需要补充信息',
+  UNANSWERABLE: '无法判断'
+}
+const QUESTION_STATUS_TAG = {
+  PENDING: 'warning',
+  REPLIED: 'success',
+  NEED_MORE: 'info',
+  UNANSWERABLE: 'danger'
+}
+function questionStatus(q) {
+  return String(q?.status || '').toUpperCase()
+}
+function isReplied(q) {
+  if (!q) return false
+  if (questionStatus(q) === 'REPLIED') return true
+  if (q.repliedAt) return true
+  return String(q.replyContent ?? '').trim() !== ''
+}
+function questionIdOf(q) {
+  return q?.questionId || q?.id || ''
+}
+function replyIdOf(q) {
+  // 优先使用后端返回的回复编号；旧后端只回问题编号时退化为按问题关联
+  return q?.replyId || q?.expertReplyId || questionIdOf(q)
+}
+function questionContent(q) {
+  return q?.content || [q?.guideClause, q?.annotatorResults].filter(Boolean).join('；') || '—'
+}
+function replyContent(q) {
+  const text = String(q?.replyContent ?? '').trim()
+  if (text) return text
+  return [q?.conclusion, q?.reason].filter((v) => v != null && String(v).trim() !== '').join('；') || ''
+}
+// 每个冲突只保留最新一条问题（已回复优先），用于裁定弹窗展示与 expertReplyId 关联
+const questionsByConflict = computed(() => {
+  const map = new Map()
+  for (const q of expertQuestions.value) {
+    const key = q?.conflictId
+    if (!key) continue
+    const existing = map.get(key)
+    if (!existing) { map.set(key, q); continue }
+    if (isReplied(q) && !isReplied(existing)) { map.set(key, q); continue }
+    if (isReplied(q) === isReplied(existing) && String(q.repliedAt || q.askedAt || '') > String(existing.repliedAt || existing.askedAt || '')) {
+      map.set(key, q)
+    }
+  }
+  return map
+})
+const currentExpertQuestion = computed(() => {
+  if (!current.value?.conflictId) return null
+  return questionsByConflict.value.get(current.value.conflictId) || null
 })
 
 const readOnly = computed(() => taskInfo.value?.status === 'CONFIRMED')
@@ -119,6 +178,24 @@ async function loadExperts() {
     experts.value = (res?.users || []).filter((u) => !u.identity || u.identity === 'EXPERT')
   } catch (e) {
     experts.value = []
+  }
+}
+
+// 仲裁员按 taskId 查询本任务的专家问题与回复
+async function loadExpertQuestions() {
+  if (!taskId.value) {
+    expertQuestions.value = []
+    return
+  }
+  expertLoading.value = true
+  try {
+    const res = await adjudicationApi.expertQuestionsOfTask(taskId.value, { silent: true })
+    const list = Array.isArray(res) ? res : (res?.records || res?.questions || res?.items || [])
+    expertQuestions.value = Array.isArray(list) ? list.filter(Boolean) : []
+  } catch (e) {
+    expertQuestions.value = []
+  } finally {
+    expertLoading.value = false
   }
 }
 
@@ -198,7 +275,7 @@ async function load() {
     }
     data.value = emptyData()
     loading.value = false
-    await loadConflicts(epoch)
+    await Promise.all([loadConflicts(epoch), loadExpertQuestions()])
   } catch (e) {
     if (epoch !== taskEpoch) return
     invalid('任务/文书不存在或缺少参数')
@@ -244,7 +321,7 @@ function onRoundChange() {
   loadConflicts()
 }
 
-function openRow(row, nextMode) {
+function openRow(row, nextMode, options = {}) {
   if (readOnly.value || !stageReady.value) {
     ElMessage.warning(readOnly.value ? '任务已确认，当前为只读状态，不能继续裁定冲突' : '任务尚未进入裁定阶段')
     return
@@ -252,6 +329,10 @@ function openRow(row, nextMode) {
   current.value = row
   mode.value = nextMode
   reason.value = ''
+  // 存在专家回复时自动带上 expertReplyId，允许专家回复后重新裁定
+  const replied = questionsByConflict.value.get(row.conflictId)
+  expertReplyId.value = options.expertReplyId
+    || (replied && isReplied(replied) ? replyIdOf(replied) : '')
   const preferred = (row.values || []).find((item) => item.covered !== false && adoptValue(item))
     || (row.values || [])[0]
   selectedAnnotatorId.value = preferred?.annotatorId || ''
@@ -265,12 +346,27 @@ function openRow(row, nextMode) {
   decideVisible.value = true
 }
 
-function openDecide(row) {
-  openRow(row, 'adopt')
+function openDecide(row, options = {}) {
+  openRow(row, 'adopt', options)
 }
 
 function openExpert(row) {
+  const existing = questionsByConflict.value.get(row.conflictId)
+  if (existing && !isReplied(existing)) {
+    ElMessage.info('该冲突已有待回复的专家问题，请等待专家回复后再重新裁定')
+    return
+  }
   openRow(row, 'expert')
+}
+
+// 专家回复后，从问题列表直接回到对应冲突重新裁定
+function reDecideFromQuestion(question) {
+  const row = (data.value.conflicts || []).find((item) => item.conflictId === question?.conflictId)
+  if (!row) {
+    ElMessage.info('未找到对应冲突，可能已处理或不在当前轮次')
+    return
+  }
+  openDecide(row, { expertReplyId: replyIdOf(question) })
 }
 
 function onSubmit() {
@@ -310,7 +406,8 @@ async function onDecide() {
       valueA: result,
       method: `选择 ${name}`,
       result,
-      reason: reason.value.trim()
+      reason: reason.value.trim(),
+      ...(expertReplyId.value ? { expertReplyId: expertReplyId.value } : {})
     })
     decideVisible.value = false
     ElMessage.success('已保存裁定结果')
@@ -345,6 +442,10 @@ async function onAskExpert() {
   }
   submitting.value = true
   try {
+    // 裁定理由是必填项：既单独提交，也并入备注，兼容尚未新增 reason 字段的后端
+    const noteWithReason = [String(expertForm.note || '').trim(), `裁定理由：${reason.value.trim()}`]
+      .filter(Boolean)
+      .join('\n')
     await adjudicationApi.expertQuestion({
       taskId: taskId.value,
       conflictId: current.value.conflictId,
@@ -352,22 +453,14 @@ async function onAskExpert() {
       conflictLabel,
       annotatorResults: expertForm.annotatorResults,
       expertId: expertForm.expertId,
-      note: expertForm.note
+      note: noteWithReason,
+      // 裁定理由仍必填，随问题一并留档
+      reason: reason.value.trim()
     })
-    // 问题创建成功后再标记冲突，保证不会出现没有专家问题的“提交专家”裁定记录。
-    try {
-      await adjudicationApi.decide({
-        ...baseDecidePayload(current.value),
-        method: '提交专家',
-        result: '已提交领域专家',
-        reason: reason.value.trim()
-      })
-    } catch (decideError) {
-      ElMessage.warning('专家问题已创建，但冲突状态更新失败，请刷新后确认')
-    }
+    // 只创建专家问题，不再调用 decide：冲突保持未裁定，等专家回复后再裁定
     decideVisible.value = false
-    ElMessage.success('已提交领域专家')
-    await loadConflicts()
+    ElMessage.success('已提交领域专家，回复后可重新裁定')
+    await Promise.all([loadConflicts(), loadExpertQuestions()])
   } catch (e) {
     // 拦截器已提示
   } finally {
@@ -471,6 +564,56 @@ watch([taskId, documentId], load)
         @expert="openExpert"
       />
     </el-card>
+
+    <el-card shadow="never" v-loading="expertLoading">
+      <template #header>
+        <div class="head">
+          <span class="title">本任务专家问题</span>
+          <span class="stat">
+            共 {{ expertQuestions.length }} 条
+            <el-button link type="primary" size="small" :loading="expertLoading" @click="loadExpertQuestions">刷新</el-button>
+          </span>
+        </div>
+      </template>
+      <el-empty v-if="!expertQuestions.length" description="暂无专家问题" />
+      <el-table v-else :data="expertQuestions" size="small" empty-text="暂无专家问题">
+        <el-table-column label="冲突" width="130">
+          <template #default="{ row }">{{ row.conflictLabel || row.conflictId || '—' }}</template>
+        </el-table-column>
+        <el-table-column label="问题" min-width="200">
+          <template #default="{ row }">{{ questionContent(row) }}</template>
+        </el-table-column>
+        <el-table-column label="回复" min-width="200">
+          <template #default="{ row }">
+            <span v-if="replyContent(row)">{{ replyContent(row) }}</span>
+            <span v-else class="muted">尚未回复</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="状态" width="110">
+          <template #default="{ row }">
+            <el-tag size="small" :type="QUESTION_STATUS_TAG[questionStatus(row)] || 'info'">
+              {{ QUESTION_STATUS_LABEL[questionStatus(row)] || row.status || '—' }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="回复时间" width="150">
+          <template #default="{ row }">{{ fmtDateTime(row.repliedAt) || '—' }}</template>
+        </el-table-column>
+        <el-table-column label="操作" width="120">
+          <template #default="{ row }">
+            <el-button
+              v-if="isReplied(row)"
+              type="primary"
+              link
+              size="small"
+              :disabled="readOnly || !stageReady"
+              @click="reDecideFromQuestion(row)"
+            >重新裁定</el-button>
+            <span v-else class="muted">等待专家</span>
+          </template>
+        </el-table-column>
+      </el-table>
+    </el-card>
   </div>
 
   <el-dialog v-model="decideVisible" title="裁定区间差异" width="620px" top="6vh">
@@ -480,6 +623,20 @@ watch([taskId, documentId], load)
         <div class="dialog-range">[{{ current.start }}, {{ current.end }})</div>
         <div class="dialog-label">原文</div>
         <div class="dialog-text">{{ current.text || '（无原文）' }}</div>
+      </div>
+      <div v-if="currentExpertQuestion" class="dialog-block expert-block">
+        <div class="dialog-label">
+          专家问题
+          <el-tag size="small" :type="QUESTION_STATUS_TAG[questionStatus(currentExpertQuestion)] || 'info'">
+            {{ QUESTION_STATUS_LABEL[questionStatus(currentExpertQuestion)] || currentExpertQuestion.status || '—' }}
+          </el-tag>
+          <el-tag v-if="expertReplyId" size="small" type="success">引用专家回复</el-tag>
+        </div>
+        <div class="dialog-text muted-text">{{ questionContent(currentExpertQuestion) }}</div>
+        <div v-if="replyContent(currentExpertQuestion)" class="expert-answer">
+          <b>专家回复：</b>{{ replyContent(currentExpertQuestion) }}
+        </div>
+        <div v-else class="hint">专家尚未回复，可先按现有标注裁定，或等待回复后重新裁定</div>
       </div>
       <el-form label-width="90px">
         <el-form-item label="处理方式">
@@ -585,5 +742,9 @@ watch([taskId, documentId], load)
 .radio-detail { color: #909399; font-size: 12px; }
 .muted { color: #909399; font-size: 12px; }
 .hint { color: #e6a23c; font-size: 12px; }
+.expert-block { padding: 8px 10px; background: #f5f7fa; border-radius: 6px; }
+.expert-block .dialog-label { display: flex; align-items: center; gap: 8px; }
+.muted-text { color: #606266; }
+.expert-answer { margin-top: 6px; color: #303133; font-size: 13px; line-height: 1.7; word-break: break-all; }
 .mb { margin-bottom: 12px; }
 </style>

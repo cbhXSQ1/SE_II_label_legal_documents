@@ -1,5 +1,5 @@
 <script setup>
-import { ref, reactive, computed, onMounted, watch } from 'vue'
+import { ref, reactive, computed, onMounted, onUnmounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { documentApi, annotationApi, taskApi, adjudicationApi } from '@/api'
@@ -11,6 +11,7 @@ import {
   guideTypeName,
   guideRelationName
 } from '@/utils/guide'
+import { normalizeWorkflow } from '@/utils/workflow'
 import ArgumentDiagram from '@/components/ArgumentDiagram.vue'
 
 const auth = useAuthStore()
@@ -21,6 +22,31 @@ const taskId = computed(() => route.query.taskId || '')
 const documentId = computed(() => route.query.documentId || '')
 const needPicker = computed(() => !taskId.value)
 const missingDocument = computed(() => !!taskId.value && !documentId.value)
+
+// 多文书任务：后端返回 documentIds/documents 时允许在工作台内切换文书
+const documentOptions = computed(() => {
+  const task = taskInfo.value
+  if (!task) return []
+  const list = Array.isArray(task.documents) ? task.documents : []
+  if (list.length) {
+    return list
+      .map((item) => {
+        const value = typeof item === 'string' ? { id: item, title: item } : (item || {})
+        const id = value.id || value.documentId || value.value || ''
+        return id ? { id, title: value.title || value.documentTitle || value.name || id } : null
+      })
+      .filter(Boolean)
+  }
+  const ids = Array.isArray(task.documentIds) && task.documentIds.length
+    ? task.documentIds
+    : (task.documentId ? [task.documentId] : [])
+  return ids.filter(Boolean).map((id) => ({ id, title: id }))
+})
+const multiDocument = computed(() => documentOptions.value.length > 1)
+function switchDocument(id) {
+  if (!id || id === documentId.value) return
+  router.replace({ query: { ...route.query, documentId: id } })
+}
 
 const loading = ref(false)
 const loadError = ref('')
@@ -52,12 +78,57 @@ const nonPropText = computed(() => guideContent.value.nonProps.map((t) => `${t.c
 const propText = computed(() => guideContent.value.props.map((t) => `${t.code} ${t.name}`).join('、'))
 const relationText = computed(() => guideContent.value.relations.map((t) => `${t.code} ${t.name}`).join('、'))
 
-// 已提交 / 任务已确认 / 存在最终版本时统一只读
+// —— 流程 / 截止时间 ——
+const workflow = computed(() => normalizeWorkflow(taskInfo.value?.workflow))
+const cuttingRequired = computed(() => workflow.value.cuttingRequired)
+// 无切分流程（DIRECT_STRUCTURED）始终按结构化轮展示，避免误显示切分步骤
+const effectiveRound = computed(() => (cuttingRequired.value ? round.value : 'STRUCTURED'))
+const deadlineValue = computed(() => taskInfo.value?.deadline || taskInfo.value?.due || '')
+const deadlineAt = computed(() => parseTime(deadlineValue.value))
+const now = ref(Date.now())
+let clock = null
+
+// 兼容 LocalDateTime 序列化出的 "yyyy-MM-dd HH:mm:ss"、ISO 字符串、时间戳
+function parseTime(value) {
+  if (value == null || value === '') return null
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null
+  if (value instanceof Date) {
+    const time = value.getTime()
+    return Number.isNaN(time) ? null : time
+  }
+  const text = String(value).trim()
+  if (!text) return null
+  const parsed = new Date(text.replace(' ', 'T'))
+  if (!Number.isNaN(parsed.getTime())) return parsed.getTime()
+  const fallback = new Date(text)
+  return Number.isNaN(fallback.getTime()) ? null : fallback.getTime()
+}
+function formatDuration(ms) {
+  const totalMinutes = Math.max(0, Math.floor(Math.abs(ms) / 60000))
+  const days = Math.floor(totalMinutes / 1440)
+  const hours = Math.floor((totalMinutes % 1440) / 60)
+  const minutes = totalMinutes % 60
+  if (days > 0) return `${days} 天 ${hours} 小时`
+  if (hours > 0) return `${hours} 小时 ${minutes} 分`
+  return `${minutes} 分`
+}
+const overdue = computed(() => deadlineAt.value != null && now.value > deadlineAt.value)
+const remainingText = computed(() => {
+  if (deadlineAt.value == null) return '未设置截止时间'
+  const diff = deadlineAt.value - now.value
+  return diff >= 0 ? `剩余 ${formatDuration(diff)}` : `已逾期 ${formatDuration(diff)}`
+})
+
+// 已提交 / 任务已确认 / 逾期 / 存在最终版本时统一只读
 const taskConfirmed = computed(() => taskInfo.value?.status === 'CONFIRMED' || !!finalInfo.value)
-const readOnly = computed(() => submitted.value || taskConfirmed.value)
+const readOnly = computed(() => (submitted.value && taskInfo.value?.status !== 'REOPENED')
+  || taskConfirmed.value || overdue.value)
 const readOnlyReason = computed(() => {
+  if (overdue.value) {
+    return `已超过截止时间${deadlineValue.value ? `（${deadlineValue.value}）` : ''}，当前为只读状态`
+  }
   if (submitted.value) {
-    return round.value === 'CUTTING'
+    return effectiveRound.value === 'CUTTING'
       ? '切分已提交，当前为只读状态'
       : '结构化标注已提交，当前为只读状态'
   }
@@ -72,18 +143,33 @@ const readOnlyReason = computed(() => {
 // —— 后端 allowedActions ——
 // 空数组也是有效结果：表示当前状态没有任何可写动作，必须按“不可编辑”处理。
 const actionsKnown = computed(() => actionsLoaded.value)
+const reopenAction = '继续修改并重新提交'
+const isReopened = computed(() => taskInfo.value?.status === 'REOPENED')
 function allows(action) {
   if (actionsKnown.value) return allowedActions.value.includes(action)
   // 兼容旧后端未返回 allowedActions 的情况，仅按明确可写的任务状态兜底
   const status = taskInfo.value?.status
   if (status === 'PUBLISHED') return ['保存草稿', '提交切分'].includes(action)
   if (status === 'CUTTING_CONFIRMED') return ['保存草稿', '提交结构化标注'].includes(action)
+  if (status === 'REOPENED') return action === reopenAction
   return false
 }
-const roundSubmitLabel = computed(() => (round.value === 'CUTTING' ? '提交切分' : '提交结构化标注'))
-const canSaveDraft = computed(() => !readOnly.value && allows('保存草稿'))
+const roundSubmitLabel = computed(() => {
+  if (isReopened.value) return reopenAction
+  return effectiveRound.value === 'CUTTING' ? '提交切分' : '提交结构化标注'
+})
+// REOPENED 只有“继续修改并重新提交”一个写动作，草稿保存沿用该动作
+const canSaveDraft = computed(() => !readOnly.value
+  && (allows('保存草稿') || (isReopened.value && allows(reopenAction))))
+const submitButtonText = computed(() => {
+  if (!readOnly.value) return roundSubmitLabel.value
+  if (overdue.value) return '已逾期（只读）'
+  if (submitted.value) return '已提交（只读）'
+  return '只读'
+})
 function canSubmitRound(value) {
   if (readOnly.value) return false
+  if (isReopened.value && value === effectiveRound.value) return true
   if (actionsKnown.value) {
     const label = value === 'CUTTING' ? '提交切分' : '提交结构化标注'
     return allowedActions.value.includes(label)
@@ -93,19 +179,21 @@ function canSubmitRound(value) {
   if (status === 'CUTTING_CONFIRMED') return value === 'STRUCTURED'
   return false
 }
-const canSubmit = computed(() => canSubmitRound(round.value))
+const canSubmit = computed(() => canSubmitRound(effectiveRound.value))
 const canEdit = computed(() => {
   if (readOnly.value) return false
+  if (isReopened.value) return true
   if (!actionsKnown.value) {
     const status = taskInfo.value?.status
     return status === 'PUBLISHED' || status === 'CUTTING_CONFIRMED'
   }
   return allowedActions.value.some((action) =>
-    ['保存草稿', '提交切分', '提交结构化标注', '继续修改并重新提交'].includes(action)
+    ['保存草稿', '提交切分', '提交结构化标注', reopenAction].includes(action)
   )
 })
 const actionBlockedReason = computed(() => {
   if (readOnly.value || canEdit.value) return ''
+  if (overdue.value) return '已过截止时间，仅供查看'
   const status = taskInfo.value?.status
   if (status === 'DRAFT') return '任务尚未发布，不能进行标注'
   if (status === 'WITHDRAWN') return '任务已撤回，不能进行标注'
@@ -203,7 +291,21 @@ async function load() {
     return
   }
   if (missingDocument.value) {
-    loading.value = false
+    // 多文书任务只带 taskId 时，自动补上任务下第一篇文书
+    loading.value = true
+    try {
+      const taskRes = await taskApi.detail(taskId.value, { silentError: true }).catch(() => null)
+      if (taskRes) {
+        taskInfo.value = taskRes
+        const first = documentOptions.value[0]?.id
+        if (first) {
+          router.replace({ query: { ...route.query, documentId: first } })
+          return
+        }
+      }
+    } finally {
+      loading.value = false
+    }
     return
   }
   loading.value = true
@@ -300,12 +402,25 @@ async function load() {
   }
 }
 
-onMounted(load)
+onMounted(() => {
+  clock = setInterval(() => { now.value = Date.now() }, 30000)
+  load()
+})
+onUnmounted(() => {
+  if (clock) clearInterval(clock)
+  clock = null
+})
 watch([taskId, documentId], load)
-watch(round, (r) => { activeTab.value = r === 'CUTTING' ? 'cut' : 'elements' })
+watch(effectiveRound, (r) => { activeTab.value = r === 'CUTTING' ? 'cut' : 'elements' })
 
 function enterTask(task) {
-  router.push({ path: '/annotate', query: { taskId: task.id, documentId: task.documentId } })
+  const fallbackDocument = Array.isArray(task.documentIds) && task.documentIds.length
+    ? task.documentIds[0]
+    : (Array.isArray(task.documents) && task.documents.length
+      ? (task.documents[0]?.id || task.documents[0]?.documentId || '')
+      : '')
+  const targetDocument = task.documentId || fallbackDocument
+  router.push({ path: '/annotate', query: { taskId: task.id, ...(targetDocument ? { documentId: targetDocument } : {}) } })
 }
 function goPicker() {
   router.push({ path: '/annotate' })
@@ -603,28 +718,55 @@ async function regenerate() {
 }
 
 // —— 提交 / 保存 ——
-function validateBeforeSubmit(target) {
+// 汇总所有未完成项：提交前一次性告知，避免用户反复试错
+function collectProblems(target) {
+  const problems = []
+  if (target === 'CUTTING' && !cuttingRequired.value) return problems
   if (segments.value.length === 0) {
-    return '尚未切分：请先点击「按标点自动生成段落」，或拆分/合并出至少一个段落'
+    problems.push('尚未切分：请先点击「按标点自动生成段落」，或拆分/合并出至少一个段落')
+    return problems
   }
   const blank = segments.value
     .filter((s) => !String(s.text || '').trim())
     .map((s) => s.id)
-  if (blank.length) return `存在空段落：${blank.join('、')}，请先合并或拆分调整`
+  if (blank.length) problems.push(`存在空段落：${blank.join('、')}，请先合并或拆分调整`)
   if (target === 'CUTTING') {
     const uncut = segments.value.filter((s) => hasUncutSentence(s.text)).map((s) => s.id)
-    if (uncut.length) {
-      return `以下段落内部还有句号或分号，必须继续拆分：${uncut.join('、')}`
-    }
-    return ''
+    if (uncut.length) problems.push(`以下段落内部还有句号或分号，必须继续拆分：${uncut.join('、')}`)
+    return problems
   }
   const untyped = segments.value.filter((s) => !s.type).map((s) => s.id)
-  if (untyped.length) return `存在未标注要素类型的段落：${untyped.join('、')}`
-  if (propositions.value.length === 0) return '请至少将一个段落标注为命题要素'
-  if (relations.value.length === 0) return '存在命题但尚未建立关系，请先在「关系」页添加关系'
-  if (diagram.value.length === 0) return '请先在「图示」页点击「重新生成」生成论证图示'
-  return ''
+  if (untyped.length) problems.push(`存在未标注要素类型的段落：${untyped.join('、')}`)
+  if (propositions.value.length === 0) problems.push('请至少将一个段落标注为命题要素')
+  if (relations.value.length === 0) problems.push('存在命题但尚未建立关系，请先在「关系」页添加关系')
+  if (diagram.value.length === 0) problems.push('请先在「图示」页点击「重新生成」生成论证图示')
+  return problems
 }
+
+function escapeHtml(text) {
+  return String(text).replace(/[&<>"']/g, (ch) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+  }[ch]))
+}
+
+async function showProblems(problems) {
+  const items = problems.map((item) => `<li>${escapeHtml(item)}</li>`).join('')
+  try {
+    await ElMessageBox.alert(
+      `<div>提交前检查未通过，请先处理以下未完成项：</div>`
+        + `<ul style="margin:8px 0 0; padding-left:18px; line-height:1.8;">${items}</ul>`,
+      '存在未完成项',
+      {
+        type: 'warning',
+        dangerouslyUseHTMLString: true,
+        confirmButtonText: '我知道了'
+      }
+    )
+  } catch (e) {
+    // 关闭弹窗即可
+  }
+}
+
 async function saveDraft() {
   if (savingDraft.value) return
   if (readOnly.value) { ElMessage.warning('当前为只读状态，不能保存草稿'); return }
@@ -632,7 +774,7 @@ async function saveDraft() {
   if (!canSaveDraft.value) { ElMessage.warning('当前任务状态不能保存草稿'); return }
   savingDraft.value = true
   try {
-    await annotationApi.saveDraft({ taskId: taskId.value, documentId: documentId.value, round: round.value, pieces: pieces.value, segments: segments.value, relations: relations.value, diagram: diagram.value })
+    await annotationApi.saveDraft({ taskId: taskId.value, documentId: documentId.value, round: effectiveRound.value, pieces: pieces.value, segments: segments.value, relations: relations.value, diagram: diagram.value })
     ElMessage.success('草稿已保存')
   } catch (e) {
     // 拦截器已提示错误，保留当前页面可编辑状态
@@ -642,23 +784,24 @@ async function saveDraft() {
 }
 async function submit() {
   if (submitting.value) return
-  // 轮次由后端 load 决定，避免使用前端切换后的错误轮次
-  const target = round.value
+  // 轮次以 load 返回为准；DIRECT_STRUCTURED 固定按结构化轮提交
+  const target = effectiveRound.value
   if (readOnly.value) { ElMessage.warning('当前为只读状态，不能重复提交'); return }
   if (!guideInfo.value.confirmed) { guideBlocked(); return }
   if (!canSubmitRound(target)) {
     ElMessage.warning(target === 'CUTTING' ? '当前任务状态不能提交切分' : '当前任务状态不能提交结构化标注')
     return
   }
-  const problem = validateBeforeSubmit(target)
-  if (problem) { ElMessage.warning(problem); return }
-  const title = target === 'CUTTING' ? '提交切分' : '提交结构化标注'
+  const problems = collectProblems(target)
+  if (problems.length) { await showProblems(problems); return }
+  const title = isReopened.value
+    ? reopenAction
+    : (target === 'CUTTING' ? '提交切分' : '提交结构化标注')
+  const tips = []
+  if (target !== 'CUTTING') tips.push('本页结构、关系与图示将一并提交')
+  tips.push(isReopened.value ? '提交后重新进入待裁定流程' : '提交后保持只读')
   try {
-    await ElMessageBox.confirm(
-      target === 'CUTTING' ? '提交后将进入切分汇总，是否继续？' : '提交后保持只读，是否继续提交？',
-      title,
-      { type: 'warning' }
-    )
+    await ElMessageBox.confirm(`${tips.join('；')}，是否继续？`, title, { type: 'warning' })
   } catch (e) { return }
   submitting.value = true
   try {
@@ -740,14 +883,28 @@ async function onConfirmGuide() {
   <div v-else class="workbench" v-loading="loading">
     <div class="topbar">
       <div class="doc-title">
-        <el-tag size="small" type="info">{{ round === 'CUTTING' ? '切分轮' : '结构化轮' }}</el-tag>
-        <span class="doc-name">{{ doc?.title }}</span>
+        <el-tag size="small" type="info">{{ effectiveRound === 'CUTTING' ? '切分轮' : (cuttingRequired ? '结构化轮' : '结构化轮（免切分）') }}</el-tag>
+        <el-select
+          v-if="multiDocument"
+          :model-value="documentId"
+          size="small"
+          class="doc-select"
+          placeholder="切换文书"
+          @change="switchDocument"
+        >
+          <el-option v-for="item in documentOptions" :key="item.id" :label="item.title" :value="item.id" />
+        </el-select>
+        <span v-else class="doc-name">{{ doc?.title }}</span>
         <el-tag v-if="doc?.caseNo" size="small" type="info">{{ doc.caseNo }}</el-tag>
+        <el-tag v-if="deadlineValue" size="small" :type="overdue ? 'danger' : 'success'">
+          截止 {{ deadlineValue }} · {{ remainingText }}
+        </el-tag>
+        <el-tag v-else size="small" type="warning">未设置截止时间</el-tag>
       </div>
       <div class="actions">
         <el-button @click="openGuide">指南 {{ guideInfo.version }}{{ guideInfo.confirmed ? '（已确认）' : '' }}</el-button>
         <el-button :disabled="!canSaveDraft || savingDraft" :loading="savingDraft" @click="saveDraft">保存草稿</el-button>
-        <el-button type="primary" :disabled="readOnly || !canSubmit || submitting" :loading="submitting" @click="submit()">{{ readOnly ? (submitted ? '已提交（只读）' : '任务已确认（只读）') : roundSubmitLabel }}</el-button>
+        <el-button type="primary" :disabled="readOnly || !canSubmit || submitting" :loading="submitting" @click="submit()">{{ submitButtonText }}</el-button>
       </div>
     </div>
 
@@ -775,7 +932,7 @@ async function onConfirmGuide() {
       <el-button link type="primary" @click="openGuide">阅读并确认指南</el-button>
     </el-alert>
 
-    <div class="three-col" :class="{ 'two-col': round === 'CUTTING' }">
+    <div class="three-col" :class="{ 'two-col': effectiveRound === 'CUTTING' }">
       <!-- 左：原文 -->
       <div class="col left">
         <el-collapse v-model="activeCollapse">
@@ -788,8 +945,8 @@ async function onConfirmGuide() {
       <!-- 中：标注操作 -->
       <div class="col mid">
         <el-tabs v-model="activeTab">
-          <!-- 切分 -->
-          <el-tab-pane label="切分" name="cut">
+          <!-- 切分：无切分流程（DIRECT_STRUCTURED）不显示该步骤 -->
+          <el-tab-pane v-if="cuttingRequired" label="切分" name="cut">
             <div class="tab-tip">每句句号/分号后必须有切分点。选中段落可「自由拆分」：把光标放到任意位置、按所有标点或按换行拆成多段；也可「按句号/分号补齐」。</div>
             <div v-if="!segments.length" class="empty-cut">
               <div>当前文书还没有段落。可先生成初稿，再继续自由拆分或合并。</div>
@@ -812,7 +969,7 @@ async function onConfirmGuide() {
           </el-tab-pane>
 
           <!-- 要素 -->
-          <el-tab-pane v-if="round === 'STRUCTURED'" label="要素" name="elements">
+          <el-tab-pane v-if="effectiveRound === 'STRUCTURED'" label="要素" name="elements">
             <div class="tab-tip">先标非命题要素或「命题」，标为命题的段落再选择命题类型与子类型。</div>
             <div class="seg-list scroll" style="max-height: 62vh;">
               <div v-for="s in segments" :key="s.id" class="elem-row">
@@ -835,7 +992,7 @@ async function onConfirmGuide() {
           </el-tab-pane>
 
           <!-- 关系 -->
-          <el-tab-pane v-if="round === 'STRUCTURED'" label="关系" name="relations">
+          <el-tab-pane v-if="effectiveRound === 'STRUCTURED'" label="关系" name="relations">
             <div class="tab-tip">按支持 → 组合 → 匹配，同时标同一与反对的顺序建立关系。</div>
             <div class="rel-form">
               <el-radio-group v-model="relForm.type" size="small" :disabled="!canEdit">
@@ -866,7 +1023,7 @@ async function onConfirmGuide() {
           </el-tab-pane>
 
           <!-- 图示 -->
-          <el-tab-pane v-if="round === 'STRUCTURED'" label="图示" name="diagram">
+          <el-tab-pane v-if="effectiveRound === 'STRUCTURED'" label="图示" name="diagram">
             <div class="tab-tip">按关系区生成论证图示，支持拖动节点与缩放。</div>
             <el-button size="small" type="primary" style="margin-bottom:8px;" :disabled="!canEdit" @click="regenerate">重新生成</el-button>
             <ArgumentDiagram :diagrams="diagram" :rules="diagramRules" :readonly="!canEdit" />
@@ -875,7 +1032,7 @@ async function onConfirmGuide() {
       </div>
 
       <!-- 右：论证图示 -->
-      <div v-if="round === 'STRUCTURED'" class="col right">
+      <div v-if="effectiveRound === 'STRUCTURED'" class="col right">
         <div class="seg-title">论证图示</div>
         <ArgumentDiagram :diagrams="diagram" :rules="diagramRules" :readonly="!canEdit" />
       </div>
@@ -926,6 +1083,7 @@ async function onConfirmGuide() {
 .topbar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; background: #fff; border-radius: 8px; padding: 10px 16px; margin-bottom: 12px; }
 .doc-title { font-weight: 600; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0; }
 .doc-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.doc-select { width: 220px; }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .readonly-tip { margin-bottom: 12px; }
 .three-col { flex: 1; display: grid; grid-template-columns: 300px 1fr 1.1fr; gap: 12px; min-height: 0; }

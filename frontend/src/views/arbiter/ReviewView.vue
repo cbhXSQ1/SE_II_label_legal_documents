@@ -7,6 +7,7 @@ import ArgumentDiagram from '@/components/ArgumentDiagram.vue'
 import { normalizeGuideContent } from '@/utils/guide'
 import { actionableTasks, matchesDocument } from '@/utils/tasks'
 import { TASK_STATUS } from '@/utils/dict'
+import { fmtDateTime } from '@/utils/format'
 
 const route = useRoute()
 const router = useRouter()
@@ -25,21 +26,137 @@ const loadError = ref('')
 const errorVisible = ref(false)
 const errors = ref('')
 const submitting = ref(false)
+const selectedDiagramId = ref('')
+const reviews = ref([])
 
-// 优先使用后端返回的图示编号；兼容 mock 中的 id / diagramId 两种字段。
+// 优先使用选中图示；未选择时退回第一张图示编号
 const diagramId = computed(() => {
+  if (selectedDiagramId.value) return selectedDiagramId.value
   const first = diagram.value?.[0]
   if (!first) return ''
   return first.id || first.diagramId || ''
 })
+const multiDiagram = computed(() => diagram.value.length > 1)
+const diagramOptions = computed(() => diagram.value.map((item, index) => ({
+  id: item.id || item.diagramId || `dg${index + 1}`,
+  title: item.title || item.name || item.id || `论证图示 ${index + 1}`
+})))
+// 审查区只渲染当前选中的图示，避免多图示叠加后难以判断
+const visibleDiagrams = computed(() => {
+  if (!diagram.value.length) return []
+  const hit = diagram.value.find((item) => (item.id || item.diagramId) === diagramId.value)
+  return hit ? [hit] : diagram.value
+})
+// 仅展示当前选中图示的审查记录；记录缺少图示编号时按整篇文书展示
+const currentReviews = computed(() => {
+  const all = reviews.value.filter((item) => item && typeof item === 'object')
+  if (!diagramId.value) return all
+  const scoped = all.filter((item) => !item.diagramId || item.diagramId === diagramId.value)
+  return scoped.length ? scoped : all
+})
+// 通过/退回以最新一次审查为准
+const latestReview = computed(() => {
+  const list = [...currentReviews.value]
+  if (!list.length) return null
+  return list.sort((a, b) => {
+    const left = Date.parse(String(a.reviewedAt || a.reviewTime || a.time || '').replace(' ', 'T')) || 0
+    const right = Date.parse(String(b.reviewedAt || b.reviewTime || b.time || '').replace(' ', 'T')) || 0
+    return left - right
+  })[list.length - 1]
+})
+const reviewPassed = computed(() => {
+  if (!latestReview.value) return false
+  return !!latestReview.value.passed
+})
+const reviewReason = computed(() => reviewReasonOf(latestReview.value))
 const readOnly = computed(() => taskInfo.value?.status === 'CONFIRMED')
 const canReview = computed(() => !!diagramId.value && !readOnly.value && !loadError.value)
+
+function reviewReasonOf(review) {
+  if (!review) return ''
+  const errors = Array.isArray(review.errors) ? review.errors : []
+  const parts = errors.map((item) => {
+    if (item == null) return ''
+    if (typeof item === 'string') return item
+    return [item.position, item.type, item.note].filter(Boolean).join(' ')
+  }).filter(Boolean)
+  return parts.join('；') || review.reason || review.remark || review.comment || ''
+}
+function normalizeReview(raw, fallbackDiagramId = '') {
+  const item = raw && typeof raw === 'object' ? raw : {}
+  const passed = item.passed != null
+    ? !!item.passed
+    : (item.status ? ['PASSED', 'APPROVED', '通过', '已通过'].includes(String(item.status).toUpperCase()) : false)
+  return {
+    ...item,
+    diagramId: item.diagramId || item.diagram || fallbackDiagramId || '',
+    passed,
+    reviewedAt: item.reviewedAt || item.reviewTime || item.updatedAt || item.time || ''
+  }
+}
+// 兼容后端把审查记录放在 load 响应、content 或图示节点上的多种形态
+function extractReviews(ann, content) {
+  const collected = []
+  const push = (value, fallbackDiagramId = '') => {
+    if (!value) return
+    if (Array.isArray(value)) { value.forEach((item) => push(item, fallbackDiagramId)); return }
+    if (typeof value === 'object') collected.push(normalizeReview(value, fallbackDiagramId))
+  }
+  push(ann?.reviews)
+  push(ann?.diagramReviews)
+  push(ann?.review)
+  push(ann?.latestReview)
+  push(content?.reviews)
+  push(content?.diagramReviews)
+  push(content?.review)
+  ;(content?.diagram || []).forEach((entry, index) => {
+    const id = entry?.id || entry?.diagramId || `dg${index + 1}`
+    push(entry?.review, id)
+    push(entry?.diagramReview, id)
+    push(entry?.reviews, id)
+  })
+  return collected
+}
 
 function invalid(message) {
   loadError.value = message || '任务/文书不存在或缺少参数'
   taskInfo.value = null
   relations.value = []
   diagram.value = []
+  reviews.value = []
+  selectedDiagramId.value = ''
+}
+
+// 负载接口未返回审查记录时，尝试从任务级 readiness 的文书检查项补最新结论
+async function loadReviewFallback() {
+  if (loadError.value || reviews.value.length || !taskId.value || !documentId.value) return
+  try {
+    const res = await adjudicationApi.finalReadiness({ taskId: taskId.value }, { silent: true })
+    const doc = (res?.documents || []).find((item) => (item.documentId || '') === documentId.value)
+    if (!doc) return
+    const collected = []
+    ;['review', 'latestReview', 'diagramReview', 'diagramReviews'].forEach((key) => {
+      const value = doc[key]
+      if (Array.isArray(value)) collected.push(...value)
+      else if (value) collected.push(value)
+    })
+    const hasEvidence = !!(doc.diagramReviewReason || doc.diagramReviewErrors
+      || doc.diagramReviewNote || doc.diagramReviewedAt || doc.diagramReviewTime)
+    // 不因“尚未审查”的 false 生成一条退回记录；仅在确有通过/退回依据时补一条
+    if (!collected.length && (hasEvidence
+      || (doc.diagramReviewRequired !== false && doc.diagramReviewPassed === true))) {
+      collected.push({
+        passed: !!doc.diagramReviewPassed,
+        errors: doc.diagramReviewErrors,
+        reason: doc.diagramReviewReason || doc.diagramReviewNote,
+        reviewedAt: doc.diagramReviewedAt || doc.diagramReviewTime,
+        diagramId: doc.diagramId
+      })
+    }
+    reviews.value = collected.filter(Boolean).map((item) => normalizeReview(item))
+  } catch (e) {
+    // 审查记录不是必需数据，失败时保持空状态
+  }
 }
 
 function goPicker() {
@@ -89,11 +206,16 @@ async function load() {
       relNodes: item.relNodes || [],
       edges: item.edges || []
     }))
+    reviews.value = extractReviews(ann, content)
+    selectedDiagramId.value = diagram.value.length
+      ? (diagram.value[0].id || diagram.value[0].diagramId || '')
+      : ''
   } catch (e) {
     invalid(e?.message ? `无法加载标注数据：${e.message}` : '无法加载标注数据，请稍后重试')
   } finally {
     loading.value = false
   }
+  await loadReviewFallback()
 }
 
 async function onPass() {
@@ -111,6 +233,7 @@ async function onPass() {
       passed: true,
       errors: []
     })
+    reviews.value.push({ diagramId: diagramId.value, passed: true, errors: [], reviewedAt: new Date().toISOString() })
     ElMessage.success('已通过审查')
   } catch (e) {
     // 拦截器已提示
@@ -142,6 +265,12 @@ async function onReturn() {
       diagramId: diagramId.value,
       passed: false,
       errors: [{ position: '', type: '', note: errors.value.trim() }]
+    })
+    reviews.value.push({
+      diagramId: diagramId.value,
+      passed: false,
+      errors: [{ position: '', type: '', note: errors.value.trim() }],
+      reviewedAt: new Date().toISOString()
     })
     errorVisible.value = false
     ElMessage.success('已退回修改')
@@ -212,9 +341,59 @@ watch([taskId, documentId], load)
 
     <el-card shadow="never" class="mb">
       <template #header>
-        <span class="title">论证图示<template v-if="diagramId">（{{ diagramId }}）</template></span>
+        <div class="head">
+          <span class="title">最新审查结论</span>
+          <el-tag v-if="latestReview" size="small" :type="reviewPassed ? 'success' : 'danger'">
+            {{ reviewPassed ? '已通过' : '已退回修改' }}
+          </el-tag>
+          <el-tag v-else size="small" type="info">暂无审查记录</el-tag>
+        </div>
       </template>
-      <ArgumentDiagram :diagrams="diagram" :rules="guideContent.diagramRules" />
+      <template v-if="latestReview">
+        <p class="review-line">
+          <b>结论：</b>{{ reviewPassed ? '通过' : '退回修改' }}
+          <span class="muted">（通过/退回以最新一次审查为准，重新审查会覆盖该结论）</span>
+        </p>
+        <p class="review-line"><b>图示：</b>{{ latestReview.diagramId || diagramId || '—' }}</p>
+        <p class="review-line"><b>审查时间：</b>{{ fmtDateTime(latestReview.reviewedAt) || '—' }}</p>
+        <p class="review-line" v-if="latestReview.reviewer || latestReview.reviewedBy">
+          <b>审查人：</b>{{ latestReview.reviewer || latestReview.reviewedBy }}
+        </p>
+        <el-alert
+          v-if="!reviewPassed && reviewReason"
+          type="warning"
+          :closable="false"
+          show-icon
+          :title="`退回原因：${reviewReason}`"
+        />
+      </template>
+      <el-empty v-else description="暂无审查结论" :image-size="60" />
+    </el-card>
+
+    <el-card shadow="never" class="mb">
+      <template #header>
+        <div class="head">
+          <span class="title">论证图示<template v-if="diagramId">（{{ diagramId }}）</template></span>
+          <el-select
+            v-if="multiDiagram"
+            v-model="selectedDiagramId"
+            size="small"
+            class="diagram-select"
+            placeholder="选择图示"
+          >
+            <el-option v-for="item in diagramOptions" :key="item.id" :label="`${item.title}（${item.id}）`" :value="item.id" />
+          </el-select>
+        </div>
+      </template>
+      <el-alert
+        v-if="multiDiagram"
+        type="info"
+        :closable="false"
+        show-icon
+        title="该文书包含多张图示，请切换选择后逐一审查"
+        class="mb-sm"
+      />
+      <ArgumentDiagram :diagrams="visibleDiagrams" :rules="guideContent.diagramRules" />
     </el-card>
 
     <el-card shadow="never">
@@ -236,8 +415,12 @@ watch([taskId, documentId], load)
 <style scoped>
 .title { font-weight: 600; }
 .mb { margin-bottom: 14px; }
-.head { display: flex; justify-content: space-between; align-items: center; }
+.mb-sm { margin-bottom: 10px; }
+.head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
 .hint { color: #909399; font-size: 12px; }
+.review-line { margin: 0 0 8px; font-size: 13px; line-height: 1.7; }
+.muted { color: #909399; font-size: 12px; }
+.diagram-select { width: 240px; }
 .rel { padding: 4px 0; border-bottom: 1px dashed #f0f0f0; }
 .rid { font-weight: 700; color: #e6a23c; margin-right: 8px; }
 </style>
