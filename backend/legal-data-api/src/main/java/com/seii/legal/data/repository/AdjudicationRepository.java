@@ -16,6 +16,9 @@ import java.util.Optional;
 public interface AdjudicationRepository {
     String saveDecision(AdjudicationRecord record);
 
+    /** 更新既有裁定：用于“提交专家”挂起后，专家回复或仲裁员重新裁定同一冲突。 */
+    void updateDecision(AdjudicationRecord record);
+
     List<AdjudicationRecord> findDecisions(String taskId, String documentId, RoundType round);
 
     List<AdjudicationRecord> findDecisionsByRound(String roundId);
@@ -25,6 +28,12 @@ public interface AdjudicationRepository {
     Optional<ExpertQuestion> findExpertQuestion(String questionId);
 
     PageResult<ExpertQuestion> findExpertQuestions(String expertId, QuestionStatus status, int page, int size);
+
+    /** 仲裁员按任务查看本任务的全部专家问题（含已回复），status 为空表示全部状态。 */
+    List<ExpertQuestion> findExpertQuestionsByTask(String taskId, QuestionStatus status);
+
+    /** 同一任务同一冲突的待回复问题，用于重复“提交专家”时保持幂等。 */
+    Optional<ExpertQuestion> findPendingExpertQuestion(String taskId, String conflictId);
 
     String saveExpertReply(ExpertReply reply);
 

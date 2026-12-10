@@ -67,6 +67,7 @@ import com.seii.legal.rule.interval.IntervalBlock;
 import com.seii.legal.rule.interval.IntervalCell;
 import com.seii.legal.rule.interval.IntervalResult;
 import com.seii.legal.rule.interval.IntervalRule;
+import com.seii.legal.rule.notification.NotificationService;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -96,9 +97,10 @@ class AdjudicationAppServiceTest {
     private final FakeAdjudicationRule rule = new FakeAdjudicationRule();
     private final FakeDiagramRule diagramRule = new FakeDiagramRule();
     private final FakeIntervalRule intervalRule = new FakeIntervalRule();
+    private final FakeNotificationService notifications = new FakeNotificationService();
     private final AdjudicationAppService service = new AdjudicationAppService(
             sessions, accounts, tasks, annotations, adjudications, documents, identities, rule, diagramRule,
-            new AnnotationPayloadAdapter(new ObjectMapper()), intervalRule);
+            new AnnotationPayloadAdapter(new ObjectMapper()), intervalRule, notifications);
 
     @Test
     void compareUsesCurrentRoundAndReportsDifferences() {
@@ -600,6 +602,48 @@ class AdjudicationAppServiceTest {
     }
 
     @Test
+    void decideUpdatesExpertSuspendedDecisionInsteadOfInserting() {
+        login("u-arb", IdentityType.ARBITER);
+        task("t1", "u-arb", TaskStatus.STRUCTURED_PENDING, "d1");
+        round("r1", "t1", "d1", RoundType.STRUCTURED);
+        adjudications.decisionsByRound = List.of(new AdjudicationRecord(
+                "dec-d1", "t1", "d1", RoundType.STRUCTURED, "r1", "d1", "标签选择", "P4",
+                "SM", "SF", "提交专家", "专家裁定", "u-arb", NOW, null, null, null, "等专家意见", null));
+
+        AppResult<Void> result = service.decide("cred", new DecideCommand(
+                "t1", "d1", RoundType.STRUCTURED, "d1", "标签选择", "P4",
+                "SM", "SF", "认可甲", "SM", "专家已回复", "rep-1"));
+
+        assertTrue(result.success());
+        // 不允许新增第二条记录，只能更新被挂起的旧记录。
+        assertNull(adjudications.lastDecision);
+        AdjudicationRecord updated = adjudications.lastUpdatedDecision;
+        assertNotNull(updated);
+        assertEquals("dec-d1", updated.decisionId());
+        assertEquals("认可甲", updated.method());
+        assertEquals("SM", updated.result());
+        assertEquals("专家已回复", updated.reason());
+        assertEquals("rep-1", updated.expertReplyId());
+        assertEquals("u-arb", updated.arbiterId());
+    }
+
+    @Test
+    void decideUpdatesOnlyExpertSuspendedDecisionNotEffectiveOne() {
+        login("u-arb", IdentityType.ARBITER);
+        task("t1", "u-arb", TaskStatus.STRUCTURED_PENDING, "d1");
+        round("r1", "t1", "d1", RoundType.STRUCTURED);
+        adjudications.decisionsByRound = List.of(decision("d1", "t1", "d1", "r1", "u-arb"));
+
+        AppResult<Void> result = service.decide("cred", new DecideCommand(
+                "t1", "d1", RoundType.STRUCTURED, "d1", "标签选择", "P4",
+                "SM", "SF", "认可甲", "SM", "理由", null));
+
+        assertFalse(result.success());
+        assertEquals("该冲突已经裁定", result.message());
+        assertNull(adjudications.lastUpdatedDecision);
+    }
+
+    @Test
     void decideMapsConcurrentDuplicateToClearMessage() {
         login("u-arb", IdentityType.ARBITER);
         task("t1", "u-arb", TaskStatus.STRUCTURED_PENDING, "d1");
@@ -629,6 +673,89 @@ class AdjudicationAppServiceTest {
         assertTrue(result.message().contains("任务已确认"));
         assertTrue(result.message().contains("只读"));
         assertNull(adjudications.lastDecision);
+    }
+
+    @Test
+    void askExpertIsIdempotentForPendingConflict() {
+        login("u-arb", IdentityType.ARBITER);
+        task("t1", "u-arb", TaskStatus.STRUCTURED_PENDING, "d1");
+        round("r1", "t1", "d1", RoundType.STRUCTURED);
+        adjudications.questions.put("q-old", new ExpertQuestion("q-old", "t1", "d1", "d1", "u-exp",
+                "指南条款：3.2", QuestionStatus.PENDING, NOW, null));
+
+        AppResult<ExpertQuestionCreated> result = service.askExpert("cred",
+                new ExpertQuestionCommand("t1", "d1", "指南3.2", "标签选择", "甲SM/乙SF", "u-exp", "疑难"));
+
+        assertTrue(result.success());
+        assertEquals("q-old", result.data().questionId());
+        assertEquals("该冲突已有待回复的专家问题", result.message());
+        assertEquals(0, adjudications.questionSaves);
+    }
+
+    @Test
+    void askExpertCreatesNewQuestionWhenPreviousReplied() {
+        login("u-arb", IdentityType.ARBITER);
+        task("t1", "u-arb", TaskStatus.STRUCTURED_PENDING, "d1");
+        round("r1", "t1", "d1", RoundType.STRUCTURED);
+        adjudications.questions.put("q-old", new ExpertQuestion("q-old", "t1", "d1", "d1", "u-exp",
+                "指南条款：3.2", QuestionStatus.REPLIED, NOW, NOW));
+
+        AppResult<ExpertQuestionCreated> result = service.askExpert("cred",
+                new ExpertQuestionCommand("t1", "d1", "指南3.2", "标签选择", "甲SM/乙SF", "u-exp", "疑难"));
+
+        assertTrue(result.success());
+        assertEquals("q-1", result.data().questionId());
+        assertEquals(1, adjudications.questionSaves);
+    }
+
+    @Test
+    void expertQuestionsByTaskReturnsAllQuestionsAndReplies() {
+        login("u-arb", IdentityType.ARBITER);
+        task("t1", "u-arb", TaskStatus.STRUCTURED_PENDING, "d1");
+        adjudications.expertQuestionsByTask = List.of(new ExpertQuestion("q1", "t1", "d1", "d1",
+                "u-exp", "指南条款：3.2\n冲突标签：标签选择", QuestionStatus.REPLIED,
+                NOW.minusHours(1), NOW));
+        adjudications.lastReply = new ExpertReply("rep-1", "q1", "u-exp", "应为 SM", NOW);
+
+        AppResult<List<ExpertQuestionView>> result = service.expertQuestionsByTask("cred", "t1", null);
+
+        assertTrue(result.success());
+        assertEquals(1, result.data().size());
+        ExpertQuestionView view = result.data().get(0);
+        assertEquals("q1", view.questionId());
+        assertEquals("d1", view.conflictId());
+        assertEquals("标签选择", view.conflictLabel());
+        assertEquals(QuestionStatus.REPLIED, view.status());
+        assertEquals("应为 SM", view.replyContent());
+        assertEquals(NOW, view.repliedAt());
+        assertEquals("t1", adjudications.lastTaskExpertQuestionTaskId);
+        assertNull(adjudications.lastTaskExpertQuestionStatus);
+    }
+
+    @Test
+    void expertQuestionsByTaskFiltersStatusAndRejectsNonArbiter() {
+        login("u-arb", IdentityType.ARBITER);
+        task("t1", "u-arb", TaskStatus.STRUCTURED_PENDING, "d1");
+        adjudications.expertQuestionsByTask = List.of(
+                new ExpertQuestion("q1", "t1", "d1", "d1", "u-exp", "问题",
+                        QuestionStatus.PENDING, NOW, null),
+                new ExpertQuestion("q2", "t1", "d1", "d2", "u-exp", "问题",
+                        QuestionStatus.REPLIED, NOW, NOW));
+
+        AppResult<List<ExpertQuestionView>> filtered =
+                service.expertQuestionsByTask("cred", "t1", "PENDING");
+
+        assertTrue(filtered.success());
+        assertEquals(1, filtered.data().size());
+        assertEquals("q1", filtered.data().get(0).questionId());
+        assertEquals(QuestionStatus.PENDING, adjudications.lastTaskExpertQuestionStatus);
+
+        task("t2", "u-other", TaskStatus.STRUCTURED_PENDING, "d1");
+        AppResult<List<ExpertQuestionView>> denied =
+                service.expertQuestionsByTask("cred", "t2", null);
+
+        assertFalse(denied.success());
+        assertEquals("只有本任务仲裁员可以裁定", denied.message());
     }
 
     @Test
@@ -774,6 +901,35 @@ class AdjudicationAppServiceTest {
         assertFalse(result.success());
         assertEquals("只有被指定的专家可以回复", result.message());
         assertNull(adjudications.lastReply);
+    }
+
+    @Test
+    void replyExpertNotifiesAskingArbiter() {
+        login("u-exp", IdentityType.EXPERT);
+        task("t1", "u-arb", TaskStatus.STRUCTURED_PENDING, "d1");
+        adjudications.questions.put("q1", question("q1", "u-exp"));
+
+        AppResult<Void> result = service.replyExpert("cred",
+                new ExpertReplyCommand("q1", "应为SM", "依据指南", false, false));
+
+        assertTrue(result.success());
+        assertEquals(1, notifications.calls);
+        assertEquals("u-arb", notifications.receiverId);
+        assertEquals("EXPERT_REPLY", notifications.type);
+        assertTrue(notifications.content.contains("d1"));
+        assertTrue(notifications.content.contains("应为SM"));
+    }
+
+    @Test
+    void replyExpertDoesNotFailWhenArbiterMissing() {
+        login("u-exp", IdentityType.EXPERT);
+        adjudications.questions.put("q1", question("q1", "u-exp"));
+
+        AppResult<Void> result = service.replyExpert("cred",
+                new ExpertReplyCommand("q1", "应为SM", "依据指南", false, false));
+
+        assertTrue(result.success());
+        assertEquals(0, notifications.calls);
     }
 
     @Test
@@ -1052,6 +1208,83 @@ class AdjudicationAppServiceTest {
         assertEquals(0, doc.decidedCount());
         assertEquals(1, doc.undecidedCount());
         assertTrue(doc.blockers().contains("存在未裁定冲突"));
+        assertFalse(result.data().ready());
+    }
+
+    @Test
+    void finalReadinessUsesLatestDiagramReviewAfterReturn() {
+        login("u-arb", IdentityType.ARBITER);
+        workflowTask("t1", "u-arb", TaskStatus.STRUCTURED_PENDING, List.of("d1"),
+                new TaskWorkflow("DIRECT_STRUCTURED", false, true, true, false));
+        round("r1", "t1", "d1", RoundType.STRUCTURED);
+        annotations.submissions = List.of(
+                submission("s1", "t1", "d1", RoundType.STRUCTURED, "r1", "a1", "A"),
+                submission("s2", "t1", "d1", RoundType.STRUCTURED, "r1", "a2", "B"));
+        // 先通过、后退回的审查记录：只能按最新一条判定。
+        adjudications.reviewsByDocument.put("t1:d1", List.of(
+                new DiagramReview("rv1", "t1", "d1", "dg1", "u-arb", NOW, "通过", List.of()),
+                new DiagramReview("rv2", "t1", "d1", "dg1", "u-arb", NOW.plusMinutes(5),
+                        "不通过", List.of("符号错误"))));
+
+        AppResult<FinalReadinessView> result = service.finalReadiness("cred", "t1");
+
+        assertTrue(result.success());
+        DocumentReadinessView doc = result.data().documents().get(0);
+        assertTrue(doc.diagramReviewRequired());
+        assertFalse(doc.diagramReviewPassed());
+        assertTrue(doc.blockers().contains("图示审查未通过"));
+        assertFalse(result.data().ready());
+    }
+
+    @Test
+    void finalReadinessPassesWhenLatestDiagramReviewApproved() {
+        login("u-arb", IdentityType.ARBITER);
+        workflowTask("t1", "u-arb", TaskStatus.STRUCTURED_PENDING, List.of("d1"),
+                new TaskWorkflow("DIRECT_STRUCTURED", false, true, true, false));
+        round("r1", "t1", "d1", RoundType.STRUCTURED);
+        annotations.submissions = List.of(
+                submission("s1", "t1", "d1", RoundType.STRUCTURED, "r1", "a1", "A"),
+                submission("s2", "t1", "d1", RoundType.STRUCTURED, "r1", "a2", "B"));
+        adjudications.reviewsByDocument.put("t1:d1", List.of(
+                new DiagramReview("rv1", "t1", "d1", "dg1", "u-arb", NOW, "不通过", List.of("符号错误")),
+                new DiagramReview("rv2", "t1", "d1", "dg1", "u-arb", NOW.plusMinutes(5),
+                        "通过", List.of())));
+
+        AppResult<FinalReadinessView> result = service.finalReadiness("cred", "t1");
+
+        assertTrue(result.success());
+        DocumentReadinessView doc = result.data().documents().get(0);
+        assertTrue(doc.diagramReviewPassed());
+        assertFalse(doc.blockers().contains("图示审查未通过"));
+        assertTrue(result.data().ready());
+    }
+
+    @Test
+    void finalReadinessBlocksWhenExpertQuestionStillPending() {
+        login("u-arb", IdentityType.ARBITER);
+        workflowTask("t1", "u-arb", TaskStatus.STRUCTURED_PENDING, List.of("d1"),
+                new TaskWorkflow("LIGHT", false, true, false, true));
+        round("r1", "t1", "d1", RoundType.STRUCTURED);
+        annotations.submissions = List.of(
+                submission("s1", "t1", "d1", RoundType.STRUCTURED, "r1", "a1", "A"),
+                submission("s2", "t1", "d1", RoundType.STRUCTURED, "r1", "a2", "B"));
+        intervalRule.result = new IntervalResult(50.0, 50.0,
+                List.of(new IntervalBlock(0, 1, "A", List.of())));
+        adjudications.decisionsByRound = List.of(new AdjudicationRecord(
+                "dec-i-0-1", "t1", "d1", RoundType.STRUCTURED, "r1", "i-0-1", "区间标注", "0:1",
+                "SM", "SF", "提交专家", "专家裁定", "u-arb", NOW, null, null, null, "等专家", null));
+        adjudications.expertQuestionsByTask = List.of(new ExpertQuestion(
+                "q1", "t1", "d1", "i-0-1", "u-exp", "问题", QuestionStatus.PENDING, NOW, null));
+
+        AppResult<FinalReadinessView> result = service.finalReadiness("cred", "t1");
+
+        assertTrue(result.success());
+        DocumentReadinessView doc = result.data().documents().get(0);
+        assertEquals(0, doc.decidedCount());
+        assertEquals(1, doc.undecidedCount());
+        assertFalse(doc.arbitrationReady());
+        assertTrue(doc.blockers().contains("存在未裁定冲突"));
+        assertTrue(doc.blockers().contains("专家问题尚未回复"));
         assertFalse(result.data().ready());
     }
 
@@ -1756,6 +1989,11 @@ class AdjudicationAppServiceTest {
         private QuestionStatus lastExpertQuestionStatus;
         private int lastExpertQuestionPage;
         private int lastExpertQuestionSize;
+        private List<ExpertQuestion> expertQuestionsByTask = List.of();
+        private String lastTaskExpertQuestionTaskId;
+        private QuestionStatus lastTaskExpertQuestionStatus;
+        private int questionSaves;
+        private AdjudicationRecord lastUpdatedDecision;
         private DataConflictException saveDecisionError;
         private DataConflictException saveExpertReplyError;
 
@@ -1771,6 +2009,15 @@ class AdjudicationAppServiceTest {
         }
 
         @Override
+        public void updateDecision(AdjudicationRecord record) {
+            lastUpdatedDecision = record;
+            decisionsByRound = decisionsByRound.stream()
+                    .map(item -> item != null && record.conflictId().equals(item.conflictId())
+                            ? record : item)
+                    .toList();
+        }
+
+        @Override
         public List<AdjudicationRecord> findDecisions(String taskId, String documentId, RoundType round) {
             throw new AssertionError("must use findDecisionsByRound");
         }
@@ -1783,6 +2030,7 @@ class AdjudicationAppServiceTest {
         @Override
         public String saveExpertQuestion(ExpertQuestion question) {
             lastQuestion = question;
+            questionSaves++;
             questions.put("q-1", question);
             return "q-1";
         }
@@ -1799,6 +2047,25 @@ class AdjudicationAppServiceTest {
             lastExpertQuestionPage = page;
             lastExpertQuestionSize = size;
             return expertQuestions;
+        }
+
+        @Override
+        public List<ExpertQuestion> findExpertQuestionsByTask(String taskId, QuestionStatus status) {
+            lastTaskExpertQuestionTaskId = taskId;
+            lastTaskExpertQuestionStatus = status;
+            return expertQuestionsByTask.stream()
+                    .filter(question -> taskId.equals(question.taskId()))
+                    .filter(question -> status == null || question.status() == status)
+                    .toList();
+        }
+
+        @Override
+        public Optional<ExpertQuestion> findPendingExpertQuestion(String taskId, String conflictId) {
+            return questions.values().stream()
+                    .filter(question -> taskId.equals(question.taskId()))
+                    .filter(question -> conflictId.equals(question.conflictId()))
+                    .filter(question -> question.status() == QuestionStatus.PENDING)
+                    .findFirst();
         }
 
         @Override
@@ -1918,6 +2185,27 @@ class AdjudicationAppServiceTest {
         public IntervalResult analyze(List<IntervalAnnotation> annotations, String documentText) {
             lastAnnotations = annotations;
             return result;
+        }
+    }
+
+    private static final class FakeNotificationService implements NotificationService {
+        private String receiverId;
+        private String content;
+        private String type;
+        private int calls;
+
+        @Override
+        public String sendInApp(String receiverId, String content, String type) {
+            this.receiverId = receiverId;
+            this.content = content;
+            this.type = type;
+            this.calls++;
+            return "n-" + calls;
+        }
+
+        @Override
+        public boolean sendMail(String receiver, String subject, String content) {
+            return false;
         }
     }
 

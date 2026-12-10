@@ -914,6 +914,11 @@ class ExportAppServiceTest {
         }
 
         @Override
+        public void updateDecision(AdjudicationRecord record) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
         public List<AdjudicationRecord> findDecisions(String taskId, String documentId, RoundType round) {
             throw new UnsupportedOperationException();
         }
@@ -936,6 +941,17 @@ class ExportAppServiceTest {
         @Override
         public PageResult<ExpertQuestion> findExpertQuestions(String expertId, com.seii.legal.common.enums.QuestionStatus status,
                                                               int page, int size) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public List<ExpertQuestion> findExpertQuestionsByTask(
+                String taskId, com.seii.legal.common.enums.QuestionStatus status) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public Optional<ExpertQuestion> findPendingExpertQuestion(String taskId, String conflictId) {
             throw new UnsupportedOperationException();
         }
 
