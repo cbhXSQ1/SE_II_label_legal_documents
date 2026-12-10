@@ -1048,6 +1048,8 @@ function documentList(ctx) {
   const params = ctx.params || {}
   const keyword = String(params.keyword || '').trim()
   let docs = ctx.db.documents.map((d) => ({ ...d }))
+  const archived = ctx.db.archivedDocuments || []
+  docs = docs.filter((d) => !archived.includes(d.id))
   // 教师只看到教学系统文书，避免与标注系统文书混用
   if (r.session.identity === 'TEACHER') {
     docs = docs.filter((d) => (d.system || 'ANNOTATION') === 'TEACHING')
@@ -1286,7 +1288,11 @@ function deleteDocument(ctx, path) {
     task.documentId === doc.id
     || (Array.isArray(task.documentIds) && task.documentIds.includes(doc.id)))
   if (referenced || doc.taskId) {
-    return fail('文书已被任务引用，不能删除')
+    ctx.db.archivedDocuments = ctx.db.archivedDocuments || []
+    if (!ctx.db.archivedDocuments.includes(doc.id)) {
+      ctx.db.archivedDocuments.push(doc.id)
+    }
+    return ok(null)
   }
   ctx.db.documents = (ctx.db.documents || []).filter((d) => d.id !== doc.id)
   return ok(null)

@@ -22,6 +22,7 @@ import com.seii.legal.data.repository.DocumentRepository;
 import com.seii.legal.data.repository.FileRepository;
 import com.seii.legal.data.repository.SessionRepository;
 import com.seii.legal.function.dto.document.CaseInfoView;
+import com.seii.legal.function.dto.document.DeleteDocumentCommand;
 import com.seii.legal.function.dto.document.DocumentDetailView;
 import com.seii.legal.function.dto.document.DocumentListItemView;
 import com.seii.legal.function.dto.document.DocumentUploadResult;
@@ -305,6 +306,34 @@ class DocumentAppServiceTest {
     }
 
     @Test
+    void deleteReferencedDocumentArchivesInsteadOfDeleting() {
+        documents.documents.put("doc-1", document("doc-1", "测试文书", "001", "判决", "正文"));
+        documents.referenced = true;
+
+        AppResult<Void> result = service.delete("cred-1", "doc-1",
+                new DeleteDocumentCommand("已被任务引用，作废"));
+
+        assertTrue(result.success());
+        assertTrue(documents.archived);
+        assertFalse(documents.deleted);
+        assertEquals("已被任务引用，作废", documents.archivedReason);
+        assertTrue(documents.documents.containsKey("doc-1"));
+    }
+
+    @Test
+    void deleteUnreferencedDocumentRemovesIt() {
+        documents.documents.put("doc-1", document("doc-1", "测试文书", "002", "判决", "正文"));
+        documents.referenced = false;
+
+        AppResult<Void> result = service.delete("cred-1", "doc-1", null);
+
+        assertTrue(result.success());
+        assertTrue(documents.deleted);
+        assertFalse(documents.archived);
+        assertFalse(documents.documents.containsKey("doc-1"));
+    }
+
+    @Test
     void saveCaseInfoChecksAndStoresManualEdits() {
         documents.documents.put("doc-1", document("doc-1", "合同效力案", "old", "原始判决书", TEXT));
         CaseInfoView view = new CaseInfoView("(2026)京01民终1号", "北京市第一中级人民法院",
@@ -500,6 +529,10 @@ class DocumentAppServiceTest {
         private PageResult<Document> searchResult = new PageResult<>(List.of(), 0, 1, 20);
         private String lastKeyword;
         private SystemType lastSystem;
+        private boolean referenced;
+        private boolean archived;
+        private boolean deleted;
+        private String archivedReason;
 
         @Override
         public String save(Document document) {
@@ -549,6 +582,23 @@ class DocumentAppServiceTest {
         public void saveRangeChange(String documentId, String beforeRange, String afterRange,
                                     String operatorId, LocalDateTime time) {
             throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public boolean isReferenced(String documentId) {
+            return referenced;
+        }
+
+        @Override
+        public void archive(String documentId, String operatorId, String reason, LocalDateTime time) {
+            archived = true;
+            archivedReason = reason;
+        }
+
+        @Override
+        public void delete(String documentId) {
+            deleted = true;
+            documents.remove(documentId);
         }
     }
 

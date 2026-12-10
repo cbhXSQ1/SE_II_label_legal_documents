@@ -4,6 +4,7 @@ import com.seii.legal.common.enums.SystemType;
 import com.seii.legal.common.page.PageResult;
 import com.seii.legal.common.result.AppResult;
 import com.seii.legal.function.dto.document.CaseInfoView;
+import com.seii.legal.function.dto.document.DeleteDocumentCommand;
 import com.seii.legal.function.dto.document.DocumentDetailView;
 import com.seii.legal.function.dto.document.DocumentListItemView;
 import com.seii.legal.function.dto.document.DocumentUploadResult;
@@ -64,8 +65,9 @@ public class DocumentController {
     @PostMapping("/{id}/delete")
     public AppResult<Void> delete(
             @RequestHeader("Authorization") String credential,
-            @PathVariable String id) {
-        return documentAppService.delete(credential, id);
+            @PathVariable String id,
+            @RequestBody(required = false) DeleteDocumentCommand command) {
+        return documentAppService.delete(credential, id, command);
     }
 
     @GetMapping("/{id}/case-info")

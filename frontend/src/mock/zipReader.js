@@ -34,6 +34,53 @@ function findEndOfCentralDirectory(view, length) {
   return -1
 }
 
+function readUint64(view, offset) {
+  if (typeof view.getBigUint64 === 'function') {
+    return Number(view.getBigUint64(offset, true))
+  }
+  return view.getUint32(offset, true) + view.getUint32(offset + 4, true) * 0x100000000
+}
+
+function zip64CentralDirectory(view, bytes, eocd) {
+  if (eocd < 20 || view.getUint32(eocd - 20, true) !== 0x07064b50) return null
+  const offset = readUint64(view, eocd - 20 + 8)
+  if (offset < 0 || offset + 56 > bytes.length) return null
+  if (view.getUint32(offset, true) !== ZIP64_EOCD_SIG) return null
+  return {
+    entryCount: readUint64(view, offset + 32),
+    centralSize: readUint64(view, offset + 40),
+    centralOffset: readUint64(view, offset + 48)
+  }
+}
+
+function zip64ExtraValues(view, extraStart, extraLength, needSizes, needOffset) {
+  const values = {}
+  let cursor = extraStart
+  const end = extraStart + extraLength
+  while (cursor + 4 <= end) {
+    const id = view.getUint16(cursor, true)
+    const size = view.getUint16(cursor + 2, true)
+    const dataStart = cursor + 4
+    if (id === 0x0001) {
+      let data = dataStart
+      if (needSizes && data + 8 <= dataStart + size) {
+        values.uncompressedSize = readUint64(view, data)
+        data += 8
+      }
+      if (needSizes && data + 8 <= dataStart + size) {
+        values.compressedSize = readUint64(view, data)
+        data += 8
+      }
+      if (needOffset && data + 8 <= dataStart + size) {
+        values.localOffset = readUint64(view, data)
+      }
+      return values
+    }
+    cursor = dataStart + size
+  }
+  return values
+}
+
 /**
  * 读取 ZIP 全部文件。
  * @param {ArrayBuffer | Uint8Array | Blob | File} input
@@ -49,14 +96,12 @@ export async function readZipEntries(input) {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
   const eocd = findEndOfCentralDirectory(view, bytes.length)
   if (eocd < 0) {
-    if (view.getUint32(bytes.length - 20, true) === ZIP64_EOCD_SIG) {
-      throw new Error('暂不支持 ZIP64 格式的压缩包')
-    }
     throw new Error('ZIP 文件为空或已损坏')
   }
-  const entryCount = view.getUint16(eocd + 10, true)
-  const centralSize = view.getUint32(eocd + 12, true)
-  const centralOffset = view.getUint32(eocd + 16, true)
+  const zip64 = zip64CentralDirectory(view, bytes, eocd)
+  const entryCount = zip64 ? zip64.entryCount : view.getUint16(eocd + 10, true)
+  const centralSize = zip64 ? zip64.centralSize : view.getUint32(eocd + 12, true)
+  const centralOffset = zip64 ? zip64.centralOffset : view.getUint32(eocd + 16, true)
   if (centralOffset + centralSize > bytes.length + 2) {
     throw new Error('ZIP 文件为空或已损坏')
   }
@@ -69,14 +114,24 @@ export async function readZipEntries(input) {
       throw new Error('ZIP 文件为空或已损坏')
     }
     const method = view.getUint16(cursor + 10, true)
-    const compressedSize = view.getUint32(cursor + 20, true)
-    const uncompressedSize = view.getUint32(cursor + 24, true)
+    let compressedSize = view.getUint32(cursor + 20, true)
+    let uncompressedSize = view.getUint32(cursor + 24, true)
     const nameLength = view.getUint16(cursor + 28, true)
     const extraLength = view.getUint16(cursor + 30, true)
     const commentLength = view.getUint16(cursor + 32, true)
-    const localOffset = view.getUint32(cursor + 42, true)
+    let localOffset = view.getUint32(cursor + 42, true)
     const nameStart = cursor + 46
     const name = textDecoder.decode(bytes.subarray(nameStart, nameStart + nameLength))
+    if (compressedSize === 0xffffffff || uncompressedSize === 0xffffffff
+        || localOffset === 0xffffffff) {
+      const values = zip64ExtraValues(
+        view, nameStart + nameLength, extraLength,
+        compressedSize === 0xffffffff || uncompressedSize === 0xffffffff,
+        localOffset === 0xffffffff)
+      if (values.compressedSize != null) compressedSize = values.compressedSize
+      if (values.uncompressedSize != null) uncompressedSize = values.uncompressedSize
+      if (values.localOffset != null) localOffset = values.localOffset
+    }
     cursor = nameStart + nameLength + extraLength + commentLength
 
     if (name.endsWith('/')) continue

@@ -113,11 +113,13 @@
 ### 3. Mock 对齐
 - 鉴权：标注员/仲裁员/学生归属、教师接口角色、停用账号与撤权、通知已读归属。
 - 状态机：提交推进、统一切分/裁定推进、结构化与专家门禁、最新图示审查。
-- 导入导出：真实 XLSX 解析（DecompressionStream + DOMParser）、ZIP 再导入校验、ZIP64 明确报错。
+- 导入导出：真实 XLSX 解析（DecompressionStream + DOMParser）、ZIP 再导入校验、ZIP64（含 Zip64 EOCD/额外字段）。
 - 其他：班级 `classId`、材料 `pointIds/content/fileId`、指南按版本、区间按 `taskId:documentId:round` 隔离、通知筛选分页、练习草稿状态、真实评分与用时。
 
 ### 4. 验证结果
-- 后端全量：**524 项通过**（data 31、rule 130、function 362、app 1；1 项按环境变量跳过）。
+- 后端全量：**526 项通过**（data 33、rule 130、function 364、app 1；1 项按环境变量跳过）。
 - 前端 `npm run build`：通过，0 error。
+- 前端单元测试：`npm run test:run`，2 个文件 10 项通过（工作流规则、Mock 鉴权/申请查询/班级字段/文书作废）。
+- 真实库启动冒烟：新建 `legal_annotation`，应用 V001–V015，复制演示账号后用新 jar 在 18080 启动，`login/select/options` 均 200。
 - 新增接口与后端 Controller / Mock 路由逐条静态核对一致。
-- 已知限制：文书“作废/软删除”未实现，已引用文书仅提示不可删除；ZIP64 不支持；真实 `legal_annotation` 库未做启动冒烟；前端暂无单元/E2E 脚本。
+- 已知限制：文书作废已实现为 `document_archive` 软删除；前端尚无浏览器级 E2E 脚本（当前为单元测试 + 构建 + 真实接口冒烟）。

@@ -16,6 +16,7 @@ import org.springframework.transaction.interceptor.TransactionAspectSupport;
 import com.seii.legal.data.repository.FileRepository;
 import com.seii.legal.data.repository.SessionRepository;
 import com.seii.legal.function.dto.document.CaseInfoView;
+import com.seii.legal.function.dto.document.DeleteDocumentCommand;
 import com.seii.legal.function.dto.document.DocumentDetailView;
 import com.seii.legal.function.dto.document.DocumentListItemView;
 import com.seii.legal.function.dto.document.DocumentUploadResult;
@@ -223,7 +224,7 @@ public class DocumentAppService {
     }
 
     @Transactional
-    public AppResult<Void> delete(String credential, String documentId) {
+    public AppResult<Void> delete(String credential, String documentId, DeleteDocumentCommand command) {
         Auth auth = authorize(credential, MANAGE_IDENTITIES, MANAGE_FORBIDDEN);
         if (auth.failure() != null) {
             return AppResult.fail(auth.failure());
@@ -233,7 +234,11 @@ public class DocumentAppService {
             return AppResult.fail("文书不存在");
         }
         if (documentRepository.isReferenced(documentId)) {
-            return AppResult.fail("该文书已被任务引用，暂不能删除或作废");
+            String reason = command == null || command.reason() == null
+                    ? "" : command.reason().trim();
+            documentRepository.archive(documentId, auth.user().accountId(),
+                    reason.isBlank() ? "文书已作废" : reason, LocalDateTime.now());
+            return AppResult.ok(null, List.of("查看文书列表"));
         }
         documentRepository.delete(documentId);
         return AppResult.ok(null);

@@ -48,7 +48,8 @@ class BackendFlowIntegrationTest {
             "V011__adjudication_decision_unique.sql",
             "V012__structured_guide_content.sql",
             "V013__adjudication_reason.sql",
-            "V014__task_workflow.sql"
+            "V014__task_workflow.sql",
+            "V015__document_archive.sql"
     };
 
     @Autowired

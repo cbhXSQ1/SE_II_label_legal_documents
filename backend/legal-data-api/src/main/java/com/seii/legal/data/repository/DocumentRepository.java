@@ -27,6 +27,15 @@ public interface DocumentRepository {
         return false;
     }
 
+    /** 是否已作废（软删除）；默认实现返回 false。 */
+    default boolean isArchived(String documentId) {
+        return false;
+    }
+
+    /** 作废已引用的文书，保留历史数据；默认空实现。 */
+    default void archive(String documentId, String operatorId, String reason, LocalDateTime time) {
+    }
+
     /** 删除未被任务引用的文书；默认空实现，兼容测试替身。 */
     default void delete(String documentId) {
     }

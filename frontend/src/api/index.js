@@ -29,8 +29,8 @@ export const documentApi = {
   upload: (payload) => request.post('/document/upload', payload),
   detail: (documentId) => request.get(`/document/${documentId}`),
   saveCaseInfo: (documentId, payload) => request.post(`/document/${documentId}/case-info`, payload),
-  // 仅支持删除未被任务引用的文书；已引用文书保留历史标注，后端会拒绝删除
-  remove: (documentId) => request.post(`/document/${documentId}/delete`)
+  // 未引用文书直接删除；已被任务引用的文书由后端作废（保留历史标注）
+  remove: (documentId, payload = {}) => request.post(`/document/${documentId}/delete`, payload)
 }
 
 // ==================== 用户 / 指南（公共查询） ====================

@@ -85,7 +85,9 @@ public class JdbcDocumentRepository implements DocumentRepository {
         String source = system == null ? null : system.name();
         return JdbcRows.page(jdbc, DOCUMENT, """
                 legal_document WHERE (? IS NULL OR source_system=?) AND
-                    (INSTR(title,?)>0 OR INSTR(case_no,?)>0)
+                    (INSTR(title,?)>0 OR INSTR(case_no,?)>0) AND
+                    NOT EXISTS (SELECT 1 FROM document_archive a
+                                WHERE a.document_id = legal_document.document_id)
                 """, "uploaded_at DESC, document_id", page, size, source, source, query, query);
     }
 
@@ -158,6 +160,25 @@ public class JdbcDocumentRepository implements DocumentRepository {
                               WHERE JSON_CONTAINS(document_ids, JSON_QUOTE(?)))
                 """, Boolean.class, documentId, documentId);
         return Boolean.TRUE.equals(referenced);
+    }
+
+    @Override
+    public boolean isArchived(String documentId) {
+        Boolean archived = jdbc.queryForObject(
+                "SELECT EXISTS(SELECT 1 FROM document_archive WHERE document_id = ?)",
+                Boolean.class, documentId);
+        return Boolean.TRUE.equals(archived);
+    }
+
+    @Override
+    @Transactional
+    public void archive(String documentId, String operatorId, String reason, LocalDateTime time) {
+        jdbc.update("""
+                INSERT INTO document_archive(document_id, archived_by, archived_at, reason)
+                VALUES (?, ?, ?, ?)
+                ON DUPLICATE KEY UPDATE archived_by = VALUES(archived_by),
+                    archived_at = VALUES(archived_at), reason = VALUES(reason)
+                """, documentId, operatorId, time, reason);
     }
 
     @Override
