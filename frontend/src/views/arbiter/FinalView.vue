@@ -39,8 +39,10 @@ const ready = computed(() => !!readiness.value?.ready && !confirmed.value)
 // 兼容后端 final-readiness 把“最终版本尚未生成”也计入 blockers 的口径：
 // 该阻塞项会在任务级确认后自然消失，不应把确认按钮锁死。
 const onlyFinalVersionBlockers = computed(() => documents.value.length > 0 && documents.value.every(
-  (doc) => (doc.blockers || []).length === 0
-    || (doc.blockers || []).every((b) => String(b).includes('最终版本尚未生成'))
+  (doc) => {
+    const blockers = normalizeBlockers(doc.blockers)
+    return blockers.length === 0 || blockers.every((b) => b.includes('最终版本尚未生成'))
+  }
 ))
 const confirmable = computed(() => !confirmed.value && (ready.value || onlyFinalVersionBlockers.value))
 
@@ -60,10 +62,114 @@ function docIdOf(doc) {
   return doc?.documentId || taskInfo.value?.documentId || ''
 }
 
+// 兼容 blockers 为数组或按类别分组对象（结构化/专家/图示）两种形态
+function blockerText(item) {
+  if (item == null) return ''
+  if (typeof item === 'object') {
+    return String(item.message || item.label || item.reason || item.text || item.name || '').trim()
+  }
+  return String(item).trim()
+}
+function normalizeBlockers(value) {
+  if (Array.isArray(value)) return value.map(blockerText).filter(Boolean)
+  if (value && typeof value === 'object') {
+    return Object.values(value)
+      .flatMap((item) => (Array.isArray(item) ? item : (item ? [item] : [])))
+      .map(blockerText)
+      .filter(Boolean)
+  }
+  return []
+}
+function blockerGroup(doc, keys) {
+  const value = doc?.blockers
+  if (!value || Array.isArray(value) || typeof value !== 'object') return []
+  const parts = []
+  keys.forEach((key) => {
+    const item = value[key]
+    if (Array.isArray(item)) parts.push(...item)
+    else if (item) parts.push(item)
+  })
+  return parts.map(blockerText).filter(Boolean)
+}
+
 // “最终版本尚未生成”由任务级确认负责生成，展示时不作为待处理项
 function displayBlockers(doc) {
   if (confirmed.value) return []
-  return (doc?.blockers || []).filter((b) => !String(b).includes('最终版本尚未生成'))
+  return normalizeBlockers(doc?.blockers).filter((b) => !b.includes('最终版本尚未生成'))
+}
+
+function blockerList(doc) {
+  return normalizeBlockers(doc?.blockers)
+}
+function hasBlocker(doc, keyword) {
+  return blockerList(doc).some((item) => item.includes(keyword))
+}
+
+// —— 结构化标注 ——
+function structuredReady(doc) {
+  if (confirmed.value) return true
+  if (doc?.structuredReady != null) return !!doc.structuredReady
+  if (doc?.structureReady != null) return !!doc.structureReady
+  if (doc?.structuredCompleted != null) return !!doc.structuredCompleted
+  return !hasBlocker(doc, '结构化')
+}
+function structuredBlockers(doc) {
+  const list = Array.isArray(doc?.structuredBlockers) ? doc.structuredBlockers.filter(Boolean) : []
+  if (list.length) return list.map(String)
+  const grouped = blockerGroup(doc, ['structured', 'structuredBlockers', 'structure'])
+  if (grouped.length) return grouped
+  return blockerList(doc).filter((item) => item.includes('结构化'))
+}
+
+// —— 专家问题 ——
+const EXPERT_COUNT_KEYS = [
+  'unansweredExpertQuestions',
+  'unansweredExpertCount',
+  'pendingExpertQuestions',
+  'pendingExpertCount',
+  'expertQuestionPendingCount',
+  'expertPendingCount',
+  'expertUnansweredCount'
+]
+function expertPendingCount(doc) {
+  for (const key of EXPERT_COUNT_KEYS) {
+    const value = doc?.[key]
+    if (value != null && Number.isFinite(Number(value))) return Math.max(0, Number(value))
+  }
+  if (doc?.expertQuestionsAnswered === false) return 1
+  return hasBlocker(doc, '专家') ? 1 : 0
+}
+function expertReady(doc) {
+  if (confirmed.value) return true
+  if (doc?.expertQuestionsReady != null) return !!doc.expertQuestionsReady
+  if (doc?.expertsReplied != null) return !!doc.expertsReplied
+  return expertPendingCount(doc) === 0
+}
+function expertRequiredOf(doc) {
+  if (doc?.expertQuestionsRequired != null) return !!doc.expertQuestionsRequired
+  if (doc?.expertQuestionsReady === false) return true
+  return expertPendingCount(doc) > 0 || hasBlocker(doc, '专家')
+}
+function expertBlockers(doc) {
+  const list = Array.isArray(doc?.expertBlockers) ? doc.expertBlockers.filter(Boolean) : []
+  if (list.length) return list.map(String)
+  const grouped = blockerGroup(doc, ['expert', 'experts', 'expertQuestions', 'expertQuestion'])
+  if (grouped.length) return grouped
+  return blockerList(doc).filter((item) => item.includes('专家'))
+}
+
+// —— 图示 ——
+function diagramReady(doc) {
+  if (confirmed.value) return true
+  if (doc?.diagramReviewPassed != null) return !!doc.diagramReviewPassed
+  return !hasBlocker(doc, '图示')
+}
+function diagramBlockers(doc) {
+  const list = Array.isArray(doc?.diagramBlockers) ? doc.diagramBlockers.filter(Boolean) : []
+  if (list.length) return list.map(String)
+  const grouped = blockerGroup(doc, ['diagram', 'diagrams', 'diagramReview'])
+  if (grouped.length) return grouped
+  return blockerList(doc).filter((item) => item.includes('图示'))
 }
 
 function arbitrationRequiredOf(doc) {
@@ -73,8 +179,10 @@ function arbitrationRequiredOf(doc) {
 function prerequisiteChecks(doc) {
   const list = []
   if (workflow.value.cuttingRequired) list.push(!!doc.unifiedCutReady)
+  if (workflow.value.structuredRequired) list.push(structuredReady(doc))
   if (arbitrationRequiredOf(doc)) list.push(!!doc.arbitrationReady)
-  if (workflow.value.diagramReviewRequired) list.push(!!doc.diagramReviewPassed)
+  if (arbitrationRequiredOf(doc) && expertRequiredOf(doc)) list.push(expertReady(doc))
+  if (workflow.value.diagramReviewRequired) list.push(diagramReady(doc))
   return list
 }
 
@@ -409,6 +517,23 @@ watch(taskId, load)
             </div>
           </div>
 
+          <div v-if="workflow.structuredRequired" class="check-row">
+            <div class="check-name">结构化标注</div>
+            <div class="check-state">
+              <el-tag size="small" :type="confirmed || structuredReady(doc) ? 'success' : 'warning'">
+                {{ confirmed ? '确认时已完成' : (structuredReady(doc) ? '已完成' : '未完成') }}
+              </el-tag>
+              <span v-if="!confirmed && structuredBlockers(doc).length" class="muted">
+                {{ structuredBlockers(doc).join('；') }}
+              </span>
+            </div>
+            <div class="check-action">
+              <span v-if="confirmed" class="muted">任务已确认</span>
+              <span v-else-if="structuredReady(doc)" class="muted">已完成</span>
+              <span v-else class="muted">需标注员完成并提交结构化标注</span>
+            </div>
+          </div>
+
           <div v-if="arbitrationRequiredOf(doc)" class="check-row">
             <div class="check-name">冲突裁定</div>
             <div class="check-state">
@@ -433,16 +558,36 @@ watch(taskId, load)
             <div class="check-action"><span class="muted">本流程无需冲突裁定</span></div>
           </div>
 
+          <div v-if="expertRequiredOf(doc)" class="check-row">
+            <div class="check-name">专家问题</div>
+            <div class="check-state">
+              <el-tag size="small" :type="confirmed || expertReady(doc) ? 'success' : 'danger'">
+                {{ confirmed ? '确认时已完成' : (expertReady(doc) ? '已全部回复' : `待回复 ${expertPendingCount(doc)} 条`) }}
+              </el-tag>
+              <span v-if="!confirmed && expertBlockers(doc).length" class="muted">
+                {{ expertBlockers(doc).join('；') }}
+              </span>
+            </div>
+            <div class="check-action">
+              <el-button v-if="!confirmed && !expertReady(doc)" size="small" @click="goDecide(doc)">去查看专家问题</el-button>
+              <el-button v-else-if="!confirmed" size="small" plain @click="goDecide(doc)">查看裁定</el-button>
+              <span v-else class="muted">任务已确认</span>
+            </div>
+          </div>
+
           <div v-if="workflow.diagramReviewRequired" class="check-row">
             <div class="check-name">图示审查</div>
             <div class="check-state">
-              <el-tag size="small" :type="confirmed || doc.diagramReviewPassed ? 'success' : 'info'">
-                {{ confirmed ? '确认时已完成' : (doc.diagramReviewPassed ? '已通过' : '待审查') }}
+              <el-tag size="small" :type="confirmed || diagramReady(doc) ? 'success' : 'warning'">
+                {{ confirmed ? '确认时已完成' : (diagramReady(doc) ? '已通过' : '未通过') }}
               </el-tag>
+              <span v-if="!confirmed && diagramBlockers(doc).length" class="muted">
+                {{ diagramBlockers(doc).join('；') }}
+              </span>
             </div>
             <div class="check-action">
               <el-button
-                v-if="!confirmed && !doc.diagramReviewPassed"
+                v-if="!confirmed && !diagramReady(doc)"
                 type="primary"
                 size="small"
                 plain
