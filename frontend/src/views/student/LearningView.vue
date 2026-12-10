@@ -8,6 +8,8 @@ const materials = ref([])
 const answers = ref([])
 const points = ref([])
 const exerciseOptions = ref([])
+// 筛选下拉的选项单独累积，避免按知识点/任务筛选后选项本身被筛掉
+const pointOptions = ref([])
 const filters = reactive({ pointId: '', exerciseId: '', from: '', to: '' })
 
 const exerciseNames = computed(() => {
@@ -18,6 +20,21 @@ const exerciseNames = computed(() => {
 
 function taskName(row) {
   return exerciseNames.value[row.exerciseId] || row.exerciseId || '—'
+}
+
+function pointKey(point) {
+  return point.pointId || point.id || ''
+}
+function pointLabel(point) {
+  return point.pointName || point.name || pointKey(point)
+}
+function mergePointOptions(list) {
+  const merged = new Map(pointOptions.value.map((item) => [pointKey(item), item]))
+  for (const point of list || []) {
+    const key = pointKey(point)
+    if (key && !merged.has(key)) merged.set(key, point)
+  }
+  pointOptions.value = [...merged.values()].filter((item) => pointKey(item))
 }
 
 function formatTime(value) {
@@ -54,6 +71,7 @@ async function load() {
     materials.value = learning.materials || []
     answers.value = learning.answers || []
     points.value = learning.points || []
+    mergePointOptions(points.value)
     exerciseOptions.value = exercises.exercises || []
   } catch (e) { /* 拦截器已提示 */ } finally { loading.value = false }
 }
@@ -74,7 +92,7 @@ onMounted(load)
       <el-form inline>
         <el-form-item label="知识点">
           <el-select v-model="filters.pointId" clearable placeholder="全部知识点" style="width: 160px;">
-            <el-option v-for="p in points" :key="p.pointId" :label="p.pointName" :value="p.pointId" />
+            <el-option v-for="p in pointOptions" :key="pointKey(p)" :label="pointLabel(p)" :value="pointKey(p)" />
           </el-select>
         </el-form-item>
         <el-form-item label="练习任务">
@@ -98,7 +116,9 @@ onMounted(load)
     <el-card shadow="never" class="mb">
       <template #header><span class="title">各知识点掌握情况</span></template>
       <el-table :data="points" empty-text="还没有知识点练习记录">
-        <el-table-column prop="pointName" label="知识点" min-width="160" />
+        <el-table-column label="知识点" min-width="160">
+          <template #default="{ row }">{{ row.pointName || row.name || row.pointId }}</template>
+        </el-table-column>
         <el-table-column prop="practiceCount" label="练习次数" width="100" />
         <el-table-column prop="bestScore" label="最好成绩" width="100" />
         <el-table-column prop="latestScore" label="最近成绩" width="100" />

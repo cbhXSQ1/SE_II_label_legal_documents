@@ -95,8 +95,12 @@ export const teacherApi = {
   materialStatus: (payload) => request.post('/teacher/materials/status', payload),
   questions: (params) => request.get('/teacher/questions', { params }),
   saveQuestion: (payload) => request.post('/teacher/questions', payload),
+  // 删除题目：{ id } / { questionId }，与知识点删除保持同一风格
+  deleteQuestion: (payload) => request.post('/teacher/questions/delete', payload, { silent: true }),
   exercises: (params) => request.get('/teacher/exercises', { params }),
   saveExercise: (payload) => request.post('/teacher/exercises', payload),
+  // 撤回/下架、重新发布：{ id（或 exerciseId）, status }，与材料状态接口保持同一风格
+  exerciseStatus: (payload) => request.post('/teacher/exercises/status', payload, { silent: true }),
   publishAnswers: (payload) => request.post('/teacher/exercises/answers', payload),
   classLearning: (params) => request.get('/teacher/class-learning', { params }),
   saveThreshold: (payload) => request.post('/teacher/threshold', payload),
@@ -136,7 +140,10 @@ export const teachingAdminApi = {
 // ==================== 文件 / 通知（公共） ====================
 export const fileApi = {
   upload: (formData, config = {}) => request.post('/file/upload', formData,
-    { headers: { 'Content-Type': 'multipart/form-data' }, ...config })
+    { headers: { 'Content-Type': 'multipart/form-data' }, ...config }),
+  // 下载/预览附件：GET /file/{fileId}，返回二进制流（blob）
+  download: (fileId, config = {}) => request.get(`/file/${encodeURIComponent(fileId)}`,
+    { responseType: 'blob', silent: true, ...config })
 }
 export const notificationApi = {
   // config 可传 { silent: true }，用于轮询等不希望弹出错误提示的场景

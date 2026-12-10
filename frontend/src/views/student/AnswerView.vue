@@ -1,6 +1,6 @@
 <script setup>
 import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { useRoute, useRouter, onBeforeRouteLeave } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { studentApi } from '@/api'
 
@@ -17,6 +17,8 @@ const savedAt = ref('')
 const startedAt = ref('')
 const startedAtMs = ref(Date.now())
 const submittedResult = ref(null)
+// 每秒刷新一次，用于截止倒计时
+const nowMs = ref(Date.now())
 // 记录一次“干净”作答快照：与当前作答不同即视为未保存修改
 const cleanSnapshot = ref(JSON.stringify({ answers: {}, annotationAnswers: {} }))
 
@@ -115,11 +117,27 @@ function hydrateDraft(draft) {
             ? value.join('\n') : String(value || '')
         }
       } catch (e) { /* 草稿不是结构化内容时忽略 */ }
+    } else if (questionType(q) === 'multiple') {
+      // 多选题草稿按数组还原（后端可能存 "A,B"、["A","B"] 或 ["A","B"] 的 JSON 字符串）
+      answers[questionKey(q)] = toChoiceArray(item.content)
     } else {
       answers[questionKey(q)] = item.content
     }
   }
   if (draft?.savedAt) savedAt.value = String(draft.savedAt).replace('T', ' ').slice(0, 19)
+}
+
+function toChoiceArray(content) {
+  if (Array.isArray(content)) return content.map((item) => String(item))
+  const text = String(content == null ? '' : content).trim()
+  if (!text) return []
+  if (text.startsWith('[')) {
+    try {
+      const parsed = JSON.parse(text)
+      if (Array.isArray(parsed)) return parsed.map((item) => String(item))
+    } catch (e) { /* 不是合法 JSON 时按分隔符切分 */ }
+  }
+  return text.split(/[,，;；\s]+/).map((item) => item.trim()).filter(Boolean)
 }
 
 function clearAnswers() {
@@ -144,11 +162,31 @@ const deadlineDate = computed(() => {
   const date = new Date(String(raw).replace(' ', 'T'))
   return Number.isNaN(date.getTime()) ? null : date
 })
+// 剩余毫秒：以截止时间为准本地实时倒计时，没有截止时间时退回接口返回的剩余秒数
+const remainingMs = computed(() => {
+  if (deadlineDate.value) return deadlineDate.value.getTime() - nowMs.value
+  const seconds = exercise.value?.remainingSeconds
+  if (typeof seconds === 'number') return Math.max(0, seconds) * 1000
+  return null
+})
 const overdue = computed(() => {
   if (!exercise.value) return false
-  if (typeof exercise.value.overdue === 'boolean') return exercise.value.overdue
-  return !!deadlineDate.value && deadlineDate.value.getTime() < Date.now()
+  if (remainingMs.value !== null) return remainingMs.value <= 0
+  return typeof exercise.value.overdue === 'boolean' ? exercise.value.overdue : false
 })
+const countdownText = computed(() => {
+  if (remainingMs.value === null) return ''
+  const total = Math.max(0, Math.floor(remainingMs.value / 1000))
+  const pad = (value) => String(value).padStart(2, '0')
+  const days = Math.floor(total / 86400)
+  const hours = Math.floor((total % 86400) / 3600)
+  const minutes = Math.floor((total % 3600) / 60)
+  const seconds = total % 60
+  return days > 0
+    ? `${days} 天 ${pad(hours)}:${pad(minutes)}:${pad(seconds)}`
+    : `${pad(hours)}:${pad(minutes)}:${pad(seconds)}`
+})
+const closingSoon = computed(() => remainingMs.value !== null && remainingMs.value > 0 && remainingMs.value <= 10 * 60 * 1000)
 const pageTitle = computed(() => (exercise.value?.name ? `作答：${exercise.value.name}` : '作答'))
 const emptyDescription = computed(() => (exerciseId.value
   ? '练习任务不存在或加载失败，请从练习任务列表重新进入'
@@ -216,22 +254,30 @@ async function persistDraft(silent = false) {
 function onSaveDraft() { return persistDraft(false) }
 
 async function onSubmit() {
-  if (submitting.value || submitted.value || overdue.value) return
+  if (submitting.value || submitted.value) return
+  if (overdue.value) {
+    ElMessage.warning('该练习已截止，不能提交作答')
+    return
+  }
   // 从点击开始即加锁，避免确认弹窗期间重复点击造成重复提交
   submitting.value = true
   try {
     const questions = exercise.value?.questions || []
-    const unanswered = questions.filter((q) => !answerContent(q))
-    if (unanswered.length > 0) {
+    // 用题目在任务里的真实序号提示，而不是“未答题的第几个”
+    const unansweredNumbers = questions
+      .map((q, index) => (answerContent(q) ? -1 : index + 1))
+      .filter((position) => position > 0)
+    if (unansweredNumbers.length > 0) {
       try {
         await ElMessageBox.confirm(
-          '以下题目还没有作答：' + unanswered.map((q, index) => index + 1).join('、') + '。仍要提交吗？未作答题目按 0 分。',
+          '第 ' + unansweredNumbers.join('、') + ' 题还没有作答。仍要提交吗？未作答题目按 0 分。',
           '存在未作答题目',
           { type: 'warning', confirmButtonText: '仍然提交', cancelButtonText: '继续作答' }
         )
       } catch (e) { return }
     }
-    if (submitted.value || overdue.value) return
+    if (submitted.value) return
+    if (overdue.value) { ElMessage.warning('该练习已截止，不能提交作答'); return }
     const durationSeconds = Math.max(0, Math.round((Date.now() - startedAtMs.value) / 1000))
     const payload = {
       exerciseId: exerciseId.value,
@@ -276,24 +322,57 @@ function onBeforeUnload(event) {
   return ''
 }
 
+// 站内路由离开提醒：未保存的作答先提示，确认后自动保存草稿再离开
+onBeforeRouteLeave(async (to, from, next) => {
+  if (!isDirty.value || submitted.value || overdue.value) return next()
+  try {
+    await ElMessageBox.confirm(
+      '当前作答还有未保存的修改，离开本页可能丢失。是否先保存草稿再离开？',
+      '离开作答页',
+      { type: 'warning', confirmButtonText: '保存并离开', cancelButtonText: '留在本页' }
+    )
+  } catch (e) {
+    return next(false)
+  }
+  await persistDraft(true)
+  next()
+})
+
 let autoSaveTimer = null
+let tickTimer = null
 onMounted(() => {
   load()
   window.addEventListener('beforeunload', onBeforeUnload)
   autoSaveTimer = setInterval(() => {
     if (isDirty.value) persistDraft(true)
-  }, 60000)
+  }, 30000)
+  tickTimer = setInterval(() => { nowMs.value = Date.now() }, 1000)
 })
 onBeforeUnmount(() => {
   window.removeEventListener('beforeunload', onBeforeUnload)
   if (autoSaveTimer) clearInterval(autoSaveTimer)
+  if (tickTimer) clearInterval(tickTimer)
   autoSaveTimer = null
+  tickTimer = null
+  // 离开页面时兜底自动保存一次，避免 30 秒自动保存间隔内丢失作答
+  if (isDirty.value && !submitted.value && !overdue.value) persistDraft(true)
 })
 </script>
 
 <template>
   <el-card shadow="never" v-loading="loading">
-    <template #header><span class="title">{{ pageTitle }}</span></template>
+    <template #header>
+      <div class="head">
+        <span class="title">{{ pageTitle }}</span>
+        <el-tag
+          v-if="exercise && !submitted && remainingMs !== null"
+          size="small"
+          :type="overdue ? 'danger' : closingSoon ? 'warning' : 'info'"
+        >
+          {{ overdue ? '已截止' : '距截止 ' + countdownText }}
+        </el-tag>
+      </div>
+    </template>
     <el-empty v-if="!exercise" :description="emptyDescription" />
     <div v-else-if="submitted">
       <el-result icon="success" title="已提交" :sub-title="`得分 ${scoreText} · ${submittedResult.status}`">
@@ -312,7 +391,16 @@ onBeforeUnmount(() => {
         show-icon
         :closable="false"
         title="该练习已截止，不能再作答或提交"
-        description="如需补交，请联系任课教师重新开放练习任务。"
+        description="如需补交，请联系任课教师重新开放练习任务。已填写的作答不会提交，可联系教师处理。"
+      />
+      <el-alert
+        v-else-if="closingSoon"
+        class="overdue-tip"
+        type="warning"
+        show-icon
+        :closable="false"
+        :title="'距离截止仅剩 ' + countdownText"
+        description="请及时保存草稿并提交，截止后将无法提交作答。"
       />
       <div v-for="(q, qi) in exercise.questions" :key="questionKey(q)" class="q">
         <div class="stem">{{ qi + 1 }}. {{ q.stem }}</div>
@@ -359,7 +447,8 @@ onBeforeUnmount(() => {
       <div class="actions">
         <el-button :loading="savingDraft" :disabled="formDisabled" @click="onSaveDraft">保存草稿</el-button>
         <el-button type="primary" :loading="submitting" :disabled="formDisabled" @click="onSubmit">提交</el-button>
-        <span v-if="savedAt" class="saved-at">草稿保存于 {{ savedAt }}</span>
+        <span v-if="overdue" class="saved-at">练习已截止，提交与修改已禁用</span>
+        <span v-else-if="savedAt" class="saved-at">草稿保存于 {{ savedAt }}</span>
       </div>
     </div>
   </el-card>
@@ -367,6 +456,7 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .title { font-weight: 600; }
+.head { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
 .q { padding: 12px 0; border-bottom: 1px dashed #f0f0f0; }
 .stem { font-weight: 600; margin-bottom: 8px; }
 .actions { display: flex; align-items: center; gap: 12px; }

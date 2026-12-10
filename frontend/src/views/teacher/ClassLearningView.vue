@@ -46,6 +46,45 @@ function resetFilters() {
   filters.exerciseId = ''
   load()
 }
+
+// 后端字段可能叫 submitCount / submittedCount / submissions，也可能嵌在 scores/exercises 里，逐层兜底
+function pickValue(row, keys) {
+  const sources = [row, row.scores, row.exercises, row.stats, row.stat, row.summary]
+  for (const key of keys) {
+    for (const source of sources) {
+      if (source && source[key] !== undefined && source[key] !== null && source[key] !== '') return source[key]
+    }
+  }
+  return undefined
+}
+function submitCount(row) {
+  const value = pickValue(row, ['submitCount', 'submittedCount', 'submissions', 'answeredCount',
+    'submitTimes', 'submitNum', 'submissionCount', 'totalSubmissions'])
+  return value === undefined ? '—' : value
+}
+function averageScore(row) {
+  const value = pickValue(row, ['averageScore', 'avgScore', 'meanScore'])
+  if (value === undefined) return '—'
+  const numeric = Number(value)
+  return Number.isFinite(numeric) ? numeric.toFixed(1) : String(value)
+}
+function formatDuration(value) {
+  if (value === undefined || value === null || value === '') return '—'
+  if (typeof value === 'string' && !/^\d+(\.\d+)?$/.test(value)) return value
+  const total = Math.max(0, Math.round(Number(value) || 0))
+  const hours = Math.floor(total / 3600)
+  const minutes = Math.floor((total % 3600) / 60)
+  const seconds = total % 60
+  if (hours > 0) return `${hours} 时 ${minutes} 分`
+  return minutes > 0 ? `${minutes} 分 ${seconds} 秒` : `${seconds} 秒`
+}
+// 用时：优先取平均用时，其次总用时 / 学习时长
+function durationText(row) {
+  const value = pickValue(row, ['averageDurationSeconds', 'avgDurationSeconds', 'durationSeconds',
+    'totalDurationSeconds', 'studyDurationSeconds', 'duration', 'avgDuration',
+    'averageTimeSeconds', 'usedSeconds', 'timeSpentSeconds', 'averageSeconds', 'totalSeconds'])
+  return formatDuration(value)
+}
 onMounted(async () => {
   await loadClasses()
   await Promise.all([loadOptions(), load()])
@@ -98,8 +137,17 @@ onMounted(async () => {
           <template #default="{ row }">{{ row.exercisesCompleted }} / {{ row.exercisesTotal }}</template>
         </el-table-column>
         <el-table-column prop="practiceCount" label="练习次数" width="90" />
+        <el-table-column label="提交数" width="90">
+          <template #default="{ row }">{{ submitCount(row) }}</template>
+        </el-table-column>
         <el-table-column prop="bestScore" label="最好成绩" width="90" />
         <el-table-column prop="recentScore" label="最近成绩" width="90" />
+        <el-table-column label="平均分" width="90">
+          <template #default="{ row }">{{ averageScore(row) }}</template>
+        </el-table-column>
+        <el-table-column label="用时" width="110">
+          <template #default="{ row }">{{ durationText(row) }}</template>
+        </el-table-column>
         <el-table-column prop="completion" label="完成状态" width="110" />
         <el-table-column label="薄弱知识点" min-width="160">
           <template #default="{ row }"><el-tag v-for="w in row.weakPoints || []" :key="w" size="small" type="danger" class="mr">{{ w }}</el-tag></template>

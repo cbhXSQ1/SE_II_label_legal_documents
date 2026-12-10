@@ -1,12 +1,15 @@
 <script setup>
-import { ref, onMounted } from 'vue'
+import { ref, reactive, onMounted } from 'vue'
 import { studentApi } from '@/api'
 
 const loading = ref(false)
 const list = ref([])
 const exerciseNames = ref({})
+const exerciseOptions = ref([])
 const detailVisible = ref(false)
 const detail = ref(null)
+// 筛选条件直接传给 /student/answers，避免前端只做本地过滤
+const filters = reactive({ exerciseId: '' })
 
 function taskName(row) {
   return exerciseNames.value[row.exerciseId] || row.exerciseId
@@ -44,15 +47,22 @@ function formatDuration(seconds) {
 async function load() {
   loading.value = true
   try {
+    const params = {}
+    if (filters.exerciseId) params.exerciseId = filters.exerciseId
     const [answers, exercises] = await Promise.all([
-      studentApi.answers(),
+      studentApi.answers(params),
       studentApi.exercises().catch(() => ({ exercises: [] }))
     ])
     list.value = answers.answers || []
     const names = {}
     for (const exercise of exercises.exercises || []) names[exercise.id] = exercise.name
     exerciseNames.value = names
+    exerciseOptions.value = exercises.exercises || []
   } catch (e) { /* ignore */ } finally { loading.value = false }
+}
+function resetFilters() {
+  filters.exerciseId = ''
+  load()
 }
 async function openDetail(row) {
   const answerId = row.answerId || row.id
@@ -68,6 +78,24 @@ onMounted(load)
 <template>
   <el-card shadow="never" v-loading="loading">
     <template #header><span class="title">作答记录</span></template>
+    <el-form inline class="filters">
+      <el-form-item label="练习任务">
+        <el-select
+          v-model="filters.exerciseId"
+          clearable
+          filterable
+          placeholder="全部任务"
+          style="width: 220px;"
+          @change="load"
+        >
+          <el-option v-for="e in exerciseOptions" :key="e.id" :label="e.name" :value="e.id" />
+        </el-select>
+      </el-form-item>
+      <el-form-item>
+        <el-button type="primary" @click="load">查询</el-button>
+        <el-button @click="resetFilters">重置</el-button>
+      </el-form-item>
+    </el-form>
     <div class="mobile-hint">表格较宽，左右滑动可查看完整内容与操作按钮</div>
     <el-table :data="list" empty-text="暂无作答记录">
       <el-table-column label="任务" min-width="160">
@@ -136,6 +164,7 @@ onMounted(load)
 <style scoped>
 .title { font-weight: 600; }
 .mb { margin-bottom: 12px; }
+.filters { margin-bottom: 4px; }
 .answer-cell {
   max-height: 104px;
   overflow: auto;
