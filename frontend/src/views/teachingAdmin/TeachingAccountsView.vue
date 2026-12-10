@@ -46,7 +46,7 @@ async function onResetPassword(row) {
   } catch (e) { return }
   resettingId.value = row.id
   try {
-    const result = await teachingAdminApi.resetPassword({ accountId: row.id, id: row.id })
+    const result = await teachingAdminApi.resetPassword({ accountId: row.id })
     const password = result?.temporaryPassword || result?.initialPassword || result?.password
       || (typeof result === 'string' ? result : '')
     copied.value = false

@@ -133,24 +133,24 @@ async function openDetail(row) {
   detailVisible.value = true
 }
 
-// 未被任务引用的文书删除；已被任务引用的文书作废（后端软删除并保留历史标注）
+// 仅支持删除未被任务引用的文书；已被任务引用的文书保留历史标注，不提供作废
 async function onRemoveDocument(row) {
   if (removingId.value) return
-  const inUse = !!row.taskId
-  const actionText = inUse ? '作废' : '删除'
+  if (row.taskId) {
+    ElMessage.warning('该文书已被任务引用，暂不支持删除或作废')
+    return
+  }
   try {
     await ElMessageBox.confirm(
-      inUse
-        ? `文书「${row.title}」已被任务引用，将执行作废处理并保留历史标注数据，确认继续？`
-        : `确认删除文书「${row.title}」？删除后不可恢复。`,
-      actionText + '文书',
-      { type: 'warning', confirmButtonText: actionText, cancelButtonText: '取消' }
+      `确认删除文书「${row.title}」？删除后不可恢复。`,
+      '删除文书',
+      { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' }
     )
   } catch (e) { return }
   removingId.value = row.id
   try {
-    await documentApi.remove(row.id, { reason: `任务管理者${actionText}文书` })
-    ElMessage.success(`文书已${actionText}`)
+    await documentApi.remove(row.id)
+    ElMessage.success('文书已删除')
     if (docs.value.length === 1 && page.value > 1) page.value -= 1
     load()
   } catch (e) { /* 拦截器已提示 */ } finally {
@@ -223,21 +223,16 @@ onMounted(load)
         <template #default="{ row }">
           <el-button link type="primary" size="small" @click="openDetail(row)">查看</el-button>
           <el-button
-            v-if="row.taskId"
-            link
-            type="warning"
-            size="small"
-            :loading="removingId === row.id"
-            @click="onRemoveDocument(row)"
-          >作废</el-button>
-          <el-button
-            v-else
+            v-if="!row.taskId"
             link
             type="danger"
             size="small"
             :loading="removingId === row.id"
             @click="onRemoveDocument(row)"
           >删除</el-button>
+          <el-tooltip v-else content="已被任务引用，暂不支持删除或作废">
+            <span class="muted">已引用</span>
+          </el-tooltip>
         </template>
       </el-table-column>
     </el-table>
@@ -356,6 +351,7 @@ onMounted(load)
 .title { font-weight: 600; }
 .toolbar { display: flex; gap: 8px; margin-bottom: 12px; }
 .pager { display: flex; justify-content: flex-end; margin-top: 12px; }
+.muted { color: var(--el-text-color-secondary); font-size: 12px; }
 .mobile-hint { display: none; }
 .reason-text { white-space: pre-wrap; line-height: 1.7; max-height: 280px; overflow: auto; }
 .pre-text { white-space: pre-wrap; line-height: 1.6; }

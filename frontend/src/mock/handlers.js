@@ -571,6 +571,31 @@ function apply(ctx) {
   return ok({ applicationId: id })
 }
 
+function applicationStatusLookup(ctx) {
+  const id = String((ctx.query && ctx.query.applicationId) || '').trim()
+  const account = String((ctx.query && ctx.query.account) || '').trim()
+  let app = null
+  if (id) {
+    app = (ctx.db.applications || []).find((item) => item.id === id)
+  } else if (account) {
+    const matches = (ctx.db.applications || []).filter((item) => item.account === account)
+    app = matches.length ? matches[matches.length - 1] : null
+  }
+  if (!app) return fail('申请记录不存在，请检查申请编号或登录账号')
+  return ok({
+    id: app.id,
+    applicationId: app.id,
+    name: app.name,
+    unit: app.unit,
+    system: app.system,
+    identity: app.identity,
+    status: app.status,
+    reason: app.note || '',
+    submittedAt: app.submittedAt,
+    appliedAt: app.submittedAt
+  })
+}
+
 function options(ctx) {
   const r = requireSession(ctx)
   if (r.fail) return fail(r.message)
@@ -1899,14 +1924,20 @@ function taskExpertQuestions(ctx) {
   const records = qs.map((q) => {
     const view = expertQuestionView(q)
     return {
+      id: view.id,
       questionId: view.questionId,
+      taskId: view.taskId,
+      documentId: view.documentId,
       conflictId: view.conflictId,
+      conflictLabel: view.conflictLabel || view.conflictId,
       content: view.content,
       status: view.status,
       replyContent: view.replyContent,
       repliedAt: view.repliedAt,
       expertId: view.expertId,
-      askedAt: view.askedAt
+      askedAt: view.askedAt,
+      guideClause: view.guideClause,
+      annotatorResults: view.annotatorResults
     }
   })
   return ok(records)
@@ -3525,6 +3556,7 @@ const routes = [
   ['post', '/auth/logout', logout],
   ['post', '/auth/apply', apply],
   ['get', '/auth/options', options],
+  ['get', '/auth/application', applicationStatusLookup],
   ['get', '/user/list', userList],
   ['get', '/guide/list', guideList],
   ['get', '/task/my', myTasks],

@@ -229,7 +229,6 @@ async function toggleExerciseStatus(row) {
   const published = isExercisePublished(row)
   const status = String(row.status || '')
   const withdrawn = status === '已下架' || status.toUpperCase() === 'OFFLINE'
-  const target = published ? '已下架' : '已发布'
   const label = published ? '撤回/下架' : withdrawn ? '重新发布' : '发布'
   try {
     await ElMessageBox.confirm(
@@ -263,7 +262,7 @@ async function toggleExerciseStatus(row) {
   }
   // 已发布任务不能靠 publish=false 改状态，必须走独立的撤回/下架接口
   try {
-    await teacherApi.exerciseStatus({ id, exerciseId: id, status: target })
+    await teacherApi.exerciseStatus({ exerciseId: id })
     ElMessage.success('已撤回/下架')
     await load()
   } catch (e) {
@@ -364,7 +363,7 @@ async function onDeleteQuestion(row) {
     )
   } catch (e) { return }
   try {
-    await teacherApi.deleteQuestion({ id, questionId: id })
+    await teacherApi.deleteQuestion({ id })
     ElMessage.success('题目已删除')
     await load()
   } catch (e) {
