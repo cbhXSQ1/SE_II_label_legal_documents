@@ -749,6 +749,130 @@ class TaskAppServiceTest {
         assertEquals("登录已失效，请重新登录", error.getMessage());
     }
 
+    @Test
+    void createWithDocumentIdsOpensRoundPerDocument() {
+        AppResult<TaskIdView> result = service.create("cred-mgr", new CreateTaskCommand(
+                "多文书任务", "说明", "2030-01-01 10:00:00", "v1.2", null,
+                List.of("a1", "a2"), "arb", true, TaskWorkflow.full(),
+                List.of("d1", "d2")));
+
+        assertTrue(result.success());
+        String taskId = result.data().taskId();
+        assertEquals(List.of("d1", "d2"), tasks.tasks.get(taskId).documentIds());
+        assertEquals(2, tasks.rounds.size());
+        assertEquals(Set.of("d1", "d2"), tasks.rounds.values().stream()
+                .map(TaskRound::documentId).collect(java.util.stream.Collectors.toSet()));
+        assertTrue(tasks.rounds.values().stream().allMatch(round -> round.sequence() == 1));
+    }
+
+    @Test
+    void createStillAcceptsLegacyDocumentId() {
+        AppResult<TaskIdView> result = service.create("cred-mgr", createCommand(true));
+
+        assertTrue(result.success());
+        assertEquals(List.of("d1"), tasks.tasks.get(result.data().taskId()).documentIds());
+        assertEquals(1, tasks.rounds.size());
+    }
+
+    @Test
+    void deleteRemovesDraftTask() {
+        tasks.put(task("t1", TaskStatus.DRAFT));
+        tasks.rounds.put("r1", new TaskRound("r1", "t1", "d1", RoundType.CUTTING, 1, "OPEN",
+                LocalDateTime.of(2026, 9, 1, 9, 0), null));
+
+        AppResult<Void> result = service.delete("cred-mgr", "t1");
+
+        assertTrue(result.success());
+        assertFalse(tasks.tasks.containsKey("t1"));
+        assertTrue(tasks.rounds.isEmpty());
+    }
+
+    @Test
+    void deleteRejectsPublishedTask() {
+        tasks.put(task("t1", TaskStatus.PUBLISHED));
+
+        AppResult<Void> result = service.delete("cred-mgr", "t1");
+
+        assertFalse(result.success());
+        assertEquals("只有草稿任务可以删除", result.message());
+        assertTrue(tasks.tasks.containsKey("t1"));
+    }
+
+    @Test
+    void deleteRejectsOtherManager() {
+        tasks.put(new AnnotationTask("t1", SystemType.ANNOTATION, "合同标注", "说明",
+                LocalDateTime.of(2030, 1, 1, 10, 0), "v1.2", List.of("d1"),
+                List.of("a1", "a2"), "arb", TaskStatus.DRAFT, true, "other", null, null));
+
+        AppResult<Void> result = service.delete("cred-mgr", "t1");
+
+        assertFalse(result.success());
+        assertEquals("只有任务管理者可以执行该操作", result.message());
+        assertTrue(tasks.tasks.containsKey("t1"));
+    }
+
+    @Test
+    void progressSeparatesAdjudicatedAndPendingConflicts() {
+        tasks.put(task("t1", TaskStatus.CUTTING_PENDING));
+        tasks.rounds.put("r1", new TaskRound("r1", "t1", "d1", RoundType.CUTTING, 1, "OPEN",
+                LocalDateTime.of(2026, 9, 1, 9, 0), null));
+        tasks.progress = new TaskProgress(2, 2, 0, 1, 0, 0.0);
+        tasks.assignments.put("t1", new TaskAssignment("t1", List.of("a1", "a2"), "arb",
+                LocalDateTime.of(2026, 1, 1, 9, 0)));
+        annotations.submissions.add(new Submission("s1", "t1", "d1", RoundType.CUTTING, "r1",
+                "a1", LocalDateTime.of(2026, 9, 28, 14, 20, 0), "v1.2", "{\"a\":1}",
+                SubmissionStatus.SUBMITTED, null));
+        annotations.submissions.add(new Submission("s2", "t1", "d1", RoundType.CUTTING, "r1",
+                "a2", LocalDateTime.of(2026, 9, 28, 14, 25, 0), "v1.2", "{\"a\":2}",
+                SubmissionStatus.SUBMITTED, null));
+
+        AppResult<TaskProgressView> result = service.progress("cred-mgr", "t1");
+
+        assertTrue(result.success());
+        TaskProgressView view = result.data();
+        assertEquals(1, view.adjudicatedConflicts());
+        assertEquals(0, view.pendingConflicts());
+        assertEquals(view.adjudicatedConflicts(), view.conflictCount());
+    }
+
+    @Test
+    void progressCountsPendingConflictWhenNotAdjudicated() {
+        tasks.put(task("t1", TaskStatus.CUTTING_PENDING));
+        tasks.rounds.put("r1", new TaskRound("r1", "t1", "d1", RoundType.CUTTING, 1, "OPEN",
+                LocalDateTime.of(2026, 9, 1, 9, 0), null));
+        tasks.progress = new TaskProgress(2, 2, 0, 0, 0, 0.0);
+        tasks.assignments.put("t1", new TaskAssignment("t1", List.of("a1", "a2"), "arb",
+                LocalDateTime.of(2026, 1, 1, 9, 0)));
+        annotations.submissions.add(new Submission("s1", "t1", "d1", RoundType.CUTTING, "r1",
+                "a1", LocalDateTime.of(2026, 9, 28, 14, 20, 0), "v1.2", "{\"a\":1}",
+                SubmissionStatus.SUBMITTED, null));
+        annotations.submissions.add(new Submission("s2", "t1", "d1", RoundType.CUTTING, "r1",
+                "a2", LocalDateTime.of(2026, 9, 28, 14, 25, 0), "v1.2", "{\"a\":2}",
+                SubmissionStatus.SUBMITTED, null));
+
+        AppResult<TaskProgressView> result = service.progress("cred-mgr", "t1");
+
+        assertTrue(result.success());
+        assertEquals(0, result.data().adjudicatedConflicts());
+        assertEquals(1, result.data().pendingConflicts());
+    }
+
+    @Test
+    void updateDraftDocumentIdsOpensRoundForNewDocument() {
+        tasks.put(task("t1", TaskStatus.DRAFT));
+        tasks.rounds.put("r1", new TaskRound("r1", "t1", "d1", RoundType.CUTTING, 1, "OPEN",
+                LocalDateTime.of(2026, 9, 1, 9, 0), null));
+
+        AppResult<Void> result = service.update("cred-mgr", "t1", new UpdateTaskCommand(
+                null, null, null, null, null, null, null, null, null,
+                List.of("d1", "d2")));
+
+        assertTrue(result.success());
+        assertEquals(List.of("d1", "d2"), tasks.tasks.get("t1").documentIds());
+        assertEquals(2, tasks.rounds.size());
+        assertTrue(tasks.findCurrentRound("t1", "d2", RoundType.CUTTING).isPresent());
+    }
+
     private CreateTaskCommand createCommand(boolean draft) {
         return createCommand(draft, TaskWorkflow.full());
     }
@@ -919,8 +1043,7 @@ class TaskAppServiceTest {
         }
 
         @Override
-        public void updateStatus(String taskId, TaskStatus status, String operatorId, LocalDateTime time) {
-            AnnotationTask old = tasks.get(taskId);
+        public void updateStatus(String taskId, TaskStatus status, String operatorId, LocalDateTime time) {            AnnotationTask old = tasks.get(taskId);
             lastStatusUpdate = status;
             LocalDateTime publishedAt = (status == TaskStatus.PUBLISHED
                     || status == TaskStatus.CUTTING_CONFIRMED) && old.publishedAt() == null
@@ -932,8 +1055,14 @@ class TaskAppServiceTest {
         }
 
         @Override
-        public void saveAssignment(String taskId, List<String> annotatorIds, String arbiterId, LocalDateTime time) {
-            assignments.put(taskId, new TaskAssignment(taskId, annotatorIds, arbiterId, time));
+        public void delete(String taskId) {
+            tasks.remove(taskId);
+            assignments.remove(taskId);
+            rounds.entrySet().removeIf(entry -> entry.getValue().taskId().equals(taskId));
+        }
+
+        @Override
+        public void saveAssignment(String taskId, List<String> annotatorIds, String arbiterId, LocalDateTime time) {            assignments.put(taskId, new TaskAssignment(taskId, annotatorIds, arbiterId, time));
         }
 
         @Override

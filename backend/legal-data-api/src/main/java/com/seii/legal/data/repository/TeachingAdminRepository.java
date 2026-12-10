@@ -36,4 +36,11 @@ public interface TeachingAdminRepository {
     Optional<Account> findByTeacherNo(String teacherNo);
 
     StudentAccountResult createStudentAccount(String studentNo, String name, String classId);
+
+    /**
+     * 将学生移出当前班级（保留历史成员记录）。默认实现供测试替身使用。
+     */
+    default void removeClassMember(String studentId, LocalDateTime time) {
+        // 默认不处理，生产实现需写入 left_at。
+    }
 }

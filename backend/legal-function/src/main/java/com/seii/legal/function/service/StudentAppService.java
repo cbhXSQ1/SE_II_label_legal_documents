@@ -58,6 +58,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.Function;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -158,6 +159,12 @@ public class StudentAppService {
                 boolean overdue = exercise.deadline() != null && exercise.deadline().isBefore(current);
                 String completion = teachingRule.completion(answers);
                 boolean hasSubmitted = answers.stream().anyMatch(answer -> !DRAFT.equals(answer.status()));
+                if (!hasSubmitted && !overdue && teachingRepository
+                        .findAnswerDraft(context.user().accountId(), exercise.exerciseId())
+                        .isPresent()) {
+                    // 草稿保存在独立表，未提交时也要在列表中体现“学习中”。
+                    completion = "学习中";
+                }
                 if (overdue && !hasSubmitted) {
                     completion = "已截止未提交";
                 }
@@ -184,6 +191,9 @@ public class StudentAppService {
             Exercise exercise = findOwnedExercise(context, exerciseId);
             if (exercise == null) {
                 return AppResult.fail("练习任务不存在");
+            }
+            if (!isPublished(exercise.status())) {
+                return AppResult.fail("练习任务尚未发布");
             }
             List<Question> questions = loadQuestions(exercise);
             if (questions == null) {
@@ -276,6 +286,9 @@ public class StudentAppService {
             Exercise exercise = findOwnedExercise(context, command.exerciseId());
             if (exercise == null) {
                 return AppResult.fail("练习任务不存在");
+            }
+            if (!isPublished(exercise.status())) {
+                return AppResult.fail("练习任务尚未发布");
             }
             LocalDateTime submittedAt = LocalDateTime.now();
             if (!taskRule.canSubmit(exercise.deadline(), submittedAt)) {
@@ -452,9 +465,15 @@ public class StudentAppService {
                     materials.add(view);
                 }
             }
+            Set<String> pointExerciseIds = isBlank(pointId)
+                    ? null : exercisesWithPoint(context.classId(), pointId);
             List<AnswerRecord> answers = new ArrayList<>();
             for (AnswerRecord answer : teachingRepository.findAnswers(
                     context.user().accountId(), exerciseId)) {
+                if (pointExerciseIds != null
+                        && !pointExerciseIds.contains(answer.exerciseId())) {
+                    continue;
+                }
                 LocalDateTime submittedAt = answer.submittedAt();
                 if (submittedAt == null) {
                     continue;
@@ -471,6 +490,9 @@ public class StudentAppService {
                     AnswerRecord::submittedAt, Comparator.nullsLast(Comparator.reverseOrder())));
             LearningStat stat = teachingRepository.findLearningStat(
                     context.user().accountId(), context.classId(), pointId, exerciseId, from, to);
+            if (!isBlank(pointId) && answers.isEmpty()) {
+                stat = null;
+            }
             List<LearningStat> stats = stat == null ? List.of() : List.of(stat);
 
             Map<String, String> pointNames = new HashMap<>();
@@ -574,8 +596,35 @@ public class StudentAppService {
         return exercise;
     }
 
-    private List<Question> loadQuestions(Exercise exercise) {
-        PageResult<Question> page = teachingRepository.findQuestions(
+    private static boolean isPublished(String status) {
+        return PUBLISHED.equals(status) || "PUBLISHED".equalsIgnoreCase(status);
+    }
+
+    /** 找出包含指定知识点的已发布练习，用于学习记录的按知识点过滤。 */
+    private Set<String> exercisesWithPoint(String classId, String pointId) {
+        if (isBlank(classId) || isBlank(pointId)) {
+            return Set.of();
+        }
+        Set<String> questionIds = teachingRepository.findQuestions(
+                        classId, pointId, 1, PAGE_SIZE)
+                .records().stream()
+                .map(Question::questionId)
+                .collect(java.util.stream.Collectors.toSet());
+        if (questionIds.isEmpty()) {
+            return Set.of();
+        }
+        Set<String> exerciseIds = new java.util.HashSet<>();
+        for (Exercise exercise : records(teachingRepository.findExercises(
+                classId, null, 1, PAGE_SIZE))) {
+            if (exercise.questionIds() != null
+                    && exercise.questionIds().stream().anyMatch(questionIds::contains)) {
+                exerciseIds.add(exercise.exerciseId());
+            }
+        }
+        return exerciseIds;
+    }
+
+    private List<Question> loadQuestions(Exercise exercise) {        PageResult<Question> page = teachingRepository.findQuestions(
                 exercise.classId(), null, 1, PAGE_SIZE);
         Map<String, Question> byId = new HashMap<>();
         for (Question question : records(page)) {
@@ -593,8 +642,7 @@ public class StudentAppService {
         return questions;
     }
 
-    private MaterialView toMaterialView(StudentContext context, LearningMaterial material) {
-        LearningRecord record = teachingRepository
+    private MaterialView toMaterialView(StudentContext context, LearningMaterial material) {        LearningRecord record = teachingRepository
                 .findLearningRecord(context.user().accountId(), material.materialId())
                 .orElse(null);
         boolean studied = record != null;

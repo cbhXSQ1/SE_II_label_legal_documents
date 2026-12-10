@@ -13,6 +13,8 @@ import com.seii.legal.function.dto.teachingadmin.ImportPreviewResult;
 import com.seii.legal.function.dto.teachingadmin.ImportResult;
 import com.seii.legal.function.dto.teachingadmin.ImportResultView;
 import com.seii.legal.function.dto.teachingadmin.ReviewCommand;
+import com.seii.legal.function.dto.teachingadmin.ResetPasswordCommand;
+import com.seii.legal.function.dto.teachingadmin.ResetPasswordResult;
 import com.seii.legal.function.service.TeachingAdminAppService;
 import com.seii.legal.function.support.TeachingImportTemplate;
 import java.nio.charset.StandardCharsets;
@@ -93,6 +95,21 @@ public class TeachingAdminController {
             @RequestParam(required = false) Integer size) {
         return teachingAdminAppService.listAccounts(credential,
                 new AccountQuery(classId, status, keyword, page, size));
+    }
+
+    @PostMapping("/accounts/reset-password")
+    public AppResult<ResetPasswordResult> resetPassword(
+            @RequestHeader("Authorization") String credential,
+            @RequestBody ResetPasswordCommand command) {
+        return teachingAdminAppService.resetStudentPassword(credential, command);
+    }
+
+    @PostMapping("/accounts/{id}/reset-password")
+    public AppResult<ResetPasswordResult> resetPasswordById(
+            @RequestHeader("Authorization") String credential,
+            @PathVariable("id") String accountId) {
+        return teachingAdminAppService.resetStudentPassword(credential,
+                new ResetPasswordCommand(accountId));
     }
 
     @GetMapping("/applications")

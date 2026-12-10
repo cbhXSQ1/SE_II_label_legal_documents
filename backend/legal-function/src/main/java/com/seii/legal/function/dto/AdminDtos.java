@@ -146,8 +146,21 @@ public final class AdminDtos {
             int unsubmitted,
             int conflictCount,
             int confirmedCount,
-            Double avgScore
+            Double avgScore,
+            int pendingConflicts
     ) {
+        public OverviewTaskItem(String id, String name, String publisher, String publishedAt,
+                                String deadline, int due, int submitted, int unsubmitted,
+                                int conflictCount, int confirmedCount, Double avgScore) {
+            this(id, name, publisher, publishedAt, deadline, due, submitted, unsubmitted,
+                    conflictCount, confirmedCount, avgScore, 0);
+        }
+
+        /** 已裁定冲突数（与 conflictCount 同义）。 */
+        public int adjudicatedConflicts() {
+            return conflictCount;
+        }
+
         /** 兼容旧调用方使用的 taskId 字段。 */
         public String taskId() {
             return id;
@@ -167,14 +180,19 @@ public final class AdminDtos {
     public record OverviewResponse(
             long taskCount,
             long conflictCount,
-            List<OverviewTaskItem> tasks
+            List<OverviewTaskItem> tasks,
+            long pendingConflictCount
     ) {
+        public OverviewResponse(long taskCount, long conflictCount, List<OverviewTaskItem> tasks) {
+            this(taskCount, conflictCount, tasks, 0L);
+        }
+
         /** 兼容旧调用方使用的 totalTasks 字段。 */
         public long totalTasks() {
             return taskCount;
         }
 
-        /** 兼容旧调用方使用的 totalConflicts 字段。 */
+        /** 兼容旧调用方使用的 totalConflicts 字段（已裁定冲突总数）。 */
         public long totalConflicts() {
             return conflictCount;
         }

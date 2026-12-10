@@ -4,7 +4,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -15,19 +17,28 @@ import com.seii.legal.common.enums.ApplicationStatus;
 import com.seii.legal.common.enums.DataScope;
 import com.seii.legal.common.enums.IdentityType;
 import com.seii.legal.common.enums.LoginUser;
+import com.seii.legal.common.enums.RoundType;
+import com.seii.legal.common.enums.SubmissionStatus;
 import com.seii.legal.common.enums.SystemType;
+import com.seii.legal.common.enums.TaskStatus;
+import com.seii.legal.common.page.PageResult;
 import com.seii.legal.common.result.AppResult;
 import com.seii.legal.data.entity.Account;
 import com.seii.legal.data.entity.AccountApplication;
+import com.seii.legal.data.entity.AnnotationTask;
 import com.seii.legal.data.entity.Role;
+import com.seii.legal.data.entity.Submission;
+import com.seii.legal.data.entity.TaskProgress;
+import com.seii.legal.data.entity.TaskRound;
 import com.seii.legal.data.repository.AccountRepository;
+import com.seii.legal.data.repository.AnnotationRepository;
 import com.seii.legal.data.repository.ApplicationRepository;
 import com.seii.legal.data.repository.FileRepository;
 import com.seii.legal.data.repository.GuideRepository;
 import com.seii.legal.data.repository.SessionRepository;
 import com.seii.legal.data.repository.TaskRepository;
-import com.seii.legal.function.dto.AdminDtos;
-import com.seii.legal.function.event.DomainNotificationEvent;
+import com.seii.legal.data.repository.TeachingAdminRepository;
+import com.seii.legal.function.dto.AdminDtos;import com.seii.legal.function.event.DomainNotificationEvent;
 import com.seii.legal.function.event.NotificationEventListener;
 import com.seii.legal.function.support.AuthActionTemplate;
 import com.seii.legal.rule.guide.GuideRule;
@@ -50,6 +61,8 @@ class AdminAppServiceTest {
     private GuideRepository guideRepository;
     private FileRepository fileRepository;
     private TaskRepository taskRepository;
+    private AnnotationRepository annotationRepository;
+    private TeachingAdminRepository teachingAdminRepository;
     private IdentityRule identityRule;
     private AccountRule accountRule;
     private GuideRule guideRule;
@@ -64,6 +77,8 @@ class AdminAppServiceTest {
         guideRepository = mock(GuideRepository.class);
         fileRepository = mock(FileRepository.class);
         taskRepository = mock(TaskRepository.class);
+        annotationRepository = mock(AnnotationRepository.class);
+        teachingAdminRepository = mock(TeachingAdminRepository.class);
         identityRule = mock(IdentityRule.class);
         accountRule = mock(AccountRule.class);
         guideRule = mock(GuideRule.class);
@@ -71,7 +86,8 @@ class AdminAppServiceTest {
         AuthActionTemplate authTemplate = new AuthActionTemplate(sessionRepository, accountRepository, identityRule);
         service = new AdminAppService(
                 authTemplate, applicationRepository, accountRepository, guideRepository,
-                fileRepository, taskRepository, accountRule, guideRule, eventPublisher);
+                fileRepository, taskRepository, annotationRepository, teachingAdminRepository,
+                accountRule, guideRule, eventPublisher);
     }
 
     @Test
@@ -192,6 +208,72 @@ class AdminAppServiceTest {
 
         assertFalse(res.success());
         assertEquals("自己的角色由其他管理员修改", res.message());
+    }
+
+    @Test
+    void reviewApplicationReturnRequiresReason() {
+        stubAdminSession();
+        AccountApplication app = new AccountApplication(
+                "app-1", "20260001", null, "张三", "法学院",
+                SystemType.TEACHING, IdentityType.STUDENT, ApplicationStatus.PENDING,
+                LocalDateTime.now(), null, null, "申请");
+        when(applicationRepository.findById("app-1")).thenReturn(Optional.of(app));
+        when(accountRule.nextApplicationStatus(ApplicationStatus.PENDING, AccountRule.ApprovalAction.RETURN))
+                .thenReturn(ApplicationStatus.RETURNED);
+
+        AppResult<Void> res = service.reviewApplication("cred-admin",
+                new AdminDtos.ReviewApplicationRequest("app-1", AccountRule.ApprovalAction.RETURN,
+                        null, "  "));
+
+        assertFalse(res.success());
+        assertEquals("请填写退回补充原因", res.message());
+        verify(applicationRepository, never()).updateStatus(any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void updateAccountRolesRemovesClassMembershipWhenStudentRoleRemoved() {
+        stubAdminSession();
+        when(accountRule.canModifyOtherRole("u1", "u2")).thenReturn(true);
+        when(accountRule.atLeastOneRole(any(), isNull())).thenReturn(true);
+        Account target = new Account("u2", "20260001", "pw", "张三", "法学院", AccountStatus.ENABLED,
+                List.of(new Role("STUDENT", "学生", SystemType.TEACHING)));
+        when(accountRepository.findById("u2")).thenReturn(Optional.of(target));
+
+        AppResult<Void> res = service.updateAccountRoles("cred-admin",
+                new AdminDtos.UpdateAccountRolesRequest("u2",
+                        List.of(IdentityType.TEACHER), AccountStatus.ENABLED, "调整"));
+
+        assertTrue(res.success());
+        verify(teachingAdminRepository).removeClassMember(eq("u2"), any());
+    }
+
+    @Test
+    void overviewReportsAdjudicatedAndPendingConflicts() {
+        stubAdminSession();
+        AnnotationTask task = new AnnotationTask("t1", SystemType.ANNOTATION, "任务", "",
+                LocalDateTime.now().plusDays(1), "g", List.of("d1"), List.of("a1", "a2"), "arb",
+                TaskStatus.CUTTING_PENDING, true, "u1", LocalDateTime.now(), null);
+        when(taskRepository.findAll(eq(SystemType.ANNOTATION), anyInt(), anyInt()))
+                .thenReturn(new PageResult<>(List.of(task), 1, 1, 1000));
+        when(taskRepository.findProgress("t1")).thenReturn(new TaskProgress(2, 2, 0, 0, 0, 0.0));
+        TaskRound round = new TaskRound("r1", "t1", "d1", RoundType.CUTTING, 1, "OPEN",
+                LocalDateTime.now(), null);
+        when(taskRepository.findCurrentRound("t1", "d1", RoundType.CUTTING))
+                .thenReturn(Optional.of(round));
+        when(annotationRepository.findSubmissionsByRound(eq("r1"), isNull()))
+                .thenReturn(List.of(
+                        new Submission("s1", "t1", "d1", RoundType.CUTTING, "r1", "a1",
+                                LocalDateTime.now(), "g", "A", SubmissionStatus.SUBMITTED, null),
+                        new Submission("s2", "t1", "d1", RoundType.CUTTING, "r1", "a2",
+                                LocalDateTime.now(), "g", "B", SubmissionStatus.SUBMITTED, null)));
+
+        AppResult<AdminDtos.OverviewResponse> res = service.overview(
+                "cred-admin", SystemType.ANNOTATION, 1, 20);
+
+        assertTrue(res.success());
+        assertEquals(0L, res.data().totalConflicts());
+        assertEquals(1L, res.data().pendingConflictCount());
+        assertEquals(1, res.data().tasks().get(0).pendingConflicts());
     }
 
     @Test

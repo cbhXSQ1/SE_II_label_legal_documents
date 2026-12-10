@@ -19,6 +19,7 @@ import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
 
 @Repository
 public class JdbcTaskRepository implements TaskRepository {
@@ -144,8 +145,7 @@ public class JdbcTaskRepository implements TaskRepository {
     }
 
     @Override
-    public void updateStatus(String taskId, TaskStatus status, String operatorId, LocalDateTime time) {
-        // 发布状态首次落库时补写发布时间，其它状态流转保持原发布时间不变
+    public void updateStatus(String taskId, TaskStatus status, String operatorId, LocalDateTime time) {        // 发布状态首次落库时补写发布时间，其它状态流转保持原发布时间不变
         jdbc.update("""
                 UPDATE annotation_task
                 SET status=?, updated_by=?, updated_at=?,
@@ -153,6 +153,17 @@ public class JdbcTaskRepository implements TaskRepository {
                         AND published_at IS NULL THEN ? ELSE published_at END
                 WHERE task_id=?
                 """, status.name(), operatorId, time, status.name(), time, taskId);
+    }
+
+    @Override
+    @Transactional
+    public void delete(String taskId) {
+        // 草稿不会产生提交、裁定或最终版本；仍按依赖顺序清理，避免外键残留。
+        jdbc.update("DELETE FROM annotation_draft WHERE task_id=?", taskId);
+        jdbc.update("DELETE FROM task_round WHERE task_id=?", taskId);
+        jdbc.update("DELETE FROM task_change_log WHERE task_id=?", taskId);
+        jdbc.update("DELETE FROM guide_reference WHERE object_type='TASK' AND object_id=?", taskId);
+        jdbc.update("DELETE FROM annotation_task WHERE task_id=?", taskId);
     }
 
     @Override
