@@ -72,8 +72,8 @@ export const adjudicationApi = {
   decide: (payload) => request.post('/adjudication/decide', payload),
   expertQuestion: (payload) => request.post('/adjudication/expert-question', payload),
   expertQuestions: (params) => request.get('/adjudication/expert-questions', { params }),
-  // 仲裁员按任务查询专家问题与回复（新增接口，具体以 controller 为准）
-  expertQuestionsOfTask: (taskId, config) => request.get('/adjudication/expert-questions', {
+  // 仲裁员按任务查询专家问题与回复
+  expertQuestionsOfTask: (taskId, config) => request.get('/adjudication/task-expert-questions', {
     params: { taskId },
     ...(config || {})
   }),
