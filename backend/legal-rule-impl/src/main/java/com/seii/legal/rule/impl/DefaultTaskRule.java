@@ -182,7 +182,7 @@ public class DefaultTaskRule implements TaskRule {
                 default -> null;
             };
             case UPDATE -> switch (current) {
-                case DRAFT, PUBLISHED -> current;
+                case DRAFT, PUBLISHED, WITHDRAWN -> current;
                 default -> null;
             };
             case WITHDRAW -> current == TaskStatus.PUBLISHED ? TaskStatus.WITHDRAWN : null;

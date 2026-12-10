@@ -165,6 +165,7 @@ public class TeachingAdminAppService {
         Analysis analysis = analyze(rows);
         LocalDateTime now = LocalDateTime.now();
         Set<String> importedClasses = new LinkedHashSet<>();
+        List<ImportResult.CreatedStudentAccount> createdStudents = new ArrayList<>();
         int studentCount = 0;
 
         for (ParsedRow row : analysis.validRows()) {
@@ -190,6 +191,10 @@ public class TeachingAdminAppService {
                 StudentAccountResult created = teachingAdminRepository.createStudentAccount(
                         row.studentNo(), row.name(), classId);
                 studentId = created.accountId();
+                if (created.created() && created.initialPassword() != null) {
+                    createdStudents.add(new ImportResult.CreatedStudentAccount(
+                            row.studentNo(), row.name(), created.initialPassword()));
+                }
             }
 
             List<ClassMember> members = teachingAdminRepository.findClassMembers(classId);
@@ -207,7 +212,8 @@ public class TeachingAdminAppService {
                 importedClasses.size(), studentCount, analysis.failures(), command.fileId(), command.fileId());
         String importId = teachingAdminRepository.saveImportRecord(record);
         ImportResult result = new ImportResult(importId, importedClasses.size(), studentCount,
-                analysis.duplicateStudentNos(), analysis.missingRows(), analysis.unmatchedTeachers());
+                analysis.duplicateStudentNos(), analysis.missingRows(), analysis.unmatchedTeachers(),
+                List.copyOf(createdStudents));
         return AppResult.ok(result, List.of("查看导入结果"));
     }
 

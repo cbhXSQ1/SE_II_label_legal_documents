@@ -159,6 +159,13 @@ function reasonOf(row) {
         <el-descriptions-item label="学生数">{{ result.studentCount }}</el-descriptions-item>
         <el-descriptions-item label="跳过行">{{ result.missingRows.length + result.duplicateStudentNos.length }}</el-descriptions-item>
       </el-descriptions>
+      <el-alert v-if="result.createdStudents && result.createdStudents.length" type="success" :closable="false" show-icon class="mb"
+        title="新建学生账号的初始密码只在本次导入结果中展示一次，请及时转交学生" />
+      <el-table v-if="result.createdStudents && result.createdStudents.length" :data="result.createdStudents" class="mb">
+        <el-table-column prop="studentNo" label="学号" width="150" />
+        <el-table-column prop="name" label="姓名" width="150" />
+        <el-table-column prop="initialPassword" label="初始密码（仅显示一次）" />
+      </el-table>
       <el-alert v-if="result.duplicateStudentNos.length" type="warning" :closable="false" show-icon class="mb"
         :title="`重复学号未导入：${result.duplicateStudentNos.join('、')}`" />
       <el-alert v-if="result.unmatchedTeachers.length" type="warning" :closable="false" show-icon class="mb"

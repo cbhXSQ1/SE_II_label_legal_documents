@@ -101,27 +101,51 @@ public class DefaultExportRule implements ExportRule {
             return new byte[0];
         }
         DataSelection selection = DataSelection.of(context.dataFormat());
+        boolean includeData = wantsData(context.content());
+        boolean includeDiagram = wantsDiagram(context.content());
+        if (!includeData && !includeDiagram) {
+            includeData = true;
+            includeDiagram = true;
+        }
         try (ByteArrayOutputStream output = new ByteArrayOutputStream();
              ZipOutputStream zip = new ZipOutputStream(output, StandardCharsets.UTF_8)) {
             writeEntry(zip, "manifest.json", manifest(context, selection));
-            if (selection.includesExcel()) {
+            if (includeData && selection.includesExcel()) {
                 writeBytes(zip, "annotations.xlsx",
                         XlsxSheetWriter.write("标注数据", table(context)));
                 // 机器可读的表格副本：XLSX 用于人工查看，TSV 用于再次导入时稳定解析。
                 writeEntry(zip, "annotations.tsv", toExcel(context));
             }
-            if (selection.includesJson()) {
+            if (includeData && selection.includesJson()) {
                 writeEntry(zip, "annotations.json", toJson(context));
             }
             writeEntry(zip, "guide.json", guideJson(context));
-            writeEntry(zip, "diagrams/README.txt", diagramsReadme(context));
-            Diagram diagram = context.diagram();
-            String diagramId = diagram != null && !blank(diagram.diagramId())
-                    ? diagram.diagramId()
-                    : (context.version() == null ? null : context.version().diagramId());
-            if (!blank(diagramId)) {
-                writeEntry(zip, "diagrams/diagram-" + safeName(diagramId) + ".json",
-                        pretty(diagramNode(context)));
+            if (includeDiagram) {
+                writeEntry(zip, "diagrams/README.txt", diagramsReadme(context));
+                Diagram diagram = context.diagram();
+                String diagramId = diagram != null && !blank(diagram.diagramId())
+                        ? diagram.diagramId()
+                        : (context.version() == null ? null : context.version().diagramId());
+                if (!blank(diagramId)) {
+                    String safeId = safeName(diagramId);
+                    // 保留机器可读的 JSON 布局，同时按用户选择的格式输出图片。
+                    writeEntry(zip, "diagrams/diagram-" + safeId + ".json",
+                            pretty(diagramNode(context)));
+                    String format = diagramFormat(context.diagramFormat());
+                    String layout = diagram == null ? null : diagram.layout();
+                    List<String> nodes = diagram == null ? List.of() : safeList(diagram.nodes());
+                    List<String> edges = diagram == null ? List.of() : safeList(diagram.edges());
+                    String title = "法律论证结构图示（" + value(context.taskId()) + "）";
+                    byte[] image = switch (format) {
+                        case "svg" -> DiagramImageRenderer.toSvg(layout, nodes, edges, title)
+                                .getBytes(StandardCharsets.UTF_8);
+                        case "jpg" -> DiagramImageRenderer.toJpg(layout, nodes, edges, title);
+                        default -> DiagramImageRenderer.toPng(layout, nodes, edges, title);
+                    };
+                    if (image.length > 0) {
+                        writeBytes(zip, "diagrams/diagram-" + safeId + "." + format, image);
+                    }
+                }
             }
             zip.finish();
             return output.toByteArray();
@@ -164,22 +188,36 @@ public class DefaultExportRule implements ExportRule {
     private ArrayNode fileNames(ExportPackageContext context, DataSelection selection) {
         ArrayNode files = OBJECT_MAPPER.createArrayNode();
         files.add("manifest.json");
-        if (selection.includesExcel()) {
+        boolean includeData = wantsData(context.content());
+        boolean includeDiagram = wantsDiagram(context.content());
+        if (!includeData && !includeDiagram) {
+            includeData = true;
+            includeDiagram = true;
+        }
+        if (includeData && selection.includesExcel()) {
             files.add("annotations.xlsx");
             files.add("annotations.tsv");
         }
-        if (selection.includesJson()) {
+        if (includeData && selection.includesJson()) {
             files.add("annotations.json");
         }
         files.add("guide.json");
-        files.add("diagrams/README.txt");
-        if (context.diagram() != null || (context.version() != null
-                && !blank(context.version().diagramId()))) {
+        if (includeDiagram) {
+            files.add("diagrams/README.txt");
+        }
+        if (includeDiagram && (context.diagram() != null || (context.version() != null
+                && !blank(context.version().diagramId())))) {
             String diagramId = context.diagram() != null && !blank(context.diagram().diagramId())
                     ? context.diagram().diagramId() : context.version().diagramId();
             files.add("diagrams/diagram-" + safeName(diagramId) + ".json");
+            String format = diagramFormat(context.diagramFormat());
+            files.add("diagrams/diagram-" + safeName(diagramId) + "." + format);
         }
         return files;
+    }
+
+    private String diagramFormat(String value) {
+        return DiagramImageRenderer.extension(value);
     }
 
     private ObjectNode annotationsNode(ExportPackageContext context) {

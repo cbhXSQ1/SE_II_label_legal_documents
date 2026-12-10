@@ -172,9 +172,6 @@ public class TaskAppService {
                     if (task.status() == TaskStatus.CONFIRMED) {
                         return AppResult.fail(CONFIRMED);
                     }
-                    if (task.status() == TaskStatus.WITHDRAWN) {
-                        return AppResult.fail("任务已撤回");
-                    }
                     TaskStatus next = taskRule.nextStatus(
                             task.status(), TaskRule.TaskAction.PUBLISH);
                     if (next == null) {
@@ -205,9 +202,6 @@ public class TaskAppService {
                     }
                     if (task.status() == TaskStatus.CONFIRMED) {
                         return AppResult.fail(CONFIRMED);
-                    }
-                    if (task.status() == TaskStatus.WITHDRAWN) {
-                        return AppResult.fail("任务已撤回");
                     }
                     TaskStatus next = taskRule.nextStatus(
                             task.status(), TaskRule.TaskAction.UPDATE);

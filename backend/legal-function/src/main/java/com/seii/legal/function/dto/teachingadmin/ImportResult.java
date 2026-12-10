@@ -8,6 +8,14 @@ public record ImportResult(
         int studentCount,
         List<String> duplicateStudentNos,
         List<ImportFailure> missingRows,
-        List<String> unmatchedTeachers
+        List<String> unmatchedTeachers,
+        List<CreatedStudentAccount> createdStudents
 ) {
+    /** 新建学生账号的初始密码只在导入结果中展示一次。 */
+    public record CreatedStudentAccount(
+            String studentNo,
+            String name,
+            String initialPassword
+    ) {
+    }
 }

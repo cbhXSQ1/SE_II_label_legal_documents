@@ -1,5 +1,6 @@
 package com.seii.legal.rule.task;
 
+import com.seii.legal.common.enums.RoundType;
 import com.seii.legal.common.enums.TaskStatus;
 import com.seii.legal.data.entity.AnnotationTask;
 import com.seii.legal.data.entity.CaseInfo;
@@ -21,6 +22,18 @@ public interface TaskRule {
     List<String> checkPublish(AnnotationTask draft);
 
     TaskStatus nextStatus(TaskStatus current, TaskAction action);
+
+    /**
+     * 提交后的目标状态。被重开（REOPENED）的轮次需要按轮次类型回到对应的待定状态，
+     * 否则任务会永久停在 REOPENED。
+     */
+    default TaskStatus submitStatus(TaskStatus current, RoundType round) {
+        if (current == TaskStatus.REOPENED) {
+            return round == RoundType.STRUCTURED
+                    ? TaskStatus.STRUCTURED_PENDING : TaskStatus.CUTTING_PENDING;
+        }
+        return nextStatus(current, TaskAction.SUBMIT);
+    }
 
     TaskProgress progress(String taskId, List<Submission> submissions);
 

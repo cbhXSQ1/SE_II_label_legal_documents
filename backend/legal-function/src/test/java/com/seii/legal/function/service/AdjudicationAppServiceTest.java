@@ -936,6 +936,10 @@ class AdjudicationAppServiceTest {
                 submission("s2", "t1", "d1", RoundType.STRUCTURED, "r1", "a2", "B"));
         rule.classify = List.of(
                 diff("P1"), diff("P2"), diff("P3"));
+        intervalRule.result = new IntervalResult(0.0, 100.0, List.of(
+                new IntervalBlock(0, 1, "A", List.of()),
+                new IntervalBlock(1, 2, "B", List.of()),
+                new IntervalBlock(2, 3, "C", List.of())));
 
         AppResult<FinalReadinessView> result = service.finalReadiness("cred", "t1");
 
@@ -961,6 +965,36 @@ class AdjudicationAppServiceTest {
         assertFalse(doc.finalVersionReady());
         assertEquals(List.of("统一切分尚未确认", "存在未裁定冲突", "图示尚未审查", "最终版本尚未生成"),
                 doc.blockers());
+    }
+
+    @Test
+    void finalReadinessRequiresEveryCurrentConflictDecision() {
+        login("u-arb", IdentityType.ARBITER);
+        workflowTask("t1", "u-arb", TaskStatus.STRUCTURED_PENDING, List.of("d1"),
+                new TaskWorkflow("FULL", true, true, true, true));
+        round("r1", "t1", "d1", RoundType.STRUCTURED);
+        annotations.submissions = List.of(
+                submission("s1", "t1", "d1", RoundType.STRUCTURED, "r1", "a1", "A"),
+                submission("s2", "t1", "d1", RoundType.STRUCTURED, "r1", "a2", "B"));
+        intervalRule.result = new IntervalResult(50.0, 50.0, List.of(
+                new IntervalBlock(0, 1, "A", List.of()),
+                new IntervalBlock(1, 2, "B", List.of())));
+        annotations.unifiedCutsByRound.put("r1", unifiedCut("c1", "d1", "r1"));
+        adjudications.decisionsByRoundMap.put("r1",
+                List.of(decision("i-0-1", "t1", "d1", "r1", "u-arb")));
+        adjudications.reviewsByDocument.put("t1:d1",
+                List.of(new DiagramReview("rv1", "t1", "d1", "dg1", "u-arb", NOW, "通过", List.of())));
+        adjudications.finalVersions.put("t1:d1", finalVersion("d1", "r1", null));
+
+        AppResult<FinalReadinessView> result = service.finalReadiness("cred", "t1");
+
+        assertTrue(result.success());
+        DocumentReadinessView doc = result.data().documents().get(0);
+        assertEquals(1, doc.decidedCount());
+        assertEquals(1, doc.undecidedCount());
+        assertFalse(doc.arbitrationReady());
+        assertTrue(doc.blockers().contains("存在未裁定冲突"));
+        assertFalse(result.data().ready());
     }
 
     @Test
@@ -1003,6 +1037,8 @@ class AdjudicationAppServiceTest {
                 submission("s1", "t1", "d1", RoundType.STRUCTURED, "r1", "a1", "A"),
                 submission("s2", "t1", "d1", RoundType.STRUCTURED, "r1", "a2", "B"));
         rule.classify = List.of(diff("P1"));
+        intervalRule.result = new IntervalResult(0.0, 100.0,
+                List.of(new IntervalBlock(0, 1, "A", List.of())));
         adjudications.decisionsByRound = List.of(new AdjudicationRecord("dec-x", "t1", "d1",
                 RoundType.STRUCTURED, "r1", "d1", "标签选择", "P1", "SM", "SF", "认可甲", null,
                 "u-arb", NOW, null, null, null, "理由", null));
@@ -1212,6 +1248,8 @@ class AdjudicationAppServiceTest {
         adjudications.reviewsByDocument.put("t1:d2",
                 List.of(new DiagramReview("rv2", "t1", "d2", "dg2", "u-arb", NOW, "通过", List.of())));
         rule.classify = List.of(diff("P1"));
+        intervalRule.result = new IntervalResult(0.0, 100.0,
+                List.of(new IntervalBlock(0, 1, "A", List.of())));
 
         AppResult<Void> result = service.finalConfirmTask("cred",
                 new FinalConfirmTaskCommand("t1"));

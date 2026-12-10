@@ -177,6 +177,31 @@ class DefaultExportRuleTest {
     }
 
     @Test
+    void dataOnlyExportOmitsDiagramEntries() throws Exception {
+        Map<String, byte[]> entries = entries(rule.toPackage(context("JSON", "标注数据", "PNG")));
+
+        assertTrue(entries.containsKey("annotations.json"));
+        assertFalse(entries.keySet().stream().anyMatch(name -> name.startsWith("diagrams/")));
+    }
+
+    @Test
+    void diagramOnlyExportWritesSelectedImage() throws Exception {
+        Map<String, byte[]> png = entries(rule.toPackage(context("Excel", "论证图示", "PNG")));
+        assertFalse(png.containsKey("annotations.xlsx"));
+        assertFalse(png.containsKey("annotations.json"));
+        byte[] pngBytes = png.get("diagrams/diagram-diag1.png");
+        assertNotNull(pngBytes);
+        assertTrue(pngBytes.length > 8);
+        assertEquals(0x89, pngBytes[0] & 0xFF);
+        assertEquals('P', pngBytes[1]);
+
+        Map<String, byte[]> svg = entries(rule.toPackage(context("Excel", "论证图示", "SVG")));
+        String svgText = new String(svg.get("diagrams/diagram-diag1.svg"), StandardCharsets.UTF_8);
+        assertTrue(svgText.contains("<svg"));
+        assertTrue(svg.containsKey("diagrams/diagram-diag1.json"));
+    }
+
+    @Test
     void packageHasZipMagicAndRequiredEntries() throws Exception {
         byte[] pkg = rule.toPackage(context("两者"));
 
@@ -349,6 +374,18 @@ class DefaultExportRuleTest {
                 List.of(element()),
                 List.of(relation()),
                 diagram());
+    }
+
+    private ExportRule.ExportPackageContext context(
+            String dataFormat, String content, String diagramFormat) {
+        ExportRule.ExportPackageContext base = context(dataFormat);
+        return new ExportRule.ExportPackageContext(
+                base.version(), base.taskId(), base.taskName(), base.guideVersion(),
+                base.documentIds(), base.documentId(), base.documentTitle(),
+                base.annotators(), base.arbiter(), base.guide(), base.exportedAt(),
+                dataFormat, diagramFormat, content,
+                base.submissions(), base.cutVersion(), base.elements(),
+                base.relations(), base.diagram());
     }
 
     private Map<String, byte[]> entries(byte[] pkg) throws Exception {

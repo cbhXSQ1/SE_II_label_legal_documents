@@ -50,6 +50,11 @@ class DefaultTaskRuleTest {
         assertTransition(TaskStatus.REOPENED, TaskStatus.CUTTING_PENDING, TaskRule.TaskAction.REOPEN);
         assertTransition(TaskStatus.REOPENED, TaskStatus.CUTTING_CONFIRMED, TaskRule.TaskAction.REOPEN);
         assertTransition(TaskStatus.REOPENED, TaskStatus.STRUCTURED_PENDING, TaskRule.TaskAction.REOPEN);
+        assertEquals(TaskStatus.CUTTING_PENDING,
+                rule.submitStatus(TaskStatus.REOPENED, RoundType.CUTTING));
+        assertEquals(TaskStatus.STRUCTURED_PENDING,
+                rule.submitStatus(TaskStatus.REOPENED, RoundType.STRUCTURED));
+        assertTransition(TaskStatus.WITHDRAWN, TaskStatus.WITHDRAWN, TaskRule.TaskAction.UPDATE);
     }
 
     @Test

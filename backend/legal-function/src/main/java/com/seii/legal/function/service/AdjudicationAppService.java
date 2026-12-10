@@ -435,6 +435,7 @@ public class AdjudicationAppService {
         } catch (DataConflictException conflict) {
             return AppResult.fail(conflict.getMessage());
         }
+        tryAdvanceToStructured(access.task(), auth.actor().user().accountId(), LocalDateTime.now());
         return AppResult.ok(null, List.of("继续裁定", "查看未裁定项"));
     }
 
@@ -766,11 +767,154 @@ public class AdjudicationAppService {
             annotationRepository.saveCutVersion(unified);
         } catch (DataConflictException conflict) {
             if (annotationRepository.findCutVersionByRound(round.roundId(), null).isPresent()) {
+                tryAdvanceToStructured(task, auth.actor().user().accountId(), LocalDateTime.now());
                 return new AppResult<>(true, "统一切分已存在", null, List.of("继续确认最终版本"));
             }
             return AppResult.fail(conflict.getMessage());
         }
+        tryAdvanceToStructured(task, auth.actor().user().accountId(), LocalDateTime.now());
         return AppResult.ok(null, List.of("继续确认最终版本"));
+    }
+
+    /**
+     * 切分轮完成（冲突全部裁定或免仲裁）且统一切分已生成后，
+     * 关闭切分轮、创建结构化轮，并推进到 CUTTING_CONFIRMED。
+     * 结构化轮沿用统一切分，避免最终确认在结构化轮找不到切分版本。
+     */
+    private void tryAdvanceToStructured(
+            AnnotationTask task, String operatorId, LocalDateTime now) {
+        if (task == null || task.status() != TaskStatus.CUTTING_PENDING) {
+            return;
+        }
+        TaskWorkflow workflow = task.workflow() == null
+                ? TaskWorkflow.full() : task.workflow().normalized();
+        if (!workflow.cuttingRequired()) {
+            return;
+        }
+        List<String> documentIds = taskDocumentIds(task);
+        if (documentIds.isEmpty()) {
+            return;
+        }
+        Map<String, TaskRound> cutRounds = new LinkedHashMap<>();
+        Map<String, CutVersion> unifiedCuts = new LinkedHashMap<>();
+        for (String documentId : documentIds) {
+            TaskRound cut = taskRepository.findCurrentRound(
+                    task.taskId(), documentId, RoundType.CUTTING).orElse(null);
+            if (cut == null) {
+                return;
+            }
+            CutVersion unified = annotationRepository.findCutVersionByRound(
+                    cut.roundId(), null).orElse(null);
+            if (unified == null) {
+                return;
+            }
+            if (workflow.arbitrationRequired()) {
+                Set<String> conflicts;
+                try {
+                    conflicts = currentConflictIds(cut, documentId);
+                } catch (RuntimeException failure) {
+                    return;
+                }
+                Map<String, AdjudicationRecord> decisions = decisionsOf(cut.roundId());
+                for (String conflictId : conflicts) {
+                    if (!effectiveDecision(decisions.get(conflictId))) {
+                        return;
+                    }
+                }
+            }
+            cutRounds.put(documentId, cut);
+            unifiedCuts.put(documentId, unified);
+        }
+        for (String documentId : documentIds) {
+            List<TaskRound> rounds = taskRepository.findRounds(task.taskId(), documentId);
+            for (TaskRound round : rounds) {
+                if (round.closedAt() == null) {
+                    taskRepository.closeRound(round.roundId(), now);
+                }
+            }
+            int sequence = rounds.stream()
+                    .mapToInt(TaskRound::sequence)
+                    .max()
+                    .orElse(0) + 1;
+            String roundId = taskRepository.saveRound(new TaskRound(
+                    null, task.taskId(), documentId, RoundType.STRUCTURED,
+                    sequence, "OPEN", now, null));
+            CutVersion unified = unifiedCuts.get(documentId);
+            if (unified != null
+                    && annotationRepository.findCutVersionByRound(roundId, null).isEmpty()) {
+                annotationRepository.saveCutVersion(new CutVersion(
+                        null, task.taskId(), documentId, null,
+                        RoundType.STRUCTURED, roundId,
+                        copyList(unified.cutPoints()),
+                        copyList(unified.paragraphIds()),
+                        now));
+            }
+        }
+        taskRepository.updateStatus(task.taskId(), TaskStatus.CUTTING_CONFIRMED, operatorId, now);
+    }
+
+    private Map<String, AdjudicationRecord> decisionsOf(String roundId) {
+        Map<String, AdjudicationRecord> decisions = new LinkedHashMap<>();
+        List<AdjudicationRecord> records = adjudicationRepository.findDecisionsByRound(roundId);
+        if (records != null) {
+            for (AdjudicationRecord record : records) {
+                if (record != null) {
+                    decisions.putIfAbsent(record.conflictId(), record);
+                }
+            }
+        }
+        return decisions;
+    }
+
+    /** 当前轮次真实存在的冲突键（含区间行与关系行），用于最终确认门禁。 */
+    private Set<String> currentConflictIds(TaskRound round, String documentId) {
+        List<Submission> submissions = validSubmissions(
+                annotationRepository.findSubmissionsByRound(round.roundId(), null));
+        if (submissions.size() < 2) {
+            return Set.of();
+        }
+        String documentText = documentText(documentId);
+        List<IntervalAnnotation> annotations = new ArrayList<>();
+        List<ParsedSubmission> parsedSubmissions = new ArrayList<>();
+        for (Submission submission : submissions) {
+            AnnotationContent content;
+            try {
+                content = isBlank(submission.content())
+                        ? payloadAdapter.empty()
+                        : payloadAdapter.fromStorageJson(submission.content());
+            } catch (RuntimeException ignored) {
+                content = payloadAdapter.empty();
+            }
+            IntervalAnnotationExtractor.Extraction extraction =
+                    IntervalAnnotationExtractor.analyze(
+                            submission.annotatorId(),
+                            accountName(submission.annotatorId()),
+                            content,
+                            documentText);
+            annotations.add(extraction.annotation());
+            parsedSubmissions.add(new ParsedSubmission(
+                    submission, content, extraction.annotation(), extraction.elementsById()));
+        }
+        IntervalResult result = intervalRule.analyze(annotations, documentText);
+        Set<String> conflictIds = new LinkedHashSet<>();
+        for (IntervalBlock block : result.blocks()) {
+            conflictIds.add("i-" + block.start() + "-" + block.end());
+        }
+        for (IntervalConflict conflict : relationConflicts(
+                parsedSubmissions, documentText, Map.of(), new HashSet<>(conflictIds))) {
+            conflictIds.add(conflict.conflictId());
+        }
+        return conflictIds;
+    }
+
+    /** “提交专家”只是把冲突挂起，不能算已裁定。 */
+    private static boolean effectiveDecision(AdjudicationRecord decision) {
+        if (decision == null || isBlank(decision.result())) {
+            return false;
+        }
+        String method = decision.method() == null ? "" : decision.method();
+        String result = decision.result();
+        return !method.contains("专家") && !result.contains("专家");
     }
 
     @Transactional
@@ -789,6 +933,9 @@ public class AdjudicationAppService {
         AnnotationTask task = access.task();
         if (task.status() == TaskStatus.CONFIRMED) {
             return AppResult.fail("任务已确认");
+        }
+        if (task.status() != TaskStatus.STRUCTURED_PENDING) {
+            return AppResult.fail("请先完成结构化标注并处理结构化冲突");
         }
         List<String> documentIds = taskDocumentIds(task);
         if (documentIds.isEmpty()) {
@@ -860,6 +1007,9 @@ public class AdjudicationAppService {
             if (submissions.isEmpty()) {
                 blockers.add("本轮没有提交");
             }
+            if (workflow.structuredRequired() && round.type() != RoundType.STRUCTURED) {
+                blockers.add("结构化标注尚未完成");
+            }
             if (cuttingRequired) {
                 CutVersion unifiedCut = annotationRepository.findCutVersionByRound(
                         round.roundId(), null).orElse(null);
@@ -921,22 +1071,27 @@ public class AdjudicationAppService {
     }
 
     private ArbitrationCheck arbitrationCheck(List<Submission> submissions, TaskRound round) {
-        List<AdjudicationRecord> decisions = adjudicationRepository.findDecisionsByRound(round.roundId());
-        int total = decisions == null ? 0 : decisions.size();
+        if (round == null) {
+            return new ArbitrationCheck(0, 0, false);
+        }
+        Set<String> conflicts;
+        try {
+            conflicts = currentConflictIds(round, round.documentId());
+        } catch (RuntimeException failure) {
+            // 无法计算当前冲突集合时宁可阻塞，也不要放行未裁定冲突。
+            return new ArbitrationCheck(0, 1, false);
+        }
+        Map<String, AdjudicationRecord> decisions = decisionsOf(round.roundId());
         int decided = 0;
-        if (decisions != null) {
-            for (AdjudicationRecord decision : decisions) {
-                if (decision != null && !isBlank(decision.result())) {
-                    decided++;
-                }
+        int undecided = 0;
+        for (String conflictId : conflicts) {
+            if (effectiveDecision(decisions.get(conflictId))) {
+                decided++;
+            } else {
+                undecided++;
             }
         }
-        int conflicts = conflictCount(submissions, round);
-        int undecided = Math.max(0, conflicts - decided);
-        // 与最终版本检查保持同一口径：存在冲突时至少一条裁定，且所有裁定都有结果；
-        // 两个标注员的提交没有差异时不存在需要裁定的冲突。
-        boolean ready = conflicts == 0 || (decided > 0 && decided == total);
-        return new ArbitrationCheck(decided, undecided, ready);
+        return new ArbitrationCheck(decided, undecided, undecided == 0);
     }
 
     private int conflictCount(List<Submission> submissions, TaskRound round) {

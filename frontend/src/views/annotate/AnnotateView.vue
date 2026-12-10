@@ -583,7 +583,7 @@ function autoLayout(rels, segs) {
     if (members.length === 0) return
     const cx = members.reduce((s, m) => s + posMap[m].x, 0) / members.length
     const cy = members.reduce((s, m) => s + posMap[m].y, 0) / members.length
-    const rid = 'rn' + (i + 1)
+    const rid = r.id || ('R' + (i + 1))
     const kind = r.type === 'S' ? 'support' : r.type === 'A' ? 'attack' : 'plus'
     relNodes.push({ id: rid, kind, type: r.type, x: Math.round(cx), y: Math.round(cy) - 42 })
     members.forEach((m) => edges.push({ from: m, to: rid, type: r.type, arrow: false }))

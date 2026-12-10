@@ -175,14 +175,17 @@ public class AnnotationAppService {
                     }
                     // 与 submit 保持一致：只有当前任务状态允许提交时才能写草稿，
                     // 避免撤回/已确认/汇总中的任务继续被修改。
-                    if (taskRule.nextStatus(task.status(), TaskRule.TaskAction.SUBMIT) == null) {
+                    if (taskRule.submitStatus(task.status(), current.type()) == null) {
                         return AppResult.fail("当前任务状态不能保存草稿");
+                    }
+                    LocalDateTime now = LocalDateTime.now();
+                    if (!taskRule.canSubmit(task.deadline(), now)) {
+                        return AppResult.fail("已过截止时间，不能保存草稿");
                     }
                     AnnotationContent content = payloadAdapter.merge(
                             command.content(),
                             new AnnotationContent(command.pieces(), command.segments(),
                                     command.relations(), command.diagram()));
-                    LocalDateTime now = LocalDateTime.now();
                     Draft draft = new Draft(
                             command.taskId(),
                             command.documentId(),
@@ -232,8 +235,7 @@ public class AnnotationAppService {
                     if (!taskRule.canSubmit(task.deadline(), now)) {
                         return AppResult.fail("已过截止时间，不能提交");
                     }
-                    if (taskRule.nextStatus(
-                            task.status(), TaskRule.TaskAction.SUBMIT) == null) {
+                    if (taskRule.submitStatus(task.status(), current.type()) == null) {
                         return AppResult.fail("当前任务状态不能提交");
                     }
                     AnnotationContent content = payloadAdapter.merge(
@@ -303,7 +305,7 @@ public class AnnotationAppService {
                 }
             }
         }
-        TaskStatus next = taskRule.nextStatus(task.status(), TaskRule.TaskAction.SUBMIT);
+        TaskStatus next = taskRule.submitStatus(task.status(), current.type());
         if (next != null) {
             taskRepository.updateStatus(task.taskId(), next, operatorId, now);
         }

@@ -142,6 +142,10 @@ class TeachingAdminAppServiceTest {
         assertTrue(view.missingRows().isEmpty());
         assertTrue(view.duplicateStudentNos().isEmpty());
         assertTrue(view.unmatchedTeachers().isEmpty());
+        assertEquals(3, view.createdStudents().size());
+        assertEquals("S001", view.createdStudents().get(0).studentNo());
+        assertEquals("张三", view.createdStudents().get(0).name());
+        assertEquals("init", view.createdStudents().get(0).initialPassword());
         assertEquals(2, teaching.savedClasses.size());
         assertEquals("法学2501", teaching.savedClasses.get(0).classCode());
         assertEquals("法学2501班", teaching.savedClasses.get(0).name());
