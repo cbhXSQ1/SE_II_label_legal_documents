@@ -9,8 +9,10 @@ import com.seii.legal.data.entity.CutVersion;
 import com.seii.legal.data.entity.DiagramReview;
 import com.seii.legal.data.entity.DiffItem;
 import com.seii.legal.rule.adjudication.AdjudicationRule;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -92,14 +94,15 @@ public class DefaultAdjudicationRule implements AdjudicationRule {
             issues.add("冲突尚未裁定");
         } else {
             boolean undecided = decisions.stream()
-                    .anyMatch(item -> item == null || blank(item.result()));
+                    .anyMatch(item -> item == null || blank(item.result()) || expertSuspended(item));
             if (undecided) {
                 issues.add("存在未裁定的冲突");
             }
         }
         if (reviews == null || reviews.isEmpty()) {
             issues.add("图示尚未审查");
-        } else if (reviews.stream().noneMatch(this::passed)) {
+        } else if (!passed(latest(reviews))) {
+            // 退回后重新审查时只认最新一条，历史“通过”不能继续算数。
             issues.add("图示审查未通过");
         }
         if (unifiedCut == null) {
@@ -175,6 +178,27 @@ public class DefaultAdjudicationRule implements AdjudicationRule {
             case TYPE_DIAGRAM -> "图示结构不一致";
             default -> "标注边界不一致";
         };
+    }
+
+    private boolean expertSuspended(AdjudicationRecord record) {
+        if (record == null || blank(record.result())) {
+            return false;
+        }
+        String method = record.method() == null ? "" : record.method();
+        return method.contains("专家") || record.result().contains("专家");
+    }
+
+    private DiagramReview latest(List<DiagramReview> reviews) {
+        if (reviews == null) {
+            return null;
+        }
+        return reviews.stream()
+                .filter(java.util.Objects::nonNull)
+                .max(Comparator
+                        .comparing((DiagramReview review) -> review.reviewedAt() == null
+                                ? LocalDateTime.MIN : review.reviewedAt())
+                        .thenComparing(review -> review.reviewId() == null ? "" : review.reviewId()))
+                .orElse(null);
     }
 
     private boolean passed(DiagramReview review) {

@@ -72,6 +72,7 @@ import com.seii.legal.rule.interval.IntervalCell;
 import com.seii.legal.rule.interval.IntervalElement;
 import com.seii.legal.rule.interval.IntervalResult;
 import com.seii.legal.rule.interval.IntervalRule;
+import com.seii.legal.rule.notification.NotificationService;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -84,6 +85,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.regex.Matcher;
@@ -115,6 +117,7 @@ public class AdjudicationAppService {
     private final DiagramRule diagramRule;
     private final AnnotationPayloadAdapter payloadAdapter;
     private final IntervalRule intervalRule;
+    private final NotificationService notificationService;
 
     public AdjudicationAppService(
             SessionRepository sessionRepository,
@@ -127,7 +130,8 @@ public class AdjudicationAppService {
             AdjudicationRule adjudicationRule,
             DiagramRule diagramRule,
             AnnotationPayloadAdapter payloadAdapter,
-            IntervalRule intervalRule) {
+            IntervalRule intervalRule,
+            NotificationService notificationService) {
         this.sessionRepository = sessionRepository;
         this.accountRepository = accountRepository;
         this.taskRepository = taskRepository;
@@ -139,6 +143,7 @@ public class AdjudicationAppService {
         this.diagramRule = diagramRule;
         this.payloadAdapter = payloadAdapter;
         this.intervalRule = intervalRule;
+        this.notificationService = notificationService;
     }
 
     @Transactional(readOnly = true)
@@ -404,14 +409,20 @@ public class AdjudicationAppService {
         if (round == null) {
             return AppResult.fail("当前轮次不存在");
         }
-        // 幂等保护：同一轮次内同一冲突只允许裁定一次，避免重复点击生成多条记录。
-        for (AdjudicationRecord existing : adjudicationRepository.findDecisionsByRound(round.roundId())) {
-            if (command.conflictId().equals(existing.conflictId())) {
-                return AppResult.fail(DUPLICATE_DECISION);
+        // 幂等保护：同一轮次内同一冲突只允许有一条有效裁定。
+        // “提交专家”只是把冲突挂起，专家回复后允许覆盖旧记录，而不是新增一条（表上有唯一约束）。
+        AdjudicationRecord existing = null;
+        for (AdjudicationRecord record : adjudicationRepository.findDecisionsByRound(round.roundId())) {
+            if (record != null && command.conflictId().equals(record.conflictId())) {
+                existing = record;
+                break;
             }
         }
+        if (existing != null && effectiveDecision(existing)) {
+            return AppResult.fail(DUPLICATE_DECISION);
+        }
         AdjudicationRecord record = new AdjudicationRecord(
-                null,
+                existing == null ? null : existing.decisionId(),
                 command.taskId(),
                 command.documentId(),
                 command.round(),
@@ -431,7 +442,11 @@ public class AdjudicationAppService {
                 command.reason(),
                 command.expertReplyId());
         try {
-            adjudicationRepository.saveDecision(record);
+            if (existing == null) {
+                adjudicationRepository.saveDecision(record);
+            } else {
+                adjudicationRepository.updateDecision(record);
+            }
         } catch (DataConflictException conflict) {
             return AppResult.fail(conflict.getMessage());
         }
@@ -463,6 +478,14 @@ public class AdjudicationAppService {
             return AppResult.fail("请填写指南条款或冲突标签后再提交领域专家");
         }
         AnnotationTask task = access.task();
+        // 幂等：同一冲突已有待回复问题时直接复用，重复点击“提交专家”不会生成多条问题。
+        ExpertQuestion pending = adjudicationRepository
+                .findPendingExpertQuestion(command.taskId(), command.conflictId())
+                .orElse(null);
+        if (pending != null) {
+            return new AppResult<>(true, "该冲突已有待回复的专家问题",
+                    new ExpertQuestionCreated(pending.questionId()), List.of("查看待回复问题"));
+        }
         String documentId = task.documentIds() == null || task.documentIds().isEmpty()
                 ? null : task.documentIds().get(0);
         ExpertQuestion question = new ExpertQuestion(
@@ -504,6 +527,36 @@ public class AdjudicationAppService {
         return AppResult.ok(new PageResult<>(records, result.total(), result.page(), result.size()));
     }
 
+    /** 仲裁员查看本任务全部专家问题及回复（含已回复/无法判断）。 */
+    @Transactional(readOnly = true)
+    public AppResult<List<ExpertQuestionView>> expertQuestionsByTask(
+            String credential, String taskId, String status) {
+        AuthAttempt auth = authenticate(credential, IdentityType.ARBITER, ARBITER_FORBIDDEN);
+        if (auth.error() != null) {
+            return AppResult.fail(auth.error());
+        }
+        if (isBlank(taskId)) {
+            return AppResult.fail("缺少任务编号");
+        }
+        TaskAccess access = arbiterTask(taskId, auth.actor().user().accountId());
+        if (access.error() != null) {
+            return AppResult.fail(access.error());
+        }
+        QuestionStatus questionStatus = null;
+        if (status != null && !status.isBlank()) {
+            try {
+                questionStatus = QuestionStatus.valueOf(status);
+            } catch (IllegalArgumentException ex) {
+                return AppResult.fail("问题状态不正确");
+            }
+        }
+        List<ExpertQuestionView> records = adjudicationRepository
+                .findExpertQuestionsByTask(taskId, questionStatus).stream()
+                .map(this::toView)
+                .toList();
+        return AppResult.ok(records);
+    }
+
     @Transactional
     public AppResult<Void> replyExpert(String credential, ExpertReplyCommand command) {
         AuthAttempt auth = authenticate(credential, IdentityType.EXPERT, EXPERT_FORBIDDEN);
@@ -536,7 +589,29 @@ public class AdjudicationAppService {
         } catch (DataConflictException conflict) {
             return AppResult.fail(conflict.getMessage());
         }
+        notifyExpertReply(question, reply);
         return AppResult.ok(null, List.of("查看待回复问题"));
+    }
+
+    /** 专家回复后通知提问的仲裁员；通知失败不影响回复本身。 */
+    private void notifyExpertReply(ExpertQuestion question, ExpertReply reply) {
+        if (notificationService == null || question == null) {
+            return;
+        }
+        String arbiterId = taskRepository.findById(question.taskId())
+                .map(AnnotationTask::arbiterId)
+                .filter(id -> !isBlank(id))
+                .orElse(null);
+        if (arbiterId == null) {
+            return;
+        }
+        String content = "领域专家已回复冲突 " + question.conflictId() + " 的问题："
+                + quoteText(reply.content());
+        try {
+            notificationService.sendInApp(arbiterId, content, "EXPERT_REPLY");
+        } catch (RuntimeException ignored) {
+            // 通知失败不应回滚专家回复。
+        }
     }
 
     @Transactional
@@ -1021,20 +1096,24 @@ public class AdjudicationAppService {
                 }
             }
             if (arbitrationRequired) {
-                ArbitrationCheck arbitration = arbitrationCheck(submissions, round);
+                ArbitrationCheck arbitration = arbitrationCheck(task, submissions, round);
                 decidedCount = arbitration.decidedCount();
                 undecidedCount = arbitration.undecidedCount();
                 arbitrationReady = arbitration.ready();
                 if (!arbitrationReady) {
                     blockers.add("存在未裁定冲突");
+                    if (arbitration.expertPendingCount() > 0) {
+                        blockers.add("专家问题尚未回复");
+                    }
                 }
             }
             if (diagramReviewRequired) {
                 List<DiagramReview> reviews = adjudicationRepository.findDiagramReviews(
                         task.taskId(), documentId);
                 boolean hasReviews = reviews != null && !reviews.isEmpty();
-                diagramReviewPassed = hasReviews
-                        && reviews.stream().anyMatch(AdjudicationAppService::reviewPassed);
+                // 退回后重新审查时只认最新一条，避免历史“通过”记录让审查条件失效。
+                DiagramReview latest = latestReview(reviews);
+                diagramReviewPassed = reviewPassed(latest);
                 if (!diagramReviewPassed) {
                     blockers.add(hasReviews ? "图示审查未通过" : "图示尚未审查");
                 }
@@ -1070,28 +1149,82 @@ public class AdjudicationAppService {
                 .toList();
     }
 
-    private ArbitrationCheck arbitrationCheck(List<Submission> submissions, TaskRound round) {
+    private ArbitrationCheck arbitrationCheck(
+            AnnotationTask task, List<Submission> submissions, TaskRound round) {
         if (round == null) {
-            return new ArbitrationCheck(0, 0, false);
+            return new ArbitrationCheck(0, 0, 0, false);
         }
         Set<String> conflicts;
         try {
             conflicts = currentConflictIds(round, round.documentId());
         } catch (RuntimeException failure) {
             // 无法计算当前冲突集合时宁可阻塞，也不要放行未裁定冲突。
-            return new ArbitrationCheck(0, 1, false);
+            return new ArbitrationCheck(0, 1, 0, false);
         }
         Map<String, AdjudicationRecord> decisions = decisionsOf(round.roundId());
+        Set<String> pendingExperts = pendingExpertConflictIds(task);
         int decided = 0;
         int undecided = 0;
+        int expertPending = 0;
         for (String conflictId : conflicts) {
-            if (effectiveDecision(decisions.get(conflictId))) {
+            AdjudicationRecord decision = decisions.get(conflictId);
+            if (effectiveDecision(decision)) {
                 decided++;
-            } else {
-                undecided++;
+                continue;
+            }
+            undecided++;
+            // “提交专家”挂起且问题尚未回复时，给出更明确的门禁原因。
+            if (pendingExperts.contains(conflictId)
+                    && (decision == null || expertSuspended(decision))) {
+                expertPending++;
             }
         }
-        return new ArbitrationCheck(decided, undecided, undecided == 0);
+        return new ArbitrationCheck(decided, undecided, expertPending, undecided == 0);
+    }
+
+    /** 本任务中仍处于 PENDING 的专家问题所对应的冲突编号。 */
+    private Set<String> pendingExpertConflictIds(AnnotationTask task) {
+        if (task == null || isBlank(task.taskId())) {
+            return Set.of();
+        }
+        List<ExpertQuestion> questions;
+        try {
+            questions = adjudicationRepository.findExpertQuestionsByTask(
+                    task.taskId(), QuestionStatus.PENDING);
+        } catch (RuntimeException failure) {
+            return Set.of();
+        }
+        Set<String> conflicts = new LinkedHashSet<>();
+        for (ExpertQuestion question : questions) {
+            if (question == null || isBlank(question.conflictId())) {
+                continue;
+            }
+            // 历史数据可能把 documentId 记成任务的首篇文书，因此仅按冲突编号匹配。
+            conflicts.add(question.conflictId());
+        }
+        return conflicts;
+    }
+
+    /** 旧记录通过“提交专家”挂起，方法或结果中带有“专家”标记。 */
+    private static boolean expertSuspended(AdjudicationRecord decision) {
+        if (decision == null || isBlank(decision.result())) {
+            return false;
+        }
+        String method = decision.method() == null ? "" : decision.method();
+        return method.contains("专家") || decision.result().contains("专家");
+    }
+
+    private static DiagramReview latestReview(List<DiagramReview> reviews) {
+        if (reviews == null) {
+            return null;
+        }
+        return reviews.stream()
+                .filter(Objects::nonNull)
+                .max(Comparator
+                        .comparing((DiagramReview review) -> review.reviewedAt() == null
+                                ? LocalDateTime.MIN : review.reviewedAt())
+                        .thenComparing(review -> review.reviewId() == null ? "" : review.reviewId()))
+                .orElse(null);
     }
 
     private int conflictCount(List<Submission> submissions, TaskRound round) {
@@ -1968,7 +2101,8 @@ public class AdjudicationAppService {
     private record TaskReadiness(FinalReadinessView view, List<DocumentReadiness> documents) {
     }
 
-    private record ArbitrationCheck(int decidedCount, int undecidedCount, boolean ready) {
+    private record ArbitrationCheck(
+            int decidedCount, int undecidedCount, int expertPendingCount, boolean ready) {
     }
 
     private record ParsedSubmission(

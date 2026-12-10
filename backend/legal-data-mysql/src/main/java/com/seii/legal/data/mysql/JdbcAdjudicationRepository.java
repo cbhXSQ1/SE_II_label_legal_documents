@@ -103,6 +103,21 @@ public class JdbcAdjudicationRepository implements AdjudicationRepository {
     }
 
     @Override
+    @Transactional
+    public void updateDecision(AdjudicationRecord record) {
+        requireOpenRound(record.roundId(), record.taskId(), record.documentId(), record.round());
+        int changed = jdbc.update("""
+                UPDATE adjudication_decision SET difference_type=?, difference_object=?, value_a=?, value_b=?,
+                    decision_method=?, outcome=?, arbiter_id=?, decided_at=?, reason=?, expert_reply_id=?
+                WHERE round_id=? AND conflict_id=? AND decision_id=?
+                """,
+                record.differenceType(), record.differenceObject(), record.valueA(), record.valueB(),
+                record.method(), record.result(), record.arbiterId(), record.decidedAt(), record.reason(),
+                record.expertReplyId(), record.roundId(), record.conflictId(), record.decisionId());
+        if (changed == 0) throw new DataConflictException("该冲突尚未裁定，无法更新");
+    }
+
+    @Override
     public List<AdjudicationRecord> findDecisions(String taskId, String documentId, RoundType round) {
         return jdbc.query("""
                 SELECT d.* FROM adjudication_decision d JOIN task_round r ON r.round_id=d.round_id
@@ -143,6 +158,23 @@ public class JdbcAdjudicationRepository implements AdjudicationRepository {
         return JdbcRows.page(jdbc, EXPERT_QUESTION,
                 "expert_question WHERE expert_id=? AND (? IS NULL OR status=?)",
                 "asked_at DESC, question_id", page, size, expertId, filter, filter);
+    }
+
+    @Override
+    public List<ExpertQuestion> findExpertQuestionsByTask(String taskId, QuestionStatus status) {
+        String filter = status == null ? null : status.name();
+        return jdbc.query("""
+                SELECT * FROM expert_question WHERE task_id=? AND (? IS NULL OR status=?)
+                ORDER BY asked_at, question_id
+                """, EXPERT_QUESTION, taskId, filter, filter);
+    }
+
+    @Override
+    public Optional<ExpertQuestion> findPendingExpertQuestion(String taskId, String conflictId) {
+        return jdbc.query("""
+                SELECT * FROM expert_question WHERE task_id=? AND conflict_id=? AND status='PENDING'
+                ORDER BY asked_at DESC, question_id DESC LIMIT 1
+                """, EXPERT_QUESTION, taskId, conflictId).stream().findFirst();
     }
 
     @Override

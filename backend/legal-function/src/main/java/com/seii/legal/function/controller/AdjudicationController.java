@@ -106,6 +106,15 @@ public class AdjudicationController {
         return adjudicationAppService.expertQuestions(credential, status, page, size);
     }
 
+    /** 仲裁员视角：按任务查看本任务全部专家问题与回复。 */
+    @GetMapping("/task-expert-questions")
+    public AppResult<List<ExpertQuestionView>> taskExpertQuestions(
+            @RequestHeader("Authorization") String credential,
+            @RequestParam String taskId,
+            @RequestParam(required = false) String status) {
+        return adjudicationAppService.expertQuestionsByTask(credential, taskId, status);
+    }
+
     @PostMapping("/expert-reply")
     public AppResult<Void> expertReply(
             @RequestHeader("Authorization") String credential,

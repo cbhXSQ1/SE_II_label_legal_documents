@@ -114,6 +114,45 @@ class DefaultAdjudicationRuleTest {
     }
 
     @Test
+    void finalVersionUsesLatestDiagramReviewAfterReturn() {
+        AdjudicationRecord decision = new AdjudicationRecord(
+                "d1", "t1", "doc1", RoundType.STRUCTURED, "r1", "c1",
+                "标注边界", "P1", "10", "11", "认可甲", "10",
+                "u1", LocalDateTime.now(), null, null, null, "理由", null);
+        CutVersion cutVersion = new CutVersion(
+                "cut1", "t1", "doc1", "u1", RoundType.CUTTING, "r1",
+                List.of("10", "20"), List.of("P1", "P2"), LocalDateTime.now());
+        DiagramReview passed = new DiagramReview(
+                "v1", "t1", "doc1", "diagram1", "u1", LocalDateTime.of(2026, 1, 1, 8, 0),
+                "通过", List.of());
+        DiagramReview returned = new DiagramReview(
+                "v2", "t1", "doc1", "diagram1", "u1", LocalDateTime.of(2026, 1, 1, 9, 0),
+                "不通过", List.of("符号错误"));
+
+        List<String> issues = rule.checkFinalVersion(
+                List.of(decision), List.of(passed, returned), cutVersion);
+
+        assertEquals(List.of("图示审查未通过"), issues);
+    }
+
+    @Test
+    void finalVersionTreatsExpertSuspendedDecisionAsUndecided() {
+        AdjudicationRecord suspended = new AdjudicationRecord(
+                "d1", "t1", "doc1", RoundType.STRUCTURED, "r1", "c1",
+                "标注边界", "P1", "10", "11", "提交专家", "专家裁定",
+                "u1", LocalDateTime.now(), null, null, null, "等专家意见", null);
+        DiagramReview review = new DiagramReview(
+                "v1", "t1", "doc1", "diagram1", "u1", LocalDateTime.now(), "通过", List.of());
+        CutVersion cut = new CutVersion(
+                "cut1", "t1", "doc1", "u1", RoundType.CUTTING, "r1",
+                List.of("10", "20"), List.of("P1", "P2"), LocalDateTime.now());
+
+        List<String> issues = rule.checkFinalVersion(List.of(suspended), List.of(review), cut);
+
+        assertTrue(issues.contains("存在未裁定的冲突"));
+    }
+
+    @Test
     void singleAnnotatorIsBelowTwoSubmissions() {
         assertTrue(rule.singleAnnotator(0));
         assertTrue(rule.singleAnnotator(1));

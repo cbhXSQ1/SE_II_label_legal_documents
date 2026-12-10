@@ -167,13 +167,25 @@ class RepositoryWorkflowTest {
         String question = judge.saveExpertQuestion(new ExpertQuestion(null, task, "adoc", "c", "expert", "依据？",
                 QuestionStatus.PENDING, NOW, null));
         assertEquals(question, judge.findExpertQuestions("expert", QuestionStatus.PENDING, 1, 2).records().get(0).questionId());
+        assertEquals(question, judge.findExpertQuestionsByTask(task, QuestionStatus.PENDING).get(0).questionId());
+        assertEquals(question, judge.findPendingExpertQuestion(task, "c").orElseThrow().questionId());
         String reply = judge.saveExpertReply(new ExpertReply(null, question, "expert", "答复", NOW));
         assertEquals(NOW, judge.findExpertQuestion(question).orElseThrow().repliedAt());
+        assertTrue(judge.findPendingExpertQuestion(task, "c").isEmpty());
         judge.updateQuestionStatus(question, QuestionStatus.NEED_MORE);
         assertEquals(QuestionStatus.NEED_MORE, judge.findExpertQuestion(question).orElseThrow().status());
         String decision = judge.saveDecision(new AdjudicationRecord(null, task, "adoc", RoundType.STRUCTURED, round,
                 "c", "标签", "第一段", "A", "B", "裁定", "A", "arb2", NOW, null, null, null, "理由", reply));
         assertEquals(decision, judge.findDecisions(task, "adoc", RoundType.STRUCTURED).get(0).decisionId());
+        // 专家回复后回到同一冲突重新裁定：更新旧记录而不是新增（round_id+conflict_id 唯一）。
+        judge.updateDecision(new AdjudicationRecord(decision, task, "adoc", RoundType.STRUCTURED, round,
+                "c", "标签", "第一段", "B", "A", "专家意见", "B", "arb2", NOW.plusMinutes(1),
+                null, null, null, "采纳专家意见", reply));
+        var updated = judge.findDecisions(task, "adoc", RoundType.STRUCTURED);
+        assertEquals(1, updated.size());
+        assertEquals("B", updated.get(0).result());
+        assertEquals("采纳专家意见", updated.get(0).reason());
+        assertEquals(reply, updated.get(0).expertReplyId());
         String cut = annotations.saveCutVersion(new CutVersion(null, task, "adoc", null, RoundType.STRUCTURED, round, List.of(), List.of(), NOW));
         String elem = annotations.saveElements(cut, List.of());
         String rel = annotations.saveRelations(elem, List.of());
