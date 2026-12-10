@@ -1,6 +1,6 @@
 <script setup>
 import { ref, reactive, onMounted } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { documentApi, fileApi } from '@/api'
 import {
   DOCUMENT_ACCEPT,
@@ -23,6 +23,7 @@ const uploadFile = ref(null)
 const uploading = ref(false)
 const detailVisible = ref(false)
 const detail = ref(null)
+const removingId = ref('')
 
 const caseEditVisible = ref(false)
 const caseSaving = ref(false)
@@ -132,6 +133,31 @@ async function openDetail(row) {
   detailVisible.value = true
 }
 
+// 未被任务引用的文书删除；已被任务引用的文书作废（后端软删除并保留历史标注）
+async function onRemoveDocument(row) {
+  if (removingId.value) return
+  const inUse = !!row.taskId
+  const actionText = inUse ? '作废' : '删除'
+  try {
+    await ElMessageBox.confirm(
+      inUse
+        ? `文书「${row.title}」已被任务引用，将执行作废处理并保留历史标注数据，确认继续？`
+        : `确认删除文书「${row.title}」？删除后不可恢复。`,
+      actionText + '文书',
+      { type: 'warning', confirmButtonText: actionText, cancelButtonText: '取消' }
+    )
+  } catch (e) { return }
+  removingId.value = row.id
+  try {
+    await documentApi.remove(row.id, { reason: `任务管理者${actionText}文书` })
+    ElMessage.success(`文书已${actionText}`)
+    if (docs.value.length === 1 && page.value > 1) page.value -= 1
+    load()
+  } catch (e) { /* 拦截器已提示 */ } finally {
+    removingId.value = ''
+  }
+}
+
 function openCaseEdit() {
   const info = detail.value?.caseInfo || {}
   for (const f of CASE_FIELDS) {
@@ -193,9 +219,25 @@ onMounted(load)
       <el-table-column prop="title" label="文书标题" min-width="260" />
       <el-table-column prop="caseNo" label="案号 / 名称" min-width="180" />
       <el-table-column prop="type" label="文书类型" width="120" />
-      <el-table-column label="操作" width="120">
+      <el-table-column label="操作" width="170">
         <template #default="{ row }">
           <el-button link type="primary" size="small" @click="openDetail(row)">查看</el-button>
+          <el-button
+            v-if="row.taskId"
+            link
+            type="warning"
+            size="small"
+            :loading="removingId === row.id"
+            @click="onRemoveDocument(row)"
+          >作废</el-button>
+          <el-button
+            v-else
+            link
+            type="danger"
+            size="small"
+            :loading="removingId === row.id"
+            @click="onRemoveDocument(row)"
+          >删除</el-button>
         </template>
       </el-table-column>
     </el-table>
@@ -221,7 +263,7 @@ onMounted(load)
           <el-radio-button value="参考案例">参考案例</el-radio-button>
         </el-radio-group>
       </el-form-item>
-      <el-form-item label="文书标题"><el-input v-model="uploadForm.title" placeholder="可留空，保存后按文件/解析结果自动填充" /></el-form-item>
+      <el-form-item label="文书标题" required><el-input v-model="uploadForm.title" placeholder="请填写文书标题，保存前会先校验" /></el-form-item>
       <el-form-item label="案号"><el-input v-model="uploadForm.caseNo" placeholder="如：(2023)苏0106民初18909号，可留空" /></el-form-item>
       <el-form-item label="文书文件">
         <el-upload

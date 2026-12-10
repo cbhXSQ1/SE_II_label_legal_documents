@@ -31,11 +31,17 @@ onMounted(load)
   <div v-loading="loading">
     <div class="stat-row">
       <div class="stat"><div class="num">{{ data.taskCount }}</div><div class="lbl">任务总数</div></div>
-      <div class="stat"><div class="num red">{{ data.conflictCount }}</div><div class="lbl">待裁定冲突总数</div></div>
+      <div class="stat">
+        <div class="num red">{{ data.conflictCount }}</div>
+        <div class="lbl">已裁定冲突总数</div>
+      </div>
     </div>
 
     <el-card shadow="never">
       <template #header><span class="title">任务总体情况</span></template>
+      <el-alert type="info" :closable="false" class="scope-tip">
+        冲突数按当前轮已保存的裁定记录统计（不等于待裁定条数）；最终版本数表示已生成最终版本的文书数。
+      </el-alert>
       <el-table :data="data.tasks" empty-text="暂无任务">
         <el-table-column prop="name" label="任务名称" min-width="220" show-overflow-tooltip />
         <el-table-column prop="publisher" label="发布人" width="110" show-overflow-tooltip />
@@ -43,8 +49,22 @@ onMounted(load)
         <el-table-column prop="due" label="应完成" width="80" />
         <el-table-column prop="submitted" label="已提交" width="80" />
         <el-table-column prop="unsubmitted" label="未提交" width="80" />
-        <el-table-column prop="conflictCount" label="冲突" width="80" />
-        <el-table-column prop="confirmedCount" label="已确认" width="80" />
+        <el-table-column label="已裁定冲突" width="110">
+          <template #header>
+            <el-tooltip content="按当前轮已保存的裁定记录统计，待裁定条数请在任务裁定页查看" placement="top">
+              <span>已裁定冲突</span>
+            </el-tooltip>
+          </template>
+          <template #default="{ row }">{{ row.conflictCount ?? 0 }}</template>
+        </el-table-column>
+        <el-table-column label="最终版本数" width="110">
+          <template #header>
+            <el-tooltip content="已生成最终版本的文书数量；任务完成最终确认后为已确认状态" placement="top">
+              <span>最终版本数</span>
+            </el-tooltip>
+          </template>
+          <template #default="{ row }">{{ row.confirmedCount ?? 0 }}</template>
+        </el-table-column>
       </el-table>
       <div v-if="data.taskCount > PAGE_SIZE" class="pager">
         <el-pagination
@@ -67,5 +87,6 @@ onMounted(load)
 .num.red { color: #f56c6c; }
 .lbl { color: #909399; font-size: 12px; margin-top: 4px; }
 .title { font-weight: 600; }
+.scope-tip { margin-bottom: 10px; }
 .pager { display: flex; justify-content: flex-end; margin-top: 14px; }
 </style>

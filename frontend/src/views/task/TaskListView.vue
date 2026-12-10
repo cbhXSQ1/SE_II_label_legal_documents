@@ -25,7 +25,7 @@ const total = ref(0)
 
 const createVisible = ref(false)
 const createForm = reactive({
-  name: '', description: '', deadline: '', guideVersion: '', documentId: '',
+  name: '', description: '', deadline: '', guideVersion: '', documentIds: [],
   annotatorIds: [], arbiterId: '', draft: false,
   workflowTemplate: DEFAULT_WORKFLOW_TEMPLATE, arbitrationRequired: true
 })
@@ -40,8 +40,16 @@ const creating = ref(false)
 const editVisible = ref(false)
 const editForm = reactive({ id: '', name: '', description: '', deadline: '', annotatorIds: [], arbiterId: '', arbiterReason: '' })
 const editOriginalDeadline = ref('')
+const editOriginalStatus = ref('')
 const editHint = ref('')
-const editWorkflow = ref(normalizeWorkflow(null))
+const editTemplate = ref(DEFAULT_WORKFLOW_TEMPLATE)
+const editArbitrationRequired = ref(true)
+const editStoredWorkflow = ref(normalizeWorkflow(null))
+// 草稿可改流程模板，其余状态沿用原流程（与后端能力保持一致）
+const editWorkflow = computed(() => (editOriginalStatus.value === 'DRAFT'
+  ? buildWorkflow(editTemplate.value, editArbitrationRequired.value)
+  : editStoredWorkflow.value))
+const editCanChangeWorkflow = computed(() => editOriginalStatus.value === 'DRAFT')
 const editing = ref(false)
 const editMinAnnotators = computed(() => minAnnotators(editWorkflow.value))
 
@@ -112,7 +120,7 @@ async function openCreate() {
   Object.assign(createForm, {
     name: '', description: '', deadline: '',
     guideVersion: guides.value[0]?.version || '',
-    documentId: '', annotatorIds: [], arbiterId: '', draft: false,
+    documentIds: [], annotatorIds: [], arbiterId: '', draft: false,
     workflowTemplate: DEFAULT_WORKFLOW_TEMPLATE, arbitrationRequired: true
   })
   createVisible.value = true
@@ -121,8 +129,8 @@ async function openCreate() {
 async function onCreate() {
   if (creating.value) return
   const min = createMinAnnotators.value
-  if (!createForm.name || !createForm.guideVersion || !createForm.documentId || createForm.annotatorIds.length < min || !createForm.arbiterId) {
-    ElMessage.warning(`请填写任务名称，并选择指南版本、文书、至少 ${min} 名标注员和一名仲裁员`)
+  if (!createForm.name || !createForm.guideVersion || !createForm.documentIds.length || createForm.annotatorIds.length < min || !createForm.arbiterId) {
+    ElMessage.warning(`请填写任务名称，并选择指南版本、至少一份文书、至少 ${min} 名标注员和一名仲裁员`)
     return
   }
   if (!createForm.deadline) {
@@ -135,8 +143,14 @@ async function onCreate() {
   }
   creating.value = true
   try {
-    const { workflowTemplate, arbitrationRequired, ...rest } = createForm
-    await taskApi.create({ ...rest, workflow: buildWorkflow(workflowTemplate, arbitrationRequired) })
+    const { workflowTemplate, arbitrationRequired, documentIds, ...rest } = createForm
+    await taskApi.create({
+      ...rest,
+      // 新契约使用 documentIds 支持多文书；documentId 作为单文书/旧后端的兼容字段
+      documentId: documentIds[0],
+      documentIds,
+      workflow: buildWorkflow(workflowTemplate, arbitrationRequired)
+    })
     ElMessage.success(createForm.draft ? '草稿已保存' : '任务已发布')
     createVisible.value = false
     page.value = 1
@@ -157,34 +171,68 @@ async function onWithdraw(t) {
   load()
 }
 
+// 仅草稿允许删除；已发布任务请使用撤回/重开，保留历史数据
+async function onDeleteDraft(t) {
+  try {
+    await ElMessageBox.confirm(
+      `确认删除草稿「${t.name}」？删除后不可恢复。`,
+      '删除草稿',
+      { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' }
+    )
+  } catch (e) { return }
+  try {
+    await taskApi.remove(t.id)
+    ElMessage.success('草稿已删除')
+    if (tasks.value.length === 1 && page.value > 1) page.value -= 1
+    load()
+  } catch (e) { /* 拦截器已提示 */ }
+}
+
 function toProgress(t) {
   router.push({ path: '/task/progress', query: { taskId: t.id } })
 }
 
-// 修改任务：详情接口返回的是姓名，需要映射回账号 id 以回填下拉框
+// 修改任务：优先使用详情返回的 annotatorIds 回填，避免同名学生/改名导致按姓名反查失败
 async function openEdit(t) {
   try {
     const [d] = await Promise.all([taskApi.detail(t.id), loadPeople()])
     const names = d.annotators || []
-    const matched = names
-      .map((name) => annotators.value.find((u) => u.name === name))
-      .filter(Boolean)
-      .map((u) => u.id)
-    const unmatched = names.filter((name) => !annotators.value.some((u) => u.name === name))
-    const arbiter = arbiters.value.find((u) => u.name === d.arbiter)
+    const ids = Array.isArray(d.annotatorIds) ? d.annotatorIds : null
+    let annotatorIds = []
+    let unmatched = []
+    if (ids) {
+      annotatorIds = ids.filter((id) => annotators.value.some((u) => u.id === id))
+      unmatched = ids
+        .map((id, index) => (annotators.value.some((u) => u.id === id) ? '' : (names[index] || id)))
+        .filter(Boolean)
+    } else {
+      // 旧后端只返回姓名时的兼容回退
+      annotatorIds = names
+        .map((name) => annotators.value.find((u) => u.name === name))
+        .filter(Boolean)
+        .map((u) => u.id)
+      unmatched = names.filter((name) => !annotators.value.some((u) => u.name === name))
+    }
+    const arbiter = d.arbiterId
+      ? arbiters.value.find((u) => u.id === d.arbiterId)
+      : arbiters.value.find((u) => u.name === d.arbiter)
     Object.assign(editForm, {
       id: t.id,
       name: d.name || '',
       description: d.description || '',
       deadline: d.deadline || '',
-      annotatorIds: matched,
+      annotatorIds,
       arbiterId: arbiter ? arbiter.id : '',
       arbiterReason: ''
     })
     editOriginalDeadline.value = d.deadline || ''
-    editWorkflow.value = normalizeWorkflow(d.workflow)
+    editOriginalStatus.value = d.status || t.status || ''
+    const wf = normalizeWorkflow(d.workflow)
+    editStoredWorkflow.value = wf
+    editTemplate.value = wf.template
+    editArbitrationRequired.value = wf.arbitrationRequired
     editHint.value = unmatched.length
-      ? `未匹配到账号的标注员：${unmatched.join('、')}，请重新选择`
+      ? `以下标注员账号当前不可用：${unmatched.join('、')}，请重新选择`
       : ''
     editVisible.value = true
   } catch (e) { /* 拦截器已提示 */ }
@@ -218,6 +266,8 @@ async function onEdit() {
     }
     if (editForm.deadline && editForm.deadline !== editOriginalDeadline.value) payload.deadline = editForm.deadline
     if (editForm.arbiterReason) payload.arbiterReason = editForm.arbiterReason
+    // 草稿态允许调整流程模板；其他状态不传 workflow，后端沿用原流程
+    if (editCanChangeWorkflow.value) payload.workflow = buildWorkflow(editTemplate.value, editArbitrationRequired.value)
     await taskApi.update(editForm.id, payload)
     ElMessage.success('任务已修改')
     editVisible.value = false
@@ -239,15 +289,15 @@ async function onReopen(t) {
   let reason = ''
   try {
     const r = await ElMessageBox.prompt(
-      '将开启新一轮，原有提交与裁定保留为只读历史（不填轮次表示当前最新轮）。可填写重开原因：',
-      '重开本轮',
+      '重开本轮会关闭当前轮次并开启新一轮：已提交标注、裁定与最终版本保留为只读历史，需重新完成本轮流程后才能再次确认最终版本。可填写重开原因：',
+      `重开本轮${t?.name ? '：' + t.name : ''}`,
       { confirmButtonText: '确认重开', cancelButtonText: '取消', inputPlaceholder: '重开原因（可选）' }
     )
     reason = (r.value || '').trim()
   } catch (e) { return }
   try {
     await taskApi.reopen(t.id, reason ? { reason } : {})
-    ElMessage.success('已重开本轮')
+    ElMessage.success('已重开本轮，可开始新一轮标注')
     load()
   } catch (e) { /* 拦截器已提示 */ }
 }
@@ -312,9 +362,10 @@ onMounted(load)
           <el-tag :type="TASK_STATUS_TAG[row.status]" size="small">{{ TASK_STATUS[row.status] || row.status }}</el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="操作" width="360">
+      <el-table-column label="操作" width="430">
         <template #default="{ row }">
           <el-button v-if="row.status === 'DRAFT'" type="primary" size="small" @click="onPublish(row)">发布</el-button>
+          <el-button v-if="row.status === 'DRAFT'" type="danger" size="small" plain @click="onDeleteDraft(row)">删除草稿</el-button>
           <el-button v-if="row.status === 'PUBLISHED'" type="danger" size="small" @click="onWithdraw(row)">撤回</el-button>
           <el-button v-if="row.status === 'WITHDRAWN'" size="small" @click="onViewWithdrawReason(row)">查看撤回原因</el-button>
           <el-button v-if="canUpdate(row.status)" size="small" @click="openEdit(row)">修改任务</el-button>
@@ -375,9 +426,18 @@ onMounted(load)
         </el-select>
       </el-form-item>
       <el-form-item label="文书" required>
-        <el-select v-model="createForm.documentId" filterable style="width: 100%;" placeholder="选择一份文书">
+        <el-select
+          v-model="createForm.documentIds"
+          multiple
+          filterable
+          collapse-tags
+          collapse-tags-tooltip
+          style="width: 100%;"
+          placeholder="选择一份或多份文书"
+        >
           <el-option v-for="d in documents" :key="d.id" :label="d.title" :value="d.id" />
         </el-select>
+        <div class="form-hint">已选 {{ createForm.documentIds.length }} 份文书；多份文书会分别生成标注任务</div>
       </el-form-item>
       <el-form-item label="标注员" required>
         <el-select v-model="createForm.annotatorIds" multiple collapse-tags style="width: 100%;" :placeholder="`至少选择 ${createMinAnnotators} 名标注员`">
@@ -407,13 +467,32 @@ onMounted(load)
         <el-input v-model="editForm.description" type="textarea" :rows="3" placeholder="任务说明" />
       </el-form-item>
       <el-form-item label="流程">
-        <div class="workflow-cell">
-          <el-tag size="small" effect="plain">{{ workflowLabel(editWorkflow) }}</el-tag>
-          <el-tag size="small" :type="editWorkflow.arbitrationRequired ? 'warning' : 'info'" effect="plain">
-            {{ arbitrationLabel(editWorkflow) }}
-          </el-tag>
-        </div>
-        <div class="form-hint">流程模板创建后不可修改；如需调整请新建任务</div>
+        <template v-if="editCanChangeWorkflow">
+          <el-radio-group v-model="editTemplate" class="workflow-radio">
+            <el-radio v-for="t in WORKFLOW_TEMPLATES" :key="t.value" :value="t.value">{{ t.label }}</el-radio>
+          </el-radio-group>
+          <div class="form-hint">{{ templateDescription(editTemplate) }}</div>
+          <el-switch
+            v-model="editArbitrationRequired"
+            active-text="需要仲裁"
+            inactive-text="免仲裁"
+            inline-prompt
+            style="margin-top: 6px;"
+          />
+          <div class="form-hint">
+            {{ editArbitrationRequired ? '需仲裁：至少 2 名标注员参与比对与裁定' : '免仲裁：至少 1 名标注员，无需冲突裁定' }}
+            ；草稿可调整流程模板，发布后不可修改
+          </div>
+        </template>
+        <template v-else>
+          <div class="workflow-cell">
+            <el-tag size="small" effect="plain">{{ workflowLabel(editWorkflow) }}</el-tag>
+            <el-tag size="small" :type="editWorkflow.arbitrationRequired ? 'warning' : 'info'" effect="plain">
+              {{ arbitrationLabel(editWorkflow) }}
+            </el-tag>
+          </div>
+          <div class="form-hint">仅草稿可调整流程模板；任务发布后如需调整请新建任务</div>
+        </template>
       </el-form-item>
       <el-form-item label="截止时间">
         <el-date-picker v-model="editForm.deadline" type="datetime" placeholder="选择截止时间" value-format="YYYY-MM-DD HH:mm:ss" style="width: 100%;" />
@@ -460,7 +539,9 @@ onMounted(load)
       </el-descriptions-item>
       <el-descriptions-item label="创建人">{{ taskDetail.publisher || '—' }}</el-descriptions-item>
       <el-descriptions-item label="发布时间">{{ taskDetail.publishedAt || '—' }}</el-descriptions-item>
-      <el-descriptions-item label="文书 ID">{{ taskDetail.documentId || '—' }}</el-descriptions-item>
+      <el-descriptions-item label="文书" :span="2">
+        {{ (taskDetail.documentIds && taskDetail.documentIds.length ? taskDetail.documentIds : [taskDetail.documentId]).filter(Boolean).join('、') || '—' }}
+      </el-descriptions-item>
       <el-descriptions-item label="撤回原因" :span="2">{{ taskDetail.withdrawReason || '—' }}</el-descriptions-item>
     </el-descriptions>
     <template #footer>
