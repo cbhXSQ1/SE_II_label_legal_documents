@@ -1,7 +1,7 @@
 <script setup>
 import { ref, computed, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
-import { studentApi } from '@/api'
+import { studentApi, fileApi } from '@/api'
 
 const loading = ref(false)
 const list = ref([])
@@ -20,6 +20,47 @@ function openMaterial(row) {
 function formatTime(value) {
   if (!value) return '—'
   return String(value).replace('T', ' ').slice(0, 16)
+}
+
+const attachmentFileId = computed(() => current.value?.fileId || '')
+const attachmentName = computed(() => current.value?.fileName || '')
+const canPreview = computed(() => {
+  const name = String(current.value?.fileName || current.value?.format || '').toLowerCase()
+  return /\.(pdf|png|jpe?g|gif|webp|svg|txt|md|csv)$/.test(name)
+})
+
+function triggerBlob(blob, fileName) {
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = fileName || '附件'
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 2000)
+}
+
+function attachmentErrorMessage(error) {
+  const message = String(error?.message || '')
+  return message.includes('接口不存在') ? '附件服务暂不可用，请联系管理员' : '附件下载失败，请重试'
+}
+
+async function downloadAttachment() {
+  if (!attachmentFileId.value) { ElMessage.warning('该材料没有附件'); return }
+  try {
+    triggerBlob(await fileApi.download(attachmentFileId.value), attachmentName.value)
+  } catch (e) { ElMessage.error(attachmentErrorMessage(e)) }
+}
+
+async function previewAttachment() {
+  if (!attachmentFileId.value) { ElMessage.warning('该材料没有附件'); return }
+  try {
+    const blob = await fileApi.download(attachmentFileId.value)
+    const url = URL.createObjectURL(blob)
+    const win = window.open(url, '_blank')
+    if (!win) ElMessage.warning('浏览器拦截了新窗口，请使用“下载附件”')
+    setTimeout(() => URL.revokeObjectURL(url), 60000)
+  } catch (e) { ElMessage.error(attachmentErrorMessage(e)) }
 }
 
 // 业务错误统一用中文提示，避免把 Axios 的英文信息透出给用户
@@ -80,6 +121,9 @@ onMounted(load)
         <template #default="{ row }">{{ formatTime(row.publishedAt) }}</template>
       </el-table-column>
       <el-table-column prop="completionStatus" label="完成状态" width="100" />
+      <el-table-column label="附件" width="80">
+        <template #default="{ row }">{{ row.fileId ? '有' : '无' }}</template>
+      </el-table-column>
       <el-table-column label="操作" width="120">
         <template #default="{ row }">
           <el-button type="primary" size="small" @click="openMaterial(row)">打开学习</el-button>
@@ -96,8 +140,16 @@ onMounted(load)
       <p><b>发布时间：</b>{{ formatTime(current.publishedAt) }}</p>
       <p v-if="current.content"><b>正文：</b>{{ current.content }}</p>
       <p v-if="current.points?.length"><b>知识点：</b>{{ current.points.join('、') }}</p>
+      <div v-if="attachmentFileId" class="attachment">
+        <span><b>附件：</b>{{ attachmentName || '已上传附件' }}</span>
+        <div class="attachment-actions">
+          <el-button v-if="canPreview" link type="primary" @click="previewAttachment">预览</el-button>
+          <el-button link type="primary" @click="downloadAttachment">下载附件</el-button>
+        </div>
+      </div>
     </template>
     <template #footer>
+      <el-button :disabled="confirming" @click="detailVisible = false">关闭</el-button>
       <el-button type="primary" :loading="confirming" @click="confirmRead">我已阅读并理解</el-button>
     </template>
   </el-dialog>
@@ -106,4 +158,6 @@ onMounted(load)
 <style scoped>
 .title { font-weight: 600; }
 .load-error { margin-bottom: 12px; }
+.attachment { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.attachment-actions { display: flex; align-items: center; gap: 4px; }
 </style>

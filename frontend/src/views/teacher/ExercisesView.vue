@@ -1,6 +1,6 @@
 <script setup>
-import { ref, reactive, onMounted } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ref, reactive, computed, onMounted } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { teacherApi, guideApi } from '@/api'
 import { QUESTION_TYPES } from '@/utils/dict'
 
@@ -26,7 +26,7 @@ const STANDARD_FIELDS = {
   ],
   综合标注: [
     { key: 'cut', formKey: 'standardCut', label: '标准切割', placeholder: '每行一个切分点，如：10' },
-    { key: 'element', formKey: 'standardElement', label: '标准要素', placeholder: '每行一个要素，如：e1' },
+    { key: 'element', formKey: 'standardElement', label: '标准要素', placeholder: '每行一个元素，如：e1' },
     { key: 'relation', formKey: 'standardRelation', label: '标准关系', placeholder: '每行一个关系，如：S(P1,P2)' },
     { key: 'diagram', formKey: 'standardDiagram', label: '标准图示', placeholder: '每行一个图示结构，如：S(P1,P2)' }
   ]
@@ -36,16 +36,41 @@ const loading = ref(false)
 const exercises = ref([])
 const questions = ref([])
 const activeTab = ref('exercises')
+const guideVersions = ref([])
 
 const exerciseVisible = ref(false)
 const classes = ref([])
 const points = ref([])
-const exerciseForm = reactive({ id: '', name: '', description: '', deadline: '', allowRedo: true, guideVersion: '', classId: '', questionIds: [] })
+const exerciseForm = reactive({
+  id: '', name: '', description: '', deadline: '', allowRedo: true,
+  guideVersion: '', classId: '', questionIds: [], status: ''
+})
 
 const questionVisible = ref(false)
 const questionForm = reactive({
-  id: '', type: '单选', stem: '', guideVersion: 'v1.2', difficulty: '中', pointIds: [], options: ['', ''], answer: '',
-  standardCut: '', standardElement: '', standardRelation: '', standardDiagram: ''
+  id: '', type: '单选', stem: '', guideVersion: '', difficulty: '中', pointIds: [], options: ['', ''],
+  answer: '', standardCut: '', standardElement: '', standardRelation: '', standardDiagram: ''
+})
+
+function questionKey(q) { return q?.questionId || q?.id || '' }
+
+function isExercisePublished(row) {
+  const status = String(row?.status || '')
+  return status === '已发布' || status.toUpperCase() === 'PUBLISHED'
+}
+function isExerciseDraft(row) {
+  const status = String(row?.status || '')
+  return !status || status === '草稿' || status.toUpperCase() === 'DRAFT'
+}
+
+// 编辑已发布任务时给出“影响学生”的提示；保存本身不改变发布状态
+const editingPublished = computed(() => !!exerciseForm.id && isExercisePublished(exerciseForm))
+const exerciseDialogTitle = computed(() => (exerciseForm.id ? '修改练习任务' : '新建练习任务'))
+
+// 只允许选择当前发布班级的题目，避免跨班选题
+const questionOptions = computed(() => {
+  if (!exerciseForm.classId) return questions.value
+  return questions.value.filter((q) => !q.classId || q.classId === exerciseForm.classId)
 })
 
 function standardFields(type) {
@@ -54,6 +79,24 @@ function standardFields(type) {
 
 function splitStandard(value) {
   return (value || '').split(/\r?\n/).map((v) => v.trim()).filter(Boolean)
+}
+
+function standardToText(standard, key) {
+  const value = standard?.[key]
+  if (Array.isArray(value)) return value.join('\n')
+  return value == null ? '' : String(value)
+}
+
+// 后端题目实体里标准答案存 standardJson（字符串），mock 里是 standard 对象，两种都兼容
+function parseStandard(row) {
+  if (row?.standard && typeof row.standard === 'object') return row.standard
+  const raw = row?.standardJson
+  if (!raw) return {}
+  if (typeof raw === 'object') return raw
+  try {
+    const parsed = JSON.parse(String(raw))
+    return parsed && typeof parsed === 'object' ? parsed : {}
+  } catch (e) { return {} }
 }
 
 function filledOptions() {
@@ -97,6 +140,12 @@ function buildStandard() {
   return standard
 }
 
+async function loadGuides() {
+  const g = await guideApi.list().catch(() => ({ versions: [] }))
+  guideVersions.value = g.versions || []
+  return guideVersions.value
+}
+
 async function load() {
   loading.value = true
   try {
@@ -110,52 +159,153 @@ async function load() {
     questions.value = q.records || []
     classes.value = c || []
     points.value = p.records || []
+    if (!guideVersions.value.length) await loadGuides()
   } catch (err) { /* ignore */ } finally { loading.value = false }
 }
 
 async function openExercise(row = null) {
   // 按钮 @click 可能把 MouseEvent 传进来，这里统一兜底为“新建”
   if (!row || typeof row !== 'object' || row instanceof Event) row = null
-  const g = await guideApi.list().catch(() => ({ versions: [] }))
+  const versions = guideVersions.value.length ? guideVersions.value : await loadGuides()
+  const classId = row?.classId || classes.value[0]?.classId || ''
   Object.assign(exerciseForm, {
     id: row?.exerciseId || row?.id || '',
     name: row?.name || '',
     description: row?.description || '',
     deadline: row?.deadline ? String(row.deadline).replace('T', ' ').slice(0, 19) : '',
     allowRedo: row ? !!row.allowRedo : true,
-    guideVersion: row?.guideVersion || g.versions[0]?.version || '',
-    classId: row?.classId || classes.value[0]?.classId || '',
-    questionIds: row?.questionIds || []
+    guideVersion: row?.guideVersion || versions[0]?.version || '',
+    classId,
+    questionIds: (row?.questionIds || []).slice(),
+    status: row?.status || ''
   })
   exerciseVisible.value = true
 }
-async function onSaveExercise(publish = true) {
-  if (!exerciseForm.name) { ElMessage.warning('请填写任务名称'); return }
-  if (!exerciseForm.classId) { ElMessage.warning('请选择发布班级'); return }
-  if (publish) {
-    if (!exerciseForm.deadline) { ElMessage.warning('请选择截止时间，截止时间不能为空'); return }
-    if (exerciseForm.questionIds.length === 0) { ElMessage.warning('请至少选择一道题目'); return }
+
+// 切换发布班级时清空已选题目：原题目不属于新班级
+function onExerciseClassChange() {
+  if (exerciseForm.questionIds.length) {
+    exerciseForm.questionIds = []
+    ElMessage.info('已切换发布班级，题目选择已清空，请重新选择本班题目')
   }
-  await teacherApi.saveExercise({ ...exerciseForm, publish })
-  ElMessage.success(publish ? '已发布' : '草稿已保存')
-  exerciseVisible.value = false
-  load()
+}
+
+function validateExercise(requireCompletable) {
+  if (!exerciseForm.name || !exerciseForm.name.trim()) { ElMessage.warning('请填写任务名称'); return false }
+  if (!exerciseForm.classId) { ElMessage.warning('请选择发布班级'); return false }
+  if (requireCompletable) {
+    if (!exerciseForm.deadline) { ElMessage.warning('请选择截止时间，截止时间不能为空'); return false }
+    if (exerciseForm.questionIds.length === 0) { ElMessage.warning('请至少选择一道题目'); return false }
+  }
+  return true
+}
+
+// mode: publish=发布, draft=保存草稿, update=保存已发布任务的修改（不改发布状态）
+async function onSaveExercise(mode = 'publish') {
+  const publishing = mode === 'publish'
+  if (!validateExercise(publishing || mode === 'update')) return
+  const payload = {
+    id: exerciseForm.id,
+    name: exerciseForm.name.trim(),
+    description: exerciseForm.description,
+    deadline: exerciseForm.deadline,
+    allowRedo: exerciseForm.allowRedo,
+    guideVersion: exerciseForm.guideVersion,
+    classId: exerciseForm.classId,
+    questionIds: exerciseForm.questionIds
+  }
+  // 已发布任务的修改不带 publish，避免 publish=false 把任务改回草稿
+  if (mode !== 'update') payload.publish = publishing
+  try {
+    await teacherApi.saveExercise(payload)
+    ElMessage.success(mode === 'update' ? '修改已保存，发布状态不变' : publishing ? '已发布' : '草稿已保存')
+    exerciseVisible.value = false
+    await load()
+  } catch (e) { /* 拦截器已提示 */ }
+}
+
+// 发布/下架与保存分开：已发布任务可撤回/下架，下架后可重新发布
+async function toggleExerciseStatus(row) {
+  const published = isExercisePublished(row)
+  const status = String(row.status || '')
+  const withdrawn = status === '已下架' || status.toUpperCase() === 'OFFLINE'
+  const target = published ? '已下架' : '已发布'
+  const label = published ? '撤回/下架' : withdrawn ? '重新发布' : '发布'
+  try {
+    await ElMessageBox.confirm(
+      published
+        ? '撤回后学生将无法再进入作答，已提交的作答记录会保留，可随时重新发布。是否撤回/下架该练习？'
+        : '发布后本班学生可进入作答，截止时间按当前设置生效。是否发布该练习？',
+      label,
+      { type: 'warning', confirmButtonText: label, cancelButtonText: '取消' }
+    )
+  } catch (e) { return }
+  const id = row.exerciseId || row.id
+  // 未发布的草稿/下架任务：直接用现有的保存接口发布（publish=true 是允许的语义）
+  if (!published) {
+    try {
+      await teacherApi.saveExercise({
+        id,
+        exerciseId: id,
+        name: row.name,
+        description: row.description,
+        deadline: row.deadline,
+        allowRedo: row.allowRedo,
+        guideVersion: row.guideVersion,
+        classId: row.classId,
+        questionIds: row.questionIds || [],
+        publish: true
+      })
+      ElMessage.success('已发布')
+      await load()
+    } catch (e) { /* 拦截器已提示 */ }
+    return
+  }
+  // 已发布任务不能靠 publish=false 改状态，必须走独立的撤回/下架接口
+  try {
+    await teacherApi.exerciseStatus({ id, exerciseId: id, status: target })
+    ElMessage.success('已撤回/下架')
+    await load()
+  } catch (e) {
+    const message = String(e?.message || '')
+    if (message.includes('接口不存在')) ElMessage.warning('当前后端暂不支持撤回/下架，请联系管理员')
+    else ElMessage.error(message || '撤回/下架失败')
+  }
 }
 
 async function toggleAnswers(row) {
   const published = !row.answersPublished
-  await teacherApi.publishAnswers({ exerciseId: row.exerciseId, published })
-  ElMessage.success(published ? '标准答案已发布' : '已取消发布标准答案')
-  load()
+  try {
+    await teacherApi.publishAnswers({ exerciseId: row.exerciseId || row.id, published })
+    ElMessage.success(published ? '标准答案已发布' : '已取消发布标准答案')
+    await load()
+  } catch (e) { /* 拦截器已提示 */ }
 }
 
-function openQuestion() {
+async function openQuestion(row = null) {
+  if (!row || typeof row !== 'object' || row instanceof Event) row = null
+  const versions = guideVersions.value.length ? guideVersions.value : await loadGuides()
+  const standard = parseStandard(row)
+  const pointIds = row ? (row.pointIds || row.points || []).slice() : []
+  const rawOptions = row ? (row.options || []).slice(0, 6) : ['', '']
+  const options = rawOptions.length >= 2 ? rawOptions : rawOptions.concat(['', '']).slice(0, 2)
   Object.assign(questionForm, {
-    id: '', type: '单选', stem: '', guideVersion: 'v1.2', difficulty: '中', pointIds: [], options: ['', ''], answer: '',
-    standardCut: '', standardElement: '', standardRelation: '', standardDiagram: ''
+    id: row ? (row.questionId || row.id) : '',
+    type: row?.type || '单选',
+    stem: row?.stem || '',
+    guideVersion: row?.guideVersion || versions[0]?.version || '',
+    difficulty: row?.difficulty || '中',
+    pointIds,
+    options: options.length ? options : ['', ''],
+    answer: row?.answer || standard.answer || '',
+    standardCut: standardToText(standard, 'cut'),
+    standardElement: standardToText(standard, 'element'),
+    standardRelation: standardToText(standard, 'relation'),
+    standardDiagram: standardToText(standard, 'diagram')
   })
   questionVisible.value = true
 }
+
 async function onSaveQuestion() {
   if (!questionForm.stem || !questionForm.stem.trim()) { ElMessage.warning('请填写题干'); return }
   if (!questionForm.pointIds || questionForm.pointIds.length === 0) { ElMessage.warning('请至少关联一个知识点'); return }
@@ -191,10 +341,37 @@ async function onSaveQuestion() {
     answer,
     standard: buildStandard()
   }
-  await teacherApi.saveQuestion(payload)
-  ElMessage.success('已保存')
-  questionVisible.value = false
-  load()
+  try {
+    await teacherApi.saveQuestion(payload)
+    ElMessage.success(questionForm.id ? '题目已更新（生成新版本）' : '已保存')
+    questionVisible.value = false
+    await load()
+  } catch (e) { /* 拦截器已提示，保持弹窗便于修改 */ }
+}
+
+async function onDeleteQuestion(row) {
+  const id = questionKey(row)
+  if (!id) return
+  const used = exercises.value.filter((item) => (item.questionIds || []).includes(id))
+  const usedText = used.length
+    ? `该题目已被 ${used.length} 个练习任务使用（${used.slice(0, 3).map((item) => item.name).join('、')}${used.length > 3 ? ' 等' : ''}），删除后这些任务中将不再包含此题。`
+    : ''
+  try {
+    await ElMessageBox.confirm(
+      `${usedText}删除题目“${row.stem || id}”后不可恢复，是否继续？`,
+      '删除题目',
+      { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' }
+    )
+  } catch (e) { return }
+  try {
+    await teacherApi.deleteQuestion({ id, questionId: id })
+    ElMessage.success('题目已删除')
+    await load()
+  } catch (e) {
+    const message = String(e?.message || '')
+    if (message.includes('接口不存在')) ElMessage.warning('当前后端暂不支持删除题目，请联系管理员')
+    else ElMessage.error(message || '删除题目失败')
+  }
 }
 
 onMounted(load)
@@ -207,20 +384,33 @@ onMounted(load)
         <div class="mb"><el-button type="primary" @click="openExercise()">新建练习任务</el-button></div>
         <el-table :data="exercises" empty-text="暂无练习任务">
           <el-table-column prop="name" label="任务名称" min-width="180" />
+          <el-table-column label="班级" width="130">
+            <template #default="{ row }">{{ (classes.find((c) => c.classId === row.classId) || {}).name || row.classId || '—' }}</template>
+          </el-table-column>
           <el-table-column prop="guideVersion" label="指南版本" width="100" />
           <el-table-column label="截止时间" width="160">
             <template #default="{ row }">{{ formatTime(row.deadline) }}</template>
           </el-table-column>
-          <el-table-column label="题目数" width="90">
+          <el-table-column label="题目数" width="80">
             <template #default="{ row }">{{ (row.questionIds || []).length }}</template>
           </el-table-column>
-          <el-table-column prop="status" label="状态" width="90" />
+          <el-table-column label="状态" width="100">
+            <template #default="{ row }">
+              <el-tag :type="isExercisePublished(row) ? 'success' : isExerciseDraft(row) ? 'info' : 'warning'" size="small">
+                {{ isExercisePublished(row) ? '已发布' : (row.status || '草稿') }}
+              </el-tag>
+            </template>
+          </el-table-column>
           <el-table-column label="答案状态" width="100">
             <template #default="{ row }">{{ row.answersPublished ? '已发布' : '未发布' }}</template>
           </el-table-column>
-          <el-table-column label="操作" width="220">
+          <el-table-column label="操作" width="300">
             <template #default="{ row }">
               <el-button link type="primary" @click="openExercise(row)">修改</el-button>
+              <el-button v-if="isExercisePublished(row)" link type="warning" @click="toggleExerciseStatus(row)">撤回/下架</el-button>
+              <el-button v-else link type="success" @click="toggleExerciseStatus(row)">
+                {{ String(row.status || '') === '已下架' ? '重新发布' : '发布' }}
+              </el-button>
               <el-button link type="primary" @click="toggleAnswers(row)">
                 {{ row.answersPublished ? '取消发布答案' : '发布答案' }}
               </el-button>
@@ -230,25 +420,49 @@ onMounted(load)
       </el-tab-pane>
 
       <el-tab-pane label="题目池" name="questions">
-        <div class="mb"><el-button type="primary" @click="openQuestion">新建题目</el-button></div>
+        <div class="mb"><el-button type="primary" @click="openQuestion()">新建题目</el-button></div>
         <el-table :data="questions" empty-text="暂无题目">
-          <el-table-column prop="stem" label="题干" min-width="260" />
+          <el-table-column label="题干" min-width="240">
+            <template #default="{ row }">{{ row.stem }}</template>
+          </el-table-column>
           <el-table-column label="题型" width="100">
             <template #default="{ row }">{{ (QUESTION_TYPES.find((t) => t.code === row.type) || {}).name || row.type }}</template>
           </el-table-column>
+          <el-table-column label="知识点" min-width="150">
+            <template #default="{ row }">
+              {{ ((row.pointIds || row.points || []).map((id) => (points.find((p) => p.pointId === id) || {}).name || id).join('、')) || '—' }}
+            </template>
+          </el-table-column>
           <el-table-column prop="difficulty" label="难度" width="70" />
-          <el-table-column prop="version" label="版本" width="70" />
+          <el-table-column label="版本" width="70">
+            <template #default="{ row }">{{ row.version ?? '—' }}</template>
+          </el-table-column>
+          <el-table-column label="操作" width="130">
+            <template #default="{ row }">
+              <el-button link type="primary" @click="openQuestion(row)">修改</el-button>
+              <el-button link type="danger" @click="onDeleteQuestion(row)">删除</el-button>
+            </template>
+          </el-table-column>
         </el-table>
       </el-tab-pane>
     </el-tabs>
   </el-card>
 
-  <el-dialog v-model="exerciseVisible" :title="exerciseForm.id ? '修改练习任务' : '新建练习任务'" width="560px">
+  <el-dialog v-model="exerciseVisible" :title="exerciseDialogTitle" width="580px">
+    <el-alert
+      v-if="editingPublished"
+      class="impact-tip"
+      type="warning"
+      show-icon
+      :closable="false"
+      title="该任务已发布，修改会直接影响本班学生看到的作答内容"
+      description="保存只更新任务内容，不会改变发布状态；如需停止作答，请使用列表中的“撤回/下架”。已提交的作答记录会保留。"
+    />
     <el-form label-width="90px">
       <el-form-item label="任务名称"><el-input v-model="exerciseForm.name" /></el-form-item>
       <el-form-item label="任务说明"><el-input v-model="exerciseForm.description" type="textarea" /></el-form-item>
       <el-form-item label="发布班级">
-        <el-select v-model="exerciseForm.classId" style="width: 100%;" placeholder="请选择班级">
+        <el-select v-model="exerciseForm.classId" style="width: 100%;" placeholder="请选择班级" @change="onExerciseClassChange">
           <el-option v-for="c in classes" :key="c.classId" :label="c.name || c.classCode" :value="c.classId" />
         </el-select>
       </el-form-item>
@@ -257,15 +471,28 @@ onMounted(load)
       </el-form-item>
       <el-form-item label="允许重做"><el-switch v-model="exerciseForm.allowRedo" /></el-form-item>
       <el-form-item label="选择题目">
-        <el-select v-model="exerciseForm.questionIds" multiple collapse-tags style="width: 100%;">
-          <el-option v-for="q in questions" :key="q.questionId || q.id" :label="(q.questionId || q.id) + ' ' + q.stem" :value="q.questionId || q.id" />
+        <el-select v-model="exerciseForm.questionIds" multiple collapse-tags style="width: 100%;" :disabled="!exerciseForm.classId" placeholder="仅可选择本班题目">
+          <el-option
+            v-for="q in questionOptions"
+            :key="questionKey(q)"
+            :label="questionKey(q) + ' ' + q.stem"
+            :value="questionKey(q)"
+          />
         </el-select>
+        <div v-if="!exerciseForm.classId" class="hint">请先选择发布班级，题目将按班级过滤</div>
+        <div v-else-if="questionOptions.length === 0" class="hint">该班暂无题目，请先到“题目池”添加题目</div>
+        <div v-else class="hint">仅显示当前班级的题目，切换班级会清空已选题目</div>
       </el-form-item>
     </el-form>
     <template #footer>
       <el-button @click="exerciseVisible = false">取消</el-button>
-      <el-button @click="onSaveExercise(false)">保存草稿</el-button>
-      <el-button type="primary" @click="onSaveExercise(true)">发布</el-button>
+      <template v-if="editingPublished">
+        <el-button type="primary" @click="onSaveExercise('update')">保存修改</el-button>
+      </template>
+      <template v-else>
+        <el-button @click="onSaveExercise('draft')">保存草稿</el-button>
+        <el-button type="primary" @click="onSaveExercise('publish')">发布</el-button>
+      </template>
     </template>
   </el-dialog>
 
@@ -277,6 +504,11 @@ onMounted(load)
         </el-select>
       </el-form-item>
       <el-form-item label="题干"><el-input v-model="questionForm.stem" type="textarea" :rows="3" /></el-form-item>
+      <el-form-item label="指南版本">
+        <el-select v-model="questionForm.guideVersion" style="width: 100%;" placeholder="与练习任务的指南版本保持一致">
+          <el-option v-for="g in guideVersions" :key="g.version" :label="g.version" :value="g.version" />
+        </el-select>
+      </el-form-item>
       <el-form-item label="难度">
         <el-radio-group v-model="questionForm.difficulty">
           <el-radio value="易">易</el-radio><el-radio value="中">中</el-radio><el-radio value="难">难</el-radio>
@@ -289,15 +521,17 @@ onMounted(load)
       </el-form-item>
       <el-form-item v-if="['单选', '多选'].includes(questionForm.type)" label="选项">
         <div class="opts">
-          <div v-for="(o, i) in questionForm.options" :key="i" style="display: flex; align-items: center; gap: 6px; margin-bottom: 6px; width: 100%;">
+          <div v-for="(o, i) in questionForm.options" :key="i" class="opt-row">
+            <span class="opt-letter">{{ String.fromCharCode(65 + i) }}</span>
             <el-input v-model="questionForm.options[i]" size="small" class="opt" :placeholder="'选项 ' + (i + 1)" />
             <el-button v-if="questionForm.options.length > 2" link type="danger" size="small" @click="questionForm.options.splice(i, 1)">删除</el-button>
           </div>
           <el-button v-if="questionForm.options.length < 6" size="small" plain @click="questionForm.options.push('')">+ 添加选项</el-button>
+          <div class="hint">支持 2-6 个选项；删除或新增选项时，其余选项内容保持不变</div>
         </div>
       </el-form-item>
       <el-form-item v-if="OBJECTIVE_TYPES.includes(questionForm.type)" label="正确答案">
-        <el-input v-model="questionForm.answer" :placeholder="questionForm.type === '判断' ? '填写“正确”或“错误”' : '多选多个答案用逗号分隔'" />
+        <el-input v-model="questionForm.answer" :placeholder="questionForm.type === '判断' ? '填写“正确”或“错误”' : '可填 A/B/C，多选多个答案用逗号分隔'" />
       </el-form-item>
       <el-form-item
         v-for="field in standardFields(questionForm.type)"
@@ -315,4 +549,12 @@ onMounted(load)
   </el-dialog>
 </template>
 
-<style scoped>.mb { margin-bottom: 12px; } .opts { width: 100%; } .opt { margin-bottom: 6px; }</style>
+<style scoped>
+.mb { margin-bottom: 12px; }
+.opts { width: 100%; }
+.opt-row { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; width: 100%; }
+.opt-letter { width: 18px; color: #909399; font-size: 13px; }
+.opt { margin-bottom: 6px; }
+.hint { color: #909399; font-size: 12px; line-height: 1.6; margin-top: 4px; }
+.impact-tip { margin-bottom: 12px; }
+</style>

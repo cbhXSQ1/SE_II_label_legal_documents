@@ -13,7 +13,8 @@ const TYPES = ['指南讲解', '标准样例', '讲义', '微课']
 const loading = ref(false)
 const list = ref([])
 const dialogVisible = ref(false)
-const form = reactive({ id: '', title: '', type: '指南讲解', guideVersion: '', pointIds: [], classId: '', content: '', publish: false })
+// fileId 保存“已有附件”，编辑时未重新选择文件就原样回传，避免保存后附件丢失
+const form = reactive({ id: '', title: '', type: '指南讲解', guideVersion: '', pointIds: [], classId: '', content: '', fileId: '', fileName: '', publish: false })
 const guides = ref([])
 const points = ref([])
 const classes = ref([])
@@ -23,6 +24,8 @@ const selectedFile = ref(null)
 const uploading = ref(false)
 
 const hasFile = computed(() => !!selectedFile.value)
+const hasAttachment = computed(() => hasFile.value || !!form.fileId)
+const attachmentName = computed(() => form.fileName || form.fileId || '')
 
 async function load() {
   loading.value = true
@@ -58,6 +61,8 @@ async function openCreate() {
     pointIds: [],
     classId: classOptions.value[0] || '',
     content: '',
+    fileId: '',
+    fileName: '',
     publish: false
   })
   fileList.value = []
@@ -74,9 +79,13 @@ async function openEdit(row) {
     title: row.title || '',
     type: row.type || '指南讲解',
     guideVersion: row.guideVersion || '',
-    pointIds: row.pointIds || [],
+    // 兼容 pointIds / points 两种字段，编辑时不丢知识点
+    pointIds: (row.pointIds || row.points || []).slice(),
     classId: row.classId || '',
-    content: row.content || '',
+    content: row.content == null ? '' : row.content,
+    fileId: row.fileId || '',
+    fileName: row.fileName || row.attachmentName || '',
+    // 保存时原样回传当前发布状态，避免“保存修改”把已发布材料改回草稿
     publish: isPublished(row)
   })
   fileList.value = []
@@ -94,6 +103,7 @@ function onFileChange(file, files) {
     return
   }
   selectedFile.value = raw
+  // 清掉预览用的 fileList 上多余的文件名，避免和旧附件混淆
   fileList.value = files.slice(-1)
 }
 
@@ -107,12 +117,51 @@ function onFileExceed() {
 }
 
 async function uploadSelectedFile() {
-  if (!selectedFile.value) return ''
+  // 没有选择新文件时沿用已有 fileId（只改正文也能保存）
+  if (!selectedFile.value) return form.fileId || ''
   const formData = new FormData()
   formData.append('file', selectedFile.value)
   formData.append('type', 'MATERIAL')
   const uploaded = await fileApi.upload(formData)
   return uploaded.fileId
+}
+
+function attachmentFileName() {
+  return form.fileName || form.fileId || '附件'
+}
+
+function triggerBlob(blob, fileName) {
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = fileName
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 2000)
+}
+
+function attachmentErrorMessage(error) {
+  const message = String(error?.message || '')
+  return message.includes('接口不存在') ? '附件服务暂不可用，请联系管理员' : '附件下载失败，请重试'
+}
+
+async function downloadAttachment() {
+  if (!form.fileId) { ElMessage.warning('该材料还没有附件'); return }
+  try {
+    triggerBlob(await fileApi.download(form.fileId), attachmentFileName())
+  } catch (e) { ElMessage.error(attachmentErrorMessage(e)) }
+}
+
+async function previewAttachment() {
+  if (!form.fileId) { ElMessage.warning('该材料还没有附件'); return }
+  try {
+    const blob = await fileApi.download(form.fileId)
+    const url = URL.createObjectURL(blob)
+    const win = window.open(url, '_blank')
+    if (!win) ElMessage.warning('浏览器拦截了新窗口，请使用“下载附件”')
+    setTimeout(() => URL.revokeObjectURL(url), 60000)
+  } catch (e) { ElMessage.error(attachmentErrorMessage(e)) }
 }
 
 async function onSave() {
@@ -123,9 +172,6 @@ async function onSave() {
     ? validateUploadFile(selectedFile.value, MATERIAL_EXTENSIONS, MATERIAL_UNSUPPORTED)
     : ''
   if (fileError) { ElMessage.error(fileError); return }
-  if (form.publish && !form.content.trim() && !hasFile.value) {
-    ElMessage.warning('发布材料需要填写正文内容或上传文件'); return
-  }
   const duplicate = list.value.find((item) => {
     const itemId = item.materialId || item.id
     return itemId !== form.id
@@ -146,10 +192,22 @@ async function onSave() {
   uploading.value = true
   try {
     const fileId = await uploadSelectedFile()
-    await teacherApi.saveMaterial({ ...form, title, fileId })
-    ElMessage.success('已保存')
+    const payload = {
+      id: form.id,
+      title,
+      type: form.type,
+      guideVersion: form.guideVersion,
+      pointIds: form.pointIds,
+      classId: form.classId,
+      content: form.content,
+      fileId,
+      // 保持原有发布状态；发布/下架由列表按钮单独操作
+      publish: form.publish
+    }
+    await teacherApi.saveMaterial(payload)
+    ElMessage.success(form.id ? '修改已保存' : '已保存为草稿')
     dialogVisible.value = false
-    load()
+    await load()
   } catch (e) { /* 拦截器已提示 */ } finally { uploading.value = false }
 }
 
@@ -157,18 +215,22 @@ function className(classId) {
   return classes.value.find((item) => item.classId === classId)?.name || classId
 }
 function isPublished(row) {
-  return row.status === '已发布' || row.status === 'PUBLISHED'
+  const status = String(row.status || '')
+  return status === '已发布' || status.toUpperCase() === 'PUBLISHED'
 }
 function statusText(row) {
   if (isPublished(row)) return '已发布'
-  if (row.status === 'DRAFT' || row.status === '草稿') return '草稿'
+  const status = String(row.status || '')
+  if (status === '已下架' || status.toUpperCase() === 'OFFLINE') return '已下架'
+  if (status === 'DRAFT' || status === '草稿') return '草稿'
   return row.status || '草稿'
 }
 
+// 发布与下架是两个独立动作，和“保存”分开调用
 async function onStatus(row, status) {
-  await teacherApi.materialStatus({ id: row.materialId || row.id, status })
-  ElMessage.success(status === '已下架' ? '已下架' : '已发布')
-  load()
+  try { await teacherApi.materialStatus({ id: row.materialId || row.id, status }) } catch (e) { return }
+  ElMessage.success(status === '已下架' ? '已下架，本班学生不再看到该材料' : '已发布，本班学生可以查看')
+  await load()
 }
 onMounted(load)
 </script>
@@ -185,14 +247,17 @@ onMounted(load)
       <el-table-column label="班级" width="120">
         <template #default="{ row }">{{ className(row.classId) }}</template>
       </el-table-column>
+      <el-table-column label="附件" width="90">
+        <template #default="{ row }">{{ row.fileId ? '已上传' : '无' }}</template>
+      </el-table-column>
       <el-table-column label="状态" width="90">
         <template #default="{ row }">{{ statusText(row) }}</template>
       </el-table-column>
-      <el-table-column label="操作" width="180">
+      <el-table-column label="操作" width="190">
         <template #default="{ row }">
           <el-button link type="primary" @click="openEdit(row)">修改</el-button>
           <el-button v-if="!isPublished(row)" link type="success" @click="onStatus(row, '已发布')">发布</el-button>
-          <el-button v-if="isPublished(row)" link type="warning" @click="onStatus(row, '已下架')">下架</el-button>
+          <el-button v-else link type="warning" @click="onStatus(row, '已下架')">下架</el-button>
         </template>
       </el-table-column>
     </el-table>
@@ -235,9 +300,17 @@ onMounted(load)
         </el-select>
       </el-form-item>
       <el-form-item label="正文内容">
-        <el-input v-model="form.content" type="textarea" :rows="4" placeholder="填写材料正文（与上传文件至少提供一项）" />
+        <el-input v-model="form.content" type="textarea" :rows="4" placeholder="填写材料正文；与附件至少提供一项，仅上传附件也可以保存" />
       </el-form-item>
-      <el-form-item label="材料文件">
+      <el-form-item label="材料附件">
+        <div v-if="form.fileId" class="attachment">
+          <span class="file-name">当前附件：{{ attachmentName }}</span>
+          <div class="file-actions">
+            <el-button link type="primary" size="small" @click="previewAttachment">预览</el-button>
+            <el-button link type="primary" size="small" @click="downloadAttachment">下载</el-button>
+            <el-button link type="warning" size="small" @click="form.fileId = ''">移除</el-button>
+          </div>
+        </div>
         <el-upload
           v-model:file-list="fileList"
           action="#"
@@ -248,11 +321,10 @@ onMounted(load)
           :on-remove="onFileRemove"
           :on-exceed="onFileExceed"
         >
-          <el-button>选择文件</el-button>
-          <template #tip><div class="el-upload__tip">可选，支持 Word / PDF / 文本 / ZIP / 图片（.doc/.docx/.pdf/.txt/.md/.zip/.png/.jpg/.jpeg/.svg）；保存时上传并关联 fileId</div></template>
+          <el-button>选择文件{{ hasAttachment ? '（替换附件）' : '' }}</el-button>
+          <template #tip><div class="el-upload__tip">可选，支持 Word / PDF / 文本 / ZIP / 图片（.doc/.docx/.pdf/.txt/.md/.zip/.png/.jpg/.jpeg/.svg）；保存时上传并关联 fileId，选择新文件会替换原附件</div></template>
         </el-upload>
       </el-form-item>
-      <el-form-item label="发布"><el-switch v-model="form.publish" /></el-form-item>
     </el-form>
     <template #footer>
       <el-button @click="dialogVisible = false">取消</el-button>
@@ -261,4 +333,10 @@ onMounted(load)
   </el-dialog>
 </template>
 
-<style scoped>.title { font-weight: 600; } .head { display: flex; justify-content: space-between; align-items: center; }</style>
+<style scoped>
+.title { font-weight: 600; }
+.head { display: flex; justify-content: space-between; align-items: center; }
+.attachment { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 8px; }
+.file-name { color: #606266; font-size: 13px; word-break: break-all; }
+.file-actions { display: flex; align-items: center; gap: 4px; }
+</style>

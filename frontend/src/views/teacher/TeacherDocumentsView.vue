@@ -78,10 +78,29 @@ onMounted(load)
     <template #header>
       <div class="head"><span class="title">教学系统文书</span><el-button type="primary" @click="openUpload">上传文书</el-button></div>
     </template>
+    <el-alert
+      class="scope-tip"
+      type="info"
+      :closable="false"
+      show-icon
+      title="本页只用于文书存档与引用"
+      description="这里的文书供新建标注任务时引用，不会直接进入批注流程；任务分发、标注与裁定请到“任务管理”操作。"
+    />
     <el-table :data="docs" empty-text="暂无文书">
-      <el-table-column prop="title" label="文书标题" min-width="260" />
-      <el-table-column prop="caseNo" label="案号 / 名称" min-width="180" />
+      <el-table-column prop="title" label="文书标题" min-width="220" />
+      <el-table-column prop="caseNo" label="案号 / 名称" min-width="160" />
       <el-table-column prop="type" label="文书类型" width="120" />
+      <el-table-column label="操作" width="170">
+        <template #default>
+          <!-- 后端尚未提供文书删除/作废接口：先禁用并说明，避免给出无效入口 -->
+          <el-tooltip content="后端暂未提供文书删除/作废接口，暂不支持" placement="top">
+            <span class="disabled-action"><el-button link type="danger" disabled>删除</el-button></span>
+          </el-tooltip>
+          <el-tooltip content="后端暂未提供文书删除/作废接口，暂不支持" placement="top">
+            <span class="disabled-action"><el-button link type="warning" disabled>作废</el-button></span>
+          </el-tooltip>
+        </template>
+      </el-table-column>
     </el-table>
   </el-card>
 
@@ -123,4 +142,4 @@ onMounted(load)
   </el-dialog>
 </template>
 
-<style scoped>.title { font-weight: 600; } .head { display: flex; justify-content: space-between; align-items: center; } .file-name { margin-top: 6px; color: #606266; font-size: 13px; }</style>
+<style scoped>.title { font-weight: 600; } .head { display: flex; justify-content: space-between; align-items: center; } .file-name { margin-top: 6px; color: #606266; font-size: 13px; } .scope-tip { margin-bottom: 12px; } .disabled-action { margin-right: 8px; }</style>

@@ -1,13 +1,40 @@
 <script setup>
-import { ref, reactive, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
-import { teacherApi } from '@/api'
+import { teacherApi, guideApi } from '@/api'
 
 const loading = ref(false)
-const points = ref([])
+const weakPoints = ref([])
 const questions = ref([])
 const classes = ref([])
+const pointOptions = ref([])
+const guideVersions = ref([])
+const threshold = ref(60)
+const basis = ref('')
 const form = reactive({ name: '', description: '', deadline: '', classId: '', questionIds: [] })
+
+// 当前指南版本：取版本列表第一条（后端按最新版本排序）
+const currentVersion = computed(() => guideVersions.value[0]?.version || '')
+
+function pointName(pointId) {
+  const point = pointOptions.value.find((p) => p.pointId === pointId)
+  return point?.name || ''
+}
+
+// 后端可能返回字符串（pointId）或对象（含 pointName/bestScore），这里统一成展示结构
+function normalizePoints(raw) {
+  return (Array.isArray(raw) ? raw : []).map((item) => {
+    if (item && typeof item === 'object') {
+      const pointId = item.pointId || item.id || ''
+      return {
+        pointId,
+        name: item.pointName || item.name || pointName(pointId) || pointId || '未知知识点',
+        bestScore: item.bestScore ?? item.score ?? item.latestScore ?? null
+      }
+    }
+    return { pointId: String(item || ''), name: pointName(item) || String(item || ''), bestScore: null }
+  })
+}
 
 async function loadClasses() {
   try {
@@ -15,34 +42,49 @@ async function loadClasses() {
     if (!form.classId && classes.value.length) form.classId = classes.value[0].classId
   } catch (e) { /* 拦截器已提示 */ }
 }
+async function loadPointOptions() {
+  try {
+    pointOptions.value = (await teacherApi.points({ page: 1, size: 200 })).records || []
+  } catch (e) { /* 拦截器已提示 */ }
+}
+async function loadGuides() {
+  const g = await guideApi.list().catch(() => ({ versions: [] }))
+  guideVersions.value = g.versions || []
+}
 async function load() {
   loading.value = true
   try {
     const params = {}
     if (form.classId) params.classId = form.classId
     const r = await teacherApi.targeted(params)
-    points.value = r.points || []
+    weakPoints.value = normalizePoints(r.points)
     questions.value = r.questions || []
+    threshold.value = Number(r.threshold ?? r.weakThreshold ?? r.scoreThreshold ?? 60)
+    basis.value = r.basis || r.reason || r.recommendBasis || r.rule || ''
   } catch (e) { /* 拦截器已提示 */ } finally { loading.value = false }
 }
 async function onPublish() {
   if (!form.classId) { ElMessage.warning('请选择班级'); return }
   if (form.questionIds.length === 0) { ElMessage.warning('请选择题目'); return }
   if (!form.deadline) { ElMessage.warning('请选择截止时间'); return }
-  await teacherApi.saveExercise({
-    name: form.name || '针对性练习',
-    description: form.description,
-    deadline: form.deadline,
-    allowRedo: true,
-    guideVersion: 'v1.2',
-    classId: form.classId,
-    questionIds: form.questionIds,
-    publish: true
-  })
-  ElMessage.success('针对性练习已发布')
+  if (!currentVersion.value) { ElMessage.warning('暂无可用指南版本，请先完成指南导入'); return }
+  try {
+    await teacherApi.saveExercise({
+      name: form.name || '针对性练习',
+      description: form.description,
+      deadline: form.deadline,
+      allowRedo: true,
+      guideVersion: currentVersion.value,
+      classId: form.classId,
+      questionIds: form.questionIds,
+      publish: true
+    })
+    ElMessage.success('针对性练习已发布（指南版本 ' + currentVersion.value + '）')
+  } catch (e) { /* 拦截器已提示 */ }
 }
 onMounted(async () => {
   await loadClasses()
+  await Promise.all([loadPointOptions(), loadGuides()])
   await load()
 })
 </script>
@@ -50,26 +92,51 @@ onMounted(async () => {
 <template>
   <div v-loading="loading">
     <el-card shadow="never" class="mb">
-      <template #header><span class="title">薄弱知识点（按最好成绩升序）</span></template>
+      <template #header>
+        <div class="head">
+          <span class="title">薄弱知识点（按最好成绩升序）</span>
+          <el-tag size="small" type="info">薄弱阈值 {{ threshold }} 分</el-tag>
+        </div>
+      </template>
       <el-form inline>
         <el-form-item label="班级">
           <el-select v-model="form.classId" style="width: 180px;" @change="load">
             <el-option v-for="c in classes" :key="c.classId" :label="c.name || c.classCode" :value="c.classId" />
           </el-select>
         </el-form-item>
+        <el-form-item label="指南版本">
+          <span class="version">{{ currentVersion || '暂无可用版本' }}</span>
+        </el-form-item>
       </el-form>
-      <div v-if="points.length === 0" class="hint">当前知识点成绩都在薄弱阈值以上</div>
-      <div v-else>
-        <el-tag v-for="p in points" :key="p.pointId" type="danger" class="mr">
-          {{ p.pointId }}（{{ p.bestScore }} 分）
+      <el-alert
+        class="basis"
+        type="info"
+        :closable="false"
+        show-icon
+        :title="'推荐依据：' + (basis || `本班各知识点最好成绩低于 ${threshold} 分即视为薄弱，按最好成绩从低到高排列，优先针对薄弱知识点出题`)"
+        description="推荐题目来自本班题目池，发布后会作为普通练习任务下发给本班学生。"
+      />
+      <div v-if="weakPoints.length === 0" class="hint">当前知识点成绩都在薄弱阈值（{{ threshold }} 分）以上，暂时无需针对性练习</div>
+      <div v-else class="tags">
+        <el-tag v-for="p in weakPoints" :key="p.pointId || p.name" type="danger" class="mr">
+          {{ p.name }}<template v-if="p.bestScore !== null">（{{ p.bestScore }} 分）</template>
         </el-tag>
       </div>
     </el-card>
 
     <el-card shadow="never">
       <template #header><span class="title">从本班题目池选择题目</span></template>
+      <div v-if="questions.length === 0" class="hint">该班题目池暂无题目，请先到“题库/练习”页面添加题目</div>
       <el-checkbox-group v-model="form.questionIds" class="qlist">
-        <el-checkbox v-for="q in questions" :key="q.questionId || q.id" :value="q.questionId || q.id">{{ q.questionId || q.id }} · {{ q.stem }}</el-checkbox>
+        <el-checkbox v-for="q in questions" :key="q.questionId || q.id" :value="q.questionId || q.id">
+          {{ q.stem }}
+          <span class="q-meta">
+            <template v-if="q.difficulty">［{{ q.difficulty }}］</template>
+            <template v-if="(q.pointIds || q.points || []).length">
+              知识点：{{ (q.pointIds || q.points || []).map((id) => pointName(id) || id).join('、') }}
+            </template>
+          </span>
+        </el-checkbox>
       </el-checkbox-group>
       <el-divider />
       <el-form inline>
@@ -81,4 +148,15 @@ onMounted(async () => {
   </div>
 </template>
 
-<style scoped>.title { font-weight: 600; } .mb { margin-bottom: 14px; } .red { color: #f56c6c; } .qlist { display: flex; flex-direction: column; gap: 8px; }</style>
+<style scoped>
+.title { font-weight: 600; }
+.head { display: flex; justify-content: space-between; align-items: center; }
+.mb { margin-bottom: 14px; }
+.hint { color: #909399; font-size: 13px; }
+.tags { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.basis { margin-bottom: 8px; }
+.version { color: #606266; }
+.qlist { display: flex; flex-direction: column; gap: 8px; }
+.q-meta { color: #909399; font-size: 12px; margin-left: 8px; }
+.mr { margin-right: 6px; }
+</style>
