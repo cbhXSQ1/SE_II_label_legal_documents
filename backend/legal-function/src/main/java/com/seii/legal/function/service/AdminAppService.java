@@ -3,6 +3,8 @@ package com.seii.legal.function.service;
 import com.seii.legal.common.enums.AccountStatus;
 import com.seii.legal.common.enums.ApplicationStatus;
 import com.seii.legal.common.enums.IdentityType;
+import com.seii.legal.common.enums.RoundType;
+import com.seii.legal.common.enums.SubmissionStatus;
 import com.seii.legal.common.enums.SystemType;
 import com.seii.legal.common.exception.BusinessException;
 import com.seii.legal.common.page.PageResult;
@@ -21,12 +23,16 @@ import com.seii.legal.data.entity.GuideTypeItem;
 import com.seii.legal.data.entity.GuideVersion;
 import com.seii.legal.data.entity.Role;
 import com.seii.legal.data.entity.StoredFile;
+import com.seii.legal.data.entity.Submission;
 import com.seii.legal.data.entity.TaskProgress;
+import com.seii.legal.data.entity.TaskRound;
 import com.seii.legal.data.repository.AccountRepository;
+import com.seii.legal.data.repository.AnnotationRepository;
 import com.seii.legal.data.repository.ApplicationRepository;
 import com.seii.legal.data.repository.FileRepository;
 import com.seii.legal.data.repository.GuideRepository;
 import com.seii.legal.data.repository.TaskRepository;
+import com.seii.legal.data.repository.TeachingAdminRepository;
 import com.seii.legal.function.dto.AdminDtos;
 import com.seii.legal.function.event.DomainNotificationEvent;
 import com.seii.legal.function.support.AuthActionTemplate;
@@ -37,8 +43,10 @@ import com.seii.legal.rule.identity.AccountRule;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import org.springframework.context.ApplicationEventPublisher;
@@ -59,6 +67,8 @@ public class AdminAppService {
     private final GuideRepository guideRepository;
     private final FileRepository fileRepository;
     private final TaskRepository taskRepository;
+    private final AnnotationRepository annotationRepository;
+    private final TeachingAdminRepository teachingAdminRepository;
     private final AccountRule accountRule;
     private final GuideRule guideRule;
     private final ApplicationEventPublisher eventPublisher;
@@ -70,6 +80,8 @@ public class AdminAppService {
             GuideRepository guideRepository,
             FileRepository fileRepository,
             TaskRepository taskRepository,
+            AnnotationRepository annotationRepository,
+            TeachingAdminRepository teachingAdminRepository,
             AccountRule accountRule,
             GuideRule guideRule,
             ApplicationEventPublisher eventPublisher) {
@@ -79,6 +91,8 @@ public class AdminAppService {
         this.guideRepository = guideRepository;
         this.fileRepository = fileRepository;
         this.taskRepository = taskRepository;
+        this.annotationRepository = annotationRepository;
+        this.teachingAdminRepository = teachingAdminRepository;
         this.accountRule = accountRule;
         this.guideRule = guideRule;
         this.eventPublisher = eventPublisher;
@@ -132,6 +146,9 @@ public class AdminAppService {
             }
             LocalDateTime now = TimeFormats.now();
             String reviewNote = trimToNull(request.note());
+            if (nextStatus == ApplicationStatus.RETURNED && reviewNote == null) {
+                return AppResult.fail("请填写退回补充原因");
+            }
             String receiverId = null;
 
             if (nextStatus == ApplicationStatus.APPROVED) {
@@ -285,6 +302,10 @@ public class AdminAppService {
             LocalDateTime now = TimeFormats.now();
 
             accountRepository.saveRoles(target.accountId(), afterRoles, ctx.user().accountId(), now);
+            // 移除学生身份时同步清理班级成员关系，避免账号与班级不一致。
+            if (hasRole(beforeRoles, IdentityType.STUDENT) && !hasRole(afterRoles, IdentityType.STUDENT)) {
+                teachingAdminRepository.removeClassMember(target.accountId(), now);
+            }
             if (afterStatus != target.status()) {
                 accountRepository.updateStatus(target.accountId(), afterStatus, ctx.user().accountId(), now);
             }
@@ -440,6 +461,7 @@ public class AdminAppService {
             int s = FunctionHelpers.normalizeSize(size);
             List<AdminDtos.OverviewTaskItem> allItems = new ArrayList<>();
             long totalConflicts = 0L;
+            long totalPendingConflicts = 0L;
             long totalTasks = 0L;
             int fetchPage = 1;
             while (true) {
@@ -455,7 +477,9 @@ public class AdminAppService {
                     int conflictCount = progress != null ? progress.conflictCount() : 0;
                     int confirmedCount = progress != null ? progress.confirmedCount() : 0;
                     Double avgScore = progress != null ? progress.averageScore() : null;
+                    int pendingConflicts = Math.max(0, pendingConflictCount(task) - conflictCount);
                     totalConflicts += conflictCount;
+                    totalPendingConflicts += pendingConflicts;
                     allItems.add(new AdminDtos.OverviewTaskItem(
                             task.taskId(),
                             task.name(),
@@ -467,7 +491,8 @@ public class AdminAppService {
                             unsubmitted,
                             conflictCount,
                             confirmedCount,
-                            avgScore
+                            avgScore,
+                            pendingConflicts
                     ));
                 }
                 boolean last = chunk.records().isEmpty()
@@ -481,8 +506,68 @@ public class AdminAppService {
             int to = Math.min(from + s, allItems.size());
             List<AdminDtos.OverviewTaskItem> pageItems = from >= to
                     ? List.of() : List.copyOf(allItems.subList(from, to));
-            return AppResult.ok(new AdminDtos.OverviewResponse(totalTasks, totalConflicts, pageItems));
+            return AppResult.ok(new AdminDtos.OverviewResponse(totalTasks, totalConflicts, pageItems,
+                    totalPendingConflicts));
         });
+    }
+
+    private int pendingConflictCount(AnnotationTask task) {
+        Map<String, Set<String>> contentsByRound = new LinkedHashMap<>();
+        for (String documentId : task.documentIds() == null ? List.<String>of() : task.documentIds()) {
+            TaskRound round = latestRound(task.taskId(), documentId);
+            if (round == null) {
+                continue;
+            }
+            Map<String, Submission> latest = new LinkedHashMap<>();
+            for (Submission submission : annotationRepository.findSubmissionsByRound(
+                    round.roundId(), null)) {
+                if (submission == null || submission.annotatorId() == null
+                        || (submission.status() != SubmissionStatus.SUBMITTED
+                        && submission.status() != SubmissionStatus.LOCKED)) {
+                    continue;
+                }
+                latest.put(submission.annotatorId(), submission);
+            }
+            Set<String> contents = new LinkedHashSet<>();
+            for (Submission submission : latest.values()) {
+                contents.add(String.valueOf(submission.content()));
+            }
+            contentsByRound.put(round.roundId(), contents);
+        }
+        int conflicts = 0;
+        for (Set<String> contents : contentsByRound.values()) {
+            if (contents.size() > 1) {
+                conflicts++;
+            }
+        }
+        return conflicts;
+    }
+
+    private TaskRound latestRound(String taskId, String documentId) {
+        TaskRound chosen = null;
+        for (RoundType type : List.of(RoundType.STRUCTURED, RoundType.CUTTING)) {
+            Optional<TaskRound> open = taskRepository.findCurrentRound(taskId, documentId, type);
+            if (open.isPresent()) {
+                chosen = open.get();
+                break;
+            }
+        }
+        if (chosen == null) {
+            for (TaskRound round : taskRepository.findRounds(taskId, documentId)) {
+                if (chosen == null || round.sequence() > chosen.sequence()) {
+                    chosen = round;
+                }
+            }
+        }
+        return chosen;
+    }
+
+    private static boolean hasRole(List<Role> roles, IdentityType identity) {
+        if (roles == null) {
+            return false;
+        }
+        return roles.stream().anyMatch(role -> role != null && role.code() != null
+                && identity.name().equalsIgnoreCase(role.code().trim()));
     }
 
     private String resolveAccountLogin(AccountApplication app) {

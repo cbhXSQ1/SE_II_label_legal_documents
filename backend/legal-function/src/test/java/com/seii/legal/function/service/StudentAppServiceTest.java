@@ -360,6 +360,8 @@ class StudentAppServiceTest {
         teaching.materials = List.of(material("m1", "c1"));
         teaching.learningRecords.put("m1", new LearningRecord("u1", "m1", now.minusHours(1), 60));
         teaching.answersByStudent.put("e1", List.of(answer("a1", "e1", "u1", 88, "已提交", now)));
+        teaching.exercises = List.of(exercise("e1", "c1", now.plusDays(1), "已发布"));
+        teaching.questionPool = List.of(question("q1"));
         teaching.learningStat = new LearningStat(1, 88, 88, "已提交");
         teaching.pointPool = List.of(new KnowledgePoint("kp1", "支持关系", "说明", null,
                 "关系", "t1", now, "中"));
@@ -403,6 +405,72 @@ class StudentAppServiceTest {
         assertEquals("当前身份不能查看该数据", result.message());
     }
 
+    @Test
+    void exercisesMarkLearningWhenDraftExists() {
+        teaching.exercises = List.of(exercise("e1", "c1", now.plusDays(1), "已发布"));
+        teaching.savedDraft = new AnswerRecord("d1", "e1", "u1", null, "[]", now, 0, "DRAFT",
+                null, null);
+        teachingRule.completionResult = "未开始";
+
+        AppResult<StudentExercisesView> result = service.exercises("cred");
+
+        assertTrue(result.success());
+        assertEquals("学习中", result.data().exercises().get(0).completionStatus());
+    }
+
+    @Test
+    void exercisesKeepOverdueWhenDraftExists() {
+        teaching.exercises = List.of(exercise("e1", "c1", now.minusDays(1), "已发布"));
+        teaching.savedDraft = new AnswerRecord("d1", "e1", "u1", null, "[]", now, 0, "DRAFT",
+                null, null);
+        teachingRule.completionResult = "未开始";
+
+        AppResult<StudentExercisesView> result = service.exercises("cred");
+
+        assertTrue(result.success());
+        assertEquals("已截止未提交", result.data().exercises().get(0).completionStatus());
+    }
+
+    @Test
+    void exerciseDetailRejectsUnpublishedExercise() {
+        teaching.exercise = exercise("e1", "c1", now.plusDays(1), "草稿");
+
+        AppResult<StudentExerciseDetailView> result = service.exerciseDetail("cred", "e1");
+
+        assertFalse(result.success());
+        assertEquals("练习任务尚未发布", result.message());
+    }
+
+    @Test
+    void submitRejectsUnpublishedExercise() {
+        teaching.exercise = exercise("e1", "c1", now.plusDays(1), "已撤回");
+
+        AppResult<SubmitAnswerResult> result = service.submit("cred",
+                new AnswerSubmitCommand("e1", List.of(), "req-x"));
+
+        assertFalse(result.success());
+        assertEquals("练习任务尚未发布", result.message());
+        assertNull(teaching.savedAnswer);
+    }
+
+    @Test
+    void learningFiltersAnswersByPoint() {
+        identity.scope = DataScope.OWN_ANSWERS;
+        teaching.exercises = List.of(
+                exercise("e1", "c1", now.plusDays(1), "已发布"),
+                new Exercise("e2", "c1", "t1", "练习e2", List.of("q2"), now.plusDays(1),
+                        "已发布", now.minusDays(1), "练习说明", true, "v1.2", now.minusDays(1)));
+        teaching.questionPool = List.of(question("q1", "kp1"), question("q2", "kp2"));
+        teaching.answersByStudent.put("e1", List.of(answer("a1", "e1", "u1", 88, "已提交", now)));
+        teaching.answersByStudent.put("e2", List.of(answer("a2", "e2", "u1", 60, "已提交", now)));
+
+        AppResult<LearningView> result = service.learning("cred", "kp1", null, null, null);
+
+        assertTrue(result.success());
+        assertEquals(List.of("a1"),
+                result.data().answers().stream().map(AnswerRecord::answerId).toList());
+    }
+
     private LearningMaterial material(String id, String classId) {
         return new LearningMaterial(id, "材料" + id, "内容", List.of("kp1"), null, classId,
                 "已发布", "t1", now.minusDays(1), "讲义", "v1.2", now.minusHours(2));
@@ -415,6 +483,11 @@ class StudentAppServiceTest {
 
     private Question question(String id) {
         return new Question(id, "c1", "t1", "单选", "题干", null, "中", List.of("kp1"), "{}",
+                List.of("A", "B"), "A", "v1", 1, "已发布");
+    }
+
+    private Question question(String id, String pointId) {
+        return new Question(id, "c1", "t1", "单选", "题干", null, "中", List.of(pointId), "{}",
                 List.of("A", "B"), "A", "v1", 1, "已发布");
     }
 
@@ -707,7 +780,12 @@ class StudentAppServiceTest {
 
         @Override
         public PageResult<Question> findQuestions(String classId, String pointId, int page, int size) {
-            return new PageResult<>(questionPool, questionPool.size(), page, size);
+            List<Question> found = questionPool.stream()
+                    .filter(q -> classId == null || classId.equals(q.classId()))
+                    .filter(q -> pointId == null || pointId.isBlank()
+                            || (q.pointIds() != null && q.pointIds().contains(pointId)))
+                    .toList();
+            return new PageResult<>(found, found.size(), page, size);
         }
 
         @Override
@@ -775,7 +853,11 @@ class StudentAppServiceTest {
         @Override
         public List<AnswerRecord> findAnswers(String studentId, String exerciseId) {
             lastAnswersStudentId = studentId;
-            List<AnswerRecord> records = new ArrayList<>(answersByStudent.getOrDefault(exerciseId, List.of()));
+            List<AnswerRecord> records = exerciseId == null
+                    ? answersByStudent.values().stream()
+                            .flatMap(List::stream)
+                            .collect(java.util.stream.Collectors.toCollection(ArrayList::new))
+                    : new ArrayList<>(answersByStudent.getOrDefault(exerciseId, List.of()));
             records.sort(Comparator.comparing(AnswerRecord::submittedAt,
                     Comparator.nullsLast(Comparator.naturalOrder())).reversed());
             return records;

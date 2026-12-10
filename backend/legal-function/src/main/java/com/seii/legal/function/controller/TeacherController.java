@@ -18,11 +18,13 @@ import com.seii.legal.function.dto.teacher.MaterialCommand;
 import com.seii.legal.function.dto.teacher.MaterialStatusCommand;
 import com.seii.legal.function.dto.teacher.PointDeleteCommand;
 import com.seii.legal.function.dto.teacher.QuestionCommand;
+import com.seii.legal.function.dto.teacher.QuestionDeleteCommand;
 import com.seii.legal.function.dto.teacher.QuestionResult;
 import com.seii.legal.function.dto.teacher.ScoreCommand;
 import com.seii.legal.function.dto.teacher.TargetedView;
 import com.seii.legal.function.dto.teacher.TeacherAnswerItem;
 import com.seii.legal.function.dto.teacher.ThresholdCommand;
+import com.seii.legal.function.dto.teacher.ExerciseWithdrawCommand;
 import com.seii.legal.function.service.TeacherAppService;
 import java.util.List;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -99,10 +101,11 @@ public class TeacherController {
     @GetMapping("/questions")
     public AppResult<PageResult<Question>> questions(
             @RequestHeader("Authorization") String credential,
+            @RequestParam(value = "classId", required = false) String classId,
             @RequestParam(value = "pointId", required = false) String pointId,
             @RequestParam(value = "page", defaultValue = "1") int page,
             @RequestParam(value = "size", defaultValue = "20") int size) {
-        return teacherAppService.questions(credential, pointId, page, size);
+        return teacherAppService.questions(credential, classId, pointId, page, size);
     }
 
     @PostMapping("/questions")
@@ -110,6 +113,13 @@ public class TeacherController {
             @RequestHeader("Authorization") String credential,
             @RequestBody QuestionCommand command) {
         return teacherAppService.saveQuestion(credential, command);
+    }
+
+    @PostMapping("/questions/delete")
+    public AppResult<Void> deleteQuestion(
+            @RequestHeader("Authorization") String credential,
+            @RequestBody QuestionDeleteCommand command) {
+        return teacherAppService.deleteQuestion(credential, command);
     }
 
     @GetMapping("/exercises")
@@ -133,6 +143,13 @@ public class TeacherController {
             @RequestHeader("Authorization") String credential,
             @RequestBody AnswerPublishCommand command) {
         return teacherAppService.publishAnswers(credential, command);
+    }
+
+    @PostMapping({"/exercises/withdraw", "/exercises/unpublish"})
+    public AppResult<Void> withdrawExercise(
+            @RequestHeader("Authorization") String credential,
+            @RequestBody ExerciseWithdrawCommand command) {
+        return teacherAppService.withdrawExercise(credential, command);
     }
 
     @GetMapping("/class-learning")

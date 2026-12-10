@@ -133,8 +133,19 @@ public class JdbcAccountRepository implements AccountRepository {
     }
 
     @Override
-    public void saveChangeLog(AccountChangeLog log) {
-        jdbc.update("""
+    @Transactional
+    public void updatePassword(String accountId, String password, String operatorId, LocalDateTime time) {
+        String verifier = AccountPasswords.isEncoded(password) ? password : AccountPasswords.encode(password);
+        if (jdbc.update("UPDATE user_account SET password_hash=?, updated_by=?, updated_at=? WHERE account_id=?",
+                verifier, operatorId, time, accountId) == 0) {
+            throw new DataConflictException("账号不存在");
+        }
+        // 密码变更后旧会话立即失效。
+        jdbc.update("DELETE FROM login_session WHERE account_id=?", accountId);
+    }
+
+    @Override
+    public void saveChangeLog(AccountChangeLog log) {        jdbc.update("""
                 INSERT INTO account_change_log
                     (account_id, before_roles, after_roles, before_status, after_status, operator_id, changed_at)
                 VALUES (?, ?, ?, ?, ?, ?, ?)

@@ -39,6 +39,7 @@ import com.seii.legal.data.entity.GuideVersion;
 import com.seii.legal.data.entity.ReadingRecord;
 import com.seii.legal.function.dto.teacher.ClassLearningView;
 import com.seii.legal.function.dto.teacher.ExerciseCommand;
+import com.seii.legal.function.dto.teacher.ExerciseWithdrawCommand;
 import com.seii.legal.function.dto.teacher.FeedbackCommand;
 import com.seii.legal.function.dto.teacher.IdResult;
 import com.seii.legal.function.dto.teacher.KnowledgePointCommand;
@@ -46,6 +47,7 @@ import com.seii.legal.function.dto.teacher.MaterialCommand;
 import com.seii.legal.function.dto.teacher.MaterialStatusCommand;
 import com.seii.legal.function.dto.teacher.PointDeleteCommand;
 import com.seii.legal.function.dto.teacher.QuestionCommand;
+import com.seii.legal.function.dto.teacher.QuestionDeleteCommand;
 import com.seii.legal.function.dto.teacher.QuestionResult;
 import com.seii.legal.function.dto.teacher.TargetedView;
 import com.seii.legal.function.dto.teacher.ThresholdCommand;
@@ -427,6 +429,7 @@ class TeacherAppServiceTest {
 
     @Test
     void saveExerciseStoresOwnershipAndGuideReference() {
+        teaching.questions.put("q1", question("q1", 1));
         AppResult<IdResult> result = service.saveExercise(CRED,
                 new ExerciseCommand(null, "练习一", "说明", LocalDateTime.now().plusDays(2), true,
                         "v1.2", "c1", List.of("q1")));
@@ -588,6 +591,143 @@ class TeacherAppServiceTest {
         assertEquals("写得好", teaching.feedbacks.get("a1").content());
         assertEquals("s1", notifications.sent.get(0).receiverId());
         assertEquals("TEACHER_FEEDBACK", notifications.sent.get(0).type());
+    }
+
+    @Test
+    void saveExerciseRejectsQuestionFromAnotherClass() {
+        teaching.questions.put("q9", new Question("q9", "c9", TEACHER_ID, "切割", "题干", null, "中",
+                List.of("kp1"), "{}", List.of(), "答案", "v1.2", 1, "PUBLISHED"));
+
+        AppResult<IdResult> result = service.saveExercise(CRED,
+                new ExerciseCommand(null, "练习一", "说明", LocalDateTime.now().plusDays(2), true,
+                        "v1.2", "c1", List.of("q9")));
+
+        assertFalse(result.success());
+        assertEquals("题目不属于目标班级：q9", result.message());
+        assertTrue(teaching.savedExercises.isEmpty());
+    }
+
+    @Test
+    void saveExerciseKeepsPublishedStatusAndDeadlineWhenNotPublishing() {
+        LocalDateTime originalDeadline = LocalDateTime.now().plusDays(5);
+        teaching.questions.put("q1", question("q1", 1));
+        teaching.exercises.put("e1", new Exercise("e1", "c1", TEACHER_ID, "练习一", List.of("q1"),
+                originalDeadline, "已发布", LocalDateTime.now().minusDays(1), "旧说明", false,
+                "v1.2", LocalDateTime.now().minusDays(1)));
+
+        AppResult<IdResult> result = service.saveExercise(CRED,
+                new ExerciseCommand("e1", "练习一", "新说明", LocalDateTime.now().plusDays(9), false,
+                        "v1.2", "c1", null, false));
+
+        assertTrue(result.success());
+        Exercise saved = teaching.exercises.get("e1");
+        assertEquals("已发布", saved.status());
+        assertEquals(originalDeadline, saved.deadline());
+        assertEquals("新说明", saved.description());
+    }
+
+    @Test
+    void withdrawExerciseMarksPublishedExerciseWithdrawn() {
+        teaching.exercises.put("e1", exercise("e1"));
+
+        AppResult<Void> result = service.withdrawExercise(CRED,
+                new ExerciseWithdrawCommand("e1", "内容需要调整"));
+
+        assertTrue(result.success());
+        assertEquals("已撤回", teaching.exercises.get("e1").status());
+    }
+
+    @Test
+    void withdrawExerciseRejectsDraft() {
+        teaching.exercises.put("e1", new Exercise("e1", "c1", TEACHER_ID, "练习一", List.of("q1"),
+                LocalDateTime.now().plusDays(1), "草稿", LocalDateTime.now(), null, false, null, null));
+
+        AppResult<Void> result = service.withdrawExercise(CRED,
+                new ExerciseWithdrawCommand("e1", "调整"));
+
+        assertFalse(result.success());
+        assertEquals("只有已发布的练习可以撤回", result.message());
+    }
+
+    @Test
+    void saveMaterialPreservesFileIdWhenNotProvided() {
+        teaching.materials.put("m1", new LearningMaterial("m1", "指南讲解", "内容", List.of("kp1"),
+                "f1", "c1", "已发布", TEACHER_ID, LocalDateTime.now(), "讲义", "v1.2",
+                LocalDateTime.now()));
+
+        AppResult<IdResult> result = service.saveMaterial(CRED,
+                new MaterialCommand("m1", "指南讲解", "讲义", "新内容", null, "v1.2",
+                        List.of("kp1"), "c1", false));
+
+        assertTrue(result.success());
+        assertEquals("f1", teaching.materials.get("m1").fileId());
+        assertEquals("新内容", teaching.materials.get("m1").content());
+    }
+
+    @Test
+    void classLearningIncludesSubmittedCountAverageAndDuration() {
+        teachingAdmin.members.add(new ClassMember("c1", "s1", "2025001", LocalDateTime.now(), "ACTIVE"));
+        teaching.materials.put("m1", new LearningMaterial("m1", "材料", "内容", List.of("kp1"),
+                null, "c1", "已发布", TEACHER_ID, LocalDateTime.now(), "讲义", "v1.2",
+                LocalDateTime.now()));
+        teaching.learningRecords.add(new LearningRecord("s1", "m1", LocalDateTime.now(), 90));
+        teaching.exercises.put("e1", exercise("e1"));
+        teaching.answers.put("a1", answer("a1", 80.0, "已提交"));
+
+        AppResult<ClassLearningView> result = service.classLearning(CRED, "c1", null, null, null);
+
+        assertTrue(result.success());
+        assertEquals(1, result.data().students().size());
+        var student = result.data().students().get(0);
+        assertEquals(1, student.submittedCount());
+        assertEquals(80.0, student.averageScore());
+        assertEquals(90L, student.studySeconds());
+    }
+
+    @Test
+    void questionsFilterByClassId() {
+        teaching.questions.put("q1", question("q1", 1));
+        teaching.questions.put("q9", new Question("q9", "c9", TEACHER_ID, "切割", "题干", null, "中",
+                List.of("kp1"), "{}", List.of(), "答案", "v1.2", 1, "PUBLISHED"));
+
+        AppResult<PageResult<Question>> result = service.questions(CRED, "c1", null, 1, 20);
+
+        assertTrue(result.success());
+        assertEquals(1, result.data().records().size());
+        assertEquals("q1", result.data().records().get(0).questionId());
+    }
+
+    @Test
+    void questionsRejectForeignClassFilter() {
+        AppResult<PageResult<Question>> result = service.questions(CRED, "c9", null, 1, 20);
+
+        assertFalse(result.success());
+        assertEquals("只能查看自己班级的题目", result.message());
+    }
+
+    @Test
+    void deleteQuestionMarksDeletedAndBumpsVersion() {
+        teaching.questions.put("q1", question("q1", 2));
+
+        AppResult<Void> result = service.deleteQuestion(CRED, new QuestionDeleteCommand("q1"));
+
+        assertTrue(result.success());
+        assertEquals(3, teaching.questions.get("q1").version());
+        assertEquals("DELETED", teaching.questions.get("q1").status());
+        assertEquals(3, teaching.savedVersions.get(0).version());
+    }
+
+    @Test
+    void targetedReturnsKnowledgePointName() {
+        teaching.thresholds.put("c1", 75);
+        teaching.points.put("kp1", point("kp1", "命题要素", "命题要素", TEACHER_ID));
+        teaching.stats.put("kp1", new LearningStat(2, 45.0, 50.0, "已提交"));
+        rule.weakPoints = List.of("kp1");
+
+        AppResult<TargetedView> result = service.targeted(CRED, "c1", "kp1");
+
+        assertTrue(result.success());
+        assertEquals("命题要素", result.data().points().get(0).pointName());
     }
 
     private static KnowledgePoint point(String id, String name, String category, String teacherId) {
@@ -875,7 +1015,14 @@ class TeacherAppServiceTest {
 
         @Override
         public void updateExerciseStatus(String exerciseId, String status, String operatorId, LocalDateTime time) {
-            throw new UnsupportedOperationException();
+            Exercise exercise = exercises.get(exerciseId);
+            if (exercise != null) {
+                exercises.put(exerciseId, new Exercise(exercise.exerciseId(), exercise.classId(),
+                        exercise.teacherId(), exercise.name(), exercise.questionIds(),
+                        exercise.deadline(), status, exercise.createdAt(), exercise.description(),
+                        exercise.allowRedo(), exercise.guideVersion(), exercise.publishedAt(),
+                        exercise.answersPublished()));
+            }
         }
 
         @Override

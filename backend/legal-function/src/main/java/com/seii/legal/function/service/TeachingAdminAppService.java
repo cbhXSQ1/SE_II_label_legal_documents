@@ -37,6 +37,8 @@ import com.seii.legal.function.dto.teachingadmin.ImportPreviewRow;
 import com.seii.legal.function.dto.teachingadmin.ImportResult;
 import com.seii.legal.function.dto.teachingadmin.ImportResultView;
 import com.seii.legal.function.dto.teachingadmin.ReviewCommand;
+import com.seii.legal.function.dto.teachingadmin.ResetPasswordCommand;
+import com.seii.legal.function.dto.teachingadmin.ResetPasswordResult;
 import com.seii.legal.function.support.ImportFormatException;
 import com.seii.legal.function.support.TeachingImportTemplate;
 import com.seii.legal.function.support.TimeFormats;
@@ -54,6 +56,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -278,9 +281,36 @@ public class TeachingAdminAppService {
                 List.of("查看账号申请"));
     }
 
+    /**
+     * 重置学生密码，返回仅展示一次的临时密码。
+     */
+    @Transactional
+    public AppResult<ResetPasswordResult> resetStudentPassword(
+            String credential, ResetPasswordCommand command) {
+        AuthOutcome auth = authorize(credential, ACCOUNT_FORBIDDEN, null);
+        if (!auth.ok()) {
+            return AppResult.fail(auth.message());
+        }
+        if (command == null || isBlank(command.accountId())) {
+            return AppResult.fail("账号标识不能为空");
+        }
+        Account account = accountRepository.findById(command.accountId()).orElse(null);
+        if (account == null) {
+            return AppResult.fail("账号不存在");
+        }
+        if (teachingIdentity(account) != IdentityType.STUDENT) {
+            return AppResult.fail("只能重置学生账号密码");
+        }
+        String temporaryPassword = UUID.randomUUID().toString()
+                .replace("-", "").substring(0, 12);
+        accountRepository.updatePassword(account.accountId(), temporaryPassword,
+                auth.user().accountId(), LocalDateTime.now());
+        return AppResult.ok(new ResetPasswordResult(account.accountId(), account.account(),
+                temporaryPassword), List.of("查看教学账号"));
+    }
+
     @Transactional(readOnly = true)
-    public AppResult<PageResult<ApplicationView>> listApplications(String credential, ApplicationQuery query) {
-        AuthOutcome auth = authorize(credential, REVIEW_FORBIDDEN, null);
+    public AppResult<PageResult<ApplicationView>> listApplications(String credential, ApplicationQuery query) {        AuthOutcome auth = authorize(credential, REVIEW_FORBIDDEN, null);
         if (!auth.ok()) {
             return AppResult.fail(auth.message());
         }
@@ -337,6 +367,10 @@ public class TeachingAdminAppService {
         ApplicationStatus nextStatus = accountRule.nextApplicationStatus(application.status(), action);
         if (nextStatus == null) {
             return AppResult.fail("这条申请已经审批");
+        }
+        // 退回补充必须写明原因，避免学生/教师收到无说明的退回。
+        if (nextStatus == ApplicationStatus.RETURNED && isBlank(command.note())) {
+            return AppResult.fail("请填写退回补充原因");
         }
         String approvedAccountId = null;
         if (action == AccountRule.ApprovalAction.APPROVE) {

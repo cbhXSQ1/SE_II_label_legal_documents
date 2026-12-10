@@ -79,6 +79,21 @@ class RepositoryWorkflowTest {
     }
 
     @Test
+    void passwordResetRotatesHashAndRevokesSessions() {
+        var accounts = context.getBean(AccountRepository.class);
+        var sessions = context.getBean(SessionRepository.class);
+        String id = accounts.save(new Account(null, "reset-user", "old-pass", "王", "法学院",
+                AccountStatus.ENABLED, List.of(STUDENT)));
+        String token = sessions.save(new LoginUser(id, SystemType.TEACHING, IdentityType.STUDENT,
+                null, NOW.plusDays(1)));
+        accounts.updatePassword(id, "temp-pass-1", "admin", NOW);
+        String verifier = accounts.findByAccount("reset-user").orElseThrow().password();
+        assertTrue(AccountPasswords.matches(verifier, "temp-pass-1"));
+        assertFalse(AccountPasswords.matches(verifier, "old-pass"));
+        assertTrue(sessions.findByCredential(token).isEmpty());
+    }
+
+    @Test
     void approvalsAreScopedAndOnlyOneDecisionIsAccepted() {
         var apps = context.getBean(ApplicationRepository.class);
         String id = apps.save(new AccountApplication(null, "apply-user", "secret", "李", "学校", SystemType.TEACHING,
@@ -122,6 +137,9 @@ class RepositoryWorkflowTest {
         classes.transferClass(id, a, b, later);
         assertTrue(classes.findClassMembers(a).isEmpty());
         assertEquals(id, classes.findClassMembers(b).get(0).studentId());
+        classes.removeClassMember(id, later.plusDays(1));
+        assertTrue(classes.findClassMembers(b).isEmpty());
+        assertTrue(classes.findClassByStudentId(id).isEmpty());
         var failures = List.of(new ImportRow(2, "A", null, null, null, List.of("缺少学号")));
         String batch = classes.saveImportRecord(new ImportRecord(null, teacher, NOW, 2, 1, failures,
                 "source-file", "result-file"));
@@ -205,6 +223,24 @@ class RepositoryWorkflowTest {
         assertTrue(judge.findFinalVersion(task, "adoc").isEmpty());
         assertEquals(decision, judge.findDecisionsByRound(round).get(0).decisionId());
         assertEquals(finalId, judge.findFinalVersionByRound(round, VersionType.FINAL).orElseThrow().finalVersionId());
+    }
+
+    @Test
+    void draftTaskDeleteRemovesRoundsAndMultiDocumentRoundsCoexist() {
+        var tasks = context.getBean(TaskRepository.class);
+        String taskId = tasks.save(new AnnotationTask(null, SystemType.ANNOTATION, "草稿任务", "", NOW,
+                "g", List.of("doc-a", "doc-b"), List.of("one"), "arb", TaskStatus.DRAFT, true,
+                "manager", null, null));
+        tasks.saveRound(new TaskRound(null, taskId, "doc-a", RoundType.CUTTING, 1, "OPEN", NOW, null));
+        tasks.saveRound(new TaskRound(null, taskId, "doc-b", RoundType.CUTTING, 1, "OPEN", NOW, null));
+        assertTrue(tasks.findCurrentRound(taskId, "doc-a", RoundType.CUTTING).isPresent());
+        assertTrue(tasks.findCurrentRound(taskId, "doc-b", RoundType.CUTTING).isPresent());
+
+        tasks.delete(taskId);
+
+        assertTrue(tasks.findById(taskId).isEmpty());
+        assertTrue(tasks.findRounds(taskId, "doc-a").isEmpty());
+        assertTrue(tasks.findRounds(taskId, "doc-b").isEmpty());
     }
 
     @Test

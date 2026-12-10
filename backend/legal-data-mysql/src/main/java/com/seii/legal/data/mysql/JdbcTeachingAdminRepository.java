@@ -129,8 +129,7 @@ public class JdbcTeachingAdminRepository implements TeachingAdminRepository {
 
     @Override
     @Transactional
-    public void transferClass(String studentId, String fromClassId, String toClassId, LocalDateTime time) {
-        lockStudent(studentId);
+    public void transferClass(String studentId, String fromClassId, String toClassId, LocalDateTime time) {        lockStudent(studentId);
         var member = activeMember(studentId).orElseThrow(() -> new DataConflictException("原班级成员不存在"));
         if (toClassId.equals(member.classId())) return;
         if (!fromClassId.equals(member.classId()) || time.isBefore(member.joinedAt())) {
@@ -138,6 +137,15 @@ public class JdbcTeachingAdminRepository implements TeachingAdminRepository {
         }
         jdbc.update("UPDATE class_membership SET left_at=?, status='TRANSFERRED' WHERE current_student=?", time, studentId);
         joinClass(toClassId, studentId, member.studentNo(), time, "ACTIVE");
+    }
+
+    @Override
+    @Transactional
+    public void removeClassMember(String studentId, LocalDateTime time) {
+        jdbc.update("""
+                UPDATE class_membership SET left_at=?, status='REMOVED'
+                WHERE current_student=?
+                """, time, studentId);
     }
 
     @Override

@@ -35,6 +35,8 @@ import com.seii.legal.function.dto.teachingadmin.ImportPreviewResult;
 import com.seii.legal.function.dto.teachingadmin.ImportResult;
 import com.seii.legal.function.dto.teachingadmin.ImportResultView;
 import com.seii.legal.function.dto.teachingadmin.ReviewCommand;
+import com.seii.legal.function.dto.teachingadmin.ResetPasswordCommand;
+import com.seii.legal.function.dto.teachingadmin.ResetPasswordResult;
 import com.seii.legal.common.xlsx.XlsxSheetWriter;
 import com.seii.legal.rule.identity.AccountRule;
 import com.seii.legal.rule.identity.IdentityRule;
@@ -541,6 +543,58 @@ class TeachingAdminAppServiceTest {
     }
 
     @Test
+    void reviewReturnRequiresReason() {
+        applications.applications.put("a1",
+                application("a1", SystemType.TEACHING, IdentityType.STUDENT, ApplicationStatus.PENDING));
+
+        AppResult<Void> result = service.reviewApplication("cred",
+                new ReviewCommand("a1", "RETURN", null, "  "));
+
+        assertFalse(result.success());
+        assertEquals("请填写退回补充原因", result.message());
+        assertNull(applications.lastStatus);
+    }
+
+    @Test
+    void resetStudentPasswordReturnsOneTimeTemporaryPassword() {
+        accounts.accounts.put("s1", account("s1", "s001", "张三", AccountStatus.ENABLED,
+                new Role("STUDENT", "学生", SystemType.TEACHING)));
+
+        AppResult<ResetPasswordResult> result = service.resetStudentPassword("cred",
+                new ResetPasswordCommand("s1"));
+
+        assertTrue(result.success());
+        assertEquals("s1", result.data().accountId());
+        assertEquals("s001", result.data().account());
+        assertNotNull(result.data().temporaryPassword());
+        assertFalse(result.data().temporaryPassword().isBlank());
+        assertEquals("s1", accounts.savedPasswordAccountId);
+        assertEquals(result.data().temporaryPassword(), accounts.savedPassword);
+    }
+
+    @Test
+    void resetPasswordRejectsNonStudent() {
+        accounts.accounts.put("teacher1", account("teacher1", "t001", "赵老师", AccountStatus.ENABLED,
+                new Role("TEACHER", "教师", SystemType.TEACHING)));
+
+        AppResult<ResetPasswordResult> result = service.resetStudentPassword("cred",
+                new ResetPasswordCommand("teacher1"));
+
+        assertFalse(result.success());
+        assertEquals("只能重置学生账号密码", result.message());
+        assertNull(accounts.savedPassword);
+    }
+
+    @Test
+    void resetPasswordRejectsMissingAccount() {
+        AppResult<ResetPasswordResult> result = service.resetStudentPassword("cred",
+                new ResetPasswordCommand("missing"));
+
+        assertFalse(result.success());
+        assertEquals("账号不存在", result.message());
+    }
+
+    @Test
     void reviewFailsWhenApplicationMissing() {
         AppResult<Void> result = service.reviewApplication("cred",
                 new ReviewCommand("missing", "APPROVE", IdentityType.TEACHER, "通过"));
@@ -598,6 +652,8 @@ class TeachingAdminAppServiceTest {
         private String savedRolesAccountId;
         private List<Role> savedRoles = List.of();
         private String generatedId = "new-1";
+        private String savedPasswordAccountId;
+        private String savedPassword;
 
         @Override
         public Optional<Account> findById(String accountId) {
@@ -662,6 +718,13 @@ class TeachingAdminAppServiceTest {
         @Override
         public void saveChangeLog(AccountChangeLog log) {
             throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public void updatePassword(String accountId, String password, String operatorId,
+                                   LocalDateTime time) {
+            savedPasswordAccountId = accountId;
+            savedPassword = password;
         }
     }
 

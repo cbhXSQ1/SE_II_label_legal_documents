@@ -11,6 +11,7 @@ import com.seii.legal.function.dto.task.TaskProgressView;
 import com.seii.legal.function.dto.task.UpdateTaskCommand;
 import com.seii.legal.function.dto.task.WithdrawTaskCommand;
 import com.seii.legal.function.service.TaskAppService;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -61,6 +62,18 @@ public class TaskController {
                                   @PathVariable("id") String taskId,
                                   @RequestBody ReopenTaskCommand command) {
         return taskAppService.reopen(credential, taskId, command);
+    }
+
+    @PostMapping("/{id}/delete")
+    public AppResult<Void> delete(@RequestHeader("Authorization") String credential,
+                                  @PathVariable("id") String taskId) {
+        return taskAppService.delete(credential, taskId);
+    }
+
+    @DeleteMapping("/{id}")
+    public AppResult<Void> deleteTask(@RequestHeader("Authorization") String credential,
+                                      @PathVariable("id") String taskId) {
+        return taskAppService.delete(credential, taskId);
     }
 
     @GetMapping("/my")

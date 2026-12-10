@@ -57,4 +57,13 @@ public interface AccountRepository {
     void saveRoles(String accountId, List<Role> roles, String operatorId, LocalDateTime time);
 
     void saveChangeLog(AccountChangeLog log);
+
+    /**
+     * 重置账号密码并吊销现有登录会话。默认实现供测试替身使用；
+     * 生产实现应在数据库中写入编码后的密码摘要。
+     */
+    default void updatePassword(String accountId, String password, String operatorId,
+            LocalDateTime time) {
+        throw new UnsupportedOperationException("当前账号仓储不支持重置密码");
+    }
 }

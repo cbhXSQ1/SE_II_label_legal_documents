@@ -22,6 +22,11 @@ public interface TaskRepository {
 
     void updateStatus(String taskId, TaskStatus status, String operatorId, LocalDateTime time);
 
+    /** 删除草稿任务及其轮次、变更日志；仅应在草稿状态调用。 */
+    default void delete(String taskId) {
+        throw new UnsupportedOperationException("当前任务仓储不支持删除任务");
+    }
+
     void saveAssignment(String taskId, List<String> annotatorIds, String arbiterId, LocalDateTime time);
 
     Optional<TaskAssignment> findAssignment(String taskId);
