@@ -8,6 +8,7 @@ import com.seii.legal.function.dto.teachingadmin.ApplicationQuery;
 import com.seii.legal.function.dto.teachingadmin.ApplicationView;
 import com.seii.legal.function.dto.teachingadmin.ClassQuery;
 import com.seii.legal.function.dto.teachingadmin.ClassView;
+import com.seii.legal.function.dto.teachingadmin.ClassMembersView;
 import com.seii.legal.function.dto.teachingadmin.ImportCommand;
 import com.seii.legal.function.dto.teachingadmin.ImportPreviewResult;
 import com.seii.legal.function.dto.teachingadmin.ImportResult;
@@ -83,6 +84,13 @@ public class TeachingAdminController {
             @RequestParam(required = false) Integer page,
             @RequestParam(required = false) Integer size) {
         return teachingAdminAppService.listClasses(credential, new ClassQuery(term, teacherId, page, size));
+    }
+
+    @GetMapping("/classes/{id}/members")
+    public AppResult<ClassMembersView> classMembers(
+            @RequestHeader("Authorization") String credential,
+            @PathVariable("id") String classId) {
+        return teachingAdminAppService.classMembers(credential, classId);
     }
 
     @GetMapping("/accounts")

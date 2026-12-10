@@ -21,4 +21,13 @@ public interface DocumentRepository {
     Optional<CaseInfo> findCaseInfo(String documentId);
 
     void saveRangeChange(String documentId, String beforeRange, String afterRange, String operatorId, LocalDateTime time);
+
+    /** 是否已被任务引用；默认实现返回 false，兼容测试替身。 */
+    default boolean isReferenced(String documentId) {
+        return false;
+    }
+
+    /** 删除未被任务引用的文书；默认空实现，兼容测试替身。 */
+    default void delete(String documentId) {
+    }
 }

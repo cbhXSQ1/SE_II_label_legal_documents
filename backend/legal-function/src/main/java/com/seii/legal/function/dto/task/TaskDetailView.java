@@ -11,6 +11,7 @@ public record TaskDetailView(
         String deadline,
         String guideVersion,
         String documentId,
+        List<String> documentIds,
         List<String> annotators,
         String arbiter,
         TaskStatus status,

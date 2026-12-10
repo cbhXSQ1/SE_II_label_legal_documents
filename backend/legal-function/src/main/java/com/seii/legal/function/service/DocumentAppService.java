@@ -222,6 +222,23 @@ public class DocumentAppService {
         return AppResult.ok(null);
     }
 
+    @Transactional
+    public AppResult<Void> delete(String credential, String documentId) {
+        Auth auth = authorize(credential, MANAGE_IDENTITIES, MANAGE_FORBIDDEN);
+        if (auth.failure() != null) {
+            return AppResult.fail(auth.failure());
+        }
+        Document document = documentRepository.findById(documentId).orElse(null);
+        if (document == null) {
+            return AppResult.fail("文书不存在");
+        }
+        if (documentRepository.isReferenced(documentId)) {
+            return AppResult.fail("该文书已被任务引用，暂不能删除或作废");
+        }
+        documentRepository.delete(documentId);
+        return AppResult.ok(null);
+    }
+
     @Transactional(readOnly = true)
     public AppResult<CaseInfoView> caseInfo(String credential, String documentId) {
         Auth auth = authorize(credential, VIEW_IDENTITIES, VIEW_FORBIDDEN);

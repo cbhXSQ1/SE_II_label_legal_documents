@@ -61,6 +61,13 @@ public class DocumentController {
         return documentAppService.saveCaseInfo(credential, id, command);
     }
 
+    @PostMapping("/{id}/delete")
+    public AppResult<Void> delete(
+            @RequestHeader("Authorization") String credential,
+            @PathVariable String id) {
+        return documentAppService.delete(credential, id);
+    }
+
     @GetMapping("/{id}/case-info")
     public AppResult<CaseInfoView> caseInfo(
             @RequestHeader("Authorization") String credential,

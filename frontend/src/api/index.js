@@ -109,7 +109,10 @@ export const teacherApi = {
   exercises: (params) => request.get('/teacher/exercises', { params }),
   saveExercise: (payload) => request.post('/teacher/exercises', payload),
   // 撤回/下架、重新发布：{ id（或 exerciseId）, status }，与材料状态接口保持同一风格
-  exerciseStatus: (payload) => request.post('/teacher/exercises/status', payload, { silent: true }),
+  exerciseStatus: (payload) => request.post('/teacher/exercises/withdraw', {
+    exerciseId: payload.exerciseId || payload.id,
+    reason: payload.reason || '教师撤回练习'
+  }, { silent: true }),
   publishAnswers: (payload) => request.post('/teacher/exercises/answers', payload),
   classLearning: (params) => request.get('/teacher/class-learning', { params }),
   saveThreshold: (payload) => request.post('/teacher/threshold', payload),

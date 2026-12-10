@@ -30,6 +30,7 @@ import com.seii.legal.function.dto.teachingadmin.ApplicationQuery;
 import com.seii.legal.function.dto.teachingadmin.ApplicationView;
 import com.seii.legal.function.dto.teachingadmin.ClassQuery;
 import com.seii.legal.function.dto.teachingadmin.ClassView;
+import com.seii.legal.function.dto.teachingadmin.ClassMembersView;
 import com.seii.legal.function.dto.teachingadmin.ImportCommand;
 import com.seii.legal.function.dto.teachingadmin.ImportFailure;
 import com.seii.legal.function.dto.teachingadmin.ImportPreviewResult;
@@ -257,6 +258,30 @@ public class TeachingAdminAppService {
                         teachingAdminRepository.findClassMembers(item.classId()).size()))
                 .toList();
         return AppResult.ok(new PageResult<>(views, source.total(), source.page(), source.size()),
+                List.of("查看班级账号"));
+    }
+
+    @Transactional(readOnly = true)
+    public AppResult<ClassMembersView> classMembers(String credential, String classId) {
+        AuthOutcome auth = authorize(credential, CLASS_FORBIDDEN, classId);
+        if (!auth.ok()) {
+            return AppResult.fail(auth.message());
+        }
+        if (classId == null || classId.isBlank()
+                || teachingAdminRepository.findClass(classId).isEmpty()) {
+            return AppResult.fail("班级不存在");
+        }
+        List<ClassMembersView.Member> members = teachingAdminRepository.findClassMembers(classId)
+                .stream()
+                .map(member -> new ClassMembersView.Member(
+                        member.studentId(),
+                        member.studentNo(),
+                        accountRepository.findById(member.studentId())
+                                .map(Account::name).orElse(member.studentId()),
+                        member.status(),
+                        member.joinedAt()))
+                .toList();
+        return AppResult.ok(new ClassMembersView(members, members.size()),
                 List.of("查看班级账号"));
     }
 

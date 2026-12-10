@@ -425,7 +425,9 @@ public class TaskAppService {
                     .map(Account::name).orElse(task.publisherId());
             TaskDetailView view = new TaskDetailView(task.taskId(), task.name(),
                     task.description(), formatTime(task.deadline()), task.guideVersion(),
-                    documentAdapter.toDocumentId(task.documentIds()), annotators, arbiter,
+                    documentAdapter.toDocumentId(task.documentIds()),
+                    task.documentIds() == null ? List.of() : task.documentIds(),
+                    annotators, arbiter,
                     task.status(), publisher, formatTime(task.publishedAt()),
                     task.withdrawReason(), task.annotatorIds(), task.workflow());
             return AppResult.ok(view, ACTIONS.resolve(task.status(), ctx.user().identity()));

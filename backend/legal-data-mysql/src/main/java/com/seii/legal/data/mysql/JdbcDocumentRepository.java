@@ -149,4 +149,22 @@ public class JdbcDocumentRepository implements DocumentRepository {
                 VALUES (?,?,?,?,?)
                 """, documentId, beforeRange, afterRange, operatorId, time);
     }
+
+    @Override
+    public boolean isReferenced(String documentId) {
+        Boolean referenced = jdbc.queryForObject("""
+                SELECT EXISTS(SELECT 1 FROM task_round WHERE document_id = ?)
+                    OR EXISTS(SELECT 1 FROM annotation_task
+                              WHERE JSON_CONTAINS(document_ids, JSON_QUOTE(?)))
+                """, Boolean.class, documentId, documentId);
+        return Boolean.TRUE.equals(referenced);
+    }
+
+    @Override
+    @Transactional
+    public void delete(String documentId) {
+        jdbc.update("DELETE FROM document_range_log WHERE document_id = ?", documentId);
+        jdbc.update("DELETE FROM document_case WHERE document_id = ?", documentId);
+        jdbc.update("DELETE FROM legal_document WHERE document_id = ?", documentId);
+    }
 }
