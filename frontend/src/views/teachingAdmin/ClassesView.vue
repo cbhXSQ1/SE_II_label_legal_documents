@@ -5,9 +5,52 @@ import { teachingAdminApi } from '@/api'
 const loading = ref(false)
 const list = ref([])
 
+const membersVisible = ref(false)
+const membersLoading = ref(false)
+const members = ref([])
+const currentClass = ref(null)
+const memberCount = ref(0)
+
 async function load() {
   loading.value = true
   try { list.value = (await teachingAdminApi.classes()).records || [] } catch (e) { /* ignore */ } finally { loading.value = false }
+}
+
+function normalizeMembers(result) {
+  const raw = Array.isArray(result)
+    ? result
+    : (result?.members || result?.records || result?.students || [])
+  return (raw || []).map((item) => ({
+    id: item.id || item.studentId || item.accountId || '',
+    studentNo: item.studentNo || item.account || '',
+    name: item.name || '',
+    account: item.account || '',
+    status: item.status || '',
+    joinedAt: item.joinedAt || item.createdAt || ''
+  }))
+}
+
+async function openMembers(row) {
+  currentClass.value = row
+  members.value = []
+  memberCount.value = 0
+  membersVisible.value = true
+  membersLoading.value = true
+  try {
+    const result = await teachingAdminApi.classMembers(row.id)
+    members.value = normalizeMembers(result)
+    memberCount.value = result?.studentCount ?? result?.total ?? members.value.length
+  } catch (e) {
+    memberCount.value = 0
+  } finally {
+    membersLoading.value = false
+  }
+}
+
+function onMembersClosed() {
+  currentClass.value = null
+  members.value = []
+  memberCount.value = 0
 }
 
 onMounted(load)
@@ -16,14 +59,62 @@ onMounted(load)
 <template>
   <el-card shadow="never" v-loading="loading">
     <template #header><span class="title">班级管理</span></template>
+    <el-alert type="info" :closable="false" class="scope-tip">
+      学生人数按班级成员名单统计；点击“查看成员”可核对具体学生，人数与成员列表不一致时以成员列表为准。
+    </el-alert>
     <el-table :data="list" empty-text="暂无班级">
       <el-table-column prop="code" label="班级编号" width="140" />
       <el-table-column prop="name" label="班级名称" min-width="160" />
       <el-table-column prop="term" label="学期" width="140" />
       <el-table-column prop="teacher" label="负责教师" width="110" />
-      <el-table-column prop="studentCount" label="学生人数" width="100" />
+      <el-table-column label="学生人数" width="100">
+        <template #header>
+          <el-tooltip content="按班级成员名单统计，点击查看成员核对" placement="top">
+            <span>学生人数</span>
+          </el-tooltip>
+        </template>
+        <template #default="{ row }">{{ row.studentCount ?? 0 }}</template>
+      </el-table-column>
+      <el-table-column label="操作" width="110">
+        <template #default="{ row }">
+          <el-button link type="primary" size="small" @click="openMembers(row)">查看成员</el-button>
+        </template>
+      </el-table-column>
     </el-table>
   </el-card>
+
+  <el-dialog
+    v-model="membersVisible"
+    :title="`班级成员${currentClass ? '：' + currentClass.name : ''}`"
+    width="min(720px, 96vw)"
+    @closed="onMembersClosed"
+  >
+    <div v-loading="membersLoading">
+      <el-descriptions :column="3" border class="mb">
+        <el-descriptions-item label="班级编号">{{ currentClass?.code || '—' }}</el-descriptions-item>
+        <el-descriptions-item label="学期">{{ currentClass?.term || '—' }}</el-descriptions-item>
+        <el-descriptions-item label="成员人数">{{ memberCount }}</el-descriptions-item>
+      </el-descriptions>
+      <el-table :data="members" empty-text="暂无班级成员">
+        <el-table-column prop="studentNo" label="学号 / 账号" width="150" show-overflow-tooltip />
+        <el-table-column prop="name" label="姓名" width="120" show-overflow-tooltip />
+        <el-table-column prop="account" label="登录账号" min-width="130" show-overflow-tooltip />
+        <el-table-column prop="status" label="状态" width="100">
+          <template #default="{ row }">
+            <span v-if="row.status === 'ENABLED' || row.status === '在班'">{{ row.status === 'ENABLED' ? '启用' : row.status }}</span>
+            <span v-else-if="row.status === 'DISABLED'">停用</span>
+            <span v-else>{{ row.status || '—' }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column prop="joinedAt" label="加入时间" width="170" show-overflow-tooltip />
+      </el-table>
+    </div>
+    <template #footer><el-button @click="membersVisible = false">关闭</el-button></template>
+  </el-dialog>
 </template>
 
-<style scoped>.title { font-weight: 600; }</style>
+<style scoped>
+.title { font-weight: 600; }
+.scope-tip { margin-bottom: 12px; }
+.mb { margin-bottom: 12px; }
+</style>

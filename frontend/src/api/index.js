@@ -28,7 +28,9 @@ export const documentApi = {
   list: (params) => request.get('/document/list', { params }),
   upload: (payload) => request.post('/document/upload', payload),
   detail: (documentId) => request.get(`/document/${documentId}`),
-  saveCaseInfo: (documentId, payload) => request.post(`/document/${documentId}/case-info`, payload)
+  saveCaseInfo: (documentId, payload) => request.post(`/document/${documentId}/case-info`, payload),
+  // 删除未被任务引用的文书；已被任务引用时后端按“作废”处理并保留历史数据
+  remove: (documentId, payload = {}) => request.post(`/document/${documentId}/delete`, payload)
 }
 
 // ==================== 用户 / 指南（公共查询） ====================
@@ -48,7 +50,9 @@ export const taskApi = {
   reopen: (taskId, payload) => request.post(`/task/${taskId}/reopen`, payload),
   myTasks: (params) => request.get('/task/my', { params }),
   detail: (taskId, config) => request.get(`/task/${taskId}`, config),
-  progress: (taskId, config = {}) => request.get(`/task/${taskId}/progress`, config)
+  progress: (taskId, config = {}) => request.get(`/task/${taskId}/progress`, config),
+  // 仅草稿可删除
+  remove: (taskId) => request.post(`/task/${taskId}/delete`, {})
 }
 
 // ==================== 标注 ====================
@@ -133,7 +137,9 @@ export const teachingAdminApi = {
   template: () => request.get('/teaching-admin/import/template', { responseType: 'blob' }),
   importResult: (importId) => request.get(`/teaching-admin/import/${importId}/result`),
   classes: (params) => request.get('/teaching-admin/classes', { params }),
+  classMembers: (classId, params) => request.get(`/teaching-admin/classes/${classId}/members`, { params }),
   accounts: (params) => request.get('/teaching-admin/accounts', { params }),
+  resetPassword: (payload) => request.post('/teaching-admin/accounts/reset-password', payload),
   applications: (params) => request.get('/teaching-admin/applications', { params }),
   review: (payload) => request.post('/teaching-admin/applications/review', payload)
 }

@@ -1,6 +1,6 @@
 <script setup>
 import { ref, reactive, computed, onMounted } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { adminApi } from '@/api'
 import { IDENTITIES } from '@/utils/dict'
 import { roleCombinationError, roleDisabled } from '@/utils/roles'
@@ -16,11 +16,35 @@ const keyword = ref('')
 const statusFilter = ref('')
 const roleVisible = ref(false)
 const form = reactive({ accountId: '', name: '', roles: [], status: 'ENABLED' })
+const formRow = ref(null)
+const originalRoles = ref([])
 const ALL_ROLES = Object.keys(IDENTITIES)
 
 const roleError = computed(() => roleCombinationError(form.roles))
 const currentAccountId = computed(() => getSession()?.accountId || '')
 const isSelf = computed(() => !!form.accountId && form.accountId === currentAccountId.value)
+
+function classNamesOf(row) {
+  const raw = row?.classNames || row?.classes || row?.className
+  if (!raw) return []
+  if (Array.isArray(raw)) {
+    return raw.map((item) => (typeof item === 'string' ? item : (item?.name || item?.className || ''))).filter(Boolean)
+  }
+  return [String(raw)]
+}
+
+// 教师/学生角色被移除或账号停用时，可能影响班级负责关系与成员名单，保存前提示
+const classImpactText = computed(() => {
+  const hadTeachingRole = originalRoles.value.includes('TEACHER') || originalRoles.value.includes('STUDENT')
+  if (!hadTeachingRole) return ''
+  const keepsTeachingRole = form.roles.includes('TEACHER') || form.roles.includes('STUDENT')
+  const disabled = form.status === 'DISABLED'
+  if (!disabled && keepsTeachingRole) return ''
+  const names = classNamesOf(formRow.value)
+  const scope = names.length ? `该账号关联班级：${names.join('、')}。` : '该账号已关联教学班级或成员关系。'
+  const reason = disabled ? '停用账号后' : '移除教师/学生角色后'
+  return `${scope}${reason}，班级负责教师或成员名单可能受影响，请先确认班级已交接。`
+})
 
 async function load() {
   loading.value = true
@@ -60,6 +84,8 @@ function onSizeChange(value) {
 function openRole(row) {
   if (saving.value) return
   Object.assign(form, { accountId: row.id, name: row.name, roles: [...(row.roles || [])], status: row.status })
+  formRow.value = row
+  originalRoles.value = [...(row.roles || [])]
   roleVisible.value = true
 }
 
@@ -76,6 +102,15 @@ async function onSave() {
   if (roleError.value) {
     ElMessage.warning(roleError.value)
     return
+  }
+  if (classImpactText.value) {
+    try {
+      await ElMessageBox.confirm(classImpactText.value, '角色变更可能影响班级', {
+        type: 'warning',
+        confirmButtonText: '仍要保存',
+        cancelButtonText: '取消'
+      })
+    } catch (e) { return }
   }
   saving.value = true
   try {
@@ -173,6 +208,7 @@ onMounted(load)
           </el-checkbox>
         </el-checkbox-group>
         <el-alert v-if="roleError" :title="roleError" type="warning" :closable="false" show-icon class="role-alert" />
+        <el-alert v-if="classImpactText" :title="classImpactText" type="error" :closable="false" show-icon class="role-alert" />
       </el-form-item>
       <el-form-item label="状态">
         <el-radio-group v-model="form.status">

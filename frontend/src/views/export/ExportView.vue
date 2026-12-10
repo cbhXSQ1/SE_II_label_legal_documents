@@ -41,6 +41,42 @@ async function load() {
 }
 
 const importWarnings = computed(() => importResult.value?.preview?.warnings || [])
+const importFailedRows = computed(() => {
+  const r = importResult.value
+  const rows = r?.failedRows || r?.preview?.failedRows || []
+  return rows.map((item) => (typeof item === 'string'
+    ? { row: '', reason: item }
+    : { row: item.row ?? '', reason: item.reason || item.message || '' }))
+})
+
+function pad2(value) {
+  return String(value).padStart(2, '0')
+}
+
+function timestampText(date = new Date()) {
+  return `${date.getFullYear()}${pad2(date.getMonth() + 1)}${pad2(date.getDate())}_${pad2(date.getHours())}${pad2(date.getMinutes())}${pad2(date.getSeconds())}`
+}
+
+// 默认文件名带时间戳，避免同名导出被后端判为“文件名已经存在”
+function defaultExportName(task) {
+  const base = String(task?.name || task?.id || '标注导出')
+    .replace(/[\\/:*?"<>|\s]+/g, '_')
+    .slice(0, 60)
+  return `${task?.id || 'task'}_${base}_${timestampText()}.zip`
+}
+
+function validateExportForm() {
+  if (!exportForm.taskId) return '请选择要导出的任务'
+  if (!['标注数据', '论证图示', '两者'].includes(exportForm.content)) return '请选择导出内容'
+  if (exportForm.content !== '论证图示' && !['Excel', 'JSON', '两者'].includes(exportForm.dataFormat)) {
+    return '请选择数据格式'
+  }
+  if (exportForm.content !== '标注数据' && !['PNG', 'JPG', 'SVG'].includes(exportForm.diagramFormat)) {
+    return '请选择图示格式'
+  }
+  if (!exportForm.fileName.trim()) return '请填写文件名'
+  return ''
+}
 
 function onSearchTasks() {
   page.value = 1
@@ -52,7 +88,13 @@ function onResetSearch() {
 }
 
 function openExport(t) {
-  Object.assign(exportForm, { taskId: t.id, content: '标注数据', dataFormat: 'Excel', diagramFormat: 'PNG', fileName: t.id + '_标注导出.zip' })
+  Object.assign(exportForm, {
+    taskId: t.id,
+    content: '标注数据',
+    dataFormat: 'Excel',
+    diagramFormat: 'PNG',
+    fileName: defaultExportName(t)
+  })
   exportVisible.value = true
 }
 
@@ -67,13 +109,15 @@ function downloadFile(url, fileName) {
 }
 
 async function onCreate() {
-  if (!exportForm.fileName) { ElMessage.warning('请填写文件名'); return }
+  const invalid = validateExportForm()
+  if (invalid) { ElMessage.warning(invalid); return }
   exporting.value = true
   try {
-    const r = await exportApi.create({ ...exportForm, requestId: 'req-' + Date.now() })
-    const fileName = r.fileName || exportForm.fileName
-    ElMessage.success('导出成功：' + fileName)
-    downloadFile(r.downloadUrl, fileName)
+    const fileName = exportForm.fileName.trim()
+    const r = await exportApi.create({ ...exportForm, fileName, requestId: 'req-' + Date.now() })
+    const savedName = r.fileName || fileName
+    ElMessage.success('导出成功：' + savedName)
+    downloadFile(r.downloadUrl, savedName)
     exportVisible.value = false
   } catch (e) { /* 拦截器已提示 */ } finally { exporting.value = false }
 }
@@ -114,6 +158,10 @@ function onImportFileExceed() {
   ElMessage.warning('一次只能导入一个 ZIP 文件，请先移除已选文件')
 }
 
+function failureText(e) {
+  return e?.response?.data?.message || e?.message || '导入失败，请检查文件内容'
+}
+
 // 功能层 EXP-03 在解析通过后直接生成任务草稿，没有单独的“预览/确认”接口，
 // 因此这里先让用户确认，再调用导入接口，把返回的 preview 作为预览结果展示。
 async function onImport() {
@@ -137,7 +185,7 @@ async function onImport() {
     ElMessage.success('导入完成，已生成任务草稿')
     load()
   } catch (e) {
-    importError.value = e?.message || '导入失败，请检查文件内容'
+    importError.value = failureText(e)
   } finally {
     importing.value = false
   }
@@ -202,6 +250,7 @@ onMounted(load)
           <el-radio value="论证图示">论证图示</el-radio>
           <el-radio value="两者">两者</el-radio>
         </el-radio-group>
+        <div class="form-tip">标注数据导出切割/要素/关系等内容；论证图示导出图示结构与图片；两者同时导出</div>
       </el-form-item>
       <el-form-item v-if="exportForm.content !== '论证图示'" label="数据格式">
         <el-radio-group v-model="exportForm.dataFormat">
@@ -209,6 +258,7 @@ onMounted(load)
           <el-radio value="JSON">JSON</el-radio>
           <el-radio value="两者">两者</el-radio>
         </el-radio-group>
+        <div class="form-tip">Excel 生成 annotations.xlsx/tsv；JSON 生成 annotations.json；两者都生成</div>
       </el-form-item>
       <el-form-item v-if="exportForm.content !== '标注数据'" label="图示格式">
         <el-radio-group v-model="exportForm.diagramFormat">
@@ -216,10 +266,11 @@ onMounted(load)
           <el-radio value="JPG">JPG</el-radio>
           <el-radio value="SVG">SVG</el-radio>
         </el-radio-group>
+        <div class="form-tip">导出的图示固定包含 JSON 结构，并按所选格式生成 PNG/JPG/SVG 图片</div>
       </el-form-item>
       <el-form-item label="文件名">
-        <el-input v-model="exportForm.fileName" placeholder="例如：任务1_标注导出" />
-        <div class="form-tip">导出包会自动补全 .zip 后缀</div>
+        <el-input v-model="exportForm.fileName" placeholder="例如：任务1_标注导出_20261210_153000" />
+        <div class="form-tip">已默认带时间戳避免重名；导出包会自动补全 .zip 后缀，重名时后端会提示“文件名已经存在”</div>
       </el-form-item>
     </el-form>
     <template #footer>
@@ -292,6 +343,13 @@ onMounted(load)
       </el-alert>
       <el-alert v-if="importResult.preview?.errors?.length" type="error" :closable="false" show-icon class="mt">
         <div v-for="(err, i) in importResult.preview.errors" :key="i">{{ err }}</div>
+      </el-alert>
+      <el-table v-if="importFailedRows.length" :data="importFailedRows" class="mt" empty-text="没有失败行">
+        <el-table-column prop="row" label="行号" width="90" />
+        <el-table-column prop="reason" label="失败原因" />
+      </el-table>
+      <el-alert v-if="importResult.errors?.length" type="error" :closable="false" show-icon class="mt">
+        <div v-for="(err, i) in importResult.errors" :key="i">{{ typeof err === 'string' ? err : (err.reason || err.message || '导入失败') }}</div>
       </el-alert>
       <div class="import-guide">可前往任务列表修改任务信息后再发布，或继续导入其他文件。</div>
     </template>
