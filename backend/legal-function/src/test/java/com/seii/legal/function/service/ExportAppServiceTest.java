@@ -995,6 +995,16 @@ class ExportAppServiceTest {
         }
 
         @Override
+        public Optional<ExpertQuestion> findPendingExpertQuestionByRound(String roundId, String conflictId) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public List<ExpertQuestion> findExpertQuestionsByRound(String roundId) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
         public String saveExpertReply(ExpertReply reply) {
             throw new UnsupportedOperationException();
         }

@@ -1,5 +1,6 @@
 <script setup>
 import { ref, computed, onMounted } from 'vue'
+import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { notificationApi } from '@/api'
 import {
@@ -10,6 +11,9 @@ import {
 } from '@/utils/notification'
 
 const PAGE_SIZE = 10
+const router = useRouter()
+// 后端通知表没有深链列，专家回复会在文案末尾附带一条可定位的裁定页链接。
+const LINK_PATTERN = /定位：(\/arbiter\/decide\?[^\s]+)/
 
 const filter = ref('all') // all | unread
 const page = ref(1)
@@ -22,6 +26,20 @@ const loadFailed = ref(false)
 
 const hasUnread = computed(() => unreadCount.value > 0)
 const showPagination = computed(() => total.value > PAGE_SIZE)
+
+function notificationLink(content) {
+  const matched = LINK_PATTERN.exec(String(content || ''))
+  return matched ? matched[1] : ''
+}
+
+function notificationText(content) {
+  return String(content || '').replace(LINK_PATTERN, '').trim()
+}
+
+function openNotificationLink(content) {
+  const link = notificationLink(content)
+  if (link) router.push(link)
+}
 
 async function load() {
   loading.value = true
@@ -161,7 +179,17 @@ onMounted(() => {
             <span class="time">{{ item.time }}</span>
             <el-tag v-if="!item.read" size="small" type="danger" effect="plain">未读</el-tag>
           </div>
-          <div class="content">{{ item.content }}</div>
+          <div class="content">{{ notificationText(item.content) }}</div>
+          <el-button
+            v-if="notificationLink(item.content)"
+            class="link-btn"
+            size="small"
+            text
+            type="primary"
+            @click="openNotificationLink(item.content)"
+          >
+            去处理
+          </el-button>
         </div>
         <el-button
           v-if="!item.read"
@@ -205,6 +233,7 @@ onMounted(() => {
 .content { margin-top: 4px; line-height: 1.6; word-break: break-word; white-space: pre-wrap; }
 .noti-row.unread .content { font-weight: 600; }
 .read-btn { flex: none; }
+.link-btn { padding: 0; height: auto; margin-top: 4px; }
 .pager { display: flex; justify-content: flex-end; margin-top: 14px; overflow-x: auto; }
 @media (max-width: 600px) {
   .head-actions { width: 100%; }

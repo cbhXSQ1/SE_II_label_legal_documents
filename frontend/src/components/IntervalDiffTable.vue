@@ -185,6 +185,15 @@ function onExpert(row) {
   if (props.readonly) return
   emit('expert', row)
 }
+
+// K3：专家问题状态由后端冲突读模型下发，避免前端靠问题列表猜测。
+function expertWaiting(row) {
+  return String(row?.expertStatus || '').toUpperCase() === 'WAITING_EXPERT'
+}
+
+function expertReplied(row) {
+  return String(row?.expertStatus || '').toUpperCase() === 'REPLIED'
+}
 </script>
 
 <template>
@@ -243,6 +252,11 @@ function onExpert(row) {
 
     <el-table-column label="裁定结果 / 操作" min-width="196">
       <template #default="{ row }">
+        <div v-if="expertWaiting(row) || expertReplied(row)" class="expert-state">
+          <el-tag v-if="expertWaiting(row)" size="small" type="warning">等待专家</el-tag>
+          <el-tag v-else size="small" type="success">专家已回复</el-tag>
+          <span v-if="row.expertQuestionId" class="expert-question">{{ row.expertQuestionId }}</span>
+        </div>
         <div v-if="row.decided" class="decided">
           <div class="decided-head">
             <el-tag size="small" type="success">{{ row.selectedValue || '—' }}</el-tag>
@@ -256,21 +270,22 @@ function onExpert(row) {
             <el-button
               type="primary"
               size="small"
-              :disabled="readonly"
+              :disabled="readonly || expertWaiting(row)"
               @click="onDecide(row)"
             >
-              裁定
+              {{ expertReplied(row) ? '重新裁定' : '裁定' }}
             </el-button>
             <el-button
-              v-if="showExpert"
+              v-if="showExpert && !expertWaiting(row)"
               link
               type="primary"
               size="small"
               :disabled="readonly"
               @click="onExpert(row)"
             >
-              提交专家
+              {{ expertReplied(row) ? '再次提问' : '提交专家' }}
             </el-button>
+            <span v-if="expertWaiting(row)" class="muted">等待专家回复</span>
           </div>
           <span v-else class="muted">未裁定</span>
         </template>
@@ -296,4 +311,6 @@ function onExpert(row) {
 .decided-meta { color: #909399; font-size: 12px; }
 .decided-reason { color: #606266; font-size: 12px; line-height: 1.6; word-break: break-all; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .actions { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.expert-state { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; flex-wrap: wrap; }
+.expert-question { color: #909399; font-size: 11px; word-break: break-all; }
 </style>

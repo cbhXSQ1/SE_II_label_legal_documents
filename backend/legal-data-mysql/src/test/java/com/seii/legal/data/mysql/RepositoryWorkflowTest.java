@@ -173,6 +173,48 @@ class RepositoryWorkflowTest {
     }
 
     @Test
+    void expertQuestionLifecycleIsRoundScopedAndIdempotent() {
+        var judge = context.getBean(AdjudicationRepository.class);
+        var tasks = context.getBean(TaskRepository.class);
+        String task = tasks.save(new AnnotationTask(null, SystemType.ANNOTATION, "专家任务", "", NOW, "g",
+                List.of("adoc", "bdoc"), List.of("one", "two"), "arb3", TaskStatus.STRUCTURED_PENDING,
+                true, "manager3", NOW, null));
+        String first = tasks.saveRound(new TaskRound(null, task, "adoc", RoundType.STRUCTURED, 1, "OPEN", NOW, null));
+        String second = tasks.saveRound(new TaskRound(null, task, "bdoc", RoundType.STRUCTURED, 1, "OPEN", NOW, null));
+
+        ExpertQuestion question = new ExpertQuestion(null, task, "adoc", "i-0-2", "expert-k3", "依据？",
+                QuestionStatus.PENDING, NOW, null, first, 0, 2, "甲乙", "专家任务", "文书标题", "指南3.2");
+        String firstId = judge.saveExpertQuestion(question);
+        ExpertQuestion saved = judge.findExpertQuestion(firstId).orElseThrow();
+        assertEquals(first, saved.roundId());
+        assertEquals(0, saved.conflictStart());
+        assertEquals(2, saved.conflictEnd());
+        assertEquals("甲乙", saved.conflictText());
+        assertEquals("专家任务", saved.taskNameSnapshot());
+        assertEquals("文书标题", saved.documentTitleSnapshot());
+        assertEquals("指南3.2", saved.guideClause());
+
+        // 同一轮次同一冲突只允许一个 PENDING，重复提问被唯一索引拦下。
+        assertThrows(DataConflictException.class, () -> judge.saveExpertQuestion(question));
+        assertEquals(firstId, judge.findPendingExpertQuestionByRound(first, "i-0-2").orElseThrow().questionId());
+
+        // 另一个轮次的同一冲突键互不影响。
+        ExpertQuestion otherRound = new ExpertQuestion(null, task, "bdoc", "i-0-2", "expert-k3", "再问",
+                QuestionStatus.PENDING, NOW, null, second, 0, 2, "甲乙", null, null, null);
+        String otherId = judge.saveExpertQuestion(otherRound);
+        assertEquals(otherId, judge.findPendingExpertQuestionByRound(second, "i-0-2").orElseThrow().questionId());
+
+        // 已回复的问题进入终态，同一轮次可以再次提问并生成新问题。
+        judge.saveExpertReply(new ExpertReply(null, firstId, "expert-k3", "答复", NOW));
+        String againId = judge.saveExpertQuestion(question);
+        assertNotEquals(firstId, againId);
+        assertEquals(againId, judge.findPendingExpertQuestionByRound(first, "i-0-2").orElseThrow().questionId());
+        assertEquals(2, judge.findExpertQuestionsByRound(first).size());
+        // 新数据都带 round_id，不再命中迁移前的历史回退查询。
+        assertTrue(judge.findPendingExpertQuestion(task, "i-0-2").isEmpty());
+    }
+
+    @Test
     void adjudicationProgressAndRoundHistory() {
         var judge = context.getBean(AdjudicationRepository.class);
         var tasks = context.getBean(TaskRepository.class);

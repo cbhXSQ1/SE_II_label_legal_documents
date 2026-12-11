@@ -64,6 +64,8 @@ import com.seii.legal.function.dto.adjudication.SegmentView;
 import com.seii.legal.function.support.AllowedActionResolver;
 import com.seii.legal.function.support.AnnotationPayloadAdapter;
 import com.seii.legal.function.support.AnnotationPayloadAdapter.AnnotationContent;
+import com.seii.legal.function.support.ExpertQuestionDraftFactory;
+import com.seii.legal.function.support.ExpertQuestionReadModel;
 import com.seii.legal.function.support.IntervalAnnotationExtractor;
 import com.seii.legal.function.support.RoundPolicy;
 import com.seii.legal.rule.adjudication.AdjudicationRule;
@@ -123,6 +125,8 @@ public class AdjudicationAppService {
     private final NotificationService notificationService;
     private final RoundPolicy roundPolicy;
     private final TaskLifecycleService taskLifecycleService;
+    private final ExpertQuestionReadModel expertQuestionReadModel;
+    private final ExpertQuestionDraftFactory expertQuestionDraftFactory;
 
     public AdjudicationAppService(
             SessionRepository sessionRepository,
@@ -138,7 +142,9 @@ public class AdjudicationAppService {
             IntervalRule intervalRule,
             NotificationService notificationService,
             RoundPolicy roundPolicy,
-            TaskLifecycleService taskLifecycleService) {
+            TaskLifecycleService taskLifecycleService,
+            ExpertQuestionReadModel expertQuestionReadModel,
+            ExpertQuestionDraftFactory expertQuestionDraftFactory) {
         this.sessionRepository = sessionRepository;
         this.accountRepository = accountRepository;
         this.taskRepository = taskRepository;
@@ -153,6 +159,8 @@ public class AdjudicationAppService {
         this.notificationService = notificationService;
         this.roundPolicy = roundPolicy;
         this.taskLifecycleService = taskLifecycleService;
+        this.expertQuestionReadModel = expertQuestionReadModel;
+        this.expertQuestionDraftFactory = expertQuestionDraftFactory;
     }
 
     @Transactional(readOnly = true)
@@ -344,6 +352,9 @@ public class AdjudicationAppService {
         for (AdjudicationRecord decision : adjudicationRepository.findDecisionsByRound(round.roundId())) {
             decisions.putIfAbsent(decision.conflictId(), decision);
         }
+        // K3：把本轮专家问题按冲突聚合成行级状态，前端可直接展示“等待专家/已回复”。
+        Map<String, ExpertQuestion> questions = expertQuestionReadModel.latestByConflict(
+                adjudicationRepository.findExpertQuestionsByRound(round.roundId()));
         List<IntervalConflict> conflicts = new ArrayList<>();
         Set<String> keys = new HashSet<>();
         for (IntervalBlock block : result.blocks()) {
@@ -390,10 +401,10 @@ public class AdjudicationAppService {
             }
             conflicts.add(toConflict(conflictId, block.start(), block.end(),
                     block.text() == null ? "" : block.text(),
-                    IntervalAnnotationExtractor.DIFFERENCE_TYPE, values, decisions));
+                    IntervalAnnotationExtractor.DIFFERENCE_TYPE, values, decisions, questions));
         }
         List<IntervalConflict> relationRows = relationConflicts(
-                parsedSubmissions, documentText, decisions, keys);
+                parsedSubmissions, documentText, decisions, keys, questions);
         conflicts.addAll(relationRows);
         List<AnnotatorSummary> annotators = annotations.stream()
                 .map(item -> new AnnotatorSummary(item.annotatorId(), item.annotatorName()))
@@ -515,28 +526,64 @@ public class AdjudicationAppService {
             return AppResult.fail("请填写指南条款或冲突标签后再提交领域专家");
         }
         AnnotationTask task = access.task();
-        // 幂等：同一冲突已有待回复问题时直接复用，重复点击“提交专家”不会生成多条问题。
-        ExpertQuestion pending = adjudicationRepository
-                .findPendingExpertQuestion(command.taskId(), command.conflictId())
-                .orElse(null);
+        String documentId = expertQuestionDraftFactory.resolveDocumentId(task, command);
+        if (isBlank(documentId) || !taskDocumentIds(task).contains(documentId)) {
+            return AppResult.fail("该文书不属于当前任务");
+        }
+        // 用 RoundPolicy 取当前轮，避免把问题挂到已关闭轮次或错误阶段的冲突上。
+        TaskRound round = currentRound(task, documentId, command.round());
+        if (round == null) {
+            return AppResult.fail("当前轮次不存在");
+        }
+        if (!conflictBelongsToRound(round, documentId, command.conflictId())) {
+            return AppResult.fail("冲突不属于当前轮次，请刷新后重试");
+        }
+        // 幂等：同一轮次同一冲突已有 PENDING 时复用同一问题，重复点击不会新增行。
+        ExpertQuestion pending = pendingQuestion(round.roundId(), task.taskId(), command.conflictId());
         if (pending != null) {
             return new AppResult<>(true, "该冲突已有待回复的专家问题",
                     new ExpertQuestionCreated(pending.questionId()), List.of("查看待回复问题"));
         }
-        String documentId = task.documentIds() == null || task.documentIds().isEmpty()
-                ? null : task.documentIds().get(0);
-        ExpertQuestion question = new ExpertQuestion(
-                null,
-                command.taskId(),
-                documentId,
-                command.conflictId(),
-                command.expertId(),
-                questionContent(command),
-                QuestionStatus.PENDING,
-                LocalDateTime.now(),
-                null);
-        String questionId = adjudicationRepository.saveExpertQuestion(question);
+        ExpertQuestion question = expertQuestionDraftFactory.build(task, documentId, round, command);
+        String questionId;
+        try {
+            questionId = adjudicationRepository.saveExpertQuestion(question);
+        } catch (DataConflictException conflict) {
+            // 并发提交时唯一索引兜底：重新读取已存在的 PENDING，仍返回同一 questionId。
+            ExpertQuestion raced = pendingQuestion(round.roundId(), task.taskId(), command.conflictId());
+            if (raced != null) {
+                return new AppResult<>(true, "该冲突已有待回复的专家问题",
+                        new ExpertQuestionCreated(raced.questionId()), List.of("查看待回复问题"));
+            }
+            return AppResult.fail(conflict.getMessage());
+        }
         return AppResult.ok(new ExpertQuestionCreated(questionId), List.of("查看待回复问题"));
+    }
+
+    /** 优先按轮次查 PENDING；迁移前的历史数据 round_id 为空时回退到任务+冲突。 */
+    private ExpertQuestion pendingQuestion(String roundId, String taskId, String conflictId) {
+        if (!isBlank(roundId)) {
+            ExpertQuestion byRound = adjudicationRepository
+                    .findPendingExpertQuestionByRound(roundId, conflictId).orElse(null);
+            if (byRound != null) {
+                return byRound;
+            }
+        }
+        return adjudicationRepository.findPendingExpertQuestion(taskId, conflictId).orElse(null);
+    }
+
+    /**
+     * 校验冲突确实属于当前轮次。若本轮提交不足或比对失败，无法计算冲突集合时放行，
+     * 由冲突键与区间解析继续兜底，避免历史/残缺数据完全无法提问。
+     */
+    private boolean conflictBelongsToRound(TaskRound round, String documentId, String conflictId) {
+        Set<String> conflicts;
+        try {
+            conflicts = currentConflictIds(round, documentId);
+        } catch (RuntimeException failure) {
+            return true;
+        }
+        return conflicts.isEmpty() || conflicts.contains(conflictId);
     }
 
     @Transactional(readOnly = true)
@@ -546,20 +593,25 @@ public class AdjudicationAppService {
         if (auth.error() != null) {
             return AppResult.fail(auth.error());
         }
-        QuestionStatus questionStatus = null;
+        // 专家收件箱默认只看待回复；显式传 ALL/全部 才返回全部状态。
+        QuestionStatus questionStatus = QuestionStatus.PENDING;
         if (status != null && !status.isBlank()) {
-            try {
-                questionStatus = QuestionStatus.valueOf(status);
-            } catch (IllegalArgumentException ex) {
-                return AppResult.fail("问题状态不正确");
+            if ("ALL".equalsIgnoreCase(status) || "全部".equals(status)) {
+                questionStatus = null;
+            } else {
+                try {
+                    questionStatus = QuestionStatus.valueOf(status.trim().toUpperCase(Locale.ROOT));
+                } catch (IllegalArgumentException ex) {
+                    return AppResult.fail("问题状态不正确");
+                }
             }
         }
         int pageNo = page == null || page <= 0 ? 1 : page;
-        int pageSize = size == null || size <= 0 ? 20 : size;
+        int pageSize = size == null || size <= 0 ? 20 : Math.min(size, 100);
         PageResult<ExpertQuestion> result = adjudicationRepository.findExpertQuestions(
                 auth.actor().user().accountId(), questionStatus, pageNo, pageSize);
         List<ExpertQuestionView> records = result.records().stream()
-                .map(this::toView)
+                .map(expertQuestionReadModel::toView)
                 .toList();
         return AppResult.ok(new PageResult<>(records, result.total(), result.page(), result.size()));
     }
@@ -581,21 +633,25 @@ public class AdjudicationAppService {
         }
         QuestionStatus questionStatus = null;
         if (status != null && !status.isBlank()) {
-            try {
-                questionStatus = QuestionStatus.valueOf(status);
-            } catch (IllegalArgumentException ex) {
-                return AppResult.fail("问题状态不正确");
+            if ("ALL".equalsIgnoreCase(status) || "全部".equals(status)) {
+                questionStatus = null;
+            } else {
+                try {
+                    questionStatus = QuestionStatus.valueOf(status.trim().toUpperCase(Locale.ROOT));
+                } catch (IllegalArgumentException ex) {
+                    return AppResult.fail("问题状态不正确");
+                }
             }
         }
         List<ExpertQuestionView> records = adjudicationRepository
                 .findExpertQuestionsByTask(taskId, questionStatus).stream()
-                .map(this::toView)
+                .map(expertQuestionReadModel::toView)
                 .toList();
         return AppResult.ok(records);
     }
 
     @Transactional
-    public AppResult<Void> replyExpert(String credential, ExpertReplyCommand command) {
+    public AppResult<String> replyExpert(String credential, ExpertReplyCommand command) {
         AuthAttempt auth = authenticate(credential, IdentityType.EXPERT, EXPERT_FORBIDDEN);
         if (auth.error() != null) {
             return AppResult.fail(auth.error());
@@ -620,18 +676,23 @@ public class AdjudicationAppService {
                 auth.actor().user().accountId(),
                 replyContent(command),
                 LocalDateTime.now());
+        String replyId;
         try {
-            adjudicationRepository.saveExpertReply(reply);
+            replyId = adjudicationRepository.saveExpertReply(reply);
             adjudicationRepository.updateQuestionStatus(command.questionId(), status);
         } catch (DataConflictException conflict) {
             return AppResult.fail(conflict.getMessage());
         }
-        notifyExpertReply(question, reply);
-        return AppResult.ok(null, List.of("查看待回复问题"));
+        notifyExpertReply(question, reply, replyId);
+        return AppResult.ok(replyId, List.of("查看待回复问题"));
     }
 
-    /** 专家回复后通知提问的仲裁员；通知失败不影响回复本身。 */
-    private void notifyExpertReply(ExpertQuestion question, ExpertReply reply) {
+    /**
+     * 专家回复后通知提问的仲裁员；通知失败不影响回复本身。
+     * 通知表暂不支持深链字段，因此把任务名、文书标题、区间与冲突编号写进文案，
+     * 并附一条裁定页定位串，供通知界面解析成“去处理”入口。
+     */
+    private void notifyExpertReply(ExpertQuestion question, ExpertReply reply, String replyId) {
         if (notificationService == null || question == null) {
             return;
         }
@@ -642,10 +703,33 @@ public class AdjudicationAppService {
         if (arbiterId == null) {
             return;
         }
-        String content = "领域专家已回复冲突 " + question.conflictId() + " 的问题："
-                + quoteText(reply.content());
+        ExpertQuestionView view = expertQuestionReadModel.toView(question);
+        String taskName = view == null || isBlank(view.taskName()) ? "任务 " + question.taskId() : view.taskName();
+        String documentTitle = view == null || isBlank(view.documentTitle())
+                ? "文书 " + question.documentId() : view.documentTitle();
+        StringBuilder content = new StringBuilder();
+        content.append("领域专家已回复任务《").append(taskName).append("》文书《")
+                .append(documentTitle).append("》");
+        int[] range = ExpertQuestionReadModel.rangeOf(question);
+        if (range != null) {
+            content.append("区间 [").append(range[0]).append(", ").append(range[1]).append(") ");
+        }
+        content.append("的冲突 ").append(question.conflictId())
+                .append("（问题 ").append(question.questionId())
+                .append("，回复 ").append(replyId).append("）：")
+                .append(quoteText(reply.content()));
+        String round = question.roundId() == null ? null
+                : taskRepository.findRound(question.roundId())
+                        .map(item -> item.type() == null ? null : item.type().name())
+                        .orElse(null);
+        content.append("\n定位：/arbiter/decide?taskId=").append(question.taskId())
+                .append("&documentId=").append(question.documentId());
+        if (!isBlank(round)) {
+            content.append("&round=").append(round);
+        }
+        content.append("&conflictId=").append(question.conflictId());
         try {
-            notificationService.sendInApp(arbiterId, content, "EXPERT_REPLY");
+            notificationService.sendInApp(arbiterId, content.toString(), "EXPERT_REPLY");
         } catch (RuntimeException ignored) {
             // 通知失败不应回滚专家回复。
         }
@@ -1110,7 +1194,7 @@ public class AdjudicationAppService {
             conflictIds.add("i-" + block.start() + "-" + block.end());
         }
         for (IntervalConflict conflict : relationConflicts(
-                parsedSubmissions, documentText, Map.of(), new HashSet<>(conflictIds))) {
+                parsedSubmissions, documentText, Map.of(), new HashSet<>(conflictIds), Map.of())) {
             conflictIds.add(conflict.conflictId());
         }
         return conflictIds;
@@ -1662,7 +1746,8 @@ public class AdjudicationAppService {
             List<ParsedSubmission> parsedSubmissions,
             String documentText,
             Map<String, AdjudicationRecord> decisions,
-            Set<String> keys) {
+            Set<String> keys,
+            Map<String, ExpertQuestion> questions) {
         Map<String, List<RelationOccurrence>> groups = new LinkedHashMap<>();
         for (ParsedSubmission parsed : parsedSubmissions) {
             for (RelationOccurrence occurrence : relationsOf(parsed, documentText)) {
@@ -1727,7 +1812,7 @@ public class AdjudicationAppService {
                         elementEnd));
             }
             String text = documentText.substring(start, end);
-            rows.add(toConflict(conflictId, start, end, text, "关系", values, decisions));
+            rows.add(toConflict(conflictId, start, end, text, "关系", values, decisions, questions));
         }
         return rows;
     }
@@ -1822,8 +1907,10 @@ public class AdjudicationAppService {
             String text,
             String differenceType,
             List<IntervalValue> values,
-            Map<String, AdjudicationRecord> decisions) {
+            Map<String, AdjudicationRecord> decisions,
+            Map<String, ExpertQuestion> questions) {
         AdjudicationRecord decision = decisions.get(conflictId);
+        ExpertQuestion question = questions == null ? null : questions.get(conflictId);
         return new IntervalConflict(
                 conflictId,
                 start,
@@ -1835,7 +1922,9 @@ public class AdjudicationAppService {
                 decision == null ? null : selectedAnnotatorId(decision, values),
                 decision == null ? null : firstNonBlank(decision.result(), decision.valueA()),
                 decision == null ? null : decision.method(),
-                decision == null ? null : decision.reason());
+                decision == null ? null : decision.reason(),
+                ExpertQuestionReadModel.expertStatus(question).name(),
+                question == null ? null : question.questionId());
     }
 
     private static String distinctJoin(List<String> values) {
@@ -1994,23 +2083,6 @@ public class AdjudicationAppService {
         return QuestionStatus.REPLIED;
     }
 
-    private static String questionContent(ExpertQuestionCommand command) {
-        List<String> parts = new ArrayList<>();
-        if (command.guideClause() != null && !command.guideClause().isBlank()) {
-            parts.add("指南条款：" + command.guideClause());
-        }
-        if (command.conflictLabel() != null && !command.conflictLabel().isBlank()) {
-            parts.add("冲突标签：" + command.conflictLabel());
-        }
-        if (command.annotatorResults() != null && !command.annotatorResults().isBlank()) {
-            parts.add("标注结果：" + command.annotatorResults());
-        }
-        if (command.note() != null && !command.note().isBlank()) {
-            parts.add(command.note());
-        }
-        return String.join("\n", parts);
-    }
-
     private static String replyContent(ExpertReplyCommand command) {
         List<String> parts = new ArrayList<>();
         if (command.conclusion() != null && !command.conclusion().isBlank()) {
@@ -2026,37 +2098,6 @@ public class AdjudicationAppService {
             parts.add("无法判断");
         }
         return String.join("\n", parts);
-    }
-
-    private ExpertQuestionView toView(ExpertQuestion question) {
-        String conflictLabel = contentPart(question.content(), "冲突标签");
-        String guideClause = contentPart(question.content(), "指南条款");
-        String annotatorResults = contentPart(question.content(), "标注结果");
-        ExpertReply reply = adjudicationRepository.findLatestExpertReply(question.questionId())
-                .orElse(null);
-        String replyContent = question.repliedAt() == null || reply == null
-                ? null : reply.content();
-        String replyId = question.repliedAt() == null || reply == null
-                ? null : reply.replyId();
-        return new ExpertQuestionView(question.questionId(), question.taskId(), question.documentId(),
-                question.conflictId(), question.expertId(), question.content(), question.status(),
-                question.askedAt(), question.repliedAt(), question.questionId(),
-                conflictLabel != null ? conflictLabel : question.conflictId(),
-                guideClause, annotatorResults, replyContent, replyId);
-    }
-
-    private static String contentPart(String content, String label) {
-        if (content == null || content.isBlank()) {
-            return null;
-        }
-        String[] lines = content.contains("\n") ? content.split("\\n") : content.split("[；;]");
-        for (String part : lines) {
-            String value = part.trim();
-            if (value.startsWith(label + "：") || value.startsWith(label + ":")) {
-                return value.substring(label.length() + 1).trim();
-            }
-        }
-        return null;
     }
 
     private CutVersion cutFromSubmission(Submission submission, RoundType type) {

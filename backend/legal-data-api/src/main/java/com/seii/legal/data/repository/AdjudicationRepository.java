@@ -32,8 +32,14 @@ public interface AdjudicationRepository {
     /** 仲裁员按任务查看本任务的全部专家问题（含已回复），status 为空表示全部状态。 */
     List<ExpertQuestion> findExpertQuestionsByTask(String taskId, QuestionStatus status);
 
-    /** 同一任务同一冲突的待回复问题，用于重复“提交专家”时保持幂等。 */
+    /** 同一任务同一冲突的待回复问题（历史数据缺少 round_id 时的兼容查询）。 */
     Optional<ExpertQuestion> findPendingExpertQuestion(String taskId, String conflictId);
+
+    /** 同一轮次同一冲突的待回复问题，用于重复“提交专家”时保持幂等。 */
+    Optional<ExpertQuestion> findPendingExpertQuestionByRound(String roundId, String conflictId);
+
+    /** 某一轮次的全部专家问题，用于给冲突行补 expertStatus。 */
+    List<ExpertQuestion> findExpertQuestionsByRound(String roundId);
 
     String saveExpertReply(ExpertReply reply);
 
