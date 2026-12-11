@@ -829,7 +829,8 @@ public class AdjudicationAppService {
                 || (identity == IdentityType.ANNOTATOR
                     && task.annotatorIds() != null && task.annotatorIds().contains(accountId))
                 || (identity == IdentityType.TASK_MANAGER
-                    && task.publisherId() != null && task.publisherId().equals(accountId));
+                    && task.publisherId() != null && task.publisherId().equals(accountId))
+                || identity == IdentityType.ADMIN;
         if (!allowed) {
             return AppResult.fail("无权查看该任务的图示审查");
         }
