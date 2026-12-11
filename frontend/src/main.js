@@ -6,11 +6,7 @@ import 'element-plus/dist/index.css'
 import * as Icons from '@element-plus/icons-vue'
 import App from './App.vue'
 import router from './router'
-import { installTransport } from '@transport-install'
 import './styles/index.css'
-
-// 先装配传输层（真实后端为空实现，Mock 模式安装内置 adapter），再创建应用
-installTransport()
 
 // 多标签页共享 localStorage：其他标签页切换账号/退出后，本页立即刷新，避免界面身份与请求凭证错位。
 window.addEventListener('storage', (event) => {

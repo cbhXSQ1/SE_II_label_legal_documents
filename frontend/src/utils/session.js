@@ -1,4 +1,4 @@
-// 会话：客户端凭证 + 当前身份。前端 auth store 与内置 Mock 共用这一份。
+// 会话：客户端凭证 + 当前身份。
 const KEY = 'seii.session'
 
 export function getSession() {

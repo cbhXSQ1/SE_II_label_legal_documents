@@ -2,8 +2,7 @@
   "compilerOptions": {
     "baseUrl": ".",
     "paths": {
-      "@/*": ["src/*"],
-      "@transport-install": ["src/bootstrap/transport.js"]
+      "@/*": ["src/*"]
     }
   },
   "exclude": ["node_modules", "dist"]

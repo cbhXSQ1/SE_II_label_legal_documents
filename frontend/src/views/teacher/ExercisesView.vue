@@ -100,7 +100,7 @@ function standardToText(standard, key) {
   return value == null ? '' : String(value)
 }
 
-// 后端题目实体里标准答案存 standardJson（字符串），mock 里是 standard 对象，两种都兼容
+// 后端题目实体里标准答案存 standardJson（字符串），旧数据里是 standard 对象，两种都兼容
 function parseStandard(row) {
   if (row?.standard && typeof row.standard === 'object') return row.standard
   const raw = row?.standardJson

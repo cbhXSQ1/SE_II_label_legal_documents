@@ -24,7 +24,7 @@ const ARBITRATE_STATUSES = ['CUTTING_PENDING', 'STRUCTURED_PENDING', 'REOPENED']
 const canArbitrate = computed(() => {
   if (!stats.value) return false
   if (auth.identity !== 'ARBITER') return false
-  // 后端返回状态时严格判断；Mock/旧数据缺状态时保留入口，由裁定页自行校验。
+  // 后端返回状态时严格判断；旧数据缺状态时保留入口，由裁定页自行校验。
   if (stats.value.status) return ARBITRATE_STATUSES.includes(stats.value.status)
   return true
 })

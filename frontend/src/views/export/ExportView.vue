@@ -41,7 +41,7 @@ async function load() {
 }
 
 const importWarnings = computed(() => importResult.value?.preview?.warnings || [])
-// 实际创建的任务名默认带“（导入）”后缀；后端返回 taskName 时优先使用，Mock/旧后端本地兜底。
+// 实际创建的任务名默认带“（导入）”后缀；后端返回 taskName 时优先使用，旧后端本地兜底。
 const importTaskName = computed(() => {
   const r = importResult.value
   if (!r) return '—'

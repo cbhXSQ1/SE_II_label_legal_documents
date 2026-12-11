@@ -142,7 +142,7 @@ describe('taskPresentation', () => {
     expect(stats.confirmedDocumentCount).toBe(1)
     expect(stats.documents[0].title).toBe('借款合同判决书')
 
-    // Mock/旧后端只有 due/submitted 时不会显示全 0
+    // 旧后端只有 due/submitted 时不会显示全 0
     const legacy = presentProgress({ due: 2, submitted: 1, unsubmitted: 1, annotators: [{}, {}] })
     expect(legacy.annotatorCount).toBe(2)
     expect(legacy.submissionCount).toBe(1)
