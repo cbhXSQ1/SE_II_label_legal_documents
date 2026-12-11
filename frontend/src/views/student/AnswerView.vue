@@ -434,7 +434,7 @@ onBeforeUnmount(() => {
         <div class="question-head">
           <span class="question-title">{{ index + 1 }}. {{ item.stem || item.questionId }}</span>
           <el-tag v-if="item.type" size="small" type="info">{{ item.type }}</el-tag>
-          <span class="question-score">自动比对：{{ scoreText(item.score) }} 分</span>
+          <span class="question-score">自动比对：{{ scoreText(item.score) }}{{ item.score == null ? '' : ' 分' }}</span>
         </div>
         <div class="question-line"><b>本次作答：</b>{{ answerText(item.answer) }}</div>
         <div class="question-line">
