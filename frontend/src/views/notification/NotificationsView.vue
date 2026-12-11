@@ -41,10 +41,20 @@ function openNotificationLink(content) {
   if (link) router.push(link)
 }
 
-// 旧版专家回复通知没有“定位：”链接，仍给一个可达的裁定入口。
-async function openExpertInbox(item) {
+// 旧版通知没有“定位：”链接时，按类型给一个最相关的入口。
+const TYPE_FALLBACK = {
+  EXPERT_REPLY: { path: '/arbiter/decide', label: '去裁定' },
+  TEACHER_FEEDBACK: { path: '/student/records', label: '查看反馈' },
+  AUTO_COMPARE_FAILED: { path: '/teacher/feedback', label: '去批改' }
+}
+function notificationFallback(item) {
+  return TYPE_FALLBACK[item?.type] || null
+}
+async function openFallback(item) {
+  const fallback = notificationFallback(item)
+  if (!fallback) return
   await onMarkOne(item)
-  router.push('/arbiter/decide')
+  router.push(fallback.path)
 }
 
 async function load() {
@@ -197,14 +207,14 @@ onMounted(() => {
             去处理
           </el-button>
           <el-button
-            v-else-if="item.type === 'EXPERT_REPLY'"
+            v-else-if="notificationFallback(item)"
             class="link-btn"
             size="small"
             text
             type="primary"
-            @click="openExpertInbox(item)"
+            @click="openFallback(item)"
           >
-            去裁定
+            {{ notificationFallback(item).label }}
           </el-button>
         </div>
         <el-button

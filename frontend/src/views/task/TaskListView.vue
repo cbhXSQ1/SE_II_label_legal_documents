@@ -215,6 +215,11 @@ async function onDelete(row) {
 function toProgress(row) {
   router.push({ path: '/task/progress', query: { taskId: row.id } })
 }
+function openReview(row) {
+  if (!row) return
+  const documentId = row.documents?.[0]?.id || row.raw?.documentId || ''
+  router.push({ path: '/arbiter/review', query: { taskId: row.id, ...(documentId ? { documentId } : {}) } })
+}
 
 // 修改任务：优先使用详情返回的 annotatorIds 回填，避免同名学生/改名导致按姓名反查失败
 async function openEdit(row) {
@@ -428,6 +433,7 @@ onMounted(load)
                 <el-dropdown-menu>
                   <el-dropdown-item @click="openTaskDetail(row)">任务详情</el-dropdown-item>
                   <el-dropdown-item @click="toProgress(row)">查看进度</el-dropdown-item>
+                  <el-dropdown-item v-if="row.status === 'CONFIRMED'" @click="openReview(row)">查看图示审查</el-dropdown-item>
                   <el-dropdown-item v-if="row.hasAction('edit')" @click="openEdit(row)">修改任务</el-dropdown-item>
                   <el-dropdown-item v-if="row.hasAction('reopen')" @click="onReopen(row)">重开本轮</el-dropdown-item>
                   <el-dropdown-item v-if="row.hasAction('withdraw')" @click="onWithdraw(row)">撤回任务</el-dropdown-item>

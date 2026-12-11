@@ -22,6 +22,11 @@ const markingAll = ref(false)
 const loadFailed = ref(false)
 const router = useRouter()
 const LINK_PATTERN = /定位：(\/arbiter\/decide\?[^\s]+)/
+const TYPE_FALLBACK = {
+  EXPERT_REPLY: '/arbiter/decide',
+  TEACHER_FEEDBACK: '/student/records',
+  AUTO_COMPARE_FAILED: '/teacher/feedback'
+}
 
 let timer = null
 
@@ -77,7 +82,7 @@ async function onMarkOne(item) {
   }
 }
 
-// 专家回复通知优先跳到冲突定位；旧通知没有定位链接时退回裁定选择页。
+// 专家回复优先跳到冲突定位；其余类型退回到最相关的页面。
 async function onOpen(item) {
   await onMarkOne(item)
   const matched = LINK_PATTERN.exec(String(item?.content || ''))
@@ -86,9 +91,10 @@ async function onOpen(item) {
     router.push(matched[1])
     return
   }
-  if (item?.type === 'EXPERT_REPLY') {
+  const fallback = TYPE_FALLBACK[item?.type]
+  if (fallback) {
     visible.value = false
-    router.push('/arbiter/decide')
+    router.push(fallback)
   }
 }
 

@@ -22,7 +22,7 @@ const routes = [
     path: '/',
     component: () => import('@/layouts/AppLayout.vue'),
     children: [
-      { path: '', name: 'home', component: () => import('@/views/home/HomeView.vue'), meta: { title: '首页' } },
+      { path: '', name: 'home', component: () => import('@/views/home/HomeView.vue'), meta: { title: '工作台' } },
       { path: 'notifications', name: 'notifications', component: () => import('@/views/notification/NotificationsView.vue'), meta: { title: '我的通知' } },
       { path: 'annotate', name: 'annotate', component: () => import('@/views/annotate/AnnotateView.vue'), meta: { title: '标注工作台' } },
 

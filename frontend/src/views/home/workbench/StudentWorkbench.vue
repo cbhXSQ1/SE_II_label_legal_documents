@@ -19,6 +19,7 @@ const state = reactive({
 
 const pendingCount = computed(() => state.pending.length)
 const gradedCount = computed(() => state.recentScores.length)
+const hasInProgress = computed(() => state.pending.some((item) => completionStatus(item).code === 'IN_PROGRESS'))
 
 function exerciseName(id) {
   const found = state.allExercises.find((item) => (item.id || item.exerciseId) === id)
@@ -103,7 +104,7 @@ onMounted(load)
         </ul>
         <div class="panel-foot">
           <span class="muted">共 {{ pendingCount }} 项待完成</span>
-          <el-button type="primary" size="small" @click="router.push('/student/exercises')">开始作答</el-button>
+          <el-button type="primary" size="small" @click="router.push('/student/exercises')">{{ hasInProgress ? '继续作答' : '开始作答' }}</el-button>
         </div>
       </div>
     </WorkbenchPanel>
