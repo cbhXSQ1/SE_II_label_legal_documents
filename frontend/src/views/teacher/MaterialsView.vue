@@ -2,6 +2,7 @@
 import { ref, reactive, onMounted, computed } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { teacherApi, guideApi, fileApi } from '@/api'
+import { attachmentOf, materialStatus } from '@/utils/teachingPresentation'
 import {
   MATERIAL_ACCEPT,
   MATERIAL_EXTENSIONS,
@@ -175,6 +176,27 @@ async function previewAttachment() {
   } catch (e) { ElMessage.error(attachmentErrorMessage(e)) }
 }
 
+// 列表行直接预览/下载附件，不必先打开编辑弹窗。
+async function previewRow(row) {
+  const attachment = attachmentOf(row)
+  if (!attachment.fileId) { ElMessage.warning('该材料还没有附件'); return }
+  try {
+    const blob = await fileApi.download(attachment.fileId)
+    const url = URL.createObjectURL(blob)
+    const win = window.open(url, '_blank')
+    if (!win) ElMessage.warning('浏览器拦截了新窗口，请使用“下载”')
+    setTimeout(() => URL.revokeObjectURL(url), 60000)
+  } catch (e) { ElMessage.error(attachmentErrorMessage(e)) }
+}
+
+async function downloadRow(row) {
+  const attachment = attachmentOf(row)
+  if (!attachment.fileId) { ElMessage.warning('该材料还没有附件'); return }
+  try {
+    triggerBlob(await fileApi.download(attachment.fileId), attachment.fileName || attachment.label || '附件')
+  } catch (e) { ElMessage.error(attachmentErrorMessage(e)) }
+}
+
 async function onSave() {
   const title = (form.title || '').trim()
   if (!title || !form.guideVersion) { ElMessage.warning('请填写标题并选择指南版本'); return }
@@ -226,15 +248,13 @@ function className(classId) {
   return classes.value.find((item) => item.classId === classId)?.name || classId
 }
 function isPublished(row) {
-  const status = String(row.status || '')
-  return status === '已发布' || status.toUpperCase() === 'PUBLISHED'
+  return materialStatus(row).code === 'PUBLISHED'
 }
 function statusText(row) {
-  if (isPublished(row)) return '已发布'
-  const status = String(row.status || '')
-  if (status === '已下架' || status.toUpperCase() === 'OFFLINE') return '已下架'
-  if (status === 'DRAFT' || status === '草稿') return '草稿'
-  return row.status || '草稿'
+  return materialStatus(row).label
+}
+function statusTag(row) {
+  return materialStatus(row).tag
 }
 
 // 发布与下架是两个独立动作，和“保存”分开调用
@@ -258,15 +278,38 @@ onMounted(load)
       <el-table-column label="班级" width="120">
         <template #default="{ row }">{{ className(row.classId) }}</template>
       </el-table-column>
-      <el-table-column label="附件" width="90">
-        <template #default="{ row }">{{ row.fileId ? '已上传' : '无' }}</template>
+      <el-table-column label="附件" min-width="200">
+        <template #default="{ row }">
+          <template v-if="attachmentOf(row).fileId">
+            <div class="file-name">{{ attachmentOf(row).label }}</div>
+            <div class="file-meta">
+              {{ (attachmentOf(row).fileFormat || '未知格式').toUpperCase() }}
+              <span class="file-id">{{ attachmentOf(row).fileId }}</span>
+            </div>
+          </template>
+          <span v-else class="file-meta">无附件</span>
+        </template>
       </el-table-column>
       <el-table-column label="状态" width="90">
-        <template #default="{ row }">{{ statusText(row) }}</template>
+        <template #default="{ row }">
+          <el-tag :type="statusTag(row)" size="small">{{ statusText(row) }}</el-tag>
+        </template>
       </el-table-column>
-      <el-table-column label="操作" width="190">
+      <el-table-column label="操作" width="300">
         <template #default="{ row }">
           <el-button link type="primary" @click="openEdit(row)">修改</el-button>
+          <el-button
+            v-if="attachmentOf(row).fileId"
+            link
+            type="primary"
+            @click="previewRow(row)"
+          >预览</el-button>
+          <el-button
+            v-if="attachmentOf(row).fileId"
+            link
+            type="primary"
+            @click="downloadRow(row)"
+          >下载</el-button>
           <el-button v-if="!isPublished(row)" link type="success" @click="onStatus(row, '已发布')">发布</el-button>
           <el-button v-else link type="warning" @click="onStatus(row, '已下架')">下架</el-button>
         </template>
@@ -351,5 +394,7 @@ onMounted(load)
 .head { display: flex; justify-content: space-between; align-items: center; }
 .attachment { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 8px; }
 .file-name { color: #606266; font-size: 13px; word-break: break-all; }
+.file-meta { color: #909399; font-size: 12px; }
+.file-id { margin-left: 6px; }
 .file-actions { display: flex; align-items: center; gap: 4px; }
 </style>

@@ -11,13 +11,15 @@ public record MaterialView(
         String guideVersion,
         List<String> points,
         String fileId,
+        String fileName,
+        String fileFormat,
         String classId,
         String className,
         String status,
         LocalDateTime publishedAt,
         boolean studied,
         String completionStatus,
-        int durationSeconds,
+        long materialDurationSeconds,
         LocalDateTime readAt,
         LocalDateTime firstReadAt
 ) {

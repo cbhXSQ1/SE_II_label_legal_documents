@@ -1,5 +1,5 @@
 <script setup>
-import { ref, reactive, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import { teacherApi, guideApi } from '@/api'
 
@@ -13,19 +13,21 @@ const threshold = ref(60)
 const basis = ref('')
 const form = reactive({ name: '', description: '', deadline: '', classId: '', questionIds: [] })
 
+const canPublish = computed(() => weakPoints.value.length > 0)
+
 function pointName(pointId) {
   const point = pointOptions.value.find((p) => p.pointId === pointId)
   return point?.name || ''
 }
 
-// 后端可能返回字符串（pointId）或对象（含 pointName/bestScore），这里统一成展示结构
+// 后端返回结构化知识点（pointId/pointName/bestScore）；Mock 可能只返回字符串，这里统一兜底。
 function normalizePoints(raw) {
   return (Array.isArray(raw) ? raw : []).map((item) => {
     if (item && typeof item === 'object') {
       const pointId = item.pointId || item.id || ''
       return {
         pointId,
-        name: item.pointName || item.name || pointName(pointId) || pointId || '未知知识点',
+        name: item.pointName || item.name || pointName(pointId) || '未知知识点',
         bestScore: item.bestScore ?? item.score ?? item.latestScore ?? null
       }
     }
@@ -62,6 +64,8 @@ async function load() {
 }
 async function onPublish() {
   if (!form.classId) { ElMessage.warning('请选择班级'); return }
+  // 与后端保持一致：没有薄弱知识点时不推荐题目，也不应发布针对性练习。
+  if (weakPoints.value.length === 0) { ElMessage.warning('本班暂无薄弱知识点，无需发布针对性练习'); return }
   if (form.questionIds.length === 0) { ElMessage.warning('请选择题目'); return }
   if (!form.deadline) { ElMessage.warning('请选择截止时间'); return }
   if (!currentVersion.value) { ElMessage.warning('暂无可用指南版本，请先完成指南导入'); return }
@@ -111,12 +115,21 @@ onMounted(async () => {
         :closable="false"
         show-icon
         :title="'推荐依据：' + (basis || `本班各知识点最好成绩低于 ${threshold} 分即视为薄弱，按最好成绩从低到高排列，优先针对薄弱知识点出题`)"
-        description="推荐题目来自本班题目池，发布后会作为普通练习任务下发给本班学生。"
+        description="推荐题目来自本班题目池；没有薄弱知识点时不推荐题目，也无法发布针对性练习。"
       />
-      <div v-if="weakPoints.length === 0" class="hint">当前知识点成绩都在薄弱阈值（{{ threshold }} 分）以上，暂时无需针对性练习</div>
+      <el-alert
+        v-if="weakPoints.length === 0"
+        class="basis"
+        type="warning"
+        :closable="false"
+        show-icon
+        title="当前没有薄弱知识点，发布已禁用"
+        :description="`本班各知识点最好成绩都在薄弱阈值（${threshold} 分）以上，暂时无需针对性练习。`"
+      />
       <div v-else class="tags">
         <el-tag v-for="p in weakPoints" :key="p.pointId || p.name" type="danger" class="mr">
-          {{ p.name }}<template v-if="p.bestScore !== null">（{{ p.bestScore }} 分）</template>
+          {{ p.name }}<template v-if="p.bestScore !== null">（最好 {{ p.bestScore }} 分）</template>
+          <template v-else>（暂无作答）</template>
         </el-tag>
       </div>
     </el-card>
@@ -139,7 +152,7 @@ onMounted(async () => {
       <el-form inline>
         <el-form-item label="任务名称"><el-input v-model="form.name" placeholder="针对性练习" /></el-form-item>
         <el-form-item label="截止时间"><el-date-picker v-model="form.deadline" type="datetime" value-format="YYYY-MM-DD HH:mm:ss" /></el-form-item>
-        <el-form-item><el-button type="primary" @click="onPublish">发布针对性练习</el-button></el-form-item>
+        <el-form-item><el-button type="primary" :disabled="!canPublish" @click="onPublish">发布针对性练习</el-button></el-form-item>
       </el-form>
     </el-card>
   </div>

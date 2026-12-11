@@ -3,7 +3,8 @@ package com.seii.legal.function.dto.teacher;
 import java.time.LocalDateTime;
 
 /**
- * 教师反馈页使用的作答列表项，同时保留页面旧字段名。
+ * 教师反馈页的作答列表项。statusCode/statusLabel 统一作答状态；
+ * score 为 null 表示尚未评分；answerDurationSeconds 与其它页面同口径。
  */
 public record TeacherAnswerItem(
         String id,
@@ -14,7 +15,10 @@ public record TeacherAnswerItem(
         String exercise,
         String task,
         LocalDateTime submittedAt,
-        double score,
-        String status
+        Double score,
+        String status,
+        String statusCode,
+        String statusLabel,
+        long answerDurationSeconds
 ) {
 }

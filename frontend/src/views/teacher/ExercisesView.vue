@@ -3,6 +3,7 @@ import { ref, reactive, computed, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { teacherApi, guideApi } from '@/api'
 import { QUESTION_TYPES } from '@/utils/dict'
+import { exerciseStatus } from '@/utils/teachingPresentation'
 
 function formatTime(value) {
   if (!value) return '—'
@@ -400,9 +401,7 @@ onMounted(load)
           </el-table-column>
           <el-table-column label="状态" width="100">
             <template #default="{ row }">
-              <el-tag :type="isExercisePublished(row) ? 'success' : isExerciseDraft(row) ? 'info' : 'warning'" size="small">
-                {{ isExercisePublished(row) ? '已发布' : (row.status || '草稿') }}
-              </el-tag>
+              <el-tag :type="exerciseStatus(row).tag" size="small">{{ exerciseStatus(row).label }}</el-tag>
             </template>
           </el-table-column>
           <el-table-column label="答案状态" width="100">

@@ -2,9 +2,7 @@ package com.seii.legal.function.controller;
 
 import com.seii.legal.common.page.PageResult;
 import com.seii.legal.common.result.AppResult;
-import com.seii.legal.data.entity.Exercise;
 import com.seii.legal.data.entity.KnowledgePoint;
-import com.seii.legal.data.entity.LearningMaterial;
 import com.seii.legal.data.entity.Question;
 import com.seii.legal.data.entity.TeachingClass;
 import com.seii.legal.function.dto.student.AnswerDetailView;
@@ -23,6 +21,8 @@ import com.seii.legal.function.dto.teacher.QuestionResult;
 import com.seii.legal.function.dto.teacher.ScoreCommand;
 import com.seii.legal.function.dto.teacher.TargetedView;
 import com.seii.legal.function.dto.teacher.TeacherAnswerItem;
+import com.seii.legal.function.dto.teacher.TeacherExerciseView;
+import com.seii.legal.function.dto.teacher.TeacherMaterialView;
 import com.seii.legal.function.dto.teacher.ThresholdCommand;
 import com.seii.legal.function.dto.teacher.ExerciseWithdrawCommand;
 import com.seii.legal.function.service.TeacherAppService;
@@ -76,7 +76,7 @@ public class TeacherController {
     }
 
     @GetMapping("/materials")
-    public AppResult<PageResult<LearningMaterial>> materials(
+    public AppResult<PageResult<TeacherMaterialView>> materials(
             @RequestHeader("Authorization") String credential,
             @RequestParam(value = "status", required = false) String status,
             @RequestParam(value = "page", defaultValue = "1") int page,
@@ -123,7 +123,7 @@ public class TeacherController {
     }
 
     @GetMapping("/exercises")
-    public AppResult<PageResult<Exercise>> exercises(
+    public AppResult<PageResult<TeacherExerciseView>> exercises(
             @RequestHeader("Authorization") String credential,
             @RequestParam(value = "status", required = false) String status,
             @RequestParam(value = "page", defaultValue = "1") int page,

@@ -561,14 +561,21 @@ public class JdbcTeachingRepository implements TeachingRepository {
                 FROM exercise_answer a JOIN exercise e ON e.exercise_id=a.exercise_id
                 WHERE (? IS NULL OR a.student_id=?) AND (? IS NULL OR e.class_id=?)
                   AND (? IS NULL OR e.exercise_id=?) AND (? IS NULL OR a.submitted_at>=?) AND (? IS NULL OR a.submitted_at<=?)
-                  AND (? IS NULL OR EXISTS (SELECT 1 FROM teaching_question q
-                      WHERE JSON_CONTAINS(q.point_ids, JSON_QUOTE(?))
-                        AND (q.question_id=a.question_id OR (a.question_id IS NULL
-                            AND JSON_CONTAINS(e.question_ids, JSON_QUOTE(q.question_id))))))
+                  AND (? IS NULL
+                       OR EXISTS (SELECT 1 FROM exercise_answer_item i
+                                  JOIN teaching_question q ON q.question_id=i.question_id
+                                  WHERE i.answer_id=a.answer_id
+                                    AND JSON_CONTAINS(q.point_ids, JSON_QUOTE(?)))
+                       OR (NOT EXISTS (SELECT 1 FROM exercise_answer_item i2 WHERE i2.answer_id=a.answer_id)
+                           AND EXISTS (SELECT 1 FROM teaching_question q2
+                                       WHERE JSON_CONTAINS(q2.point_ids, JSON_QUOTE(?))
+                                         AND (q2.question_id=a.question_id
+                                              OR (a.question_id IS NULL
+                                                  AND JSON_CONTAINS(e.question_ids, JSON_QUOTE(q2.question_id)))))))
                 ORDER BY a.submitted_at DESC, a.answer_id LIMIT 1
                 """, (rs, index) -> new LearningStat(rs.getInt("attempts"), rs.getDouble("best"),
                 rs.getDouble("score"), rs.getString("status")), studentId, studentId, classId, classId,
-                exerciseId, exerciseId, from, from, to, to, pointId, pointId).stream()
+                exerciseId, exerciseId, from, from, to, to, pointId, pointId, pointId).stream()
                 .findFirst().orElse(new LearningStat(0, 0, 0, "未开始"));
     }
 

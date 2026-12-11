@@ -11,6 +11,7 @@ import com.seii.legal.data.entity.Account;
 import com.seii.legal.data.entity.AnswerItem;
 import com.seii.legal.data.entity.AnswerRecord;
 import com.seii.legal.data.entity.AnswerTiming;
+import com.seii.legal.data.entity.DifferenceItem;
 import com.seii.legal.data.entity.TeacherFeedback;
 import com.seii.legal.data.entity.ClassMember;
 import com.seii.legal.data.entity.Exercise;
@@ -31,6 +32,7 @@ import com.seii.legal.data.repository.TeachingAdminRepository;
 import com.seii.legal.data.repository.TeachingRepository;
 import com.seii.legal.function.dto.student.AnswerDetailView;
 import com.seii.legal.function.dto.student.AnswerItemView;
+import com.seii.legal.function.dto.student.DifferenceItemView;
 import com.seii.legal.function.dto.teacher.AnswerPublishCommand;
 import com.seii.legal.function.dto.teacher.ClassLearningView;
 import com.seii.legal.function.dto.teacher.ExerciseCommand;
@@ -50,8 +52,12 @@ import com.seii.legal.function.dto.teacher.StudentLearningView;
 import com.seii.legal.function.dto.teacher.TargetedPointView;
 import com.seii.legal.function.dto.teacher.TargetedView;
 import com.seii.legal.function.dto.teacher.TeacherAnswerItem;
+import com.seii.legal.function.dto.teacher.TeacherExerciseView;
+import com.seii.legal.function.dto.teacher.TeacherMaterialView;
 import com.seii.legal.function.dto.teacher.ThresholdCommand;
+import com.seii.legal.function.dto.teacher.WeakPointView;
 import com.seii.legal.function.support.FileUploadValidator;
+import com.seii.legal.function.support.TeachingStatus;
 import com.seii.legal.rule.identity.IdentityRule;
 import com.seii.legal.rule.notification.NotificationService;
 import com.seii.legal.rule.teaching.TeachingRule;
@@ -190,15 +196,46 @@ public class TeacherAppService {
     }
 
     @Transactional(readOnly = true)
-    public AppResult<PageResult<LearningMaterial>> materials(String credential, String status, int page, int size) {
+    public AppResult<PageResult<TeacherMaterialView>> materials(String credential, String status, int page, int size) {
         Auth auth = authenticate(credential, null);
         if (!auth.ok()) {
             return AppResult.fail(auth.message());
         }
-        List<PageResult<LearningMaterial>> pages = teacherClassIds(auth.accountId()).stream()
+        List<PageResult<TeacherMaterialView>> pages = teacherClassIds(auth.accountId()).stream()
                 .map(classId -> teachingRepository.findMaterials(classId, blankToNull(status), 1, MAX_SIZE))
+                .map(this::toMaterialViews)
                 .collect(Collectors.toList());
         return AppResult.ok(merge(pages, normalizePage(page), normalizeSize(size)));
+    }
+
+    private PageResult<TeacherMaterialView> toMaterialViews(PageResult<LearningMaterial> page) {
+        List<TeacherMaterialView> views = page.records().stream()
+                .map(this::toMaterialView)
+                .collect(Collectors.toList());
+        return new PageResult<>(views, views.size(), page.page(), page.size());
+    }
+
+    private TeacherMaterialView toMaterialView(LearningMaterial material) {
+        StoredFile file = blank(material.fileId()) ? null
+                : fileRepository.find(material.fileId()).orElse(null);
+        TeachingStatus.Status status = TeachingStatus.material(material.status());
+        return new TeacherMaterialView(
+                material.materialId(),
+                material.materialId(),
+                material.title(),
+                material.type(),
+                material.guideVersion(),
+                material.classId(),
+                material.status(),
+                status.code(),
+                status.label(),
+                material.pointIds() == null ? List.of() : material.pointIds(),
+                material.content(),
+                material.fileId(),
+                file == null ? null : file.fileName(),
+                file == null ? null : file.format(),
+                material.publishedAt(),
+                material.createdAt());
     }
 
     @Transactional
@@ -436,15 +473,42 @@ public class TeacherAppService {
     }
 
     @Transactional(readOnly = true)
-    public AppResult<PageResult<Exercise>> exercises(String credential, String status, int page, int size) {
+    public AppResult<PageResult<TeacherExerciseView>> exercises(String credential, String status, int page, int size) {
         Auth auth = authenticate(credential, null);
         if (!auth.ok()) {
             return AppResult.fail(auth.message());
         }
-        List<PageResult<Exercise>> pages = teacherClassIds(auth.accountId()).stream()
+        LocalDateTime current = LocalDateTime.now();
+        List<PageResult<TeacherExerciseView>> pages = teacherClassIds(auth.accountId()).stream()
                 .map(classId -> teachingRepository.findExercises(classId, blankToNull(status), 1, MAX_SIZE))
+                .map(found -> {
+                    List<TeacherExerciseView> views = found.records().stream()
+                            .map(exercise -> toExerciseView(exercise, current))
+                            .collect(Collectors.toList());
+                    return new PageResult<>(views, views.size(), found.page(), found.size());
+                })
                 .collect(Collectors.toList());
         return AppResult.ok(merge(pages, normalizePage(page), normalizeSize(size)));
+    }
+
+    private TeacherExerciseView toExerciseView(Exercise exercise, LocalDateTime now) {
+        TeachingStatus.Status status = TeachingStatus.exercise(exercise.status(), exercise.deadline(), now);
+        return new TeacherExerciseView(
+                exercise.exerciseId(),
+                exercise.exerciseId(),
+                exercise.name(),
+                exercise.description(),
+                exercise.deadline(),
+                exercise.allowRedo(),
+                exercise.guideVersion(),
+                exercise.classId(),
+                exercise.questionIds() == null ? List.of() : exercise.questionIds(),
+                exercise.status(),
+                status.code(),
+                status.label(),
+                exercise.answersPublished(),
+                exercise.publishedAt(),
+                exercise.createdAt());
     }
 
     @Transactional
@@ -626,9 +690,14 @@ public class TeacherAppService {
                 .filter(exercise -> PUBLISHED.equals(exercise.status())
                         || "PUBLISHED".equals(exercise.status()))
                 .toList();
+        List<KnowledgePoint> allPoints = teachingRepository
+                .findKnowledgePoints(auth.accountId(), null, 1, MAX_SIZE).records();
+        Map<String, String> pointNames = new HashMap<>();
+        for (KnowledgePoint point : allPoints) {
+            pointNames.put(point.pointId(), point.name());
+        }
         List<String> pointIds = blank(pointId)
-                ? teachingRepository.findKnowledgePoints(auth.accountId(), null, 1, MAX_SIZE)
-                        .records().stream().map(KnowledgePoint::pointId).toList()
+                ? allPoints.stream().map(KnowledgePoint::pointId).toList()
                 : List.of(pointId);
         List<StudentLearningView> students = new ArrayList<>();
         for (ClassMember member : teachingAdminRepository.findClassMembers(classId)) {
@@ -641,17 +710,18 @@ public class TeacherAppService {
                 stat = new LearningStat(0, 0, 0, "未开始");
             }
             long materialsCompleted = 0;
-            long studySeconds = 0;
+            long materialSeconds = 0;
             for (LearningMaterial material : materials) {
                 LearningRecord record = teachingRepository.findLearningRecord(
                         member.studentId(), material.materialId()).orElse(null);
                 if (record != null) {
                     materialsCompleted++;
-                    studySeconds += Math.max(0, record.durationSeconds());
+                    materialSeconds += Math.max(0, record.durationSeconds());
                 }
             }
             List<AnswerRecord> submittedAnswers = new ArrayList<>();
             long exercisesCompleted = 0;
+            long answerSeconds = 0;
             for (Exercise exercise : exercises) {
                 boolean completed = false;
                 for (AnswerRecord answer : teachingRepository.findAnswers(
@@ -659,7 +729,7 @@ public class TeacherAppService {
                     if (isSubmittedAnswer(answer)) {
                         completed = true;
                         submittedAnswers.add(answer);
-                        studySeconds += teachingRepository.findAnswerTiming(answer.answerId())
+                        answerSeconds += teachingRepository.findAnswerTiming(answer.answerId())
                                 .map(AnswerTiming::durationSeconds).orElse(0L);
                     }
                 }
@@ -668,43 +738,96 @@ public class TeacherAppService {
                 }
             }
             int submittedCount = submittedAnswers.size();
-            double averageScore = submittedAnswers.isEmpty() ? 0.0
-                    : round1(submittedAnswers.stream()
-                            .mapToDouble(AnswerRecord::score).average().orElse(0));
+            List<Double> knownScores = submittedAnswers.stream()
+                    .map(answer -> TeachingStatus.scoreOrNull(answer.score(), answer.status()))
+                    .filter(score -> score != null)
+                    .toList();
+            Double averageScore = knownScores.isEmpty() ? null
+                    : TeachingStatus.round1(knownScores.stream()
+                            .mapToDouble(Double::doubleValue).average().orElse(0));
             String name = accountRepository.findById(member.studentId())
                     .map(Account::name).orElse(member.studentId());
-            List<String> weak;
-            if (!blank(pointId)) {
-                weak = teachingRule.weakPoints(new TeachingRule.KnowledgeStat(List.of(pointId),
-                        List.of(stat.practiceCount()), List.of(stat.bestScore()),
-                        List.of(stat.latestScore())), threshold);
-            } else if (!pointIds.isEmpty()) {
-                Map<String, List<PointScoreRow>> rowsByPoint = new LinkedHashMap<>();
-                for (PointScoreRow row : teachingRepository.findPointScoreRows(
-                        member.studentId(), classId, blankToNull(exerciseId), null, null)) {
-                    rowsByPoint.computeIfAbsent(row.pointId(), key -> new ArrayList<>()).add(row);
-                }
-                List<Integer> counts = new ArrayList<>();
-                List<Double> bestScores = new ArrayList<>();
-                List<Double> latestScores = new ArrayList<>();
-                for (String id : pointIds) {
-                    List<PointScoreRow> rows = rowsByPoint.getOrDefault(id, List.of());
-                    counts.add(rows.size());
-                    bestScores.add(rows.stream().mapToDouble(PointScoreRow::score).max().orElse(0));
-                    latestScores.add(rows.isEmpty() ? 0 : rows.get(rows.size() - 1).score());
-                }
-                weak = teachingRule.weakPoints(new TeachingRule.KnowledgeStat(
-                        pointIds, counts, bestScores, latestScores), threshold);
-            } else {
-                weak = List.of();
-            }
+            WeakPointResolution weak = weakPoints(
+                    member.studentId(), classId, blankToNull(exerciseId), pointId, pointIds,
+                    stat, threshold, pointNames);
             students.add(new StudentLearningView(member.studentId(), name, stat.practiceCount(),
-                    stat.bestScore(), stat.latestScore(), stat.completionStatus(), weak,
+                    stat.practiceCount() > 0 ? stat.bestScore() : null,
+                    stat.practiceCount() > 0 ? stat.latestScore() : null,
+                    stat.completionStatus(), weak.names(), weak.details(),
                     (int) materialsCompleted, materials.size(),
                     (int) exercisesCompleted, exercises.size(),
-                    submittedCount, averageScore, studySeconds));
+                    submittedCount, averageScore,
+                    answerSeconds, materialSeconds, answerSeconds + materialSeconds));
         }
         return AppResult.ok(new ClassLearningView(students, threshold));
+    }
+
+    private record WeakPointResolution(List<String> names, List<WeakPointView> details) {
+    }
+
+    /**
+     * 薄弱知识点：只统计有作答记录的知识点，返回名称而不是 UUID，
+     * 并把最好成绩一起返回给页面展示（未作答为 null）。
+     */
+    private WeakPointResolution weakPoints(
+            String studentId,
+            String classId,
+            String exerciseId,
+            String pointFilter,
+            List<String> pointIds,
+            LearningStat stat,
+            int threshold,
+            Map<String, String> pointNames) {
+        if (!blank(pointFilter)) {
+            if (stat.practiceCount() <= 0) {
+                return new WeakPointResolution(List.of(), List.of());
+            }
+            List<String> weakIds = teachingRule.weakPoints(new TeachingRule.KnowledgeStat(
+                    List.of(pointFilter), List.of(stat.practiceCount()),
+                    List.of(stat.bestScore()), List.of(stat.latestScore())), threshold);
+            return toWeakResolution(weakIds, pointNames, Map.of(pointFilter, stat.bestScore()));
+        }
+        Map<String, List<PointScoreRow>> rowsByPoint = new LinkedHashMap<>();
+        for (PointScoreRow row : teachingRepository.findPointScoreRows(
+                studentId, classId, exerciseId, null, null)) {
+            rowsByPoint.computeIfAbsent(row.pointId(), key -> new ArrayList<>()).add(row);
+        }
+        List<String> attempted = new ArrayList<>();
+        List<Integer> counts = new ArrayList<>();
+        List<Double> bestScores = new ArrayList<>();
+        List<Double> latestScores = new ArrayList<>();
+        Map<String, Double> bestByPoint = new LinkedHashMap<>();
+        for (String id : pointIds) {
+            List<PointScoreRow> rows = rowsByPoint.getOrDefault(id, List.of());
+            if (rows.isEmpty()) {
+                continue;
+            }
+            double best = rows.stream().mapToDouble(PointScoreRow::score).max().orElse(0);
+            attempted.add(id);
+            counts.add(rows.size());
+            bestScores.add(best);
+            latestScores.add(rows.get(rows.size() - 1).score());
+            bestByPoint.put(id, best);
+        }
+        if (attempted.isEmpty()) {
+            return new WeakPointResolution(List.of(), List.of());
+        }
+        List<String> weakIds = teachingRule.weakPoints(new TeachingRule.KnowledgeStat(
+                attempted, counts, bestScores, latestScores), threshold);
+        return toWeakResolution(weakIds, pointNames, bestByPoint);
+    }
+
+    private WeakPointResolution toWeakResolution(
+            List<String> weakIds, Map<String, String> pointNames, Map<String, Double> bestByPoint) {
+        List<String> names = new ArrayList<>();
+        List<WeakPointView> details = new ArrayList<>();
+        for (String id : weakIds) {
+            String name = pointNames.getOrDefault(id, "未知知识点");
+            Double best = bestByPoint.get(id);
+            names.add(name);
+            details.add(new WeakPointView(id, name, best));
+        }
+        return new WeakPointResolution(List.copyOf(names), List.copyOf(details));
     }
 
     @Transactional
@@ -741,40 +864,50 @@ public class TeacherAppService {
             ids = teachingRepository.findKnowledgePoints(auth.accountId(), null, 1, MAX_SIZE).records()
                     .stream().map(KnowledgePoint::pointId).collect(Collectors.toList());
         }
-        if (ids.isEmpty()) {
-            return AppResult.ok(new TargetedView(List.of(), List.of()));
-        }
         int threshold = teachingRepository.findWeakThreshold(classId).orElse(DEFAULT_THRESHOLD);
+        String basis = "薄弱阈值 " + threshold + " 分：只统计有作答记录的知识点，最好成绩低于阈值即视为薄弱，按最好成绩从低到高推荐题目";
+        if (ids.isEmpty()) {
+            return AppResult.ok(new TargetedView(List.of(), List.of(), threshold, basis));
+        }
         List<Integer> practiceCounts = new ArrayList<>();
         List<Double> bestScores = new ArrayList<>();
         List<Double> recentScores = new ArrayList<>();
+        List<String> attempted = new ArrayList<>();
         Map<String, Double> bestByPoint = new LinkedHashMap<>();
         for (String pointId : ids) {
             LearningStat stat = teachingRepository.findLearningStat(null, classId, pointId, null, null, null);
             if (stat == null) {
                 stat = new LearningStat(0, 0, 0, "未开始");
             }
+            // 没有作答记录的知识点不参与薄弱判定，避免把“未学”误报成“薄弱”。
+            if (stat.practiceCount() <= 0) {
+                continue;
+            }
+            attempted.add(pointId);
             practiceCounts.add(stat.practiceCount());
             bestScores.add(stat.bestScore());
             recentScores.add(stat.latestScore());
             bestByPoint.put(pointId, stat.bestScore());
         }
-        List<String> weak = teachingRule.weakPoints(new TeachingRule.KnowledgeStat(ids, practiceCounts,
-                bestScores, recentScores), threshold);
+        List<String> weak = attempted.isEmpty() ? List.of()
+                : teachingRule.weakPoints(new TeachingRule.KnowledgeStat(attempted, practiceCounts,
+                        bestScores, recentScores), threshold);
+        // 没有薄弱知识点时不再用整库题目兜底：页面应禁用发布，而不是推荐一批无关题目。
         List<Question> pool = teachingRepository.findQuestions(classId, null, 1, MAX_SIZE).records();
-        List<Question> selected = weak.isEmpty() ? pool : teachingRule.targetedQuestions(weak, pool);
-        Map<String, String> pointNames = new java.util.HashMap<>();
+        List<Question> selected = weak.isEmpty() ? List.of() : teachingRule.targetedQuestions(weak, pool);
+        Map<String, String> pointNames = new HashMap<>();
         for (KnowledgePoint point : teachingRepository.findKnowledgePoints(
                 auth.accountId(), null, 1, MAX_SIZE).records()) {
             pointNames.put(point.pointId(), point.name());
         }
         List<TargetedPointView> points = weak.stream()
                 .map(pointId -> new TargetedPointView(pointId,
-                        bestByPoint.getOrDefault(pointId, 0.0),
-                        pointNames.getOrDefault(pointId, pointId)))
-                .sorted(Comparator.comparingDouble(TargetedPointView::bestScore))
+                        bestByPoint.get(pointId),
+                        pointNames.getOrDefault(pointId, "未知知识点")))
+                .sorted(Comparator.comparing(TargetedPointView::bestScore,
+                        Comparator.nullsLast(Comparator.naturalOrder())))
                 .collect(Collectors.toList());
-        return AppResult.ok(new TargetedView(points, selected));
+        return AppResult.ok(new TargetedView(points, selected, threshold, basis));
     }
 
     @Transactional
@@ -814,7 +947,8 @@ public class TeacherAppService {
             teachingRepository.updateAnswerScore(command.answerId(), command.score());
         }
         LocalDateTime now = LocalDateTime.now();
-        teachingRepository.updateAnswerStatus(command.answerId(), "已批改", content, auth.accountId(), now);
+        teachingRepository.updateAnswerStatus(command.answerId(), TeachingStatus.ANSWER_GRADED,
+                content, auth.accountId(), now);
         teachingRepository.saveTeacherFeedback(command.answerId(), auth.accountId(), content, now);
         String notice = command.score() == null
                 ? "教师反馈：" + content
@@ -876,6 +1010,9 @@ public class TeacherAppService {
             byId.put(question.questionId(), question);
         }
         List<AnswerItem> records = teachingRepository.findAnswerItems(answerId);
+        TeachingStatus.Status status = TeachingStatus.answer(answer.status());
+        boolean scored = TeachingStatus.ANSWER_GRADED.equals(status.code())
+                || TeachingStatus.ANSWER_SUBMITTED.equals(status.code());
         List<AnswerItemView> items = new ArrayList<>();
         for (AnswerItem item : records) {
             Question question = byId.get(item.questionId());
@@ -890,19 +1027,64 @@ public class TeacherAppService {
                     question == null ? null : question.type(),
                     question == null ? null : question.stem(),
                     item.answer(),
-                    item.score(),
-                    item.differences() == null ? List.of() : item.differences(),
+                    scored ? item.score() : null,
+                    toDifferenceViews(item.differences()),
                     standard,
-                    item.questionVersion()));
+                    item.questionVersion(),
+                    question == null ? null : question.documentId(),
+                    null,
+                    null,
+                    null));
         }
         TeacherFeedback feedback = teachingRepository.findTeacherFeedback(answerId).orElse(null);
+        List<DifferenceItem> differences = teachingRepository.findDifferences(answerId, null);
+        if (differences == null) {
+            differences = List.of();
+        }
+        AnswerTiming timing = teachingRepository.findAnswerTiming(answerId).orElse(null);
         return AppResult.ok(new AnswerDetailView(
                 answer,
+                status.code(),
+                status.label(),
                 List.copyOf(items),
-                teachingRepository.findDifferences(answerId, null),
-                answer.feedback(),
+                toDifferenceViews(differences),
+                // 系统反馈只由自动比对结果生成，教师反馈通过 teacherFeedback 单独返回。
+                systemFeedback(status, differences),
                 feedback,
-                teachingRepository.findAnswerTiming(answerId).orElse(null)));
+                timing,
+                timing == null ? 0L : Math.max(0, timing.durationSeconds())));
+    }
+
+    private List<DifferenceItemView> toDifferenceViews(List<DifferenceItem> differences) {
+        if (differences == null || differences.isEmpty()) {
+            return List.of();
+        }
+        List<DifferenceItemView> views = new ArrayList<>();
+        for (DifferenceItem difference : differences) {
+            if (difference == null) {
+                continue;
+            }
+            views.add(new DifferenceItemView(
+                    difference.type(),
+                    difference.object(),
+                    difference.valueA(),
+                    difference.valueB(),
+                    difference.note(),
+                    difference.startOffset(),
+                    difference.endOffset()));
+        }
+        return views;
+    }
+
+    /** 系统反馈只描述自动比对结果；教师反馈不要复用该字段。 */
+    private String systemFeedback(TeachingStatus.Status status, List<DifferenceItem> differences) {
+        if (TeachingStatus.ANSWER_PENDING_REVIEW.equals(status.code())) {
+            return "自动比对失败，待教师批改";
+        }
+        if (differences == null || differences.isEmpty()) {
+            return "自动比对未发现差异";
+        }
+        return "自动比对发现 " + differences.size() + " 项差异";
     }
 
     @Transactional(readOnly = true)
@@ -940,6 +1122,9 @@ public class TeacherAppService {
                             member.studentId(), exercise.exerciseId())) {
                         String studentName = accountRepository.findById(answer.studentId())
                                 .map(Account::name).orElse(answer.studentId());
+                        TeachingStatus.Status status = TeachingStatus.answer(answer.status());
+                        long duration = teachingRepository.findAnswerTiming(answer.answerId())
+                                .map(AnswerTiming::durationSeconds).orElse(0L);
                         all.add(new TeacherAnswerItem(
                                 answer.answerId(),
                                 answer.answerId(),
@@ -949,8 +1134,11 @@ public class TeacherAppService {
                                 exercise.name(),
                                 exercise.name(),
                                 answer.submittedAt(),
-                                answer.score(),
-                                answer.status()));
+                                TeachingStatus.scoreOrNull(answer.score(), answer.status()),
+                                status.label(),
+                                status.code(),
+                                status.label(),
+                                Math.max(0, duration)));
                     }
                 }
             }

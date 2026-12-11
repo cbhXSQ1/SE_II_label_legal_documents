@@ -25,8 +25,9 @@ function formatTime(value) {
 const attachmentFileId = computed(() => current.value?.fileId || '')
 const attachmentName = computed(() => current.value?.fileName || '')
 const canPreview = computed(() => {
-  const name = String(current.value?.fileName || current.value?.format || '').toLowerCase()
+  const name = String(current.value?.fileName || current.value?.fileFormat || current.value?.format || '').toLowerCase()
   return /\.(pdf|png|jpe?g|gif|webp|svg|txt|md|csv)$/.test(name)
+    || /^(pdf|png|jpe?g|gif|webp|svg|txt|md|csv)$/.test(name)
 })
 
 function triggerBlob(blob, fileName) {
@@ -121,8 +122,11 @@ onMounted(load)
         <template #default="{ row }">{{ formatTime(row.publishedAt) }}</template>
       </el-table-column>
       <el-table-column prop="completionStatus" label="完成状态" width="100" />
-      <el-table-column label="附件" width="80">
-        <template #default="{ row }">{{ row.fileId ? '有' : '无' }}</template>
+      <el-table-column label="附件" min-width="160">
+        <template #default="{ row }">
+          <span v-if="row.fileId">{{ row.fileName || ('附件.' + (row.fileFormat || 'bin')) }}</span>
+          <span v-else>无</span>
+        </template>
       </el-table-column>
       <el-table-column label="操作" width="120">
         <template #default="{ row }">

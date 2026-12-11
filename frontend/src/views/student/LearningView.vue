@@ -2,6 +2,12 @@
 import { ref, reactive, computed, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import { studentApi } from '@/api'
+import {
+  answerStatus,
+  durationText,
+  exerciseStatus,
+  scoreText
+} from '@/utils/teachingPresentation'
 
 const loading = ref(false)
 const materials = ref([])
@@ -41,10 +47,9 @@ function formatTime(value) {
   if (!value) return '—'
   return String(value).replace('T', ' ').slice(0, 16)
 }
-function formatDuration(seconds) {
-  const total = Number(seconds) || 0
-  const minutes = Math.floor(total / 60)
-  return minutes > 0 ? `${minutes} 分 ${total % 60} 秒` : `${total} 秒`
+
+function materialDuration(row) {
+  return durationText(row.materialDurationSeconds ?? row.durationSeconds)
 }
 
 function validRange() {
@@ -96,8 +101,13 @@ onMounted(load)
           </el-select>
         </el-form-item>
         <el-form-item label="练习任务">
-          <el-select v-model="filters.exerciseId" clearable placeholder="全部任务" style="width: 200px;">
-            <el-option v-for="e in exerciseOptions" :key="e.id" :label="e.name" :value="e.id" />
+          <el-select v-model="filters.exerciseId" clearable placeholder="全部任务" style="width: 220px;">
+            <el-option
+              v-for="e in exerciseOptions"
+              :key="e.id"
+              :label="e.name + '（' + exerciseStatus(e).label + '）'"
+              :value="e.id"
+            />
           </el-select>
         </el-form-item>
         <el-form-item label="开始时间">
@@ -117,11 +127,15 @@ onMounted(load)
       <template #header><span class="title">各知识点掌握情况</span></template>
       <el-table :data="points" empty-text="还没有知识点练习记录">
         <el-table-column label="知识点" min-width="160">
-          <template #default="{ row }">{{ row.pointName || row.name || row.pointId }}</template>
+          <template #default="{ row }">{{ pointLabel(row) }}</template>
         </el-table-column>
         <el-table-column prop="practiceCount" label="练习次数" width="100" />
-        <el-table-column prop="bestScore" label="最好成绩" width="100" />
-        <el-table-column prop="latestScore" label="最近成绩" width="100" />
+        <el-table-column label="最好成绩" width="100">
+          <template #default="{ row }">{{ scoreText(row.bestScore) }}</template>
+        </el-table-column>
+        <el-table-column label="最近成绩" width="100">
+          <template #default="{ row }">{{ scoreText(row.latestScore) }}</template>
+        </el-table-column>
         <el-table-column prop="completionStatus" label="完成状态" width="120" />
       </el-table>
     </el-card>
@@ -137,8 +151,8 @@ onMounted(load)
         <el-table-column label="最后学习时间" width="170">
           <template #default="{ row }">{{ formatTime(row.readAt) }}</template>
         </el-table-column>
-        <el-table-column label="累计学习时长" width="130">
-          <template #default="{ row }">{{ formatDuration(row.durationSeconds) }}</template>
+        <el-table-column label="材料学习用时" width="130">
+          <template #default="{ row }">{{ materialDuration(row) }}</template>
         </el-table-column>
         <el-table-column prop="completionStatus" label="完成状态" width="110" />
       </el-table>
@@ -153,8 +167,17 @@ onMounted(load)
         <el-table-column label="提交时间" width="170">
           <template #default="{ row }">{{ formatTime(row.submittedAt) }}</template>
         </el-table-column>
-        <el-table-column prop="score" label="得分" width="80" />
-        <el-table-column prop="status" label="状态" width="110" />
+        <el-table-column label="得分" width="80">
+          <template #default="{ row }">{{ scoreText(row.score) }}</template>
+        </el-table-column>
+        <el-table-column label="作答用时" width="110">
+          <template #default="{ row }">{{ durationText(row.answerDurationSeconds) }}</template>
+        </el-table-column>
+        <el-table-column label="状态" width="120">
+          <template #default="{ row }">
+            <el-tag :type="answerStatus(row).tag" size="small">{{ answerStatus(row).label }}</el-tag>
+          </template>
+        </el-table-column>
       </el-table>
     </el-card>
   </div>
