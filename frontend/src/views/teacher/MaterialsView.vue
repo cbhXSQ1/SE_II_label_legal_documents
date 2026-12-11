@@ -2,6 +2,8 @@
 import { ref, reactive, onMounted, computed } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { teacherApi, guideApi, fileApi } from '@/api'
+import { useLoadState } from '@/composables/useLoadState'
+import LoadError from '@/components/LoadError.vue'
 import { attachmentOf, materialStatus } from '@/utils/teachingPresentation'
 import {
   MATERIAL_ACCEPT,
@@ -11,16 +13,27 @@ import {
 } from '@/utils/uploadRules'
 
 const TYPES = ['指南讲解', '标准样例', '讲义', '微课']
-const loading = ref(false)
-const list = ref([])
+const {
+  loading,
+  data,
+  error: loadError,
+  warning: refreshWarning,
+  run,
+  reloadAfter
+} = useLoadState({ materials: [], classes: [] })
+// 模板沿用 list/classes/classOptions，加载失败时保留上一次成功的数据
+const list = computed(() => data.value.materials)
+const classes = computed(() => data.value.classes)
+const classOptions = computed(() => {
+  const ids = classes.value.map((c) => c.classId).filter(Boolean)
+  return [...new Set([...ids, ...list.value.map((m) => m.classId).filter(Boolean)])]
+})
 const dialogVisible = ref(false)
 // fileId 保存“已有附件”，编辑时未重新选择文件就原样回传，避免保存后附件丢失
 const form = reactive({ id: '', title: '', type: '指南讲解', guideVersion: '', pointIds: [], classId: '', content: '', fileId: '', fileName: '', publish: false })
 const guides = ref([])
 const currentGuideVersion = ref('')
 const points = ref([])
-const classes = ref([])
-const classOptions = ref([])
 const fileList = ref([])
 const selectedFile = ref(null)
 const uploading = ref(false)
@@ -29,18 +42,17 @@ const hasFile = computed(() => !!selectedFile.value)
 const hasAttachment = computed(() => hasFile.value || !!form.fileId)
 const attachmentName = computed(() => form.fileName || form.fileId || '')
 
-async function load() {
-  loading.value = true
-  try {
+function load() {
+  return run(async ({ silent }) => {
     const [materials, classList] = await Promise.all([
-      teacherApi.materials(),
-      teacherApi.classes().catch(() => [])
+      teacherApi.materials(undefined, { silent }),
+      teacherApi.classes({ silent }).catch(() => [])
     ])
-    list.value = materials.records || []
-    classes.value = classList || []
-    const ids = classes.value.map((c) => c.classId).filter(Boolean)
-    classOptions.value = [...new Set([...ids, ...list.value.map((m) => m.classId).filter(Boolean)])]
-  } catch (e) { /* ignore */ } finally { loading.value = false }
+    return {
+      materials: materials.records || [],
+      classes: classList || []
+    }
+  })
 }
 
 async function loadPoints() {
@@ -273,9 +285,10 @@ function statusTag(row) {
 
 // 发布与下架是两个独立动作，和“保存”分开调用
 async function onStatus(row, status) {
-  try { await teacherApi.materialStatus({ id: row.materialId || row.id, status }) } catch (e) { return }
+  try {
+    await reloadAfter(() => teacherApi.materialStatus({ id: row.materialId || row.id, status }))
+  } catch (e) { return }
   ElMessage.success(status === '已下架' ? '已下架，本班学生不再看到该材料' : '已发布，本班学生可以查看')
-  await load()
 }
 onMounted(load)
 </script>
@@ -285,7 +298,21 @@ onMounted(load)
     <template #header>
       <div class="head"><span class="title">学习材料</span><el-button type="primary" @click="openCreate">新建学习材料</el-button></div>
     </template>
-    <el-table :data="list" empty-text="暂无学习材料">
+    <LoadError
+      v-if="loadError"
+      :message="loadError"
+      :retrying="loading"
+      @retry="load"
+    />
+    <LoadError
+      v-else-if="refreshWarning"
+      variant="warning"
+      :message="refreshWarning"
+      :retrying="loading"
+      retry-text="重新加载"
+      @retry="load"
+    />
+    <el-table v-if="!loadError" :data="list" empty-text="暂无学习材料">
       <el-table-column prop="title" label="标题" min-width="180" />
       <el-table-column prop="type" label="类型" width="100" />
       <el-table-column prop="guideVersion" label="指南版本" width="100" />

@@ -2,6 +2,8 @@
 import { ref, reactive, computed, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import { studentApi } from '@/api'
+import { useLoadState } from '@/composables/useLoadState'
+import LoadError from '@/components/LoadError.vue'
 import {
   answerStatus,
   durationText,
@@ -9,11 +11,18 @@ import {
   scoreText
 } from '@/utils/teachingPresentation'
 
-const loading = ref(false)
-const materials = ref([])
-const answers = ref([])
-const points = ref([])
-const exerciseOptions = ref([])
+const {
+  loading,
+  data,
+  error: loadError,
+  warning: refreshWarning,
+  run
+} = useLoadState({ materials: [], answers: [], points: [], exercises: [] })
+// 模板沿用各列表名；加载失败时保留上一次成功的数据
+const materials = computed(() => data.value.materials)
+const answers = computed(() => data.value.answers)
+const points = computed(() => data.value.points)
+const exerciseOptions = computed(() => data.value.exercises)
 // 筛选下拉的选项单独累积，避免按知识点/任务筛选后选项本身被筛掉
 const pointOptions = ref([])
 const filters = reactive({ pointId: '', exerciseId: '', from: '', to: '' })
@@ -62,23 +71,26 @@ function validRange() {
 
 async function load() {
   if (!validRange()) return
-  loading.value = true
-  try {
-    const params = {}
-    if (filters.pointId) params.pointId = filters.pointId
-    if (filters.exerciseId) params.exerciseId = filters.exerciseId
-    if (filters.from) params.from = filters.from
-    if (filters.to) params.to = filters.to
+  const params = {}
+  if (filters.pointId) params.pointId = filters.pointId
+  if (filters.exerciseId) params.exerciseId = filters.exerciseId
+  if (filters.from) params.from = filters.from
+  if (filters.to) params.to = filters.to
+  const result = await run(async ({ silent }) => {
     const [learning, exercises] = await Promise.all([
-      studentApi.learning(params),
-      studentApi.exercises().catch(() => ({ exercises: [] }))
+      studentApi.learning(params, { silent }),
+      studentApi.exercises({ silent }).catch(() => ({ exercises: [] }))
     ])
-    materials.value = learning.materials || []
-    answers.value = learning.answers || []
-    points.value = learning.points || []
-    mergePointOptions(points.value)
-    exerciseOptions.value = exercises.exercises || []
-  } catch (e) { /* 拦截器已提示 */ } finally { loading.value = false }
+    return {
+      materials: learning.materials || [],
+      answers: learning.answers || [],
+      points: learning.points || [],
+      exercises: exercises.exercises || []
+    }
+  })
+  // 只有成功时才累积筛选项，失败时保留原有选项
+  if (result.ok) mergePointOptions(result.data.points)
+  return result
 }
 function resetFilters() {
   filters.pointId = ''
@@ -123,6 +135,22 @@ onMounted(load)
       </el-form>
     </el-card>
 
+    <LoadError
+      v-if="loadError"
+      :message="loadError"
+      :retrying="loading"
+      @retry="load"
+    />
+    <LoadError
+      v-else-if="refreshWarning"
+      variant="warning"
+      :message="refreshWarning"
+      :retrying="loading"
+      retry-text="重新加载"
+      @retry="load"
+    />
+
+    <template v-if="!loadError">
     <el-card shadow="never" class="mb">
       <template #header><span class="title">各知识点掌握情况</span></template>
       <el-table :data="points" empty-text="还没有知识点练习记录">
@@ -180,6 +208,7 @@ onMounted(load)
         </el-table-column>
       </el-table>
     </el-card>
+    </template>
   </div>
 </template>
 

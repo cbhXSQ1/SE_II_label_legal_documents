@@ -3,6 +3,8 @@ import { ref, reactive, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { taskApi, documentApi, userApi, guideApi } from '@/api'
+import { useLoadState } from '@/composables/useLoadState'
+import LoadError from '@/components/LoadError.vue'
 import { presentTasks } from '@/utils/taskPresentation'
 import {
   WORKFLOW_TEMPLATES,
@@ -16,12 +18,20 @@ import {
 } from '@/utils/workflow'
 
 const router = useRouter()
-const loading = ref(false)
-const tasks = ref([])
+const {
+  loading,
+  data,
+  error: loadError,
+  warning: refreshWarning,
+  run,
+  reloadAfter
+} = useLoadState({ tasks: [], total: 0 })
+// 模板沿用 tasks/total；加载失败时保留上一次成功的数据
+const tasks = computed(() => data.value.tasks)
+const total = computed(() => data.value.total)
 const keyword = ref('')
 const page = ref(1)
 const size = ref(10)
-const total = ref(0)
 
 // 列表行统一由 presenter 输出：状态、阶段、当前轮次、我的提交、允许动作、倒计时。
 const rows = computed(() => presentTasks(tasks.value, { identity: 'TASK_MANAGER' }))
@@ -74,17 +84,16 @@ function isPastDeadline(value) {
   return !Number.isNaN(ts) && ts <= Date.now()
 }
 
-async function load() {
-  loading.value = true
-  try {
+function load() {
+  return run(async ({ silent }) => {
     const r = await taskApi.myTasks({
       keyword: keyword.value.trim() || undefined,
       page: page.value,
       size: size.value
-    })
-    tasks.value = r.tasks || []
-    total.value = r.total ?? tasks.value.length
-  } catch (e) { /* 拦截器已提示 */ } finally { loading.value = false }
+    }, { silent })
+    const list = r.tasks || []
+    return { tasks: list, total: r.total ?? list.length }
+  })
 }
 
 function onSearch() {
@@ -156,9 +165,10 @@ async function onCreate() {
 }
 
 async function onPublish(row) {
-  await taskApi.publish(row.id)
-  ElMessage.success('已发布')
-  load()
+  try {
+    await reloadAfter(() => taskApi.publish(row.id))
+    ElMessage.success('已发布')
+  } catch (e) { /* 拦截器已提示 */ }
 }
 
 // 重新发布：旧提交只读保留，系统会开启新一轮，历史提交不会阻塞新标注员。
@@ -170,16 +180,18 @@ async function onRepublish(row) {
       { type: 'warning', confirmButtonText: '重新发布', cancelButtonText: '取消' }
     )
   } catch (e) { return }
-  await taskApi.publish(row.id)
-  ElMessage.success('已重新发布并开启新一轮')
-  load()
+  try {
+    await reloadAfter(() => taskApi.publish(row.id))
+    ElMessage.success('已重新发布并开启新一轮')
+  } catch (e) { /* 拦截器已提示 */ }
 }
 
 async function onWithdraw(row) {
   try { await ElMessageBox.confirm('确认撤回该任务？当前轮将暂停，已提交的标注结果保留为只读历史。', '撤回任务', { type: 'warning' }) } catch (e) { return }
-  await taskApi.withdraw(row.id, { reason: '手动撤回' })
-  ElMessage.success('已撤回')
-  load()
+  try {
+    await reloadAfter(() => taskApi.withdraw(row.id, { reason: '手动撤回' }))
+    ElMessage.success('已撤回')
+  } catch (e) { /* 拦截器已提示 */ }
 }
 
 // 仅草稿或已撤回任务允许删除；已发布任务请使用撤回/重开，保留历史数据
@@ -356,7 +368,21 @@ onMounted(load)
       <el-button @click="onResetSearch">重置</el-button>
     </div>
     <div class="mobile-hint">表格较宽，可左右滑动查看；操作列固定在右侧，更多操作在“更多”菜单中</div>
-    <el-table :data="rows" empty-text="暂无任务" style="width: 100%;">
+    <LoadError
+      v-if="loadError"
+      :message="loadError"
+      :retrying="loading"
+      @retry="load"
+    />
+    <LoadError
+      v-else-if="refreshWarning"
+      variant="warning"
+      :message="refreshWarning"
+      :retrying="loading"
+      retry-text="重新加载"
+      @retry="load"
+    />
+    <el-table v-if="!loadError" :data="rows" empty-text="暂无任务" style="width: 100%;">
       <el-table-column prop="name" label="任务名称" min-width="200" />
       <el-table-column label="文书" min-width="180">
         <template #default="{ row }">
@@ -416,7 +442,7 @@ onMounted(load)
         </template>
       </el-table-column>
     </el-table>
-    <div class="pager">
+    <div v-if="!loadError" class="pager">
       <el-pagination
         v-model:current-page="page"
         v-model:page-size="size"

@@ -2,6 +2,8 @@
 import { ref, reactive, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import { documentApi, fileApi } from '@/api'
+import { useLoadState } from '@/composables/useLoadState'
+import LoadError from '@/components/LoadError.vue'
 import {
   DOCUMENT_ACCEPT,
   DOCUMENT_EXTENSIONS,
@@ -9,17 +11,25 @@ import {
   validateUploadFile
 } from '@/utils/uploadRules'
 
-const loading = ref(false)
-const docs = ref([])
+const {
+  loading,
+  data: docs,
+  error: loadError,
+  warning: refreshWarning,
+  run
+} = useLoadState([])
 const uploadVisible = ref(false)
 const uploadForm = reactive({ title: '', caseNo: '', type: '原始判决书' })
 const uploadFileList = ref([])
 const uploadFile = ref(null)
 const uploading = ref(false)
 
-async function load() {
-  loading.value = true
-  try { docs.value = (await documentApi.list()).records || [] } catch (e) { /* ignore */ } finally { loading.value = false }
+// 加载失败时保留旧列表并置页面内错误/警告，不把失败当“暂无文书”
+function load() {
+  return run(async ({ silent }) => {
+    const result = await documentApi.list(undefined, { silent })
+    return result.records || []
+  })
 }
 
 function openUpload() {
@@ -67,7 +77,8 @@ async function onUpload() {
     await documentApi.upload(payload)
     ElMessage.success('文书已保存')
     uploadVisible.value = false
-    load()
+    // 刷新失败只提示页面内 warning，不覆盖“文书已保存”
+    await load()
   } catch (e) { /* 拦截器已提示 */ } finally { uploading.value = false }
 }
 onMounted(load)
@@ -86,7 +97,21 @@ onMounted(load)
       title="本页只用于文书存档与引用"
       description="这里的文书供新建标注任务时引用，不会直接进入批注流程；任务分发、标注与裁定请到“任务管理”操作。"
     />
-    <el-table :data="docs" empty-text="暂无文书">
+    <LoadError
+      v-if="loadError"
+      :message="loadError"
+      :retrying="loading"
+      @retry="load"
+    />
+    <LoadError
+      v-else-if="refreshWarning"
+      variant="warning"
+      :message="refreshWarning"
+      :retrying="loading"
+      retry-text="重新加载"
+      @retry="load"
+    />
+    <el-table v-if="!loadError" :data="docs" empty-text="暂无文书">
       <el-table-column prop="title" label="文书标题" min-width="220" />
       <el-table-column prop="caseNo" label="案号 / 名称" min-width="160" />
       <el-table-column prop="type" label="文书类型" width="120" />

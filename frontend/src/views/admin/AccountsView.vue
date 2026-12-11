@@ -2,14 +2,23 @@
 import { ref, reactive, computed, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { adminApi } from '@/api'
+import { useLoadState } from '@/composables/useLoadState'
+import LoadError from '@/components/LoadError.vue'
 import { IDENTITIES } from '@/utils/dict'
 import { roleCombinationError, roleDisabled } from '@/utils/roles'
 import { getSession } from '@/utils/session'
 
-const loading = ref(false)
 const saving = ref(false)
-const list = ref([])
-const total = ref(0)
+const {
+  loading,
+  data: pageData,
+  error: loadError,
+  warning: refreshWarning,
+  run
+} = useLoadState({ records: [], total: 0 })
+// 模板继续用 list/total；失败时保留上一次成功的数据
+const list = computed(() => pageData.value?.records || [])
+const total = computed(() => pageData.value?.total || 0)
 const page = ref(1)
 const size = ref(10)
 const keyword = ref('')
@@ -46,23 +55,16 @@ const classImpactText = computed(() => {
   return `${scope}${reason}，班级负责教师或成员名单可能受影响，请先确认班级已交接。`
 })
 
-async function load() {
-  loading.value = true
-  try {
+function load() {
+  return run(async ({ silent }) => {
     const data = await adminApi.accounts({
       keyword: keyword.value.trim(),
       status: statusFilter.value,
       page: page.value,
       size: size.value
-    })
-    list.value = data.records || []
-    total.value = data.total || 0
-  } catch (e) {
-    list.value = []
-    total.value = 0
-  } finally {
-    loading.value = false
-  }
+    }, { silent })
+    return { records: data.records || [], total: data.total || 0 }
+  })
 }
 
 function onSearch() {
@@ -160,6 +162,21 @@ onMounted(load)
       </div>
     </template>
     <div class="mobile-hint">表格较宽，左右滑动可查看完整内容与操作按钮</div>
+    <LoadError
+      v-if="loadError"
+      :message="loadError"
+      :retrying="loading"
+      @retry="load"
+    />
+    <LoadError
+      v-else-if="refreshWarning"
+      variant="warning"
+      :message="refreshWarning"
+      :retrying="loading"
+      retry-text="重新加载"
+      @retry="load"
+    />
+    <template v-if="!loadError">
     <el-table :data="list" empty-text="暂无账号">
       <el-table-column prop="account" label="账号" width="140" />
       <el-table-column prop="name" label="姓名" width="100" />
@@ -192,6 +209,7 @@ onMounted(load)
         @size-change="onSizeChange"
       />
     </div>
+    </template>
   </el-card>
 
   <el-dialog

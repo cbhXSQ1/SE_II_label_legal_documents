@@ -1,8 +1,10 @@
 <script setup>
-import { ref, computed, onMounted, reactive } from 'vue'
+import { computed, onMounted, reactive } from 'vue'
 import { useRouter } from 'vue-router'
 import { useAuthStore } from '@/store/auth'
 import { taskApi, studentApi, notificationApi } from '@/api'
+import { useLoadState } from '@/composables/useLoadState'
+import LoadError from '@/components/LoadError.vue'
 import { navFor } from '@/utils/nav'
 import { presentTasks } from '@/utils/taskPresentation'
 import { completionStatus, exerciseStatus, scoreText } from '@/utils/teachingPresentation'
@@ -13,8 +15,15 @@ const router = useRouter()
 
 const isTaskRole = ['ANNOTATOR', 'ARBITER', 'TASK_MANAGER'].includes(auth.identity)
 const isStudent = computed(() => auth.identity === 'STUDENT')
-const tasks = ref([])
-const loading = ref(false)
+const {
+  loading,
+  data: taskData,
+  error: loadError,
+  warning: refreshWarning,
+  run: runTasks
+} = useLoadState({ tasks: [] })
+// 首页任务卡片：加载失败时保留上次列表，不显示“暂无任务”
+const tasks = computed(() => taskData.value.tasks)
 const quickLinks = computed(() => navFor(auth.identity).filter((n) => n.path !== '/'))
 // 状态、轮次、我的提交、允许动作统一由 presenter 推导
 const rows = computed(() => presentTasks(tasks.value, { identity: auth.identity }))
@@ -39,8 +48,8 @@ function exerciseName(id) {
 async function loadStudentSummary() {
   studentSummary.loading = true
   const [exercisesResult, answersResult, notificationsResult] = await Promise.allSettled([
-    studentApi.exercises(),
-    studentApi.answers({}),
+    studentApi.exercises({ silent: true }),
+    studentApi.answers({}, { silent: true }),
     notificationApi.list({ read: false, page: 1, size: 5 }, { silent: true })
   ])
 
@@ -89,12 +98,15 @@ function openTask(row) {
   router.push({ path: row.entry.path, query: row.entry.query })
 }
 
+function loadTasks() {
+  return runTasks(async ({ silent }) => {
+    const r = await taskApi.myTasks(undefined, { silent })
+    return { tasks: r.tasks || [] }
+  })
+}
+
 onMounted(async () => {
-  if (isTaskRole) {
-    loading.value = true
-    try { tasks.value = (await taskApi.myTasks()).tasks || [] } catch (e) { /* 拦截器已提示 */ }
-    finally { loading.value = false }
-  }
+  if (isTaskRole) await loadTasks()
   if (isStudent.value) {
     await loadStudentSummary()
   }
@@ -117,7 +129,21 @@ onMounted(async () => {
           {{ auth.identity === 'ARBITER' ? '分配给我的任务' : auth.identity === 'TASK_MANAGER' ? '我创建的任务' : '分配给我的任务' }}
         </span>
       </template>
-      <el-table :data="rows" empty-text="暂无任务">
+      <LoadError
+        v-if="loadError"
+        :message="loadError"
+        :retrying="loading"
+        @retry="loadTasks"
+      />
+      <LoadError
+        v-else-if="refreshWarning"
+        variant="warning"
+        :message="refreshWarning"
+        :retrying="loading"
+        retry-text="重新加载"
+        @retry="loadTasks"
+      />
+      <el-table v-if="!loadError" :data="rows" empty-text="暂无任务">
         <el-table-column prop="name" label="任务名称" min-width="180" />
         <el-table-column label="文书" min-width="180">
           <template #default="{ row }">
@@ -180,7 +206,10 @@ onMounted(async () => {
             <el-button link type="primary" @click="router.push('/student/exercises')">去练习</el-button>
           </div>
         </template>
-        <div v-if="studentSummary.failed.exercises" class="summary-empty">—</div>
+        <div v-if="studentSummary.failed.exercises" class="summary-empty">
+          加载失败
+          <el-button link type="primary" size="small" @click="loadStudentSummary">重试</el-button>
+        </div>
         <div v-else-if="studentSummary.pending.length === 0" class="summary-empty">暂无待做练习</div>
         <ul v-else class="summary-list">
           <li v-for="item in studentSummary.pending" :key="item.id || item.exerciseId">
@@ -197,7 +226,10 @@ onMounted(async () => {
             <el-button link type="primary" @click="router.push('/student/records')">查看记录</el-button>
           </div>
         </template>
-        <div v-if="studentSummary.failed.answers" class="summary-empty">—</div>
+        <div v-if="studentSummary.failed.answers" class="summary-empty">
+          加载失败
+          <el-button link type="primary" size="small" @click="loadStudentSummary">重试</el-button>
+        </div>
         <div v-else-if="studentSummary.recentScores.length === 0" class="summary-empty">暂无已出分记录</div>
         <ul v-else class="summary-list">
           <li v-for="item in studentSummary.recentScores" :key="item.answerId || item.id">
@@ -214,7 +246,10 @@ onMounted(async () => {
             <el-button link type="primary" @click="router.push('/notifications')">全部通知</el-button>
           </div>
         </template>
-        <div v-if="studentSummary.failed.notifications" class="summary-empty">—</div>
+        <div v-if="studentSummary.failed.notifications" class="summary-empty">
+          加载失败
+          <el-button link type="primary" size="small" @click="loadStudentSummary">重试</el-button>
+        </div>
         <template v-else>
           <div class="summary-count">未读 {{ studentSummary.unreadCount }} 条</div>
           <ul v-if="studentSummary.unreadItems.length" class="summary-list">

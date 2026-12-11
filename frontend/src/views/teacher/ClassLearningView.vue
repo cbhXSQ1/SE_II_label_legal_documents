@@ -2,6 +2,8 @@
 import { ref, reactive, computed, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import { teacherApi } from '@/api'
+import { useLoadState } from '@/composables/useLoadState'
+import LoadError from '@/components/LoadError.vue'
 import {
   completionStatus,
   durationText,
@@ -9,8 +11,15 @@ import {
   scoreText
 } from '@/utils/teachingPresentation'
 
-const loading = ref(false)
-const students = ref([])
+const {
+  loading,
+  data,
+  error: loadError,
+  warning: refreshWarning,
+  run
+} = useLoadState({ students: [] })
+const students = computed(() => data.value.students)
+// 阈值可编辑，成功后回填；加载失败时保留当前值
 const threshold = ref(60)
 const classes = ref([])
 const pointOptions = ref([])
@@ -35,21 +44,23 @@ async function loadOptions() {
   } catch (e) { /* 拦截器已提示 */ }
 }
 async function load() {
-  loading.value = true
-  try {
-    const params = {}
-    if (filters.classId) params.classId = filters.classId
-    if (filters.studentId) params.studentId = filters.studentId
-    if (filters.pointId) params.pointId = filters.pointId
-    if (filters.exerciseId) params.exerciseId = filters.exerciseId
-    const r = await teacherApi.classLearning(params)
-    students.value = r.students || []
-    threshold.value = r.threshold || 60
-  } catch (e) { /* 拦截器已提示 */ } finally { loading.value = false }
+  const params = {}
+  if (filters.classId) params.classId = filters.classId
+  if (filters.studentId) params.studentId = filters.studentId
+  if (filters.pointId) params.pointId = filters.pointId
+  if (filters.exerciseId) params.exerciseId = filters.exerciseId
+  const result = await run(async ({ silent }) => {
+    const r = await teacherApi.classLearning(params, { silent })
+    return { students: r.students || [], threshold: r.threshold || 60 }
+  })
+  if (result.ok) threshold.value = result.data.threshold
+  return result
 }
 async function onSaveThreshold() {
-  await teacherApi.saveThreshold({ classId: filters.classId, threshold: threshold.value })
-  ElMessage.success('薄弱阈值已保存')
+  try {
+    await teacherApi.saveThreshold({ classId: filters.classId, threshold: threshold.value })
+    ElMessage.success('薄弱阈值已保存')
+  } catch (e) { /* 拦截器已提示 */ }
 }
 function resetFilters() {
   filters.studentId = ''
@@ -123,7 +134,21 @@ onMounted(async () => {
 
     <el-card shadow="never">
       <template #header><span class="title">学生列表</span></template>
-      <el-table :data="students" empty-text="暂无学生">
+      <LoadError
+        v-if="loadError"
+        :message="loadError"
+        :retrying="loading"
+        @retry="load"
+      />
+      <LoadError
+        v-else-if="refreshWarning"
+        variant="warning"
+        :message="refreshWarning"
+        :retrying="loading"
+        retry-text="重新加载"
+        @retry="load"
+      />
+      <el-table v-if="!loadError" :data="students" empty-text="暂无学生">
         <el-table-column prop="name" label="姓名" width="100" />
         <el-table-column label="材料完成" width="100">
           <template #default="{ row }">{{ row.materialsCompleted }} / {{ row.materialsTotal }}</template>

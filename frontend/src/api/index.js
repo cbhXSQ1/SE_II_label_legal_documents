@@ -14,18 +14,18 @@ export const authApi = {
 export const adminApi = {
   applications: (params) => request.get('/admin/applications', { params }),
   review: (payload) => request.post('/admin/applications/review', payload),
-  accounts: (params) => request.get('/admin/accounts', { params }),
+  accounts: (params, config) => request.get('/admin/accounts', { params, ...(config || {}) }),
   updateRoles: (payload) => request.post('/admin/accounts/roles', payload),
   parseGuide: (payload) => request.post('/admin/guide/parse', payload),
   importGuide: (payload) => request.post('/admin/guide/import', payload),
   guide: () => request.get('/admin/guide'),
   guideDetail: (version) => request.get(`/admin/guide/${encodeURIComponent(version)}`),
-  overview: (params) => request.get('/admin/overview', { params })
+  overview: (params, config) => request.get('/admin/overview', { params, ...(config || {}) })
 }
 
 // ==================== 文书 ====================
 export const documentApi = {
-  list: (params) => request.get('/document/list', { params }),
+  list: (params, config) => request.get('/document/list', { params, ...(config || {}) }),
   upload: (payload) => request.post('/document/upload', payload),
   detail: (documentId) => request.get(`/document/${documentId}`),
   saveCaseInfo: (documentId, payload) => request.post(`/document/${documentId}/case-info`, payload),
@@ -50,7 +50,7 @@ export const taskApi = {
   update: (taskId, payload) => request.post(`/task/${taskId}/update`, payload),
   withdraw: (taskId, payload) => request.post(`/task/${taskId}/withdraw`, payload),
   reopen: (taskId, payload) => request.post(`/task/${taskId}/reopen`, payload),
-  myTasks: (params) => request.get('/task/my', { params }),
+  myTasks: (params, config) => request.get('/task/my', { params, ...(config || {}) }),
   detail: (taskId, config) => request.get(`/task/${taskId}`, config),
   progress: (taskId, config = {}) => request.get(`/task/${taskId}/progress`, config),
   // 仅草稿可删除
@@ -98,14 +98,14 @@ export const exportApi = {
 
 // ==================== 教师 ====================
 export const teacherApi = {
-  classes: () => request.get('/teacher/classes'),
-  points: (params) => request.get('/teacher/points', { params }),
+  classes: (config = {}) => request.get('/teacher/classes', config),
+  points: (params, config) => request.get('/teacher/points', { params, ...(config || {}) }),
   savePoint: (payload) => request.post('/teacher/points', payload),
   deletePoint: (payload) => request.post('/teacher/points/delete', payload),
-  materials: (params) => request.get('/teacher/materials', { params }),
+  materials: (params, config) => request.get('/teacher/materials', { params, ...(config || {}) }),
   saveMaterial: (payload) => request.post('/teacher/materials', payload),
   materialStatus: (payload) => request.post('/teacher/materials/status', payload),
-  questions: (params) => request.get('/teacher/questions', { params }),
+  questions: (params, config) => request.get('/teacher/questions', { params, ...(config || {}) }),
   saveQuestion: (payload) => request.post('/teacher/questions', payload),
   // 删除题目：{ id } / { questionId }，与知识点删除保持同一风格
   deleteQuestion: (payload) => request.post('/teacher/questions/delete', payload, { silent: true }),
@@ -115,7 +115,7 @@ export const teacherApi = {
     silent: true,
     ...(config || {})
   }),
-  exercises: (params) => request.get('/teacher/exercises', { params }),
+  exercises: (params, config) => request.get('/teacher/exercises', { params, ...(config || {}) }),
   saveExercise: (payload) => request.post('/teacher/exercises', payload),
   // 撤回/下架、重新发布：{ id（或 exerciseId）, status }，与材料状态接口保持同一风格
   exerciseStatus: (payload) => request.post('/teacher/exercises/withdraw', {
@@ -123,7 +123,7 @@ export const teacherApi = {
     reason: payload.reason || '教师撤回练习'
   }, { silent: true }),
   publishAnswers: (payload) => request.post('/teacher/exercises/answers', payload),
-  classLearning: (params) => request.get('/teacher/class-learning', { params }),
+  classLearning: (params, config) => request.get('/teacher/class-learning', { params, ...(config || {}) }),
   saveThreshold: (payload) => request.post('/teacher/threshold', payload),
   targeted: (params) => request.get('/teacher/targeted', { params }),
   score: (payload) => request.post('/teacher/score', payload),
@@ -134,16 +134,16 @@ export const teacherApi = {
 
 // ==================== 学生 ====================
 export const studentApi = {
-  materials: () => request.get('/student/materials'),
+  materials: (config = {}) => request.get('/student/materials', config),
   confirmMaterialRead: (payload) => request.post('/student/material/read', payload),
-  exercises: () => request.get('/student/exercises'),
+  exercises: (config = {}) => request.get('/student/exercises', config),
   exerciseDetail: (exerciseId) => request.get(`/student/exercise/${exerciseId}`),
   answerDraft: (exerciseId) => request.get('/student/answer/draft', { params: { exerciseId } }),
   answerDraftSave: (payload) => request.post('/student/answer/draft', payload),
   answerSubmit: (payload) => request.post('/student/answer/submit', payload),
   answers: (params, config = {}) => request.get('/student/answers', { params, ...config }),
   answerDetail: (answerId) => request.get(`/student/answer/${answerId}`),
-  learning: (params) => request.get('/student/learning', { params })
+  learning: (params, config) => request.get('/student/learning', { params, ...(config || {}) })
 }
 
 // ==================== 教学管理 ====================
@@ -154,7 +154,7 @@ export const teachingAdminApi = {
   importResult: (importId) => request.get(`/teaching-admin/import/${importId}/result`),
   classes: (params) => request.get('/teaching-admin/classes', { params }),
   classMembers: (classId, params) => request.get(`/teaching-admin/classes/${classId}/members`, { params }),
-  accounts: (params) => request.get('/teaching-admin/accounts', { params }),
+  accounts: (params, config) => request.get('/teaching-admin/accounts', { params, ...(config || {}) }),
   resetPassword: (payload) => request.post('/teaching-admin/accounts/reset-password', payload),
   applications: (params) => request.get('/teaching-admin/applications', { params }),
   review: (payload) => request.post('/teaching-admin/applications/review', payload)
