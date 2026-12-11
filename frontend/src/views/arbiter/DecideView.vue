@@ -47,6 +47,21 @@ function taskHasDocument(task, id) {
   const ids = documentsOfTask(task)
   return ids.length === 0 || ids.includes(id)
 }
+const documentOptions = computed(() => {
+  const list = Array.isArray(taskInfo.value?.documents) ? taskInfo.value.documents : []
+  const options = list
+    .map((doc) => (typeof doc === 'string' ? { id: doc, title: doc } : {
+      id: doc?.id || doc?.documentId || '',
+      title: doc?.title || doc?.name || doc?.documentId || doc?.id || ''
+    }))
+    .filter((doc) => doc.id)
+  if (options.length) return options
+  return documentsOfTask(taskInfo.value).map((id) => ({ id, title: id }))
+})
+function switchDocument(id) {
+  if (!id || id === documentId.value) return
+  router.replace({ query: { ...route.query, documentId: id } })
+}
 
 function emptyData() {
   return { annotators: [], agreement: null, difference: null, documentText: '', conflicts: [], warnings: [] }
@@ -623,6 +638,16 @@ watch([taskId, documentId], load)
               <el-radio-button value="STRUCTURED" :disabled="!availableRounds.includes('STRUCTURED')">结构化轮</el-radio-button>
             </el-radio-group>
           </span>
+          <el-select
+            v-if="documentOptions.length > 1"
+            :model-value="documentId"
+            size="small"
+            class="doc-select"
+            placeholder="切换文书"
+            @change="switchDocument"
+          >
+            <el-option v-for="doc in documentOptions" :key="doc.id" :label="doc.title" :value="doc.id" />
+          </el-select>
           <span class="stat">
             已裁定 <b class="green">{{ decidedCount }}</b>　未裁定 <b class="red">{{ undecidedCount }}</b>
           </span>
@@ -829,6 +854,7 @@ watch([taskId, documentId], load)
 
 <style scoped>
 .title { font-weight: 600; }
+.doc-select { width: 220px; margin-left: auto; }
 .picker-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
 .picker-sub { color: var(--faint); font-size: 12px; font-weight: 400; }
 .history-toggle { display: flex; align-items: center; gap: 8px; margin: 14px 0 8px; color: var(--muted); font-size: 13px; }

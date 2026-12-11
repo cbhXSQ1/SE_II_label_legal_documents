@@ -33,6 +33,23 @@ function taskHasDocument(task, id) {
   return ids.length === 0 || ids.includes(id)
 }
 
+// 多文书任务允许在审查页直接切换文书，不用手改地址栏。
+const documentOptions = computed(() => {
+  const list = Array.isArray(taskInfo.value?.documents) ? taskInfo.value.documents : []
+  const options = list
+    .map((doc) => (typeof doc === 'string' ? { id: doc, title: doc } : {
+      id: doc?.id || doc?.documentId || '',
+      title: doc?.title || doc?.name || doc?.documentId || doc?.id || ''
+    }))
+    .filter((doc) => doc.id)
+  if (options.length) return options
+  return documentsOfTask(taskInfo.value).map((id) => ({ id, title: id }))
+})
+function switchDocument(id) {
+  if (!id || id === documentId.value) return
+  router.replace({ query: { ...route.query, documentId: id } })
+}
+
 const pickerTasks = ref([])
 const showPickerHistory = ref(false)
 const pickerRows = computed(() => presentTasks(pickerTasks.value, { identity: 'ARBITER' }))
@@ -413,6 +430,16 @@ watch([taskId, documentId], load)
       <template #header>
         <div class="head">
           <span class="title">图示审查</span>
+          <el-select
+            v-if="documentOptions.length > 1"
+            :model-value="documentId"
+            size="small"
+            class="doc-select"
+            placeholder="切换文书"
+            @change="switchDocument"
+          >
+            <el-option v-for="doc in documentOptions" :key="doc.id" :label="doc.title" :value="doc.id" />
+          </el-select>
           <span>
             <el-button type="danger" :disabled="!canReview || submitting" @click="openReturn">退回修改</el-button>
             <el-button type="success" :disabled="!canReview || submitting" :loading="submitting" @click="onPass">审查通过</el-button>
@@ -527,6 +554,7 @@ watch([taskId, documentId], load)
 .mb { margin-bottom: 14px; }
 .mb-sm { margin-bottom: 10px; }
 .head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+.doc-select { width: 220px; margin-left: auto; }
 .hint { color: var(--faint); font-size: 12px; }
 .review-line { margin: 0 0 8px; font-size: 13px; line-height: 1.7; }
 .muted { color: var(--faint); font-size: 12px; }
