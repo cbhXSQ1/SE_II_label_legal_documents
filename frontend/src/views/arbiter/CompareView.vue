@@ -243,7 +243,7 @@ watch([taskId, documentId], load)
         >
           <el-option v-for="a in annotators" :key="a.id" :label="a.name" :value="a.id" />
         </el-select>
-        <el-button type="primary" :loading="comparing" :disabled="selectedAnnotators.length < 2" @click="onCompare()">重新比对</el-button>
+        <el-button type="primary" :loading="comparing" :disabled="selectedAnnotators.length < 2" @click="onCompare()">{{ hasResult ? '重新比对' : '开始比对' }}</el-button>
         <el-button type="success" :disabled="!hasResult || !result.conflicts.length" @click="toDecide">进入裁定冲突</el-button>
       </div>
       <el-alert v-if="compareError" class="compare-error" type="error" :closable="false" show-icon :title="compareError" />

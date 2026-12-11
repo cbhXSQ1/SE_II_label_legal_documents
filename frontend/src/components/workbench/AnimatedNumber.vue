@@ -38,10 +38,13 @@ function animate(to) {
   }
   const from = Number(String(display.value).replace(/,/g, '')) || 0
   const start = performance.now()
+  const integerTarget = Number.isInteger(target)
   const tick = (now) => {
     const progress = Math.min(1, (now - start) / Math.max(120, props.duration))
     const eased = 1 - Math.pow(1 - progress, 3)
-    display.value = format(from + (target - from) * eased)
+    const current = from + (target - from) * eased
+    // 人数、任务数这类整数指标不能在中途显示 3.7；小数指标才保留小数。
+    display.value = format(integerTarget ? Math.round(current) : current)
     if (progress < 1) frame = requestAnimationFrame(tick)
     else display.value = format(target)
   }

@@ -73,6 +73,13 @@ function toArbitrate() {
   router.push({ path: '/arbiter/decide', query: { taskId: taskId.value, documentId: arbitrateDocumentId.value } })
 }
 
+// 任务管理者可以只读查看自己任务的图示审查，便于核对最终产物。
+function toReview() {
+  if (!taskId.value) return
+  const documentId = progressDocuments.value[0]?.id || ''
+  router.push({ path: '/arbiter/review', query: { taskId: taskId.value, ...(documentId ? { documentId } : {}) } })
+}
+
 function backToSelect() {
   router.push({ path: '/task/progress' })
 }
@@ -101,7 +108,7 @@ watch(taskId, load)
         </el-table-column>
         <el-table-column label="操作" width="120" fixed="right">
           <template #default="{ row }">
-            <el-button type="primary" size="small" @click="pick(row)">查看进度</el-button>
+            <el-button type="primary" size="small" @click="pick(row)">打开</el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -131,6 +138,7 @@ watch(taskId, load)
                   <el-option v-for="doc in progressDocuments" :key="doc.id" :label="doc.title" :value="doc.id" />
                 </el-select>
                 <el-button v-if="canArbitrate" type="primary" size="small" @click="toArbitrate">去裁定</el-button>
+                <el-button v-if="auth.identity === 'TASK_MANAGER' && progressDocuments.length" size="small" @click="toReview">查看图示审查</el-button>
               </div>
             </div>
           </template>

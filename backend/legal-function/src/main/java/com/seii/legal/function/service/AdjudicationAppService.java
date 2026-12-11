@@ -807,20 +807,31 @@ public class AdjudicationAppService {
         return AppResult.ok(null, List.of("确认最终版本"));
     }
 
-    /** 仲裁员查看某篇文书的持久化图示审查记录（按时间升序）。 */
+    /** 任务参与方查看某篇文书的持久化图示审查记录（按时间升序）。 */
     @Transactional(readOnly = true)
     public AppResult<List<DiagramReviewView>> diagramReviews(
             String credential, String taskId, String documentId) {
-        AuthAttempt auth = authenticate(credential, IdentityType.ARBITER, ARBITER_FORBIDDEN);
+        AuthAttempt auth = authenticate(credential, null, null);
         if (auth.error() != null) {
             return AppResult.fail(auth.error());
         }
         if (isBlank(taskId) || isBlank(documentId)) {
             return AppResult.fail("缺少任务或文书编号");
         }
-        TaskAccess access = arbiterTask(taskId, auth.actor().user().accountId());
-        if (access.error() != null) {
-            return AppResult.fail(access.error());
+        AnnotationTask task = taskRepository.findById(taskId).orElse(null);
+        if (task == null) {
+            return AppResult.fail("任务不存在");
+        }
+        String accountId = auth.actor().user().accountId();
+        IdentityType identity = auth.actor().user().identity();
+        boolean allowed = (identity == IdentityType.ARBITER
+                    && task.arbiterId() != null && task.arbiterId().equals(accountId))
+                || (identity == IdentityType.ANNOTATOR
+                    && task.annotatorIds() != null && task.annotatorIds().contains(accountId))
+                || (identity == IdentityType.TASK_MANAGER
+                    && task.publisherId() != null && task.publisherId().equals(accountId));
+        if (!allowed) {
+            return AppResult.fail("无权查看该任务的图示审查");
         }
         List<DiagramReviewView> views = adjudicationRepository
                 .findDiagramReviews(taskId, documentId).stream()

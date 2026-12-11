@@ -49,7 +49,7 @@ const todos = computed(() => {
       title: (isCutReady ? '生成统一切分：' : '裁定冲突：') + row.name,
       meta: `${row.currentRoundLabel} · ${row.documentText}${isCutReady ? ' · 冲突已处理，可生成统一切分' : (typeof count === 'number' ? ` · ${count} 条待裁定` : '')}`,
       tag: { text: isCutReady ? '待统一' : '待裁定', type: 'warning' },
-      actionLabel: isCutReady ? '去处理' : '去裁定',
+      actionLabel: isCutReady ? '去统一切分' : '去裁定',
       to: '/arbiter/decide',
       query: { taskId: row.id, documentId: row.documents?.[0]?.id },
       tone: 'primary'

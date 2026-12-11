@@ -6,10 +6,13 @@ import { taskApi, annotationApi, adjudicationApi } from '@/api'
 import ArgumentDiagram from '@/components/ArgumentDiagram.vue'
 import { normalizeGuideContent } from '@/utils/guide'
 import { presentTasks } from '@/utils/taskPresentation'
+import { useAuthStore } from '@/store/auth'
 import { fmtDateTime } from '@/utils/format'
 
 const route = useRoute()
 const router = useRouter()
+const auth = useAuthStore()
+const isArbiter = computed(() => auth.identity === 'ARBITER')
 const taskId = computed(() => route.query.taskId || '')
 const documentId = computed(() => route.query.documentId || '')
 const needsPicker = computed(() => !taskId.value && !documentId.value)
@@ -96,7 +99,7 @@ const reviewPassed = computed(() => {
 })
 const reviewReason = computed(() => reviewReasonOf(latestReview.value))
 const readOnly = computed(() => taskInfo.value?.status === 'CONFIRMED')
-const canReview = computed(() => !!diagramId.value && hasDiagramContent.value && !readOnly.value && !loadError.value)
+const canReview = computed(() => isArbiter.value && !!diagramId.value && hasDiagramContent.value && !readOnly.value && !loadError.value)
 
 function reviewReasonOf(review) {
   if (!review) return ''
@@ -412,7 +415,7 @@ watch([taskId, documentId], load)
           <span class="title">图示审查</span>
           <span>
             <el-button type="danger" :disabled="!canReview || submitting" @click="openReturn">退回修改</el-button>
-            <el-button type="success" :disabled="!canReview || submitting" :loading="submitting" @click="onPass">通过</el-button>
+            <el-button type="success" :disabled="!canReview || submitting" :loading="submitting" @click="onPass">审查通过</el-button>
           </span>
         </div>
       </template>
@@ -422,6 +425,14 @@ watch([taskId, documentId], load)
         :closable="false"
         show-icon
         title="任务已确认，当前为只读状态，不能继续审查图示"
+        class="mb"
+      />
+      <el-alert
+        v-else-if="!isArbiter"
+        type="info"
+        :closable="false"
+        show-icon
+        title="当前身份以只读方式查看图示；通过/退回仅仲裁员可操作"
         class="mb"
       />
       <el-alert
@@ -502,7 +513,7 @@ watch([taskId, documentId], load)
       <el-input v-model="errors" type="textarea" :rows="4" placeholder="填写错误位置与说明" />
       <template #footer>
         <el-button :disabled="submitting" @click="errorVisible = false">取消</el-button>
-        <el-button type="danger" :loading="submitting" @click="onReturn">退回</el-button>
+        <el-button type="danger" :loading="submitting" @click="onReturn">确认退回</el-button>
       </template>
     </el-dialog>
   </div>

@@ -110,7 +110,11 @@ public class AnnotationAppService {
                     boolean arbiter = ctx.user().identity() == IdentityType.ARBITER
                             && task.arbiterId() != null
                             && task.arbiterId().equals(accountId);
-                    if (!annotator && !arbiter) {
+                    // 任务创建者可以只读查看自己任务的标注与图示，便于核对最终产物。
+                    boolean manager = ctx.user().identity() == IdentityType.TASK_MANAGER
+                            && task.publisherId() != null
+                            && task.publisherId().equals(accountId);
+                    if (!annotator && !arbiter && !manager) {
                         return AppResult.fail(ANNOTATOR_FORBIDDEN);
                     }
                     if (task.status() == TaskStatus.DRAFT) {
@@ -369,7 +373,7 @@ public class AnnotationAppService {
             Function<AuthContext, AppResult<T>> action) {
         try {
             return authTemplate.execute(credential,
-                    Set.of(IdentityType.ANNOTATOR, IdentityType.ARBITER),
+                    Set.of(IdentityType.ANNOTATOR, IdentityType.ARBITER, IdentityType.TASK_MANAGER),
                     taskId, null, ANNOTATOR_FORBIDDEN, action);
         } catch (AuthException e) {
             return AppResult.fail(e.getMessage());

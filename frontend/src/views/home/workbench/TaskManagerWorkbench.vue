@@ -184,7 +184,7 @@ function go(path) { router.push(path) }
 
       <WorkbenchPanel title="快捷操作">
         <div class="quick-actions">
-          <el-button type="primary" @click="go('/task/list')">新建 / 管理任务</el-button>
+          <el-button type="primary" @click="go('/task/list')">任务列表</el-button>
           <el-button @click="go('/task/documents')">上传文书（{{ data.documentTotal }} 份）</el-button>
           <el-button @click="go('/task/progress')">查看任务进度</el-button>
           <el-button @click="go('/export')">导出标注结果</el-button>

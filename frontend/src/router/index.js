@@ -1,6 +1,7 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { getCredential } from '@/utils/session'
+import { authApi } from '@/api'
 import { useAuthStore } from '@/store/auth'
 import { modulePrefixes } from '@/utils/nav'
 
@@ -76,7 +77,7 @@ const router = createRouter({
   routes
 })
 
-router.beforeEach((to) => {
+router.beforeEach(async (to) => {
   const cred = getCredential()
   if (!to.meta.public && !cred) {
     return { name: 'login', query: { redirect: to.fullPath } }
@@ -84,12 +85,31 @@ router.beforeEach((to) => {
   const auth = useAuthStore()
   // 已登录但未选身份，只能去选择页
   if (!to.meta.public && to.name !== 'select' && !auth.identity) {
-    return { name: 'select' }
+    return { name: 'select', query: to.fullPath !== '/' ? { redirect: to.fullPath } : {} }
   }
   // 角色鉴权：路径必须在当前身份可访问的模块内（公开页、选择系统/身份页、通知页除外）
   if (auth.identity && !to.meta.public && to.name !== 'select' && to.name !== 'notifications' && to.path !== '/') {
     const allowed = modulePrefixes(auth.identity).some((p) => to.path.startsWith(p))
     if (!allowed) {
+      const deepLink = to.query.taskId || to.query.documentId || to.query.exerciseId
+      if (deepLink) {
+        // 深链可能属于另一个身份：若账号确实有可用身份，先让用户切换；
+        // 若没有，明确说明原因，避免只弹一句“无权访问”。
+        try {
+          const payload = await authApi.options()
+          const options = payload?.options || []
+          const switchable = options.some((option) =>
+            modulePrefixes(option.identity).some((prefix) => to.path.startsWith(prefix)))
+          if (switchable) {
+            ElMessage.info('当前身份无权访问，请切换到有权限的身份')
+            return { path: '/select', query: { redirect: to.fullPath } }
+          }
+        } catch (e) {
+          // 读取身份列表失败时走下面的明确提示
+        }
+        ElMessage.warning('该链接需要其他身份，当前账号没有访问权限')
+        return { path: '/' }
+      }
       ElMessage.warning('当前身份无权访问该页面')
       return { path: '/' }
     }

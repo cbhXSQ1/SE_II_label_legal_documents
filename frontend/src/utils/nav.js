@@ -64,8 +64,8 @@ export function modulePrefixes(identity) {
   const map = {
     ADMIN: ['/admin'],
     TEACHING_ADMIN: ['/teaching-admin'],
-    TASK_MANAGER: ['/task', '/export'],
-    ANNOTATOR: ['/annotate', '/task/progress'],
+    TASK_MANAGER: ['/task', '/export', '/arbiter/review'],
+    ANNOTATOR: ['/annotate', '/task/progress', '/arbiter/review'],
     ARBITER: ['/arbiter', '/task/progress'],
     EXPERT: ['/expert'],
     TEACHER: ['/teacher'],

@@ -126,7 +126,7 @@ onMounted(load)
           <div class="quick-actions">
             <el-button type="primary" @click="$router.push('/admin/apply')">审批账号申请</el-button>
             <el-button @click="$router.push('/admin/accounts')">账号列表</el-button>
-            <el-button @click="$router.push('/admin/guide')">导入 / 管理指南</el-button>
+            <el-button @click="$router.push('/admin/guide')">指南管理</el-button>
             <el-button @click="$router.push('/admin/overview')">总体情况</el-button>
           </div>
         </WorkbenchPanel>

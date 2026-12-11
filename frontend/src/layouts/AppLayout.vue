@@ -1,5 +1,5 @@
 <script setup>
-import { computed } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { useAuthStore } from '@/store/auth'
@@ -10,9 +10,35 @@ const auth = useAuthStore()
 const router = useRouter()
 const route = useRoute()
 
+const SIDEBAR_KEY = 'seii.sidebarCollapsed'
+const storedSidebar = localStorage.getItem(SIDEBAR_KEY)
+const collapsed = ref(storedSidebar == null ? window.innerWidth <= 1100 : storedSidebar === '1')
+let narrowViewport = window.innerWidth <= 900
+
 const nav = computed(() => navFor(auth.identity))
 const activePath = computed(() => (route.path === '/' ? '/' : route.path))
 const avatarText = computed(() => String(auth.name || auth.identityName || '·').slice(0, 1))
+
+function toggleSidebar() {
+  collapsed.value = !collapsed.value
+  localStorage.setItem(SIDEBAR_KEY, collapsed.value ? '1' : '0')
+}
+function onResize() {
+  const nextNarrow = window.innerWidth <= 900
+  if (nextNarrow !== narrowViewport) {
+    narrowViewport = nextNarrow
+    collapsed.value = nextNarrow
+    localStorage.setItem(SIDEBAR_KEY, nextNarrow ? '1' : '0')
+  }
+}
+function onMenuSelect() {
+  if (window.innerWidth <= 900 && !collapsed.value) {
+    collapsed.value = true
+    localStorage.setItem(SIDEBAR_KEY, '1')
+  }
+}
+onMounted(() => window.addEventListener('resize', onResize))
+onBeforeUnmount(() => window.removeEventListener('resize', onResize))
 
 const ICONS = {
   账号申请: 'UserFilled', 账号列表: 'User', 标注指南: 'Document', 总体情况: 'DataAnalysis',
@@ -47,37 +73,57 @@ async function copyLink() {
 
 <template>
   <el-container class="h-100 shell">
-    <el-aside width="248px" class="aside">
+    <div v-if="!collapsed" class="sidebar-backdrop" @click="toggleSidebar" />
+    <el-aside :width="collapsed ? '76px' : '248px'" class="aside" :class="{ collapsed }">
       <div class="aside-inner">
         <div class="brand">
-          <div class="brand-mark">法</div>
-          <div class="brand-text">
+          <button class="brand-mark" type="button" :title="collapsed ? '展开侧栏' : '收起侧栏'" @click="toggleSidebar">法</button>
+          <div v-if="!collapsed" class="brand-text">
             <div class="brand-title">法律论证</div>
             <div class="brand-sub">标注与教学支持系统</div>
           </div>
+          <el-button v-if="!collapsed" text circle class="collapse-btn" title="收起侧栏" @click="toggleSidebar">
+            <el-icon><Fold /></el-icon>
+          </el-button>
         </div>
 
-        <div class="menu-label">导航</div>
-        <el-menu :default-active="activePath" router class="menu">
-          <el-menu-item v-for="item in nav" :key="item.path" :index="item.path" :title="item.title" :aria-label="item.title">
-            <el-icon><component :is="iconFor(item)" /></el-icon>
-            <span>{{ item.title }}</span>
-          </el-menu-item>
+        <div v-if="!collapsed" class="menu-label">导航</div>
+        <el-menu :default-active="activePath" router class="menu" @select="onMenuSelect">
+          <el-tooltip
+            v-for="item in nav"
+            :key="item.path"
+            :content="item.title"
+            placement="right"
+            :disabled="!collapsed"
+            :show-after="150"
+          >
+            <el-menu-item :index="item.path" :title="item.title" :aria-label="item.title">
+              <el-icon><component :is="iconFor(item)" /></el-icon>
+              <span>{{ item.title }}</span>
+            </el-menu-item>
+          </el-tooltip>
         </el-menu>
 
-        <div class="aside-foot">
-          <span class="foot-dot" />
-          <div class="foot-text">
-            <div class="foot-label">{{ auth.systemName }}</div>
-            <div class="foot-role">{{ auth.identityName }}</div>
+        <el-tooltip :content="`${auth.systemName} · ${auth.identityName}`" placement="right" :disabled="!collapsed">
+          <div class="aside-foot">
+            <span class="foot-dot" />
+            <div v-if="!collapsed" class="foot-text">
+              <div class="foot-label">{{ auth.systemName }}</div>
+              <div class="foot-role">{{ auth.identityName }}</div>
+            </div>
           </div>
-        </div>
+        </el-tooltip>
       </div>
     </el-aside>
 
     <el-container class="content">
       <el-header class="header">
         <div class="head-left">
+          <el-tooltip :content="collapsed ? '展开侧栏' : '收起侧栏'" placement="bottom">
+            <el-button text circle class="sidebar-toggle" :aria-label="collapsed ? '展开侧栏' : '收起侧栏'" @click="toggleSidebar">
+              <el-icon><Expand v-if="collapsed" /><Fold v-else /></el-icon>
+            </el-button>
+          </el-tooltip>
           <transition name="title" mode="out-in">
             <span class="page-title" :key="route.path">{{ route.meta.title || '工作台' }}</span>
           </transition>
@@ -85,7 +131,7 @@ async function copyLink() {
         </div>
         <div class="header-actions">
           <el-tooltip content="复制当前页链接" placement="bottom">
-            <el-button text circle class="link-btn" @click="copyLink">
+            <el-button text circle class="link-btn" aria-label="复制当前页链接" @click="copyLink">
               <el-icon><Link /></el-icon>
             </el-button>
           </el-tooltip>
@@ -120,7 +166,8 @@ async function copyLink() {
 <style scoped>
 .shell { background: var(--paper); }
 
-.aside { background: #151412; color: #fff; position: relative; overflow: hidden; }
+.aside { background: #151412; color: #fff; position: relative; overflow: hidden; transition: width var(--dur-slow) var(--ease-out); }
+.sidebar-backdrop { display: none; }
 .aside::before {
   content: "";
   position: absolute;
@@ -139,6 +186,9 @@ async function copyLink() {
   flex: none;
   display: grid;
   place-items: center;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
   border-radius: 11px;
   background: #f4f2ec;
   color: #151412;
@@ -153,6 +203,8 @@ async function copyLink() {
 .brand-text { min-width: 0; }
 .brand-title { font-family: var(--font-display); font-size: 17px; font-weight: 600; letter-spacing: .08em; color: #f7f4ed; }
 .brand-sub { margin-top: 2px; font-size: 11px; color: #8d887f; letter-spacing: .04em; white-space: nowrap; }
+.collapse-btn { margin-left: auto; color: #8d887f; width: 28px; height: 28px; transition: color var(--dur) ease, background var(--dur) ease; }
+.collapse-btn:hover { color: #fff; background: rgba(255, 255, 255, .08); }
 
 .menu-label { padding: 6px 26px 8px; font-size: 10px; letter-spacing: .18em; color: #6f6a62; }
 
@@ -191,6 +243,16 @@ async function copyLink() {
 .foot-label { font-size: 11px; color: #8d887f; }
 .foot-role { font-size: 13px; color: #f0ede6; font-weight: 500; }
 
+.aside.collapsed .brand { justify-content: center; padding: 20px 10px; }
+.aside.collapsed .brand-text,
+.aside.collapsed .menu-label,
+.aside.collapsed .collapse-btn { display: none; }
+.aside.collapsed .menu { padding: 0 8px; }
+.aside.collapsed .menu :deep(.el-menu-item) { justify-content: center; padding: 0 !important; }
+.aside.collapsed .menu :deep(.el-menu-item span) { display: none; }
+.aside.collapsed .menu :deep(.el-menu-item .el-icon) { margin: 0; }
+.aside.collapsed .aside-foot { justify-content: center; padding: 18px 8px 22px; }
+
 .content { min-width: 0; }
 
 .header {
@@ -208,6 +270,8 @@ async function copyLink() {
   z-index: 20;
 }
 .head-left { display: flex; align-items: baseline; gap: 12px; min-width: 0; }
+.sidebar-toggle { color: var(--muted); width: 32px; height: 32px; margin-right: 2px; transition: color var(--dur) ease, background var(--dur) ease, transform var(--dur) var(--ease-out); }
+.sidebar-toggle:hover { color: var(--ink); background: #efe9df; transform: translateX(-1px); }
 .page-title { font-family: var(--font-display); font-size: 20px; font-weight: 600; letter-spacing: .03em; color: var(--ink); white-space: nowrap; }
 .crumb { font-size: 12px; color: var(--faint); letter-spacing: .03em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
@@ -245,17 +309,13 @@ async function copyLink() {
 .main { background: var(--paper); padding: 26px 30px 40px; overflow: auto; }
 
 @media (max-width: 1200px) {
-  .aside { width: 76px !important; }
-  .brand { justify-content: center; padding: 20px 10px; }
-  .brand-mark { width: 36px; height: 36px; font-size: 20px; }
-  .brand-text, .menu-label, .aside-foot { display: none; }
-  .menu { padding: 0 8px; }
-  .menu :deep(.el-menu-item) { justify-content: center; padding: 0 !important; }
-  .menu :deep(.el-menu-item span) { display: none; }
-  .menu :deep(.el-menu-item .el-icon) { margin: 0; }
   .header { padding: 0 18px; }
   .crumb { display: none; }
   .main { padding: 20px 18px 32px; }
+}
+@media (max-width: 900px) {
+  .aside:not(.collapsed) { position: fixed; left: 0; top: 0; bottom: 0; z-index: 50; box-shadow: 0 24px 60px rgba(0, 0, 0, .36); }
+  .sidebar-backdrop { display: block; position: fixed; inset: 0; z-index: 45; background: rgba(21, 20, 18, .38); backdrop-filter: blur(2px); animation: fade-in var(--dur) ease both; }
 }
 @media (max-width: 560px) {
   .page-title { font-size: 17px; }

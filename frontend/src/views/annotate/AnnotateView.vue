@@ -929,7 +929,7 @@ async function onConfirmGuide() {
       </el-table-column>
       <el-table-column label="操作" width="120">
         <template #default="{ row }">
-          <el-button size="small" @click="router.push({ path: '/task/progress', query: { taskId: row.id } })">查看</el-button>
+          <el-button size="small" @click="router.push({ path: '/task/progress', query: { taskId: row.id } })">查看进度</el-button>
         </template>
       </el-table-column>
     </el-table>
