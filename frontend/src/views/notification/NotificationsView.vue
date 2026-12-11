@@ -41,6 +41,12 @@ function openNotificationLink(content) {
   if (link) router.push(link)
 }
 
+// 旧版专家回复通知没有“定位：”链接，仍给一个可达的裁定入口。
+async function openExpertInbox(item) {
+  await onMarkOne(item)
+  router.push('/arbiter/decide')
+}
+
 async function load() {
   loading.value = true
   loadFailed.value = false
@@ -189,6 +195,16 @@ onMounted(() => {
             @click="openNotificationLink(item.content)"
           >
             去处理
+          </el-button>
+          <el-button
+            v-else-if="item.type === 'EXPERT_REPLY'"
+            class="link-btn"
+            size="small"
+            text
+            type="primary"
+            @click="openExpertInbox(item)"
+          >
+            去裁定
           </el-button>
         </div>
         <el-button

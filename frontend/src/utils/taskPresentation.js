@@ -232,7 +232,7 @@ function entryOf(task, identity, roundType, documents) {
         query
       }
     }
-    if (task.status === 'CONFIRMED') return { label: ACTION_LABELS.final, path: '/task/progress', query: { taskId: task.id } }
+    if (task.status === 'CONFIRMED') return { label: ACTION_LABELS.final, path: '/annotate', query }
     return { label: ACTION_LABELS.progress, path: '/task/progress', query: { taskId: task.id } }
   }
   if (identity === 'ARBITER') {
@@ -348,7 +348,7 @@ export function nextStepOf(task, identity = '') {
       return { text: '本轮已提交，等待其他标注员或仲裁员处理', actionLabel: ACTION_LABELS.submissionReadOnly, path: '/annotate', query }
     }
     if (status === 'CONFIRMED') {
-      return { text: '任务已确认，可查看最终版本', actionLabel: ACTION_LABELS.final, path: '/task/progress', query: { taskId: task.id } }
+      return { text: '任务已确认，可查看最终版本', actionLabel: ACTION_LABELS.final, path: '/annotate', query }
     }
     if (['CUTTING_PENDING', 'STRUCTURED_PENDING'].includes(status)) {
       return { text: '本轮已提交，等待仲裁员处理，当前只读', actionLabel: ACTION_LABELS.submissionReadOnly, path: '/annotate', query }

@@ -105,8 +105,8 @@ onMounted(load)
               meta: `${row.documentText} · 指南 ${row.guide || '—'}`,
               tag: { text: '已确认', type: 'success' },
               actionLabel: '查看最终版本',
-              to: '/task/progress',
-              query: { taskId: row.id }
+              to: '/annotate',
+              query: { taskId: row.id, documentId: row.documents?.[0]?.id }
             }))"
           />
         </WorkbenchPanel>

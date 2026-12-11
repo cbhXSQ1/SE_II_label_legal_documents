@@ -182,7 +182,7 @@ describe('taskPresentation', () => {
     expect(managerConfirmed.path).toBe('/export')
 
     const annotatorConfirmed = nextStepOf({ ...baseTask, status: 'CONFIRMED' }, 'ANNOTATOR')
-    expect(annotatorConfirmed.path).toBe('/task/progress')
+    expect(annotatorConfirmed.path).toBe('/annotate')
 
     // 未知身份退化为查看进度，不返回空入口
     const fallback = nextStepOf({ ...baseTask, status: 'PUBLISHED' }, 'UNKNOWN')

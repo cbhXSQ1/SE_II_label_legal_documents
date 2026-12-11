@@ -65,8 +65,8 @@ export function modulePrefixes(identity) {
     ADMIN: ['/admin'],
     TEACHING_ADMIN: ['/teaching-admin'],
     TASK_MANAGER: ['/task', '/export'],
-    ANNOTATOR: ['/annotate'],
-    ARBITER: ['/arbiter'],
+    ANNOTATOR: ['/annotate', '/task'],
+    ARBITER: ['/arbiter', '/task'],
     EXPERT: ['/expert'],
     TEACHER: ['/teacher'],
     STUDENT: ['/student']

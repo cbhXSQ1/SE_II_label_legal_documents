@@ -492,7 +492,7 @@ public class JdbcTeachingRepository implements TeachingRepository {
     public List<PointScoreRow> findPointScoreRows(String studentId, String classId, String exerciseId,
             LocalDateTime from, LocalDateTime to) {
         return jdbc.query("""
-                SELECT p.point_id, i.score, a.status, a.submitted_at
+                SELECT p.point_id, a.score, a.status, a.submitted_at
                 FROM exercise_answer_item i
                 JOIN exercise_answer a ON a.answer_id=i.answer_id
                 JOIN exercise e ON e.exercise_id=a.exercise_id

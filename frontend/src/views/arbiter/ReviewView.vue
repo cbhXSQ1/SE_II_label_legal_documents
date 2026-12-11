@@ -5,7 +5,6 @@ import { ElMessage } from 'element-plus'
 import { taskApi, annotationApi, adjudicationApi } from '@/api'
 import ArgumentDiagram from '@/components/ArgumentDiagram.vue'
 import { normalizeGuideContent } from '@/utils/guide'
-import { matchesDocument } from '@/utils/tasks'
 import { presentTasks } from '@/utils/taskPresentation'
 import { fmtDateTime } from '@/utils/format'
 
@@ -15,6 +14,21 @@ const taskId = computed(() => route.query.taskId || '')
 const documentId = computed(() => route.query.documentId || '')
 const needsPicker = computed(() => !taskId.value && !documentId.value)
 const hasPartialParams = computed(() => !!taskId.value !== !!documentId.value)
+
+function documentsOfTask(task) {
+  const list = Array.isArray(task?.documents) ? task.documents : []
+  const ids = list.map((doc) => (typeof doc === 'string' ? doc : (doc?.id || doc?.documentId))).filter(Boolean)
+  if (ids.length) return ids
+  if (Array.isArray(task?.documentIds) && task.documentIds.length) return task.documentIds.filter(Boolean)
+  return task?.documentId ? [task.documentId] : []
+}
+function firstDocumentId(task) {
+  return documentsOfTask(task)[0] || ''
+}
+function taskHasDocument(task, id) {
+  const ids = documentsOfTask(task)
+  return ids.length === 0 || ids.includes(id)
+}
 
 const pickerTasks = ref([])
 const showPickerHistory = ref(false)
@@ -199,8 +213,25 @@ async function load() {
     try { pickerTasks.value = (await taskApi.myTasks()).tasks || [] } catch (e) { pickerTasks.value = [] } finally { loading.value = false }
     return
   }
+  if (taskId.value && !documentId.value) {
+    loading.value = true
+    try {
+      const task = await taskApi.detail(taskId.value, { silent: true })
+      const docId = firstDocumentId(task)
+      if (docId) {
+        router.replace({ query: { ...route.query, documentId: docId } })
+        return
+      }
+      invalid('任务没有可用的文书')
+    } catch (e) {
+      invalid('任务不存在或无权访问')
+    } finally {
+      loading.value = false
+    }
+    return
+  }
   if (hasPartialParams.value) {
-    invalid('任务/文书不存在或缺少参数')
+    invalid('缺少任务参数')
     return
   }
 
@@ -209,12 +240,17 @@ async function load() {
   try {
     task = await taskApi.detail(taskId.value)
   } catch (e) {
-    invalid('任务/文书不存在或缺少参数')
+    invalid('任务不存在或无权访问')
     loading.value = false
     return
   }
-  if (!task || task.id !== taskId.value || !matchesDocument(task, documentId.value)) {
-    invalid('任务/文书不存在或缺少参数')
+  if (!task || task.id !== taskId.value) {
+    invalid('任务不存在或无权访问')
+    loading.value = false
+    return
+  }
+  if (!taskHasDocument(task, documentId.value)) {
+    invalid('文书不存在或不属于该任务')
     loading.value = false
     return
   }

@@ -1,5 +1,6 @@
 <script setup>
 import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
+import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { notificationApi } from '@/api'
 import {
@@ -19,6 +20,8 @@ const loading = ref(false)
 const countLoading = ref(false)
 const markingAll = ref(false)
 const loadFailed = ref(false)
+const router = useRouter()
+const LINK_PATTERN = /定位：(\/arbiter\/decide\?[^\s]+)/
 
 let timer = null
 
@@ -71,6 +74,21 @@ async function onMarkOne(item) {
     window.dispatchEvent(new Event('notifications-updated'))
   } catch (e) {
     /* 错误提示已由请求层统一处理 */
+  }
+}
+
+// 专家回复通知优先跳到冲突定位；旧通知没有定位链接时退回裁定选择页。
+async function onOpen(item) {
+  await onMarkOne(item)
+  const matched = LINK_PATTERN.exec(String(item?.content || ''))
+  if (matched) {
+    visible.value = false
+    router.push(matched[1])
+    return
+  }
+  if (item?.type === 'EXPERT_REPLY') {
+    visible.value = false
+    router.push('/arbiter/decide')
   }
 }
 
@@ -152,8 +170,8 @@ onBeforeUnmount(() => {
           :class="{ unread: !item.read }"
           role="button"
           tabindex="0"
-          @click="onMarkOne(item)"
-          @keyup.enter="onMarkOne(item)"
+          @click="onOpen(item)"
+          @keyup.enter="onOpen(item)"
         >
           <div class="noti-content">{{ item.content }}</div>
           <div class="noti-meta">

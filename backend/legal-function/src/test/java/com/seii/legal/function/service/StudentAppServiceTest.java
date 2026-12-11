@@ -214,7 +214,7 @@ class StudentAppServiceTest {
 
     @Test
     void submitScoresEachQuestionAveragesAndSavesDifferences() {
-        teaching.exercise = exercise("e1", "c1", now.plusDays(1), "已发布");
+        teaching.exercise = exercise("e1", "c1", now.plusDays(1), "已发布", true);
         teaching.questionPool = List.of(question("q1"), question("q2"));
         teachingRule.scores.put("80", new TeachingRule.Score(80,
                 List.of(new DifferenceItem("标签选择", "P1", "SF", "GF", "注意"))));
@@ -328,6 +328,7 @@ class StudentAppServiceTest {
     @Test
     void answerDetailReturnsDifferencesAndTeacherFeedback() {
         identity.scope = DataScope.OWN_ANSWERS;
+        teaching.exercise = exercise("e1", "c1", now.plusDays(1), "已发布", true);
         teaching.answers.put("a1", answer("a1", "e1", "u1", 80, "已提交", now));
         teaching.differences.put("a1", List.of(new DifferenceItem("标签选择", "P1", "SF", "GF", "注意")));
         teaching.teacherFeedback.put("a1", new TeacherFeedback("a1", "t1", "继续努力", now));
@@ -339,6 +340,25 @@ class StudentAppServiceTest {
         assertNotNull(result.data().teacherFeedback());
         assertEquals("继续努力", result.data().teacherFeedback().content());
         assertTrue(result.data().systemFeedback().contains("差异"));
+    }
+
+    @Test
+    void answerDetailHidesDifferencesUntilAnswersPublished() {
+        identity.scope = DataScope.OWN_ANSWERS;
+        teaching.exercise = exercise("e1", "c1", now.plusDays(1), "已发布");
+        teaching.answers.put("a1", answer("a1", "e1", "u1", 80, "已提交", now));
+        teaching.questionPool = List.of(question("q1"));
+        teaching.differences.put("a1", List.of(new DifferenceItem("标签选择", "P1", "SF", "GF", "注意")));
+        teaching.answerItems.put("a1", List.of(new AnswerItem("i1", "a1", "q1", "B",
+                0.0, List.of(new DifferenceItem("标签选择", "P1", "SF", "GF", "注意")))));
+
+        AppResult<AnswerDetailView> result = service.answerDetail("cred", "a1");
+
+        assertTrue(result.success());
+        assertTrue(result.data().differences().isEmpty());
+        assertEquals("标准答案发布后可查看差异", result.data().systemFeedback());
+        assertTrue(result.data().items().get(0).differences().isEmpty());
+        assertNull(result.data().items().get(0).standardAnswer());
     }
 
     @Test
@@ -595,7 +615,7 @@ class StudentAppServiceTest {
     void answerDetailReturnsStructuredDifferenceFields() {
         identity.scope = DataScope.OWN_ANSWERS;
         teaching.answers.put("a1", answer("a1", "e1", "u1", 80, "已提交", now));
-        teaching.exercise = exercise("e1", "c1", now.plusDays(1), "已发布");
+        teaching.exercise = exercise("e1", "c1", now.plusDays(1), "已发布", true);
         teaching.questionPool = List.of(question("q1"));
         teaching.answerItems.put("a1", List.of(new AnswerItem("i1", "a1", "q1", "B",
                 0.0, List.of(new DifferenceItem("选项", "第1题", "A", "B", "选项不一致", 0, 1)))));
@@ -637,8 +657,13 @@ class StudentAppServiceTest {
     }
 
     private Exercise exercise(String id, String classId, LocalDateTime deadline, String status) {
+        return exercise(id, classId, deadline, status, false);
+    }
+
+    private Exercise exercise(String id, String classId, LocalDateTime deadline, String status,
+            boolean answersPublished) {
         return new Exercise(id, classId, "t1", "练习" + id, List.of("q1", "q2"), deadline, status,
-                now.minusDays(1), "练习说明", true, "v1.2", now.minusDays(1));
+                now.minusDays(1), "练习说明", true, "v1.2", now.minusDays(1), answersPublished);
     }
 
     private Question question(String id) {

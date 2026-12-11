@@ -59,7 +59,7 @@ async function copyLink() {
 
         <div class="menu-label">导航</div>
         <el-menu :default-active="activePath" router class="menu">
-          <el-menu-item v-for="item in nav" :key="item.path" :index="item.path">
+          <el-menu-item v-for="item in nav" :key="item.path" :index="item.path" :title="item.title" :aria-label="item.title">
             <el-icon><component :is="iconFor(item)" /></el-icon>
             <span>{{ item.title }}</span>
           </el-menu-item>

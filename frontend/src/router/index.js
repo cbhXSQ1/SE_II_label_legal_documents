@@ -1,4 +1,5 @@
 import { createRouter, createWebHistory } from 'vue-router'
+import { ElMessage } from 'element-plus'
 import { getCredential } from '@/utils/session'
 import { useAuthStore } from '@/store/auth'
 import { modulePrefixes } from '@/utils/nav'
@@ -88,7 +89,10 @@ router.beforeEach((to) => {
   // 角色鉴权：路径必须在当前身份可访问的模块内（公开页、选择系统/身份页、通知页除外）
   if (auth.identity && !to.meta.public && to.name !== 'select' && to.name !== 'notifications' && to.path !== '/') {
     const allowed = modulePrefixes(auth.identity).some((p) => to.path.startsWith(p))
-    if (!allowed) return { path: '/' }
+    if (!allowed) {
+      ElMessage.warning('当前身份无权访问该页面')
+      return { path: '/' }
+    }
   }
   return true
 })

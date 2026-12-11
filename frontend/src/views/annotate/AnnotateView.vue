@@ -310,18 +310,25 @@ async function load() {
     return
   }
   if (missingDocument.value) {
-    // 多文书任务只带 taskId 时，自动补上任务下第一篇文书
+    // 多文书任务只带 taskId 时，自动补上任务下第一篇文书；任务不存在/已撤回则明确报错。
     loading.value = true
     try {
       const taskRes = await taskApi.detail(taskId.value, { silent: true }).catch(() => null)
-      if (taskRes) {
-        taskInfo.value = taskRes
-        const first = documentOptions.value[0]?.id
-        if (first) {
-          router.replace({ query: { ...route.query, documentId: first } })
-          return
-        }
+      if (!taskRes) {
+        failLoad('任务不存在或无权访问，请重新选择')
+        return
       }
+      if (taskRes.status === 'WITHDRAWN') {
+        failLoad('任务已撤回，无法继续标注')
+        return
+      }
+      taskInfo.value = taskRes
+      const first = documentOptions.value[0]?.id
+      if (first) {
+        router.replace({ query: { ...route.query, documentId: first } })
+        return
+      }
+      failLoad('任务没有可用的文书，请重新选择')
     } finally {
       loading.value = false
     }
@@ -343,6 +350,11 @@ async function load() {
       return
     }
     taskInfo.value = taskRes
+    if (taskRes.status === 'WITHDRAWN') {
+      resetWorkbenchContent()
+      failLoad('任务已撤回，无法继续标注')
+      return
+    }
 
     let docRes = null
     try {
@@ -923,16 +935,16 @@ async function onConfirmGuide() {
     </el-table>
   </div>
 
-  <!-- 缺少文书 -->
-  <div v-else-if="missingDocument" class="page-card">
-    <el-empty description="请选择文书">
+  <!-- 任务/文书不存在或无权访问 -->
+  <div v-else-if="loadError" class="page-card">
+    <el-empty :description="loadError">
       <el-button type="primary" @click="goPicker">返回任务列表</el-button>
     </el-empty>
   </div>
 
-  <!-- 任务/文书不存在或无权访问 -->
-  <div v-else-if="loadError" class="page-card">
-    <el-empty :description="loadError">
+  <!-- 缺少文书 -->
+  <div v-else-if="missingDocument" class="page-card">
+    <el-empty description="请选择文书">
       <el-button type="primary" @click="goPicker">返回任务列表</el-button>
     </el-empty>
   </div>
@@ -1031,20 +1043,24 @@ async function onConfirmGuide() {
             <div class="tab-tip">先标非命题要素或「命题」，标为命题的段落再选择命题类型与子类型。</div>
             <div class="seg-list scroll" style="max-height: 62vh;">
               <div v-for="s in segments" :key="s.id" class="elem-row">
-                <span class="seg-id">{{ s.id }}</span>
-                <span class="seg-text">{{ s.text }}</span>
-                <el-select :model-value="baseType(s.type)" placeholder="类型" size="small" style="width: 120px;" :disabled="!canEdit" @change="(v) => onBaseChange(s, v)">
-                  <el-option-group label="非命题要素">
-                    <el-option v-for="t in nonPropOptions" :key="t.code" :label="t.code + ' ' + t.name" :value="t.code" />
-                  </el-option-group>
-                  <el-option-group label="命题要素">
-                    <el-option v-for="t in propOptions" :key="t.code" :label="t.code + ' ' + t.name" :value="t.code" />
-                  </el-option-group>
-                </el-select>
-                <el-select v-if="subtypeOptions(s.type).length" :model-value="s.type" size="small" style="width: 180px;" :disabled="!canEdit"
-                           @change="(v) => { if (canEdit) s.type = v }">
-                  <el-option v-for="st in subtypeOptions(s.type)" :key="st.code" :label="st.code + ' ' + st.name" :value="st.code" />
-                </el-select>
+                <div class="elem-main">
+                  <span class="seg-id">{{ s.id }}</span>
+                  <span class="seg-text">{{ s.text }}</span>
+                </div>
+                <div class="elem-controls">
+                  <el-select :model-value="baseType(s.type)" placeholder="类型" size="small" style="min-width: 120px;" :disabled="!canEdit" @change="(v) => onBaseChange(s, v)">
+                    <el-option-group label="非命题要素">
+                      <el-option v-for="t in nonPropOptions" :key="t.code" :label="t.code + ' ' + t.name" :value="t.code" />
+                    </el-option-group>
+                    <el-option-group label="命题要素">
+                      <el-option v-for="t in propOptions" :key="t.code" :label="t.code + ' ' + t.name" :value="t.code" />
+                    </el-option-group>
+                  </el-select>
+                  <el-select v-if="subtypeOptions(s.type).length" :model-value="s.type" size="small" style="min-width: 150px;" :disabled="!canEdit"
+                             @change="(v) => { if (canEdit) s.type = v }">
+                    <el-option v-for="st in subtypeOptions(s.type)" :key="st.code" :label="st.code + ' ' + st.name" :value="st.code" />
+                  </el-select>
+                </div>
               </div>
             </div>
           </el-tab-pane>
@@ -1150,7 +1166,7 @@ async function onConfirmGuide() {
 .due-extra { color: var(--faint); font-size: 12px; margin-top: 2px; }
 .due-extra.overdue { color: #f56c6c; }
 .history-toggle { display: flex; align-items: center; gap: 8px; margin: 14px 0 8px; color: var(--muted); font-size: 13px; }
-.three-col { flex: 1; display: grid; grid-template-columns: 300px 1fr 1.1fr; gap: 12px; min-height: 0; }
+.three-col { flex: 1; display: grid; grid-template-columns: 280px minmax(360px, 1fr) minmax(320px, 1.05fr); gap: 12px; min-height: 0; }
 .three-col.two-col { grid-template-columns: 300px minmax(0, 1fr); }
 .col { background: #fff; border-radius: 8px; padding: 12px; overflow: hidden; display: flex; flex-direction: column; min-width: 0; }
 .seg-title { font-weight: 600; margin: 10px 0 8px; }
@@ -1161,6 +1177,11 @@ async function onConfirmGuide() {
 .seg-row { border-bottom: 1px dashed #f0f0f0; }
 .cut-row { cursor: pointer; border-bottom: 1px solid #f0f0f0; }
 .cut-row.selected { background: #e8ddcb; }
+.elem-row { flex-direction: column; align-items: stretch; gap: 6px; padding: 9px 6px; border-bottom: 1px solid #f0f0f0; }
+.elem-main { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
+.elem-main .seg-text { flex: 1; min-width: 0; }
+.elem-controls { display: flex; flex-wrap: wrap; gap: 8px; padding-left: 40px; }
+.elem-controls :deep(.el-select) { flex: 1 1 120px; max-width: 240px; }
 .elem-row { border-bottom: 1px solid #f0f0f0; }
 .seg-id { font-weight: 700; color: var(--ink); min-width: 32px; }
 .untag { color: #b6afa4; font-size: 12px; }

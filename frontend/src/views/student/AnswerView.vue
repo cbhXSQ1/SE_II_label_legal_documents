@@ -414,9 +414,11 @@ onBeforeUnmount(() => {
         </el-tag>
       </div>
     </template>
-    <el-empty v-if="!exercise" :description="emptyDescription" />
+    <el-empty v-if="!exercise" :description="emptyDescription">
+      <el-button type="primary" @click="router.push('/student/exercises')">去练习任务列表</el-button>
+    </el-empty>
     <div v-else-if="submitted">
-      <el-result icon="success" title="已提交" :sub-title="`得分 ${scoreText(submittedResult.score)} · ${submittedResult.statusLabel}`">
+      <el-result icon="success" title="已提交" :sub-title="`${submittedResult.statusCode === 'GRADED' ? '教师评分' : '得分'} ${scoreText(submittedResult.score)} · ${submittedResult.statusLabel}`">
         <template #extra>
           <el-button v-if="exercise.allowRedo && !overdue" type="primary" @click="startRedo">再次作答</el-button>
           <el-button @click="goExercises">返回练习列表</el-button>
@@ -426,12 +428,13 @@ onBeforeUnmount(() => {
         <span><b>系统反馈：</b>{{ submittedResult.systemFeedback || '—' }}</span>
         <span><b>教师反馈：</b>{{ submittedResult.teacherFeedback?.content || submittedResult.teacherFeedback?.text || '教师还没有填写反馈' }}</span>
         <span><b>本次用时：</b>{{ durationText(submittedResult.answerDurationSeconds) }}</span>
+        <span v-if="submittedResult.statusCode === 'GRADED'" class="score-note">逐题分数为自动比对结果，最终得分以教师评分为准。</span>
       </div>
       <div v-for="(item, index) in submittedResult.items || []" :key="item.questionId || index" class="question-block">
         <div class="question-head">
           <span class="question-title">{{ index + 1 }}. {{ item.stem || item.questionId }}</span>
           <el-tag v-if="item.type" size="small" type="info">{{ item.type }}</el-tag>
-          <span class="question-score">得分：{{ scoreText(item.score) }}</span>
+          <span class="question-score">自动比对：{{ scoreText(item.score) }} 分</span>
         </div>
         <div class="question-line"><b>本次作答：</b>{{ answerText(item.answer) }}</div>
         <div class="question-line">
@@ -450,7 +453,7 @@ onBeforeUnmount(() => {
           <el-table-column prop="student" label="学生" min-width="140" />
           <el-table-column prop="note" label="说明" min-width="160" />
         </el-table>
-        <div v-else class="no-diff">无差异</div>
+        <div v-else class="no-diff">{{ item.standardAnswer ? '无差异' : '标准答案发布后可查看差异' }}</div>
       </div>
     </div>
     <div v-else>
@@ -567,6 +570,7 @@ onBeforeUnmount(() => {
 .question-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 8px; }
 .question-title { font-weight: 600; }
 .question-score { margin-left: auto; color: var(--muted); }
+.score-note { color: var(--faint); font-size: 12px; }
 .question-line { margin-bottom: 6px; color: var(--ink-2); white-space: pre-wrap; word-break: break-word; }
 .diff-table { margin-top: 6px; }
 .no-diff { color: var(--faint); font-size: 12px; }

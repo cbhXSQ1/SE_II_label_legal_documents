@@ -338,7 +338,6 @@ public class StudentAppService {
             List<AnswerItem> items = new ArrayList<>();
             String status = TeachingStatus.ANSWER_SUBMITTED;
             Double average = null;
-            String systemFeedback;
             try {
                 for (Question question : questions) {
                     String answerContent = answerContents.getOrDefault(question.questionId(), "");
@@ -353,10 +352,8 @@ public class StudentAppService {
                             total, itemDifferences, question.version()));
                 }
                 average = TeachingStatus.round1(teachingRule.average(scores));
-                systemFeedback = systemFeedback(differences);
             } catch (RuntimeException exception) {
                 status = TeachingStatus.ANSWER_PENDING_REVIEW;
-                systemFeedback = "自动比对失败，待教师批改";
                 items.clear();
                 for (Question question : questions) {
                     items.add(new AnswerItem(null, null, question.questionId(),
@@ -406,8 +403,8 @@ public class StudentAppService {
                     status,
                     answerStatus.code(),
                     answerStatus.label(),
-                    toDifferenceViews(differences),
-                    systemFeedback,
+                    toDifferenceViews(differences, showStandard),
+                    systemFeedback(answerStatus, differences, showStandard),
                     List.copyOf(itemViews),
                     duration));
         });
@@ -463,9 +460,9 @@ public class StudentAppService {
                     status.code(),
                     status.label(),
                     List.copyOf(items),
-                    toDifferenceViews(differences),
+                    toDifferenceViews(differences, showStandard),
                     // 系统反馈只根据自动比对结果（差异）生成，不读取教师反馈内容。
-                    systemFeedback(status, differences),
+                    systemFeedback(status, differences, showStandard),
                     teacherFeedback,
                     timing,
                     timing == null ? 0L : Math.max(0, timing.durationSeconds()));
@@ -796,7 +793,7 @@ public class StudentAppService {
                     question == null ? null : question.stem(),
                     item.answer(),
                     scored ? item.score() : null,
-                    toDifferenceViews(item.differences()),
+                    showStandard ? toDifferenceViews(item.differences()) : List.of(),
                     showStandard ? standard : null,
                     item.questionVersion(),
                     question == null ? null : question.documentId(),
@@ -826,6 +823,11 @@ public class StudentAppService {
                     difference.endOffset()));
         }
         return views;
+    }
+
+    /** 标准答案未发布时，差异列表整体不返回，避免 standardValue / 一致度提前泄露。 */
+    private List<DifferenceItemView> toDifferenceViews(List<DifferenceItem> differences, boolean showStandard) {
+        return showStandard ? toDifferenceViews(differences) : List.of();
     }
 
     private Map<String, String> answerContents(List<AnswerDraftItem> answers) {
@@ -877,6 +879,17 @@ public class StudentAppService {
     private String systemFeedback(TeachingStatus.Status answerStatus, List<DifferenceItem> differences) {
         if (TeachingStatus.ANSWER_PENDING_REVIEW.equals(answerStatus.code())) {
             return "自动比对失败，待教师批改";
+        }
+        return systemFeedback(differences);
+    }
+
+    /** 答案未发布时只告诉学生“发布后可看差异”，不返回差异数量或标准值。 */
+    private String systemFeedback(TeachingStatus.Status answerStatus, List<DifferenceItem> differences, boolean showStandard) {
+        if (TeachingStatus.ANSWER_PENDING_REVIEW.equals(answerStatus.code())) {
+            return "自动比对失败，待教师批改";
+        }
+        if (!showStandard) {
+            return "标准答案发布后可查看差异";
         }
         return systemFeedback(differences);
     }

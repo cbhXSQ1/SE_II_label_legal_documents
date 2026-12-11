@@ -1,6 +1,7 @@
 <script setup>
 import { ref, computed, onMounted } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
+import { ElMessage } from 'element-plus'
 import { useAuthStore } from '@/store/auth'
 import { authApi } from '@/api'
 import { SYSTEMS } from '@/utils/dict'
@@ -29,6 +30,10 @@ async function enter(system, identity) {
 }
 
 onMounted(async () => {
+  if (sessionStorage.getItem('seii.sessionChanged')) {
+    sessionStorage.removeItem('seii.sessionChanged')
+    ElMessage.warning('身份已在其他标签页变更，请重新选择工作区')
+  }
   try {
     data.value = await authApi.options()
   } catch (e) {
