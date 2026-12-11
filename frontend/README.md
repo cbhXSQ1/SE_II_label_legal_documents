@@ -47,7 +47,15 @@ npm run dev          # http://localhost:5173
 
 ## Mock 开关
 
-`.env` 里 `VITE_USE_MOCK=true` 使用内置 Mock；后端就绪后改为 `false`，请求走 `/app` 代理到 `http://localhost:8080`（见 `vite.config.js`）。
+默认连接真实后端：`.env` 为 `VITE_USE_MOCK=false`，`npm run dev` 的 `/app` 请求代理到 `http://localhost:8080`（见 `vite.config.js`）。
+
+离线演示/前端单测需要 Mock 时，显式运行：
+
+```bash
+npm run dev:mock   # 加载 .env.mock，VITE_USE_MOCK=true
+```
+
+Mock 模式下登录页和顶栏会显示“Mock 演示数据”提示，避免把演示结论误当成真实联调结果。真实测试请使用 `npm run dev` + 真实 MySQL。
 
 ## 与后端契约
 
