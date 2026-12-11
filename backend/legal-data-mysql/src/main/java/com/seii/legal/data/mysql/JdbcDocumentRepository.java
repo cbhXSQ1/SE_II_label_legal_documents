@@ -1,13 +1,16 @@
 package com.seii.legal.data.mysql;
 
 import com.seii.legal.common.enums.SystemType;
+import com.seii.legal.common.enums.TaskStatus;
 import com.seii.legal.common.page.PageResult;
+import com.seii.legal.data.entity.AnnotationTask;
 import com.seii.legal.data.entity.CaseInfo;
 import com.seii.legal.data.entity.Document;
 import com.seii.legal.data.repository.DataConflictException;
 import com.seii.legal.data.repository.DocumentRepository;
 import com.seii.legal.data.repository.DuplicateDocumentException;
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.Optional;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -34,6 +37,17 @@ public class JdbcDocumentRepository implements DocumentRepository {
             rs.getString("storage_no"), rs.getString("related_laws"), rs.getString("judge_points"),
             rs.getString("judge_gist"), rs.getBoolean("auto_parsed"), rs.getBoolean("manual_edited"),
             rs.getString("operator_id"), rs.getObject("updated_at", LocalDateTime.class));
+
+    private static final RowMapper<AnnotationTask> ANNOTATION_TASK = (rs, index) -> new AnnotationTask(
+            rs.getString("task_id"), SystemType.valueOf(rs.getString("source_system")),
+            rs.getString("name"), rs.getString("description"),
+            rs.getObject("deadline", LocalDateTime.class), rs.getString("guide_version"),
+            JsonLists.decode(rs.getString("document_ids"), JsonLists.STRINGS),
+            JsonLists.decode(rs.getString("annotator_ids"), JsonLists.STRINGS),
+            rs.getString("arbiter_id"), TaskStatus.valueOf(rs.getString("status")),
+            rs.getBoolean("draft_allowed"), rs.getString("publisher_id"),
+            rs.getObject("published_at", LocalDateTime.class), rs.getString("withdraw_reason"),
+            TaskWorkflowJson.decode(rs.getString("workflow")));
 
     private final JdbcTemplate jdbc;
 
@@ -187,5 +201,25 @@ public class JdbcDocumentRepository implements DocumentRepository {
         jdbc.update("DELETE FROM document_range_log WHERE document_id = ?", documentId);
         jdbc.update("DELETE FROM document_case WHERE document_id = ?", documentId);
         jdbc.update("DELETE FROM legal_document WHERE document_id = ?", documentId);
+    }
+
+    @Override
+    public List<AnnotationTask> findReferencingTasks(String documentId) {
+        return jdbc.query("""
+                SELECT * FROM annotation_task
+                WHERE JSON_CONTAINS(document_ids, JSON_QUOTE(?))
+                """, ANNOTATION_TASK, documentId);
+    }
+
+    @Override
+    public boolean isTeachingDocumentOwnedBy(String documentId, String teacherId) {
+        Boolean owned = jdbc.queryForObject("""
+                SELECT EXISTS(
+                    SELECT 1 FROM teaching_question q
+                    JOIN teaching_class c ON c.class_id = q.class_id
+                    WHERE q.document_id = ? AND c.teacher_id = ?
+                )
+                """, Boolean.class, documentId, teacherId);
+        return Boolean.TRUE.equals(owned);
     }
 }

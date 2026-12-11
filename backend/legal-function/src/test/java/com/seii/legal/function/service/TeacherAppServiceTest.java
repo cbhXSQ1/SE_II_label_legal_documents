@@ -52,6 +52,8 @@ import com.seii.legal.function.dto.teacher.QuestionCommand;
 import com.seii.legal.function.dto.teacher.QuestionDeleteCommand;
 import com.seii.legal.function.dto.teacher.QuestionResult;
 import com.seii.legal.function.dto.teacher.QuestionUsageView;
+import com.seii.legal.function.dto.teacher.ScoreCommand;
+import com.seii.legal.function.dto.teacher.ScoreItem;
 import com.seii.legal.function.dto.teacher.TargetedView;
 import com.seii.legal.function.dto.teacher.TeacherAnswerItem;
 import com.seii.legal.function.dto.teacher.TeacherExerciseView;
@@ -585,6 +587,44 @@ class TeacherAppServiceTest {
 
         assertFalse(result.success());
         assertEquals("只能评价自己班级的作答", result.message());
+    }
+
+    @Test
+    void feedbackRejectsDeletedExerciseInsteadOfSkippingOwnership() {
+        teaching.answers.put("a1", answer("a1", 0.0, "待教师批改"));
+
+        AppResult<Void> result = service.feedback(CRED, new FeedbackCommand("a1", 88.0, "写得好"));
+
+        assertFalse(result.success());
+        assertEquals("练习任务不存在，无法确认班级归属", result.message());
+    }
+
+    @Test
+    void scoreRejectsExerciseWithoutClassInsteadOfSkippingOwnership() {
+        teaching.answers.put("a1", answer("a1", 0.0, "待教师批改"));
+        teaching.exercises.put("e1", new Exercise("e1", null, "u9", "无班级练习", List.of("q1"),
+                LocalDateTime.now().plusDays(1), "PUBLISHED", LocalDateTime.now(),
+                null, false, null, null));
+
+        AppResult<Void> result = service.score(CRED,
+                new ScoreCommand("a1", List.of(new ScoreItem("q1", 80.0)), 80.0));
+
+        assertFalse(result.success());
+        assertEquals("练习任务缺少班级归属，无法操作", result.message());
+        assertNull(teaching.scores.get("a1"));
+    }
+
+    @Test
+    void answerDetailRejectsForeignClassAnswer() {
+        teaching.answers.put("a1", answer("a1", 0.0, "待教师批改"));
+        teaching.exercises.put("e1", new Exercise("e1", "c9", "u9", "别处练习", List.of("q1"),
+                LocalDateTime.now().plusDays(1), "PUBLISHED", LocalDateTime.now(),
+                null, false, null, null));
+
+        AppResult<AnswerDetailView> result = service.answerDetail(CRED, "a1");
+
+        assertFalse(result.success());
+        assertEquals("只能查看自己班级的作答", result.message());
     }
 
     @Test

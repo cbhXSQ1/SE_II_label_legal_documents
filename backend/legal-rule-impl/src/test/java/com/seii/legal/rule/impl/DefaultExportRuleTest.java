@@ -111,6 +111,22 @@ class DefaultExportRuleTest {
     }
 
     @Test
+    void excelNeutralizesFormulaInjectionCells() throws Exception {
+        for (String prefix : List.of("=", "+", "-", "@")) {
+            ExportRule.ExportPackageContext injected = withTaskName(context("Excel"),
+                    prefix + "2+2");
+            String tsv = rule.toExcel(injected);
+            assertTrue(tsv.contains("'" + prefix + "2+2"), prefix + " should be neutralized");
+        }
+
+        Map<String, byte[]> entries = entries(rule.toPackage(
+                withTaskName(context("Excel"), "=2+2")));
+        Map<String, byte[]> xlsx = entries(entries.get("annotations.xlsx"));
+        String sheet = new String(xlsx.get("xl/worksheets/sheet1.xml"), StandardCharsets.UTF_8);
+        assertTrue(sheet.contains("&apos;=2+2"));
+    }
+
+    @Test
     void excelFormatIncludesXlsxAndOmitsJson() throws Exception {
         Map<String, byte[]> entries = entries(rule.toPackage(context("Excel")));
 
@@ -410,6 +426,17 @@ class DefaultExportRuleTest {
                 List.of(element()),
                 List.of(relation()),
                 diagram());
+    }
+
+    private ExportRule.ExportPackageContext withTaskName(
+            ExportRule.ExportPackageContext base, String taskName) {
+        return new ExportRule.ExportPackageContext(
+                base.version(), base.taskId(), taskName, base.guideVersion(),
+                base.documentIds(), base.documentId(), base.documentTitle(),
+                base.annotators(), base.arbiter(), base.guide(), base.exportedAt(),
+                base.dataFormat(), base.diagramFormat(), base.content(),
+                base.submissions(), base.cutVersion(), base.elements(),
+                base.relations(), base.diagram());
     }
 
     private ExportRule.ExportPackageContext context(

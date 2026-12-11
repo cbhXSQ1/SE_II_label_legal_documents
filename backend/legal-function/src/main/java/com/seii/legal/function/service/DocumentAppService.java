@@ -1,11 +1,13 @@
 package com.seii.legal.function.service;
 
+import com.seii.legal.common.enums.DataScope;
 import com.seii.legal.common.enums.IdentityType;
 import com.seii.legal.common.enums.LoginUser;
 import com.seii.legal.common.enums.SystemType;
 import com.seii.legal.common.page.PageResult;
 import com.seii.legal.common.result.AppResult;
 import com.seii.legal.data.entity.Account;
+import com.seii.legal.data.entity.AnnotationTask;
 import com.seii.legal.data.entity.CaseInfo;
 import com.seii.legal.data.entity.Document;
 import com.seii.legal.data.entity.StoredFile;
@@ -46,6 +48,8 @@ public class DocumentAppService {
             IdentityType.ADMIN);
     private static final String MANAGE_FORBIDDEN = "只有任务管理者或教师可以管理文书";
     private static final String VIEW_FORBIDDEN = "当前身份不能查看文书";
+    private static final String WRITE_FORBIDDEN = "无权修改或删除该文书";
+    private static final String READ_FORBIDDEN = "无权查看该文书";
 
     private final SessionRepository sessionRepository;
     private final AccountRepository accountRepository;
@@ -183,6 +187,10 @@ public class DocumentAppService {
         if (document == null) {
             return AppResult.fail("文书不存在");
         }
+        String denied = readDeniedReason(document, auth);
+        if (denied != null) {
+            return AppResult.fail(denied);
+        }
         CaseInfo caseInfo = documentRepository.findCaseInfo(documentId).orElse(null);
         return AppResult.ok(new DocumentDetailView(
                 document.documentId(),
@@ -207,6 +215,10 @@ public class DocumentAppService {
         Document document = documentRepository.findById(documentId).orElse(null);
         if (document == null) {
             return AppResult.fail("文书不存在");
+        }
+        String denied = writeDeniedReason(document, auth);
+        if (denied != null) {
+            return AppResult.fail(denied);
         }
         LocalDateTime now = LocalDateTime.now();
         CaseInfo caseInfo = withMeta(
@@ -233,6 +245,10 @@ public class DocumentAppService {
         if (document == null) {
             return AppResult.fail("文书不存在");
         }
+        String denied = writeDeniedReason(document, auth);
+        if (denied != null) {
+            return AppResult.fail(denied);
+        }
         if (documentRepository.isReferenced(documentId)) {
             String reason = command == null || command.reason() == null
                     ? "" : command.reason().trim();
@@ -250,8 +266,13 @@ public class DocumentAppService {
         if (auth.failure() != null) {
             return AppResult.fail(auth.failure());
         }
-        if (documentRepository.findById(documentId).isEmpty()) {
+        Document document = documentRepository.findById(documentId).orElse(null);
+        if (document == null) {
             return AppResult.fail("文书不存在");
+        }
+        String denied = readDeniedReason(document, auth);
+        if (denied != null) {
+            return AppResult.fail(denied);
         }
         CaseInfo caseInfo = documentRepository.findCaseInfo(documentId).orElse(null);
         if (caseInfo == null) {
@@ -272,7 +293,7 @@ public class DocumentAppService {
             return AppResult.fail(auth.failure());
         }
         int safePage = page <= 0 ? 1 : page;
-        int safeSize = size <= 0 ? 20 : size;
+        int safeSize = PageResult.normalizeSize(size);
         // 教师只管理教学系统文书，避免把标注系统文书混入教师端列表
         SystemType scope = auth.user().identity() == IdentityType.TEACHER
                 ? SystemType.TEACHING
@@ -317,25 +338,100 @@ public class DocumentAppService {
         return range == null ? "0,0" : range.start() + "," + range.end();
     }
 
+    /**
+     * 写操作对象级授权：上传者本人、引用该文书的自己任务、自己班级的教学文书、管理员。
+     * 归属无法确认时一律拒绝，不能只凭登录身份放行。
+     */
+    private String writeDeniedReason(Document document, Auth auth) {
+        if (auth == null || auth.user() == null || document == null) {
+            return WRITE_FORBIDDEN;
+        }
+        String accountId = auth.user().accountId();
+        DataScope scope = auth.scope();
+        if (scope == DataScope.ALL_TASKS
+                && auth.user().identity() == IdentityType.ADMIN) {
+            return null;
+        }
+        if (accountId.equals(document.uploaderId())) {
+            return null;
+        }
+        if (auth.user().identity() == IdentityType.TASK_MANAGER
+                && scope == DataScope.OWN_TASKS) {
+            boolean ownTask = documentRepository.findReferencingTasks(document.documentId()).stream()
+                    .anyMatch(task -> accountId.equals(task.publisherId()));
+            return ownTask ? null : "只能修改自己任务引用的文书";
+        }
+        if (auth.user().identity() == IdentityType.TEACHER
+                && scope == DataScope.OWN_CLASS) {
+            boolean ownTeachingDocument = document.sourceSystem() == SystemType.TEACHING
+                    && documentRepository.isTeachingDocumentOwnedBy(
+                            document.documentId(), accountId);
+            return ownTeachingDocument ? null : "只能修改自己上传或自己班级的教学文书";
+        }
+        return WRITE_FORBIDDEN;
+    }
+
+    /**
+     * 读操作对象级授权：管理员、上传者、自己任务/参与任务的文书、自己班级的教学文书。
+     * 防止只凭 documentId 绕过 DataScope 读到他人案件全文。
+     */
+    private String readDeniedReason(Document document, Auth auth) {
+        if (auth == null || auth.user() == null || document == null) {
+            return READ_FORBIDDEN;
+        }
+        String accountId = auth.user().accountId();
+        DataScope scope = auth.scope();
+        if (scope == DataScope.ALL_TASKS
+                && auth.user().identity() == IdentityType.ADMIN) {
+            return null;
+        }
+        if (accountId.equals(document.uploaderId())) {
+            return null;
+        }
+        IdentityType identity = auth.user().identity();
+        List<AnnotationTask> referencing = documentRepository.findReferencingTasks(document.documentId());
+        if (identity == IdentityType.TASK_MANAGER && scope == DataScope.OWN_TASKS) {
+            boolean ownTask = referencing.stream()
+                    .anyMatch(task -> accountId.equals(task.publisherId()));
+            return ownTask ? null : READ_FORBIDDEN;
+        }
+        if (identity == IdentityType.ANNOTATOR || identity == IdentityType.ARBITER) {
+            boolean participant = referencing.stream().anyMatch(task ->
+                    accountId.equals(task.arbiterId())
+                            || (task.annotatorIds() != null
+                                    && task.annotatorIds().contains(accountId)));
+            return participant ? null : READ_FORBIDDEN;
+        }
+        if (identity == IdentityType.TEACHER && scope == DataScope.OWN_CLASS) {
+            boolean ownTeachingDocument = document.sourceSystem() == SystemType.TEACHING
+                    && documentRepository.isTeachingDocumentOwnedBy(
+                            document.documentId(), accountId);
+            return ownTeachingDocument ? null : READ_FORBIDDEN;
+        }
+        return READ_FORBIDDEN;
+    }
+
     private Auth authorize(String credential, Set<IdentityType> allowed, String forbiddenMessage) {
         LoginUser user = sessionRepository.findByCredential(credential).orElse(null);
         if (user == null) {
-            return new Auth(null, null, "登录已失效，请重新登录");
+            return new Auth(null, null, null, "登录已失效，请重新登录");
         }
         Account account = accountRepository.findById(user.accountId()).orElse(null);
         if (account == null) {
-            return new Auth(user, null, "账号不存在");
+            return new Auth(user, null, null, "账号不存在");
         }
         if (!identityRule.isEnabled(account)) {
-            return new Auth(user, account, "账号已停用，请联系管理员");
+            return new Auth(user, account, null, "账号已停用，请联系管理员");
         }
         IdentityType identity = user.identity();
         if (identity == null
                 || !allowed.contains(identity)
                 || !identityRule.hasRole(account, identity)) {
-            return new Auth(user, account, forbiddenMessage);
+            return new Auth(user, account, null, forbiddenMessage);
         }
-        return new Auth(user, account, null);
+        // 真正消费 DataScope：写/读授权不再只依赖身份白名单。
+        DataScope scope = identityRule.resolveScope(user, null, null);
+        return new Auth(user, account, scope, null);
     }
 
     private static CaseInfo withCaseNo(CaseInfo caseInfo, String caseNo) {
@@ -414,6 +510,6 @@ public class DocumentAppService {
         return null;
     }
 
-    private record Auth(LoginUser user, Account account, String failure) {
+    private record Auth(LoginUser user, Account account, DataScope scope, String failure) {
     }
 }
