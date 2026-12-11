@@ -167,4 +167,4 @@ onMounted(load)
   </el-dialog>
 </template>
 
-<style scoped>.title { font-weight: 600; } .head { display: flex; justify-content: space-between; align-items: center; } .file-name { margin-top: 6px; color: #606266; font-size: 13px; } .scope-tip { margin-bottom: 12px; } .disabled-action { margin-right: 8px; }</style>
+<style scoped>.title { font-weight: 600; } .head { display: flex; justify-content: space-between; align-items: center; } .file-name { margin-top: 6px; color: var(--muted); font-size: 13px; } .scope-tip { margin-bottom: 12px; } .disabled-action { margin-right: 8px; }</style>

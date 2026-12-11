@@ -296,21 +296,21 @@ function expertReplied(row) {
 
 <style scoped>
 .interval-table { width: 100%; }
-.range { font-family: Consolas, Monaco, monospace; color: #303133; }
-.range-length { color: #909399; font-size: 12px; margin-top: 2px; }
+.range { font-family: Consolas, Monaco, monospace; color: var(--ink-2); }
+.range-length { color: var(--faint); font-size: 12px; margin-top: 2px; }
 .source-text { line-height: 1.7; word-break: break-all; white-space: pre-wrap; }
 .value-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .value-head :deep(.el-tag) { max-width: 100%; height: auto; white-space: normal; line-height: 1.5; padding: 2px 6px; }
-.value-extra { color: #606266; font-size: 12px; word-break: break-all; }
+.value-extra { color: var(--muted); font-size: 12px; word-break: break-all; }
 .value-element { color: #e6a23c; font-size: 12px; line-height: 1.6; margin-top: 3px; }
-.value-detail { color: #909399; font-size: 12px; line-height: 1.6; margin-top: 4px; word-break: break-all; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
-.muted { color: #909399; font-size: 12px; }
+.value-detail { color: var(--faint); font-size: 12px; line-height: 1.6; margin-top: 4px; word-break: break-all; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.muted { color: var(--faint); font-size: 12px; }
 .decided { display: flex; flex-direction: column; gap: 3px; }
 .decided-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.decided-by { color: #606266; font-size: 12px; }
-.decided-meta { color: #909399; font-size: 12px; }
-.decided-reason { color: #606266; font-size: 12px; line-height: 1.6; word-break: break-all; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.decided-by { color: var(--muted); font-size: 12px; }
+.decided-meta { color: var(--faint); font-size: 12px; }
+.decided-reason { color: var(--muted); font-size: 12px; line-height: 1.6; word-break: break-all; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .actions { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
 .expert-state { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; flex-wrap: wrap; }
-.expert-question { color: #909399; font-size: 11px; word-break: break-all; }
+.expert-question { color: var(--faint); font-size: 11px; word-break: break-all; }
 </style>

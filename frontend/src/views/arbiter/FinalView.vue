@@ -716,9 +716,9 @@ watch(taskId, load)
 <style scoped>
 .title { font-weight: 600; }
 .picker-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
-.picker-sub { color: #909399; font-size: 12px; font-weight: 400; }
-.history-toggle { display: flex; align-items: center; gap: 8px; margin: 14px 0 8px; color: #606266; font-size: 13px; }
-.task-name { font-weight: 400; color: #606266; margin-left: 4px; }
+.picker-sub { color: var(--faint); font-size: 12px; font-weight: 400; }
+.history-toggle { display: flex; align-items: center; gap: 8px; margin: 14px 0 8px; color: var(--muted); font-size: 13px; }
+.task-name { font-weight: 400; color: var(--muted); margin-left: 4px; }
 .head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
 .head-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .mb { margin-bottom: 12px; }
@@ -726,10 +726,10 @@ watch(taskId, load)
 .workflow-cell { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
 .progress { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; width: 100%; }
 .progress-bar { flex: 1; min-width: 180px; }
-.progress-text { color: #909399; font-size: 12px; }
+.progress-text { color: var(--faint); font-size: 12px; }
 .doc-title { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .doc-name { font-weight: 600; }
-.doc-id { color: #909399; font-size: 12px; }
+.doc-id { color: var(--faint); font-size: 12px; }
 .check-row {
   display: flex;
   align-items: center;
@@ -739,10 +739,10 @@ watch(taskId, load)
   flex-wrap: wrap;
 }
 .check-row:last-of-type { border-bottom: none; }
-.check-name { width: 80px; color: #303133; font-weight: 600; flex: none; }
+.check-name { width: 80px; color: var(--ink-2); font-weight: 600; flex: none; }
 .check-state { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 180px; flex-wrap: wrap; }
 .check-action { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .source-select { width: 140px; }
-.muted { color: #909399; font-size: 12px; }
+.muted { color: var(--faint); font-size: 12px; }
 .final-info { margin-top: 10px; }
 </style>

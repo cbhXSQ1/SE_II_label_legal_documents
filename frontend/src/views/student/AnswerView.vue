@@ -541,7 +541,7 @@ onBeforeUnmount(() => {
 .q { padding: 12px 0; border-bottom: 1px dashed #f0f0f0; }
 .stem { font-weight: 600; margin-bottom: 8px; }
 .actions { display: flex; align-items: center; gap: 12px; }
-.saved-at { color: #909399; font-size: 12px; }
+.saved-at { color: var(--faint); font-size: 12px; }
 .anno-q { display: flex; flex-direction: column; gap: 8px; }
 .anno-layout { display: flex; gap: 12px; align-items: stretch; }
 .doc-panel {
@@ -555,21 +555,21 @@ onBeforeUnmount(() => {
   background: #fafafa;
 }
 .doc-title { font-weight: 600; margin-bottom: 6px; }
-.doc-text { white-space: pre-wrap; word-break: break-word; color: #303133; font-size: 13px; line-height: 1.7; }
-.doc-reason { margin-top: 8px; color: #606266; font-size: 13px; white-space: pre-wrap; }
+.doc-text { white-space: pre-wrap; word-break: break-word; color: var(--ink-2); font-size: 13px; line-height: 1.7; }
+.doc-reason { margin-top: 8px; color: var(--muted); font-size: 13px; white-space: pre-wrap; }
 .anno-sections { flex: 1 1 54%; display: flex; flex-direction: column; gap: 8px; }
 .anno-section { display: flex; gap: 10px; align-items: flex-start; }
-.anno-label { width: 48px; color: #606266; font-size: 13px; line-height: 32px; }
+.anno-label { width: 48px; color: var(--muted); font-size: 13px; line-height: 32px; }
 .standard { margin-top: 8px; }
 .overdue-tip { margin-bottom: 12px; }
-.submit-summary { display: flex; flex-direction: column; gap: 6px; max-width: 760px; margin: 0 auto 14px; color: #606266; text-align: left; }
+.submit-summary { display: flex; flex-direction: column; gap: 6px; max-width: 760px; margin: 0 auto 14px; color: var(--muted); text-align: left; }
 .question-block { border: 1px solid #ebeef5; border-radius: 6px; padding: 12px; margin-bottom: 12px; }
 .question-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 8px; }
 .question-title { font-weight: 600; }
-.question-score { margin-left: auto; color: #606266; }
-.question-line { margin-bottom: 6px; color: #303133; white-space: pre-wrap; word-break: break-word; }
+.question-score { margin-left: auto; color: var(--muted); }
+.question-line { margin-bottom: 6px; color: var(--ink-2); white-space: pre-wrap; word-break: break-word; }
 .diff-table { margin-top: 6px; }
-.no-diff { color: #909399; font-size: 12px; }
+.no-diff { color: var(--faint); font-size: 12px; }
 @media (max-width: 700px) {
   .anno-layout { flex-direction: column; }
   .doc-panel { max-height: 220px; }

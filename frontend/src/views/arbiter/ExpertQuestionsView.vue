@@ -267,9 +267,9 @@ onMounted(load)
 .head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
 .head-actions { display: flex; align-items: center; gap: 8px; }
 .primary { font-weight: 600; word-break: break-all; }
-.sub { color: #909399; font-size: 12px; word-break: break-all; }
+.sub { color: var(--faint); font-size: 12px; word-break: break-all; }
 .mono { font-family: Consolas, Monaco, monospace; }
 .mb { margin-bottom: 12px; }
-.muted { color: #909399; }
+.muted { color: var(--faint); }
 .pager { display: flex; justify-content: flex-end; margin-top: 14px; overflow-x: auto; }
 </style>

@@ -20,8 +20,15 @@ function run(item) {
 </script>
 
 <template>
-  <div v-if="props.items.length" class="item-list">
-    <div v-for="item in props.items" :key="item.key" class="item-row" :class="{ clickable: !!(item.to || item.action) }" @click="run(item)">
+  <div v-if="props.items.length" class="item-list stagger-fast">
+    <div
+      v-for="(item, index) in props.items"
+      :key="item.key"
+      class="item-row"
+      :class="{ clickable: !!(item.to || item.action) }"
+      :style="{ '--i': index }"
+      @click="run(item)"
+    >
       <div class="item-main">
         <div class="item-title">
           <span>{{ item.title }}</span>
@@ -39,12 +46,25 @@ function run(item) {
 
 <style scoped>
 .item-list { display: flex; flex-direction: column; }
-.item-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0; border-bottom: 1px solid #f2f3f5; }
-.item-row:last-child { border-bottom: none; }
+.item-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 10px;
+  margin: 0 -10px;
+  border-radius: 10px;
+  border-bottom: 1px solid #f2eee6;
+  transition: background var(--dur) ease, transform var(--dur) var(--ease-out), border-color var(--dur) ease;
+}
+.item-row:last-child { border-bottom-color: transparent; }
 .item-row.clickable { cursor: pointer; }
-.item-row.clickable:hover .item-title { color: #409eff; }
+.item-row.clickable:hover { background: #faf7f1; transform: translateX(2px); border-bottom-color: transparent; }
+.item-row.clickable:hover .item-title { color: var(--ink); }
 .item-main { min-width: 0; }
-.item-title { display: flex; align-items: center; gap: 8px; font-size: 14px; color: #303133; font-weight: 500; }
-.item-meta { margin-top: 3px; font-size: 12px; color: #909399; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.empty-text { color: #909399; font-size: 13px; padding: 6px 0; }
+.item-title { display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--ink-2); font-weight: 500; transition: color var(--dur) ease; overflow-wrap: anywhere; }
+.item-meta { margin-top: 3px; font-size: 12px; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.item-row :deep(.el-button) { transition: transform var(--dur) var(--ease-out), background var(--dur) ease; flex: none; }
+.item-row:hover :deep(.el-button) { transform: translateX(2px); }
+.empty-text { color: var(--faint); font-size: 13px; padding: 6px 0; animation: fade-in var(--dur-slow) var(--ease-out) both; }
 </style>

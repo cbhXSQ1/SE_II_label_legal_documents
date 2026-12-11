@@ -146,7 +146,7 @@ function go(path) { router.push(path) }
     <template v-else>
       <WorkbenchStats :items="stats" />
 
-      <div class="two-col">
+      <div class="two-col stagger">
         <WorkbenchPanel
           title="待我处理"
           :loading="loading"

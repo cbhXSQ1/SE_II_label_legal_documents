@@ -43,8 +43,11 @@ function goEmpty() {
 </template>
 
 <style scoped>
-.panel { height: 100%; }
+.panel { height: 100%; transition: border-color var(--dur) ease, box-shadow var(--dur) ease; }
+.panel:hover { border-color: var(--line-strong); }
 .panel-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.panel-title { font-weight: 600; }
-.panel-empty { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; color: #909399; font-size: 13px; padding: 8px 0; }
+.panel-title { font-family: var(--font-display); font-size: 17px; font-weight: 600; letter-spacing: .02em; }
+.panel-head :deep(.el-button) { transition: transform var(--dur) var(--ease-out), color var(--dur) ease; }
+.panel-head :deep(.el-button:hover) { transform: translateX(2px); }
+.panel-empty { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; color: var(--faint); font-size: 13px; padding: 8px 0; animation: fade-in var(--dur-slow) var(--ease-out) both; }
 </style>

@@ -419,7 +419,7 @@ onMounted(load)
 .head-actions { display: flex; align-items: center; gap: 12px; }
 .current-tip { color: #67c23a; font-size: 13px; }
 .parse-result { margin-bottom: 8px; }
-.tip { margin-left: 12px; color: #909399; font-size: 12px; }
+.tip { margin-left: 12px; color: var(--faint); font-size: 12px; }
 .sub-title { font-weight: 600; margin: 12px 0 6px; }
-.legend-line { color: #606266; font-size: 13px; line-height: 1.8; }
+.legend-line { color: var(--muted); font-size: 13px; line-height: 1.8; }
 </style>

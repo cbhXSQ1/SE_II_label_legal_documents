@@ -77,7 +77,7 @@ onMounted(load)
 </script>
 
 <template>
-  <div class="student-grid" v-loading="state.loading">
+  <div class="student-grid stagger" v-loading="state.loading">
     <WorkbenchPanel
       title="待做练习"
       action-text="去练习"
@@ -166,10 +166,10 @@ onMounted(load)
 .student-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; align-items: start; }
 .summary-list { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 8px; }
 .summary-list li { display: flex; flex-direction: column; gap: 2px; }
-.item-name { font-size: 14px; color: #303133; }
-.item-meta { font-size: 12px; color: #909399; }
+.item-name { font-size: 14px; color: var(--ink-2); }
+.item-meta { font-size: 12px; color: var(--faint); }
 .panel-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 12px; padding-top: 10px; border-top: 1px solid #f2f3f5; }
-.muted { color: #909399; font-size: 12px; }
-.unread-count { color: #606266; font-size: 13px; margin-bottom: 8px; }
-.failed { color: #909399; font-size: 13px; }
+.muted { color: var(--faint); font-size: 12px; }
+.unread-count { color: var(--muted); font-size: 13px; margin-bottom: 8px; }
+.failed { color: var(--faint); font-size: 13px; }
 </style>

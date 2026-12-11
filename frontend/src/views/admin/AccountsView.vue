@@ -257,5 +257,5 @@ onMounted(load)
 .dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .dialog-actions :deep(.el-button + .el-button) { margin-left: 0; }
 .mobile-hint { display: none; }
-@media (max-width: 600px) { .mobile-hint { display: block; margin-bottom: 8px; color: #909399; font-size: 12px; } }
+@media (max-width: 600px) { .mobile-hint { display: block; margin-bottom: 8px; color: var(--faint); font-size: 12px; } }
 </style>

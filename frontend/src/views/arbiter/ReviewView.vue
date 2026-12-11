@@ -29,6 +29,7 @@ const historyPickerRows = computed(() => pickerRows.value.filter((row) => !pendi
 const loading = ref(false)
 const relations = ref([])
 const diagram = ref([])
+const segments = ref([])
 const taskInfo = ref(null)
 const guideContent = ref(normalizeGuideContent(null))
 const loadError = ref('')
@@ -226,6 +227,7 @@ async function load() {
     const ann = await annotationApi.load(taskId.value, documentId.value)
     const content = ann?.content || {}
     relations.value = content.relations || []
+    segments.value = content.segments || []
     const typeMap = Object.fromEntries((content.segments || []).map((s) => [s.id, s.type || '']))
     // 兼容后端返回的图示缺少某些字段的情况，避免 ArgumentDiagram 渲染时报错。
     diagram.value = (content.diagram || []).filter(Boolean).map((item) => ({
@@ -451,7 +453,7 @@ watch([taskId, documentId], load)
         title="该文书包含多张图示，请切换选择后逐一审查"
         class="mb-sm"
       />
-      <ArgumentDiagram :diagrams="visibleDiagrams" :rules="guideContent.diagramRules" />
+      <ArgumentDiagram :diagrams="visibleDiagrams" :segments="segments" :rules="guideContent.diagramRules" />
     </el-card>
 
     <el-card shadow="never">
@@ -473,14 +475,14 @@ watch([taskId, documentId], load)
 <style scoped>
 .title { font-weight: 600; }
 .picker-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
-.picker-sub { color: #909399; font-size: 12px; font-weight: 400; }
-.history-toggle { display: flex; align-items: center; gap: 8px; margin: 14px 0 8px; color: #606266; font-size: 13px; }
+.picker-sub { color: var(--faint); font-size: 12px; font-weight: 400; }
+.history-toggle { display: flex; align-items: center; gap: 8px; margin: 14px 0 8px; color: var(--muted); font-size: 13px; }
 .mb { margin-bottom: 14px; }
 .mb-sm { margin-bottom: 10px; }
 .head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
-.hint { color: #909399; font-size: 12px; }
+.hint { color: var(--faint); font-size: 12px; }
 .review-line { margin: 0 0 8px; font-size: 13px; line-height: 1.7; }
-.muted { color: #909399; font-size: 12px; }
+.muted { color: var(--faint); font-size: 12px; }
 .diagram-select { width: 240px; }
 .rel { padding: 4px 0; border-bottom: 1px dashed #f0f0f0; }
 .rid { font-weight: 700; color: #e6a23c; margin-right: 8px; }

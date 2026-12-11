@@ -637,8 +637,8 @@ onMounted(load)
 .mb { margin-bottom: 12px; }
 .opts { width: 100%; }
 .opt-row { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; width: 100%; }
-.opt-letter { width: 18px; color: #909399; font-size: 13px; }
+.opt-letter { width: 18px; color: var(--faint); font-size: 13px; }
 .opt { margin-bottom: 6px; }
-.hint { color: #909399; font-size: 12px; line-height: 1.6; margin-top: 4px; }
+.hint { color: var(--faint); font-size: 12px; line-height: 1.6; margin-top: 4px; }
 .impact-tip { margin-bottom: 12px; }
 </style>

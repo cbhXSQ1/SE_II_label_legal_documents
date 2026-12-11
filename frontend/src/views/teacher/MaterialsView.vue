@@ -434,8 +434,8 @@ onMounted(load)
 .title { font-weight: 600; }
 .head { display: flex; justify-content: space-between; align-items: center; }
 .attachment { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 8px; }
-.file-name { color: #606266; font-size: 13px; word-break: break-all; }
-.file-meta { color: #909399; font-size: 12px; }
+.file-name { color: var(--muted); font-size: 13px; word-break: break-all; }
+.file-meta { color: var(--faint); font-size: 12px; }
 .file-id { margin-left: 6px; }
 .file-actions { display: flex; align-items: center; gap: 4px; }
 </style>

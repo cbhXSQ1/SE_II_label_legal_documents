@@ -383,8 +383,19 @@ onMounted(load)
       @retry="load"
     />
     <el-table v-if="!loadError" :data="rows" empty-text="暂无任务" style="width: 100%;">
-      <el-table-column prop="name" label="任务名称" min-width="200" />
-      <el-table-column label="文书" min-width="180">
+      <el-table-column label="任务名称" min-width="200">
+        <template #default="{ row }">
+          <div class="task-name">{{ row.name }}</div>
+          <div class="task-sub">{{ row.stageLabel }} · 指南 {{ row.guide || '—' }}</div>
+          <div class="config-tags">
+            <el-tag size="small" effect="plain">{{ row.workflow ? workflowLabel(row.workflow) : '—' }}</el-tag>
+            <el-tag size="small" :type="row.workflow?.arbitrationRequired ? 'warning' : 'info'" effect="plain">
+              {{ row.workflow?.arbitrationRequired ? '需仲裁' : '免仲裁' }}
+            </el-tag>
+          </div>
+        </template>
+      </el-table-column>
+      <el-table-column label="文书" min-width="150" class-name="col-document" label-class-name="col-document">
         <template #default="{ row }">
           <el-tooltip v-if="row.documentText.length > 18" :content="row.documentText" placement="top">
             <span class="ellipsis">{{ row.documentText }}</span>
@@ -392,53 +403,43 @@ onMounted(load)
           <span v-else>{{ row.documentText }}</span>
         </template>
       </el-table-column>
-      <el-table-column prop="guide" label="指南版本" width="100" />
-      <el-table-column prop="deadline" label="截止时间" width="160" />
-      <el-table-column label="标注员" min-width="130">
-        <template #default="{ row }">{{ (row.raw.annotators || []).join('、') }}</template>
-      </el-table-column>
-      <el-table-column label="当前轮次" width="120">
-        <template #default="{ row }">{{ row.currentRoundLabel }}</template>
-      </el-table-column>
-      <el-table-column label="流程" width="150">
+      <el-table-column prop="deadline" label="截止时间" width="140" class-name="col-deadline" label-class-name="col-deadline" />
+      <el-table-column label="人员" min-width="120" class-name="col-people" label-class-name="col-people">
         <template #default="{ row }">
-          <div class="workflow-cell">
-            <el-tag size="small" effect="plain">{{ row.workflow ? workflowLabel(row.workflow) : '—' }}</el-tag>
-            <el-tag size="small" :type="row.workflow.arbitrationRequired ? 'warning' : 'info'" effect="plain">
-              {{ row.workflow.arbitrationRequired ? '需仲裁' : '免仲裁' }}
-            </el-tag>
-          </div>
+          <div class="people-line"><span>标注</span>{{ (row.raw.annotators || []).join('、') || '—' }}</div>
+          <div class="people-line"><span>仲裁</span>{{ row.raw.arbiter || '—' }}</div>
         </template>
-      </el-table-column>
-      <el-table-column label="仲裁员" width="90">
-        <template #default="{ row }">{{ row.raw.arbiter || '—' }}</template>
       </el-table-column>
       <el-table-column label="状态" width="120">
         <template #default="{ row }">
           <el-tag :type="row.statusTag" size="small">{{ row.statusLabel }}</el-tag>
+          <div class="status-sub">{{ row.currentRoundLabel }}</div>
         </template>
       </el-table-column>
-      <el-table-column label="操作" width="320" fixed="right">
+      <el-table-column label="操作" width="170">
         <template #default="{ row }">
-          <el-button v-if="row.hasAction('publish')" type="primary" size="small" @click="onPublish(row)">发布</el-button>
-          <el-button v-if="row.hasAction('republish')" type="primary" size="small" @click="onRepublish(row)">重新发布</el-button>
-          <el-button v-if="row.hasAction('withdraw')" type="danger" size="small" @click="onWithdraw(row)">撤回</el-button>
-          <el-button v-if="row.hasAction('reopen')" size="small" type="warning" @click="onReopen(row)">重开本轮</el-button>
-          <el-dropdown trigger="click" style="margin-left: 8px;">
-            <el-button size="small">更多</el-button>
-            <template #dropdown>
-              <el-dropdown-menu>
-                <el-dropdown-item @click="openTaskDetail(row)">任务详情</el-dropdown-item>
-                <el-dropdown-item @click="toProgress(row)">查看进度</el-dropdown-item>
-                <el-dropdown-item v-if="row.hasAction('edit')" @click="openEdit(row)">修改任务</el-dropdown-item>
-                <el-dropdown-item v-if="row.hasAction('withdrawReason')" @click="onViewWithdrawReason(row)">查看撤回原因</el-dropdown-item>
-                <el-dropdown-item v-if="row.hasAction('export')" @click="router.push('/export')">导出数据</el-dropdown-item>
-                <el-dropdown-item v-if="row.hasAction('delete')" divided @click="onDelete(row)">
-                  {{ row.status === 'DRAFT' ? '删除草稿' : '删除任务' }}
-                </el-dropdown-item>
-              </el-dropdown-menu>
-            </template>
-          </el-dropdown>
+          <div class="row-actions">
+            <el-button v-if="row.hasAction('publish')" type="primary" size="small" @click="onPublish(row)">发布</el-button>
+            <el-button v-else-if="row.hasAction('republish')" type="primary" size="small" @click="onRepublish(row)">重新发布</el-button>
+            <el-button v-else size="small" plain @click="toProgress(row)">查看进度</el-button>
+            <el-dropdown trigger="click">
+              <el-button size="small">更多</el-button>
+              <template #dropdown>
+                <el-dropdown-menu>
+                  <el-dropdown-item @click="openTaskDetail(row)">任务详情</el-dropdown-item>
+                  <el-dropdown-item @click="toProgress(row)">查看进度</el-dropdown-item>
+                  <el-dropdown-item v-if="row.hasAction('edit')" @click="openEdit(row)">修改任务</el-dropdown-item>
+                  <el-dropdown-item v-if="row.hasAction('reopen')" @click="onReopen(row)">重开本轮</el-dropdown-item>
+                  <el-dropdown-item v-if="row.hasAction('withdraw')" @click="onWithdraw(row)">撤回任务</el-dropdown-item>
+                  <el-dropdown-item v-if="row.hasAction('withdrawReason')" @click="onViewWithdrawReason(row)">查看撤回原因</el-dropdown-item>
+                  <el-dropdown-item v-if="row.hasAction('export')" @click="router.push('/export')">导出数据</el-dropdown-item>
+                  <el-dropdown-item v-if="row.hasAction('delete')" divided @click="onDelete(row)">
+                    {{ row.status === 'DRAFT' ? '删除草稿' : '删除任务' }}
+                  </el-dropdown-item>
+                </el-dropdown-menu>
+              </template>
+            </el-dropdown>
+          </div>
         </template>
       </el-table-column>
     </el-table>
@@ -659,17 +660,39 @@ onMounted(load)
 .title { font-weight: 600; }
 .toolbar { display: flex; gap: 8px; margin-bottom: 12px; }
 .pager { display: flex; justify-content: flex-end; margin-top: 12px; }
-.mobile-hint { display: block; margin-bottom: 8px; color: #909399; font-size: 12px; }
+.mobile-hint { display: block; margin-bottom: 8px; color: var(--faint); font-size: 12px; }
 .form-hint { color: #e6a23c; font-size: 12px; line-height: 1.4; margin-top: 4px; }
+.task-name { font-weight: 600; color: var(--ink); font-size: 14px; }
+.task-sub { margin-top: 2px; font-size: 11.5px; color: var(--faint); }
+:deep(.col-deadline .cell) { white-space: nowrap; }
+.config-guide { font-family: var(--font-display); font-size: 14px; color: var(--ink-2); }
+.config-tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; }
+.people-line { font-size: 12.5px; color: var(--muted); line-height: 1.7; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.people-line span { display: inline-block; width: 30px; color: var(--faint); font-size: 11px; }
+.status-sub { margin-top: 4px; font-size: 11.5px; color: var(--faint); }
+.row-actions { display: flex; align-items: center; gap: 4px; }
+.row-actions :deep(.el-button + .el-button) { margin-left: 0; }
 .workflow-cell { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
 .workflow-radio { display: flex; flex-wrap: wrap; gap: 4px 16px; }
 .form-alert { margin-top: 8px; }
 .reopen-form { margin-top: 14px; }
 .ellipsis { display: inline-block; max-width: 170px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
 .doc-list { display: flex; flex-direction: column; gap: 4px; }
-.doc-case { color: #909399; }
+.doc-case { color: var(--faint); }
 @media (max-width: 600px) {
   .toolbar { flex-wrap: wrap; }
   .pager { justify-content: center; }
+}
+@media (max-width: 1400px) {
+  :deep(.col-people) { display: none; }
+}
+@media (max-width: 1000px) {
+  :deep(.col-document) { display: none; }
+}
+@media (max-width: 760px) {
+  :deep(.col-deadline) { display: none; }
+}
+@media (min-width: 1001px) {
+  .mobile-hint { display: none; }
 }
 </style>

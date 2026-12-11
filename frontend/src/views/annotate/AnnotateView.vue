@@ -706,8 +706,8 @@ function autoLayout(rels, segs) {
   const nodes = props.map((p, i) => ({
     id: p,
     type: typeOf[p] || '',
-    x: 130 + (i % COLS) * 230,
-    y: 120 + Math.floor(i / COLS) * 150
+    x: 130 + (i % COLS) * 250,
+    y: 120 + Math.floor(i / COLS) * 170
   }))
   const posMap = Object.fromEntries(nodes.map((n) => [n.id, n]))
   const relNodes = []
@@ -719,7 +719,7 @@ function autoLayout(rels, segs) {
     const cy = members.reduce((s, m) => s + posMap[m].y, 0) / members.length
     const rid = r.id || ('R' + (i + 1))
     const kind = r.type === 'S' ? 'support' : r.type === 'A' ? 'attack' : 'plus'
-    relNodes.push({ id: rid, kind, type: r.type, x: Math.round(cx), y: Math.round(cy) - 42 })
+    relNodes.push({ id: rid, kind, type: r.type, x: Math.round(cx), y: Math.round(cy) - 58 })
     members.forEach((m) => edges.push({ from: m, to: rid, type: r.type, arrow: false }))
     if (['S', 'A', 'M'].includes(r.type) && members.length >= 2) {
       edges.push({ from: rid, to: members[1], type: r.type, arrow: true })
@@ -1084,7 +1084,7 @@ async function onConfirmGuide() {
           <el-tab-pane v-if="effectiveRound === 'STRUCTURED'" label="图示" name="diagram">
             <div class="tab-tip">按关系区生成论证图示，支持拖动节点与缩放。</div>
             <el-button size="small" type="primary" style="margin-bottom:8px;" :disabled="!canEdit" @click="regenerate">重新生成</el-button>
-            <ArgumentDiagram :diagrams="diagram" :rules="diagramRules" :readonly="!canEdit" />
+            <ArgumentDiagram :diagrams="diagram" :segments="segments" :rules="diagramRules" :readonly="!canEdit" />
           </el-tab-pane>
         </el-tabs>
       </div>
@@ -1092,7 +1092,7 @@ async function onConfirmGuide() {
       <!-- 右：论证图示 -->
       <div v-if="effectiveRound === 'STRUCTURED'" class="col right">
         <div class="seg-title">论证图示</div>
-        <ArgumentDiagram :diagrams="diagram" :rules="diagramRules" :readonly="!canEdit" />
+        <ArgumentDiagram :diagrams="diagram" :segments="segments" :rules="diagramRules" :readonly="!canEdit" />
       </div>
     </div>
 
@@ -1146,37 +1146,37 @@ async function onConfirmGuide() {
 .readonly-tip { margin-bottom: 12px; }
 .picker-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
 .picker-title { font-weight: 600; font-size: 15px; }
-.picker-sub { color: #909399; font-size: 12px; margin-top: 3px; }
-.due-extra { color: #909399; font-size: 12px; margin-top: 2px; }
+.picker-sub { color: var(--faint); font-size: 12px; margin-top: 3px; }
+.due-extra { color: var(--faint); font-size: 12px; margin-top: 2px; }
 .due-extra.overdue { color: #f56c6c; }
-.history-toggle { display: flex; align-items: center; gap: 8px; margin: 14px 0 8px; color: #606266; font-size: 13px; }
+.history-toggle { display: flex; align-items: center; gap: 8px; margin: 14px 0 8px; color: var(--muted); font-size: 13px; }
 .three-col { flex: 1; display: grid; grid-template-columns: 300px 1fr 1.1fr; gap: 12px; min-height: 0; }
 .three-col.two-col { grid-template-columns: 300px minmax(0, 1fr); }
 .col { background: #fff; border-radius: 8px; padding: 12px; overflow: hidden; display: flex; flex-direction: column; min-width: 0; }
 .seg-title { font-weight: 600; margin: 10px 0 8px; }
 .scroll { overflow: auto; }
-.reason-text { max-height: 200px; font-size: 13px; color: #606266; }
+.reason-text { max-height: 200px; font-size: 13px; color: var(--muted); }
 .seg-list { flex: 1; min-height: 0; }
 .seg-row, .cut-row, .elem-row { display: flex; align-items: center; gap: 8px; padding: 4px 6px; border-radius: 4px; }
 .seg-row { border-bottom: 1px dashed #f0f0f0; }
 .cut-row { cursor: pointer; border-bottom: 1px solid #f0f0f0; }
-.cut-row.selected { background: #d9ecff; }
+.cut-row.selected { background: #e8ddcb; }
 .elem-row { border-bottom: 1px solid #f0f0f0; }
-.seg-id { font-weight: 700; color: #409eff; min-width: 32px; }
-.untag { color: #c0c4cc; font-size: 12px; }
+.seg-id { font-weight: 700; color: var(--ink); min-width: 32px; }
+.untag { color: #b6afa4; font-size: 12px; }
 .seg-text { flex: 1; min-width: 0; word-break: break-all; font-size: 13px; }
-.count { color: #c0c4cc; font-size: 12px; white-space: nowrap; }
-.tab-tip { color: #909399; font-size: 12px; margin-bottom: 8px; }
+.count { color: #b6afa4; font-size: 12px; white-space: nowrap; }
+.tab-tip { color: var(--faint); font-size: 12px; margin-bottom: 8px; }
 .bar { display: flex; gap: 8px; margin-top: 10px; }
-.empty-cut { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 12px; margin-bottom: 10px; border: 1px dashed #dcdfe6; border-radius: 6px; color: #909399; font-size: 13px; }
+.empty-cut { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 12px; margin-bottom: 10px; border: 1px dashed var(--line-strong); border-radius: 6px; color: var(--faint); font-size: 13px; }
 .rel-form { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 10px; }
 .rel-row { display: flex; align-items: center; gap: 8px; padding: 4px 0; border-bottom: 1px dashed #f0f0f0; }
 .rid { font-weight: 700; color: #e6a23c; }
 .hint { color: #e6a23c; font-size: 12px; padding: 8px 0; }
-.split-tip { color: #606266; font-size: 13px; margin-bottom: 8px; line-height: 1.6; }
-.split-meta { color: #909399; font-size: 12px; margin-top: 6px; }
-.split-preview { margin-top: 10px; padding: 8px 10px; background: #f5f7fa; border-radius: 6px; font-size: 13px; line-height: 1.7; word-break: break-all; }
-.split-preview b { color: #409eff; }
+.split-tip { color: var(--muted); font-size: 13px; margin-bottom: 8px; line-height: 1.6; }
+.split-meta { color: var(--faint); font-size: 12px; margin-top: 6px; }
+.split-preview { margin-top: 10px; padding: 8px 10px; background: #f7f4ee; border-radius: 6px; font-size: 13px; line-height: 1.7; word-break: break-all; }
+.split-preview b { color: var(--ink); }
 
 /* 窄屏：三栏改为纵向堆叠，顶栏换行，提交按钮始终可达 */
 @media (max-width: 1280px) {

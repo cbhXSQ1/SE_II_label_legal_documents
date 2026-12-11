@@ -91,7 +91,7 @@ onMounted(load)
         <WorkItemList :items="todos" />
       </WorkbenchPanel>
 
-      <div class="two-col">
+      <div class="two-col stagger">
         <WorkbenchPanel
           title="班级概览"
           action-text="班级管理"

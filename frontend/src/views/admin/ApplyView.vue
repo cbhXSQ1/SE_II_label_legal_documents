@@ -155,8 +155,8 @@ onMounted(load)
 .op-btns { display: flex; flex-wrap: nowrap; }
 .op-btns .el-button { margin-left: 0; }
 .op-btns .el-button + .el-button { margin-left: 8px; }
-.done { color: #909399; font-size: 13px; }
-.hint-line { color: #909399; font-size: 12px; }
+.done { color: var(--faint); font-size: 13px; }
+.hint-line { color: var(--faint); font-size: 12px; }
 .dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .dialog-actions :deep(.el-button + .el-button) { margin-left: 0; }
 </style>

@@ -352,7 +352,7 @@ onMounted(load)
 .divider-btn { margin-left: 8px; }
 @media (max-width: 600px) {
   .toolbar { flex-wrap: wrap; }
-  .mobile-hint { display: block; margin-bottom: 8px; color: #909399; font-size: 12px; }
+  .mobile-hint { display: block; margin-bottom: 8px; color: var(--faint); font-size: 12px; }
   .pager { justify-content: center; }
 }
 </style>

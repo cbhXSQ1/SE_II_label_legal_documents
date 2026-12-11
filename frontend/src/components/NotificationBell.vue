@@ -119,7 +119,7 @@ onBeforeUnmount(() => {
     @show="onShow"
   >
     <template #reference>
-      <span class="bell-trigger" title="通知">
+      <span class="bell-trigger" :class="{ 'has-unread': hasUnread }" title="通知">
         <el-badge :value="unreadCount" :max="99" :hidden="!hasUnread" class="bell-badge">
           <el-icon class="bell-icon"><Bell /></el-icon>
         </el-badge>
@@ -179,24 +179,26 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.bell-trigger { display: inline-flex; align-items: center; justify-content: center; cursor: pointer; padding: 6px; border-radius: 6px; color: #606266; transition: background .15s, color .15s; }
-.bell-trigger:hover { background: #f2f6fc; color: #409eff; }
-.bell-icon { font-size: 19px; }
+.bell-trigger { display: inline-flex; align-items: center; justify-content: center; cursor: pointer; padding: 7px; border-radius: 10px; color: var(--muted); transition: background var(--dur) ease, color var(--dur) ease; }
+.bell-trigger:hover { background: #efe9df; color: var(--ink); }
+.bell-icon { font-size: 19px; transition: transform var(--dur) var(--ease-spring); }
+.bell-trigger:hover .bell-icon { transform: rotate(-8deg); }
 .bell-badge :deep(.el-badge__content) { font-size: 11px; }
-.noti-head { display: flex; align-items: center; justify-content: space-between; padding-bottom: 8px; border-bottom: 1px solid #ebeef5; }
-.noti-title { font-weight: 600; font-size: 15px; }
-.noti-count { margin-left: 8px; font-weight: 400; font-size: 12px; color: #909399; }
+.bell-trigger.has-unread :deep(.el-badge__content) { animation: pulse-ring 2.4s ease-out infinite; }
+.noti-head { display: flex; align-items: center; justify-content: space-between; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
+.noti-title { font-family: var(--font-display); font-weight: 600; font-size: 16px; }
+.noti-count { margin-left: 8px; font-weight: 400; font-size: 12px; color: var(--faint); }
 .noti-body { max-height: 360px; overflow-y: auto; margin: 0 -4px; padding: 4px; }
-.noti-item { padding: 9px 10px; border-radius: 8px; cursor: default; transition: background .15s; }
+.noti-item { padding: 9px 10px; border-radius: 8px; cursor: default; transition: background var(--dur) ease, transform var(--dur) var(--ease-out); }
 .noti-item.unread { cursor: pointer; }
-.noti-item.unread:hover { background: #f5f9ff; }
-.noti-item + .noti-item { border-top: 1px solid #f2f3f5; }
-.noti-content { font-size: 13px; line-height: 1.55; color: #303133; word-break: break-word; white-space: pre-wrap; }
+.noti-item.unread:hover { background: #f7f3ec; transform: translateX(2px); }
+.noti-item + .noti-item { border-top: 1px solid #f2eee6; }
+.noti-content { font-size: 13px; line-height: 1.55; color: var(--ink-2); word-break: break-word; white-space: pre-wrap; }
 .noti-item.unread .noti-content { font-weight: 600; }
 .noti-meta { display: flex; align-items: center; gap: 8px; margin-top: 5px; }
-.noti-time { font-size: 12px; color: #a8abb2; }
-.noti-dot { width: 7px; height: 7px; margin-left: auto; border-radius: 50%; background: #f56c6c; flex: none; }
-.noti-foot { display: flex; align-items: center; justify-content: space-between; padding-top: 8px; border-top: 1px solid #ebeef5; }
-.noti-more { display: inline-flex; align-items: center; gap: 2px; font-size: 13px; color: #409eff; }
+.noti-time { font-size: 12px; color: var(--faint); }
+.noti-dot { width: 7px; height: 7px; margin-left: auto; border-radius: 50%; background: var(--danger); flex: none; }
+.noti-foot { display: flex; align-items: center; justify-content: space-between; padding-top: 8px; border-top: 1px solid var(--line); }
+.noti-more { display: inline-flex; align-items: center; gap: 2px; font-size: 13px; color: var(--ink); }
 .noti-more:hover { text-decoration: underline; }
 </style>

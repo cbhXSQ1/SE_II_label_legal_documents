@@ -215,5 +215,5 @@ onMounted(async () => {
 .bar { display: flex; align-items: center; gap: 12px; }
 .mr { margin-right: 6px; }
 .closed-tip { margin-top: 12px; }
-.metric-note { margin-top: 12px; color: #909399; font-size: 12px; line-height: 1.8; }
+.metric-note { margin-top: 12px; color: var(--faint); font-size: 12px; line-height: 1.8; }
 </style>

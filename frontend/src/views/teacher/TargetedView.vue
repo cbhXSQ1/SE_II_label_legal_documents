@@ -168,11 +168,11 @@ onMounted(async () => {
 .title { font-weight: 600; }
 .head { display: flex; justify-content: space-between; align-items: center; }
 .mb { margin-bottom: 14px; }
-.hint { color: #909399; font-size: 13px; }
+.hint { color: var(--faint); font-size: 13px; }
 .tags { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .basis { margin-bottom: 8px; }
-.version { color: #606266; }
+.version { color: var(--muted); }
 .qlist { display: flex; flex-direction: column; gap: 8px; }
-.q-meta { color: #909399; font-size: 12px; margin-left: 8px; }
+.q-meta { color: var(--faint); font-size: 12px; margin-left: 8px; }
 .mr { margin-right: 6px; }
 </style>

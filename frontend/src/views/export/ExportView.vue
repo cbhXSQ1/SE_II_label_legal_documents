@@ -425,6 +425,6 @@ onMounted(load)
 .pager { display: flex; justify-content: flex-end; margin-top: 12px; }
 .mb { margin-bottom: 16px; }
 .mt { margin-top: 16px; }
-.form-tip { color: #909399; font-size: 12px; line-height: 18px; }
-.import-guide { margin-top: 12px; color: #909399; font-size: 13px; }
+.form-tip { color: var(--faint); font-size: 12px; line-height: 18px; }
+.import-guide { margin-top: 12px; color: var(--faint); font-size: 13px; }
 </style>

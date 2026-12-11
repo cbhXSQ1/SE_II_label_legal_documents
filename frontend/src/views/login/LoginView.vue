@@ -211,24 +211,52 @@ async function onSubmitApply() {
 
 <template>
   <div class="login-page">
-    <el-card class="login-card">
-      <div class="title">法律论证标注与教学支持系统</div>
-      <div class="subtitle">{{ guideSubtitle }}</div>
-      <el-form label-position="top" @keyup.enter="onLogin">
-        <el-form-item label="账号">
-          <el-input v-model="form.account" placeholder="请输入账号" />
-        </el-form-item>
-        <el-form-item label="密码">
-          <el-input v-model="form.password" type="password" show-password placeholder="请输入密码" />
-        </el-form-item>
-        <el-button type="primary" class="w-full" :loading="loading" @click="onLogin">登录</el-button>
-      </el-form>
-      <div class="foot">
-        <el-link type="primary" underline="never" @click="openApply">申请账号</el-link>
-        <el-link type="primary" underline="never" @click="queryVisible = true">查询申请结果</el-link>
-        <span class="hint">请使用系统分配的账号登录</span>
+    <aside class="brand-panel">
+      <div class="orb orb-a"></div>
+      <div class="orb orb-b"></div>
+
+      <div class="brand-top">
+        <div class="brand-mark">法</div>
+        <div class="brand-name">法律论证标注与教学支持系统</div>
       </div>
-    </el-card>
+
+      <div class="brand-copy">
+        <div class="brand-eyebrow reveal" style="--i: 1">LEGAL ARGUMENTATION</div>
+        <h1 class="brand-title reveal" style="--i: 2">把裁判理由<br />拆成可验证的论证。</h1>
+        <p class="brand-desc reveal" style="--i: 3">
+          切分 · 要素 · 关系 · 图示<br />
+          一条从文书标注到教学反馈的完整链路。
+        </p>
+      </div>
+
+      <div class="brand-foot reveal" style="--i: 4">
+        <span>{{ guideSubtitle }}</span>
+        <span>标注 / 裁定 / 教学</span>
+      </div>
+    </aside>
+
+    <main class="form-panel">
+      <div class="form-wrap reveal" style="--i: 1">
+        <div class="form-head">
+          <div class="form-title">登录</div>
+          <div class="form-sub">使用系统分配的账号进入工作台</div>
+        </div>
+        <el-form label-position="top" @keyup.enter="onLogin">
+          <el-form-item label="账号">
+            <el-input v-model="form.account" size="large" placeholder="请输入账号" />
+          </el-form-item>
+          <el-form-item label="密码">
+            <el-input v-model="form.password" size="large" type="password" show-password placeholder="请输入密码" />
+          </el-form-item>
+          <el-button type="primary" size="large" class="w-full login-btn" :loading="loading" @click="onLogin">登录</el-button>
+        </el-form>
+        <div class="foot">
+          <el-link type="primary" underline="never" @click="openApply">申请账号</el-link>
+          <el-link type="primary" underline="never" @click="queryVisible = true">查询申请结果</el-link>
+          <span class="hint">请使用系统分配的账号登录</span>
+        </div>
+      </div>
+    </main>
 
     <el-dialog v-model="applyVisible" title="申请账号" width="min(460px, 94vw)" :close-on-click-modal="!applying">
       <el-form label-width="90px">
@@ -318,21 +346,78 @@ async function onSubmitApply() {
 </template>
 
 <style scoped>
-.login-page { height: 100%; display: flex; align-items: center; justify-content: center;
-  background: radial-gradient(1100px 600px at 18% 8%, #2b4a72 0%, transparent 55%),
-              radial-gradient(900px 500px at 85% 90%, #1e4b8f 0%, transparent 55%),
-              linear-gradient(135deg, #16202e 0%, #1f4f8a 55%, #409eff 100%); }
-.login-card { width: 400px; border-radius: 14px; padding: 20px 16px; box-shadow: 0 18px 44px rgba(0, 21, 41, .30); }
-.title { font-size: 20px; font-weight: 700; text-align: center; color: #1f2d3d; }
-.subtitle { text-align: center; color: #909399; font-size: 13px; margin: 8px 0 22px; }
+.login-page { min-height: 100%; display: grid; grid-template-columns: 1.05fr .95fr; background: var(--paper); }
+
+.brand-panel {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  padding: 44px 52px 36px;
+  background: #151412;
+  color: #f7f4ed;
+  overflow: hidden;
+}
+.orb { position: absolute; border-radius: 50%; filter: blur(70px); pointer-events: none; opacity: .55; }
+.orb-a { width: 420px; height: 420px; right: -120px; top: -80px; background: #6d4430; animation: float-a 14s ease-in-out infinite; }
+.orb-b { width: 340px; height: 340px; left: -120px; bottom: -120px; background: #3f5a48; animation: float-b 18s ease-in-out infinite; }
+@keyframes float-a { 0%, 100% { transform: translate3d(0, 0, 0); } 50% { transform: translate3d(-24px, 30px, 0); } }
+@keyframes float-b { 0%, 100% { transform: translate3d(0, 0, 0); } 50% { transform: translate3d(26px, -22px, 0); } }
+
+.brand-top { position: relative; z-index: 1; display: flex; align-items: center; gap: 12px; }
+.brand-mark {
+  width: 38px; height: 38px; flex: none; display: grid; place-items: center;
+  border-radius: 11px; background: #f4f2ec; color: #151412;
+  font-family: var(--font-display); font-size: 21px; font-weight: 600;
+}
+.brand-name { font-size: 13px; letter-spacing: .08em; color: #cfc9bf; }
+
+.brand-copy { position: relative; z-index: 1; margin: auto 0; padding: 56px 0; max-width: 620px; }
+.brand-eyebrow { font-size: 10px; letter-spacing: .28em; color: #b28a67; font-weight: 600; }
+.brand-title {
+  margin: 18px 0 20px;
+  font-family: var(--font-display);
+  font-size: clamp(34px, 4.2vw, 56px);
+  line-height: 1.16;
+  font-weight: 600;
+  letter-spacing: .02em;
+  color: #faf8f2;
+}
+.brand-desc { margin: 0; font-size: 14px; line-height: 1.95; color: #a49e94; letter-spacing: .03em; }
+
+.brand-foot {
+  position: relative; z-index: 1;
+  display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  padding-top: 18px; border-top: 1px solid rgba(255, 255, 255, .08);
+  font-size: 11.5px; color: #8d887f; letter-spacing: .04em;
+}
+
+.form-panel { display: flex; align-items: center; justify-content: center; padding: 40px; background: var(--paper); }
+.form-wrap { width: min(380px, 100%); }
 .w-full { width: 100%; }
-.foot { margin-top: 14px; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px 12px; }
+.form-title { font-family: var(--font-display); font-size: 32px; font-weight: 600; letter-spacing: .04em; color: var(--ink); }
+.form-sub { margin: 8px 0 28px; font-size: 13px; color: var(--muted); }
+.login-btn { width: 100%; margin-top: 4px; height: 46px; font-size: 15px; letter-spacing: .08em; }
+.foot { margin-top: 18px; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px 12px; }
 .foot :deep(.el-link) { white-space: nowrap; }
-.hint { flex: 1 1 100%; font-size: 12px; color: #c0c4cc; }
+.hint { flex: 1 1 100%; font-size: 12px; color: var(--faint); }
+
 .dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .dialog-actions :deep(.el-button + .el-button) { margin-left: 0; }
 .apply-id { display: flex; align-items: center; gap: 8px; margin-top: 14px; }
-.apply-id-label { flex: none; color: #606266; font-size: 13px; }
-.hint-line { margin-top: 8px; color: #909399; font-size: 12px; }
+.apply-id-label { flex: none; color: var(--muted); font-size: 13px; }
+.hint-line { margin-top: 8px; color: var(--faint); font-size: 12px; }
 .result-line { line-height: 1.9; word-break: break-all; }
+
+@media (max-width: 900px) {
+  .login-page { grid-template-columns: 1fr; min-height: 100%; }
+  .brand-panel { padding: 26px 26px 22px; }
+  .brand-copy { padding: 34px 0 30px; margin: 0; }
+  .brand-title { font-size: 30px; }
+  .brand-desc { font-size: 13px; }
+  .brand-foot { display: none; }
+  .form-panel { align-items: flex-start; padding: 28px 24px 48px; }
+  .form-wrap { width: min(420px, 100%); margin: 0 auto; }
+  .orb-a { width: 260px; height: 260px; }
+  .orb-b { width: 220px; height: 220px; }
+}
 </style>

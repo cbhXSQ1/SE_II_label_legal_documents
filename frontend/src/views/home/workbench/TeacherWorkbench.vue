@@ -112,7 +112,7 @@ onMounted(load)
         <WorkItemList :items="todos" />
       </WorkbenchPanel>
 
-      <div class="two-col">
+      <div class="two-col stagger">
         <WorkbenchPanel
           title="临近截止的练习"
           action-text="全部练习"

@@ -3,18 +3,21 @@ import { ref, computed } from 'vue'
 import { DEFAULT_DIAGRAM_RULES } from '@/utils/guide'
 
 // diagrams: 数组，每个 { id, title, nodes:[{id,type,x,y}], relNodes:[{id,type,kind,x,y}], edges:[{from,to,type,arrow}] }
-// 直接改父组件传入的响应式数组里的坐标（拖动即改 x/y）
+// segments: 可选的命题段落，用于在节点里显示原文摘要，而不是只显示 P1/P2。
 const props = defineProps({
   diagrams: { type: Array, required: true },
+  segments: { type: Array, default: () => [] },
   rules: { type: Object, default: null },
   readonly: { type: Boolean, default: false }
 })
 
 const zoom = ref(1)
-const W = 780
-const H = 560
+const W = 900
+const H = 720
+const NODE_W = 170
+const NODE_H = 64
+const REL_R = 13
 
-// 兼容历史/不完整数据：缺 text 的段落、缺 nodes/relNodes/edges 的图示
 function asArray(value) {
   return Array.isArray(value) ? value : []
 }
@@ -56,72 +59,91 @@ const rules = computed(() => {
   }
 })
 
-function pos(diagram, id) {
-  const n = diagram.nodes.find((n) => n.id === id)
-  if (n) return { x: n.x, y: n.y, type: 'node' }
-  const r = diagram.relNodes.find((r) => r.id === id)
-  if (r) return { x: r.x, y: r.y, type: 'rel' }
-  return null
+const segmentMap = computed(() => Object.fromEntries(
+  asArray(props.segments).filter((item) => item?.id).map((item) => [item.id, item])
+))
+function segmentText(id) {
+  return String(segmentMap.value[id]?.text || '').replace(/\s+/g, ' ').trim()
 }
 
-function findNode(diagram, id) {
-  return diagram.nodes.find((n) => n.id === id) || diagram.relNodes.find((r) => r.id === id)
-}
-
-function nodeRadius(diagram, id) {
-  const node = diagram.nodes.find((n) => n.id === id)
-  if (!node) return 14
-  return nodeStyle(node).shape === 'circle' ? 16 : 20
-}
+// 主题色优先于指南里的旧蓝色，保证图示和整站视觉一致。
+function themeInk() { return '#1b1a17' }
+function themeAccent() { return '#8a5a3b' }
 
 function nodeStyle(node) {
   const rule = rules.value.nodes[node.type] || {}
   return {
     shape: rule.shape || 'rect',
     fill: rule.fill || 'light',
-    color: rule.color || '#409eff'
+    color: rule.fill === 'solid' ? themeInk() : themeInk()
   }
 }
 
 function relStyle(rel) {
   const rule = rules.value.edges[rel.type] || {}
+  const fill = rule.nodeFill || (rel.kind === 'support' ? 'solid' : rel.kind === 'attack' ? 'hollow' : 'plus')
+  const plus = fill === 'plus' || fill === 'slash'
   return {
-    shape: rule.nodeShape || (rel.kind === 'support' || rel.kind === 'attack' ? 'circle' : 'circle'),
-    fill: rule.nodeFill || (rel.kind === 'support' ? 'solid' : rel.kind === 'attack' ? 'hollow' : 'plus'),
-    color: rule.color || '#409eff'
+    shape: rule.nodeShape || 'circle',
+    fill,
+    color: plus ? themeAccent() : themeInk()
   }
 }
 
 function fillColor(style) {
   if (style.fill === 'solid') return style.color
-  if (style.fill === 'light') return '#ecf5ff'
+  if (style.fill === 'light') return '#f3eee4'
   return '#fff'
 }
-
 function textColor(style) {
-  return style.fill === 'solid' ? '#fff' : '#303133'
+  return style.fill === 'solid' ? '#fff' : '#1b1a17'
 }
-
 function dashArray(style) {
   if (style === 'dashed') return '6 4'
   if (style === 'dotted') return '2 4'
   return undefined
 }
 
+function pos(diagram, id) {
+  const node = diagram.nodes.find((item) => item.id === id)
+  if (node) return { x: node.x, y: node.y, type: 'node' }
+  const rel = diagram.relNodes.find((item) => item.id === id)
+  if (rel) return { x: rel.x, y: rel.y, type: 'rel' }
+  return null
+}
+
+function findNode(diagram, id) {
+  return diagram.nodes.find((item) => item.id === id) || diagram.relNodes.find((item) => item.id === id)
+}
+
+// 从中心沿 (ux,uy) 到节点边界的距离；矩形要按半宽/半高裁切，否则线会钻进框里。
+function nodeExtent(diagram, id, ux, uy) {
+  const node = diagram.nodes.find((item) => item.id === id)
+  if (!node) return REL_R
+  if (nodeStyle(node).shape === 'circle') return 16
+  const halfW = NODE_W / 2
+  const halfH = NODE_H / 2
+  const tx = Math.abs(ux) > 1e-6 ? halfW / Math.abs(ux) : Infinity
+  const ty = Math.abs(uy) > 1e-6 ? halfH / Math.abs(uy) : Infinity
+  return Math.min(tx, ty)
+}
+
 function edgeStyle(e, diagram) {
   const relId = diagram.relNodes.some((r) => r.id === e.from) ? e.from
     : diagram.relNodes.some((r) => r.id === e.to) ? e.to : ''
   const rel = diagram.relNodes.find((r) => r.id === relId)
-  const rule = rules.value.edges[e.type || rel?.type] || {}
+  const type = e.type || rel?.type
+  const rule = rules.value.edges[type] || {}
+  const plus = ['J', 'M', 'I'].includes(type)
   return {
-    color: rule.color || '#909399',
+    color: plus ? themeAccent() : '#3b3833',
     lineStyle: rule.lineStyle || 'solid',
-    arrow: !!rule.arrow
+    arrow: rule.arrow !== false && ['S', 'A', 'M'].includes(type)
   }
 }
 
 function arrowHeadPoints(tip, ux, uy) {
-  const size = 8
+  const size = 9
   const px = -uy
   const py = ux
   const baseX = tip.x - ux * size
@@ -134,22 +156,24 @@ function arrowHeadPoints(tip, ux, uy) {
 }
 
 function edgesOf(diagram) {
-  return diagram.edges.map((e) => {
+  return diagram.edges.map((e, index) => {
     const a = pos(diagram, e.from)
     const b = pos(diagram, e.to)
-    if (!a || !b) return { ...e, start: null, end: null, head: null, style: edgeStyle(e, diagram) }
-    const r = nodeRadius(diagram, e.to)
+    if (!a || !b) return { ...e, key: index, start: null, end: null, head: null, style: edgeStyle(e, diagram) }
     const dx = b.x - a.x
     const dy = b.y - a.y
     const len = Math.hypot(dx, dy) || 1
     const ux = dx / len
     const uy = dy / len
-    const start = { x: a.x + ux * r, y: a.y + uy * r }
-    const end = { x: b.x - ux * r, y: b.y - uy * r }
+    const startExtent = nodeExtent(diagram, e.from, ux, uy)
+    const endExtent = nodeExtent(diagram, e.to, ux, uy)
+    const start = { x: a.x + ux * startExtent, y: a.y + uy * startExtent }
+    const end = { x: b.x - ux * endExtent, y: b.y - uy * endExtent }
     const style = edgeStyle(e, diagram)
-    const directed = a.type === 'rel' && b.type === 'node' ? style.arrow : e.arrow
+    const directed = (a.type === 'rel' && b.type === 'node' && style.arrow) || (e.arrow && style.arrow)
     return {
       ...e,
+      key: index,
       style,
       start,
       end,
@@ -162,6 +186,29 @@ const rendered = computed(() => asArray(props.diagrams).map((dg, index) => {
   const normalized = normalizeDiagram(dg, index)
   return { ...normalized, edges: edgesOf(normalized) }
 }))
+
+function wrapText(text, perLine = 12, maxLines = 2) {
+  const clean = String(text || '').replace(/\s+/g, '').trim()
+  if (!clean) return []
+  const lines = []
+  for (let i = 0; i < clean.length && lines.length < maxLines; i += perLine) {
+    lines.push(clean.slice(i, i + perLine))
+  }
+  if (clean.length > perLine * maxLines) {
+    lines[lines.length - 1] = lines[lines.length - 1].slice(0, perLine - 1) + '…'
+  }
+  return lines
+}
+function nodeLines(node) {
+  return wrapText(segmentText(node.id), 12, 2)
+}
+function relationSymbol(rel) {
+  const fill = relStyle(rel).fill
+  if (fill === 'plus') return '+'
+  if (fill === 'slash') return '/'
+  if (['S', 'A', 'J', 'M', 'I'].includes(rel.type)) return rel.type
+  return ''
+}
 
 let dragging = null
 function svgPoint(e, svg) {
@@ -201,7 +248,7 @@ function onUp() {
           {{ item }}
         </span>
       </span>
-      <el-button-group>
+      <el-button-group class="zoom">
         <el-button size="small" @click="zoom = Math.max(0.5, +(zoom - 0.2).toFixed(1))">−</el-button>
         <el-button size="small" @click="zoom = 1">重置</el-button>
         <el-button size="small" @click="zoom = Math.min(2, +(zoom + 0.2).toFixed(1))">＋</el-button>
@@ -213,37 +260,49 @@ function onUp() {
     </div>
 
     <div v-for="dg in rendered" :key="dg.id" class="diagram-wrap">
-      <div class="dg-title">{{ dg.title }}</div>
+      <div class="dg-head">
+        <div class="dg-title">{{ dg.title }}</div>
+        <div class="dg-hint">拖动节点可微调布局；节点内显示命题摘要</div>
+      </div>
       <div class="svg-scroll">
-        <svg :width="W * zoom" :height="H * zoom" viewBox="0 0 780 560" style="max-width: 100%; height: auto;">
-          <!-- 边 -->
-          <g v-for="e in dg.edges" :key="e.from + '-' + e.to">
+        <svg :width="W * zoom" :height="H * zoom" :viewBox="`0 0 ${W} ${H}`" style="max-width: 100%; height: auto;">
+          <g v-for="e in dg.edges" :key="e.key">
             <line v-if="e.start && e.style.lineStyle !== 'none'" :x1="e.start.x" :y1="e.start.y" :x2="e.end.x" :y2="e.end.y"
                   :stroke="e.style.color" stroke-width="1.5" :stroke-dasharray="dashArray(e.style.lineStyle)" />
             <polygon v-if="e.head" :points="e.head" :fill="e.style.color" />
           </g>
-          <!-- 关系节点 -->
+
           <g v-for="r in dg.relNodes" :key="r.id" :style="{ cursor: readonly ? 'default' : 'move' }" @mousedown="onNodeDown($event, dg, r.id)">
+            <title>{{ r.id }} · {{ r.type }}</title>
             <template v-if="relStyle(r).shape === 'square'">
-              <rect :x="r.x - 13" :y="r.y - 13" width="26" height="26" rx="2" :fill="fillColor(relStyle(r))"
+              <rect :x="r.x - 13" :y="r.y - 13" width="26" height="26" rx="4" :fill="fillColor(relStyle(r))"
                     :stroke="relStyle(r).color" stroke-width="2" />
             </template>
             <template v-else>
-              <circle :cx="r.x" :cy="r.y" r="12" :fill="fillColor(relStyle(r))"
+              <circle :cx="r.x" :cy="r.y" :r="REL_R + 3" fill="#fff" />
+              <circle :cx="r.x" :cy="r.y" :r="REL_R" :fill="fillColor(relStyle(r))"
                       :stroke="relStyle(r).color" :stroke-width="relStyle(r).fill === 'solid' ? 0 : 2" />
             </template>
-            <text v-if="relStyle(r).fill === 'plus'" :x="r.x" :y="r.y" text-anchor="middle" dominant-baseline="central" font-size="14" :fill="relStyle(r).color">+</text>
-            <text v-else-if="relStyle(r).fill === 'slash'" :x="r.x" :y="r.y" text-anchor="middle" dominant-baseline="central" font-size="16" :fill="relStyle(r).color">/</text>
+            <text :x="r.x" :y="r.y" text-anchor="middle" dominant-baseline="central" font-size="11"
+                  font-weight="600" :fill="relStyle(r).fill === 'solid' ? '#fff' : relStyle(r).color">{{ relationSymbol(r) }}</text>
           </g>
-          <!-- 命题节点 -->
+
           <g v-for="n in dg.nodes" :key="n.id" :style="{ cursor: readonly ? 'default' : 'move' }" @mousedown="onNodeDown($event, dg, n.id)">
+            <title>{{ n.id }} · {{ n.type }} {{ segmentText(n.id) }}</title>
             <template v-if="nodeStyle(n).shape === 'circle'">
               <circle :cx="n.x" :cy="n.y" r="16" :fill="fillColor(nodeStyle(n))" :stroke="nodeStyle(n).color" stroke-width="1.5" />
+              <text :x="n.x" :y="n.y" text-anchor="middle" dominant-baseline="central" font-size="13" :fill="textColor(nodeStyle(n))">{{ n.id }}</text>
             </template>
             <template v-else>
-              <rect :x="n.x - 30" :y="n.y - 15" width="60" height="30" rx="4" :fill="fillColor(nodeStyle(n))" :stroke="nodeStyle(n).color" stroke-width="1.5" />
+              <rect :x="n.x - NODE_W / 2" :y="n.y - NODE_H / 2" :width="NODE_W" :height="NODE_H" rx="10"
+                    fill="#fffdfa" stroke="#1b1a17" stroke-width="1.2" />
+              <text :x="n.x - NODE_W / 2 + 12" :y="n.y - NODE_H / 2 + 15" font-size="10" font-weight="600"
+                    letter-spacing=".08em" fill="#8a5a3b">{{ n.id }} · {{ n.type || '命题' }}</text>
+              <text v-for="(line, li) in nodeLines(n)" :key="li" :x="n.x - NODE_W / 2 + 12" :y="n.y - NODE_H / 2 + 34 + li * 15"
+                    font-size="11" fill="#1b1a17">{{ line }}</text>
+              <text v-if="nodeLines(n).length === 0" :x="n.x - NODE_W / 2 + 12" :y="n.y - NODE_H / 2 + 36"
+                    font-size="11" fill="#a29c92">未填写命题内容</text>
             </template>
-            <text :x="n.x" :y="n.y" text-anchor="middle" dominant-baseline="central" font-size="13" :fill="textColor(nodeStyle(n))">{{ n.id }}</text>
           </g>
         </svg>
       </div>
@@ -252,16 +311,19 @@ function onUp() {
 </template>
 
 <style scoped>
-.toolbar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; gap: 8px; }
-.legend { display: inline-flex; gap: 14px; align-items: center; flex-wrap: wrap; }
-.lg { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: #606266; }
-.dot { display: inline-block; width: 16px; height: 16px; border-radius: 50%; text-align: center; line-height: 16px; font-size: 12px; }
-.dot.solid { background: #303133; }
-.dot.hollow { background: #fff; border: 2px solid #303133; }
-.dot.plus { background: #fff; border: 2px solid #409eff; color: #409eff; }
-.dot.rect { background: #fff; border: 1.5px solid #409eff; border-radius: 3px; color: #409eff; }
-.diagram-wrap { background: #fff; border: 1px solid #e4e7ed; border-radius: 8px; padding: 12px; margin-bottom: 12px; }
-.dg-title { font-weight: 600; margin-bottom: 8px; }
-.svg-scroll { overflow: auto; max-height: 560px; border: 1px dashed #e4e7ed; border-radius: 4px; padding: 8px; }
+.toolbar { display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+.legend { display: inline-flex; gap: 12px; align-items: center; flex-wrap: wrap; min-width: 0; }
+.lg { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--muted); }
+.dot { display: inline-block; width: 16px; height: 16px; border-radius: 50%; text-align: center; line-height: 16px; font-size: 11px; font-weight: 600; }
+.dot.solid { background: #1b1a17; color: #fff; }
+.dot.hollow { background: #fff; border: 2px solid #1b1a17; }
+.dot.plus { background: #fff; border: 2px solid #8a5a3b; color: #8a5a3b; }
+.dot.rect { background: #fff; border: 1.5px solid #8a5a3b; border-radius: 4px; color: #8a5a3b; }
+.zoom { flex: none; margin-left: auto; }
+.diagram-wrap { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px; margin-bottom: 12px; }
+.dg-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
+.dg-title { font-family: var(--font-display); font-weight: 600; font-size: 16px; }
+.dg-hint { font-size: 11.5px; color: var(--faint); }
+.svg-scroll { overflow: auto; max-height: 720px; border: 1px dashed var(--line-strong); border-radius: var(--radius-sm); padding: 8px; background: #fff; }
 .empty { padding: 20px 0; }
 </style>

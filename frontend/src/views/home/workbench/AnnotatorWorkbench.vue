@@ -72,7 +72,7 @@ onMounted(load)
         <WorkItemList :items="todos" />
       </WorkbenchPanel>
 
-      <div class="two-col">
+      <div class="two-col stagger">
         <WorkbenchPanel
           title="已提交，等待处理"
           :loading="loading"

@@ -59,18 +59,18 @@ const hitsB = computed(() => new Set(props.highlightB || []))
 </template>
 
 <style scoped>
-.conflict-head { color: #606266; font-size: 13px; margin-bottom: 10px; }
+.conflict-head { color: var(--muted); font-size: 13px; margin-bottom: 10px; }
 .section-title { font-weight: 600; margin: 8px 0; }
 .original-text {
   max-height: 180px;
   overflow: auto;
-  background: #f5f7fa;
+  background: #f7f4ee;
   border: 1px solid #ebeef5;
   border-radius: 6px;
   padding: 10px 12px;
   line-height: 1.8;
   font-size: 13px;
-  color: #303133;
+  color: var(--ink-2);
   white-space: pre-wrap;
 }
 .seg-columns { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 8px; }
@@ -80,9 +80,9 @@ const hitsB = computed(() => new Set(props.highlightB || []))
 .seg-item:last-child { border-bottom: none; }
 .seg-item.hit { background: #fdf6ec; border-left: 3px solid #e6a23c; }
 .seg-line { display: flex; align-items: center; gap: 4px 8px; flex-wrap: wrap; }
-.seg-id { color: #409eff; font-weight: 700; min-width: 28px; }
-.seg-range { color: #c0c4cc; font-size: 12px; }
-.seg-text { color: #303133; line-height: 1.7; margin-top: 3px; word-break: break-all; }
-.empty { color: #909399; padding: 12px; }
+.seg-id { color: var(--ink); font-weight: 700; min-width: 28px; }
+.seg-range { color: #b6afa4; font-size: 12px; }
+.seg-text { color: var(--ink-2); line-height: 1.7; margin-top: 3px; word-break: break-all; }
+.empty { color: var(--faint); padding: 12px; }
 @media (max-width: 760px) { .seg-columns { grid-template-columns: 1fr; } }
 </style>

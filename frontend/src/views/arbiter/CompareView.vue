@@ -297,14 +297,14 @@ watch([taskId, documentId], load)
 .compare-error { margin-top: 12px; }
 .warnings { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
 .head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
-.summary-inline { color: #606266; font-size: 13px; }
+.summary-inline { color: var(--muted); font-size: 13px; }
 .summary-inline b { font-size: 16px; }
 .summary-inline .sep { margin-left: 16px; }
 .red { color: #f56c6c; }
 .green { color: #67c23a; }
 .stat-row { display: flex; align-items: center; gap: 40px; flex-wrap: wrap; }
 .stat-block { min-width: 120px; }
-.stat-label { color: #909399; font-size: 13px; margin-bottom: 4px; }
+.stat-label { color: var(--faint); font-size: 13px; margin-bottom: 4px; }
 .stat-value { font-size: 26px; font-weight: 700; line-height: 1.2; }
 .annotator-list { display: flex; flex-direction: column; gap: 6px; }
 .tags { display: flex; gap: 6px; flex-wrap: wrap; }

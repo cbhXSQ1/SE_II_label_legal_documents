@@ -174,6 +174,6 @@ onMounted(load)
 <style scoped>
 .title { font-weight: 600; }
 .head { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; }
-.done { color: #909399; font-size: 12px; }
-.hint-line { color: #909399; font-size: 12px; }
+.done { color: var(--faint); font-size: 12px; }
+.hint-line { color: var(--faint); font-size: 12px; }
 </style>

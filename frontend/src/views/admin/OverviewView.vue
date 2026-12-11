@@ -109,7 +109,7 @@ onMounted(load)
 .stat { background: #fff; border-radius: 8px; padding: 20px 28px; text-align: center; }
 .num { font-size: 28px; font-weight: 700; }
 .num.red { color: #f56c6c; }
-.lbl { color: #909399; font-size: 12px; margin-top: 4px; }
+.lbl { color: var(--faint); font-size: 12px; margin-top: 4px; }
 .title { font-weight: 600; }
 .scope-tip { margin-bottom: 10px; }
 .pager { display: flex; justify-content: flex-end; margin-top: 14px; }

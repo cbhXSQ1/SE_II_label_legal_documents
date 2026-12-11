@@ -196,7 +196,7 @@ watch(taskId, load)
 .title { font-weight: 600; }
 .head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
 .round-box { display: flex; align-items: center; gap: 10px; }
-.round-label { color: #606266; font-size: 13px; }
+.round-label { color: var(--muted); font-size: 13px; }
 .mb { margin-bottom: 14px; }
 .stat-row { display: flex; gap: 24px; flex-wrap: wrap; }
 .stat-row.second { margin-top: 16px; }
@@ -204,8 +204,8 @@ watch(taskId, load)
 .num { font-size: 28px; font-weight: 700; }
 .num.green { color: #67c23a; }
 .num.red { color: #f56c6c; }
-.lbl { color: #909399; font-size: 12px; }
-.unit-hint { margin-top: 12px; color: #909399; font-size: 12px; }
+.lbl { color: var(--faint); font-size: 12px; }
+.unit-hint { margin-top: 12px; color: var(--faint); font-size: 12px; }
 .doc-list { display: flex; flex-direction: column; gap: 4px; }
-.doc-case { color: #909399; }
+.doc-case { color: var(--faint); }
 </style>
