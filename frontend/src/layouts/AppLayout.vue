@@ -1,6 +1,7 @@
 <script setup>
 import { computed } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
+import { ElMessage } from 'element-plus'
 import { useAuthStore } from '@/store/auth'
 import { navFor } from '@/utils/nav'
 import NotificationBell from '@/components/NotificationBell.vue'
@@ -33,6 +34,14 @@ function onReSelect() {
 async function onLogout() {
   await router.replace('/login')
   await auth.logout()
+}
+async function copyLink() {
+  try {
+    await navigator.clipboard.writeText(window.location.href)
+    ElMessage.success('当前页链接已复制')
+  } catch (e) {
+    ElMessage.warning('复制失败，请手动复制地址栏')
+  }
 }
 </script>
 
@@ -75,6 +84,11 @@ async function onLogout() {
           <span class="crumb">{{ auth.systemName }} · {{ auth.identityName }}</span>
         </div>
         <div class="header-actions">
+          <el-tooltip content="复制当前页链接" placement="bottom">
+            <el-button text circle class="link-btn" @click="copyLink">
+              <el-icon><Link /></el-icon>
+            </el-button>
+          </el-tooltip>
           <NotificationBell />
           <el-dropdown trigger="click">
             <span class="user-chip">
@@ -198,6 +212,8 @@ async function onLogout() {
 .crumb { font-size: 12px; color: var(--faint); letter-spacing: .03em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 .header-actions { display: flex; align-items: center; gap: 8px; flex: none; }
+.link-btn { color: var(--muted); width: 32px; height: 32px; transition: color var(--dur) ease, background var(--dur) ease, transform var(--dur) var(--ease-out); }
+.link-btn:hover { color: var(--ink); background: #efe9df; transform: translateY(-1px); }
 .user-chip {
   display: inline-flex;
   align-items: center;

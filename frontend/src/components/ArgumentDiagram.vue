@@ -325,5 +325,8 @@ function onUp() {
 .dg-title { font-family: var(--font-display); font-weight: 600; font-size: 16px; }
 .dg-hint { font-size: 11.5px; color: var(--faint); }
 .svg-scroll { overflow: auto; max-height: 720px; border: 1px dashed var(--line-strong); border-radius: var(--radius-sm); padding: 8px; background: #fff; }
-.empty { padding: 20px 0; }
+.empty { padding: 8px 0; }
+.empty :deep(.el-empty) { padding: 10px 0; }
+.empty :deep(.el-empty__image) { width: 56px; height: 56px; }
+.empty :deep(.el-empty__description) { margin-top: 4px; }
 </style>
