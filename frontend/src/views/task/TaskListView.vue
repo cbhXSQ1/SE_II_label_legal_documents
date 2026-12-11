@@ -426,7 +426,9 @@ onMounted(load)
           <div class="row-actions">
             <el-button v-if="row.hasAction('publish')" type="primary" size="small" @click="onPublish(row)">发布</el-button>
             <el-button v-else-if="row.hasAction('republish')" type="primary" size="small" @click="onRepublish(row)">重新发布</el-button>
-            <el-button v-else size="small" plain @click="toProgress(row)">查看进度</el-button>
+            <el-button v-else size="small" plain @click="row.nextStep?.path ? router.push({ path: row.nextStep.path, query: row.nextStep.query || {} }) : toProgress(row)">
+              {{ row.nextStep?.actionLabel || '查看进度' }}
+            </el-button>
             <el-dropdown trigger="click">
               <el-button size="small">更多</el-button>
               <template #dropdown>
