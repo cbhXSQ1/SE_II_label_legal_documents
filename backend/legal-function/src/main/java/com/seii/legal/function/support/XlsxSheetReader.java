@@ -1,18 +1,13 @@
 package com.seii.legal.function.support;
 
+import com.seii.legal.common.zip.SafeZipReader;
 import java.io.ByteArrayInputStream;
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
-import java.io.InputStream;
 import java.math.BigDecimal;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.zip.ZipEntry;
-import java.util.zip.ZipInputStream;
 import javax.xml.stream.XMLInputFactory;
 import javax.xml.stream.XMLStreamConstants;
 import javax.xml.stream.XMLStreamException;
@@ -27,7 +22,6 @@ import javax.xml.stream.XMLStreamReader;
 public final class XlsxSheetReader {
 
     private static final byte[] ZIP_MAGIC = {0x50, 0x4B, 0x03, 0x04};
-    private static final int MAX_ENTRY_BYTES = 32 * 1024 * 1024;
 
     private XlsxSheetReader() {
     }
@@ -67,19 +61,11 @@ public final class XlsxSheetReader {
     }
 
     private static Map<String, byte[]> unzip(byte[] content) {
-        Map<String, byte[]> entries = new LinkedHashMap<>();
-        try (InputStream input = new ByteArrayInputStream(content);
-             ZipInputStream zip = new ZipInputStream(input, StandardCharsets.UTF_8)) {
-            ZipEntry entry;
-            while ((entry = zip.getNextEntry()) != null) {
-                if (entry.isDirectory()) {
-                    zip.closeEntry();
-                    continue;
-                }
-                byte[] bytes = readEntry(zip);
-                entries.put(entry.getName().replace('\\', '/'), bytes);
-                zip.closeEntry();
-            }
+        Map<String, byte[]> entries;
+        try {
+            entries = SafeZipReader.readAll(content);
+        } catch (SafeZipReader.LimitExceededException exception) {
+            throw new ImportFormatException(SafeZipReader.LIMIT_MESSAGE, exception);
         } catch (IOException exception) {
             throw new ImportFormatException("Excel 文件无法读取，请确认文件未损坏", exception);
         }
@@ -87,21 +73,6 @@ public final class XlsxSheetReader {
             throw new ImportFormatException("Excel 文件无法读取，请确认文件未损坏");
         }
         return entries;
-    }
-
-    private static byte[] readEntry(ZipInputStream zip) throws IOException {
-        ByteArrayOutputStream output = new ByteArrayOutputStream();
-        byte[] buffer = new byte[8192];
-        int total = 0;
-        int read;
-        while ((read = zip.read(buffer)) >= 0) {
-            total += read;
-            if (total > MAX_ENTRY_BYTES) {
-                throw new IOException("entry too large");
-            }
-            output.write(buffer, 0, read);
-        }
-        return output.toByteArray();
     }
 
     private static String firstSheetPath(Map<String, byte[]> entries) {

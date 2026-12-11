@@ -880,6 +880,11 @@ class ExportAppServiceTest {
         }
 
         @Override
+        public Optional<Diagram> findDiagramInRound(String diagramId, String roundId) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
         public Optional<String> findElementVersionByRelationVersion(String relationVersionId) {
             return Optional.empty();
         }

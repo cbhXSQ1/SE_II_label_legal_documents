@@ -1,6 +1,7 @@
 package com.seii.legal.rule.impl;
 
 import com.seii.legal.common.exception.BusinessException;
+import com.seii.legal.common.zip.SafeZipReader;
 import com.seii.legal.data.entity.GuideCatalog;
 import com.seii.legal.data.entity.GuideDiagramRules;
 import com.seii.legal.data.entity.GuideEdgeRule;
@@ -10,7 +11,6 @@ import com.seii.legal.data.entity.GuideTypeItem;
 import com.seii.legal.data.entity.GuideVersion;
 import com.seii.legal.rule.guide.GuideRule;
 import java.io.ByteArrayInputStream;
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -21,8 +21,6 @@ import java.util.Map;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import java.util.zip.ZipEntry;
-import java.util.zip.ZipInputStream;
 import javax.xml.parsers.DocumentBuilderFactory;
 import org.springframework.stereotype.Component;
 import org.w3c.dom.Document;
@@ -168,20 +166,13 @@ public class DefaultGuideRule implements GuideRule {
     }
 
     private static String documentXml(byte[] content) {
-        try (ZipInputStream zip = new ZipInputStream(new ByteArrayInputStream(content))) {
-            ZipEntry entry;
-            while ((entry = zip.getNextEntry()) != null) {
-                if (!"word/document.xml".equals(entry.getName())) {
-                    continue;
-                }
-                ByteArrayOutputStream buffer = new ByteArrayOutputStream();
-                byte[] chunk = new byte[4096];
-                int read;
-                while ((read = zip.read(chunk)) != -1) {
-                    buffer.write(chunk, 0, read);
-                }
-                return buffer.toString(StandardCharsets.UTF_8);
+        try {
+            byte[] xml = SafeZipReader.readEntry(content, "word/document.xml");
+            if (xml != null) {
+                return new String(xml, StandardCharsets.UTF_8);
             }
+        } catch (SafeZipReader.LimitExceededException exception) {
+            throw new BusinessException(SafeZipReader.LIMIT_MESSAGE);
         } catch (IOException | IllegalArgumentException exception) {
             throw new BusinessException(PARSE_ERROR);
         }

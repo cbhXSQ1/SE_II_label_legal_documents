@@ -35,6 +35,13 @@ mvn -f backend/pom.xml -pl legal-app -am spring-boot:run
 
 数据层集成测试需要设置 `LEGAL_TEST_JDBC_URL`、`LEGAL_TEST_DB_USER`、`LEGAL_TEST_DB_PASSWORD`；未设置时跳过。
 
+## 部署与配置安全
+
+- 数据库连接使用 `LEGAL_JDBC_URL` / `LEGAL_DB_USER` / `LEGAL_DB_PASSWORD` 覆盖默认值。生产环境不要沿用默认的 `root/root`，应使用最小权限账号；JDBC URL 建议显式开启 TLS（例如 `sslMode=VERIFY_IDENTITY`）。
+- 默认只配置了端口，未设置 `server.address`。生产部署请显式绑定回环或内网地址（例如 `server.address=127.0.0.1`），由反向代理对外提供 HTTPS，避免服务直接暴露到公网。
+- 导入 ZIP/XLSX/DOCX 时解包已限制单条目 100MB、总解压量 200MB、条目数 2000、压缩比 200:1，超出会返回“压缩包过大或疑似压缩炸弹”并拒绝解析。
+- 上传接口的 `spring.servlet.multipart.max-file-size` 默认为 50MB，可按部署需要下调。
+
 ## 约定
 
 - 页面接口字段以 `接口文档/后端/功能层/功能层对页面接口.md` 为准。

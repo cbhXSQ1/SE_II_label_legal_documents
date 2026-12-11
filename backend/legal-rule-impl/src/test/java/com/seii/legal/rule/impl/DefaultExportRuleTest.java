@@ -368,6 +368,41 @@ class DefaultExportRuleTest {
         assertTrue(preview.errors().stream().anyMatch(error -> error.contains("不是本系统的导出包")));
     }
 
+    @Test
+    void zipWithHighCompressionRatioIsRejected() throws Exception {
+        ExportRule.ImportPreview preview = rule.parseImport(
+                zipBomb("manifest.json", 2 * 1024 * 1024), "v1.2");
+
+        assertTrue(preview.errors().stream().anyMatch(error -> error.contains("压缩炸弹")));
+        assertTrue(preview.errors().stream().anyMatch(error -> error.contains("拒绝")));
+    }
+
+    @Test
+    void zipWithTooManyEntriesIsRejected() throws Exception {
+        java.io.ByteArrayOutputStream output = new java.io.ByteArrayOutputStream();
+        try (java.util.zip.ZipOutputStream zip = new java.util.zip.ZipOutputStream(output)) {
+            for (int index = 0; index < 2001; index++) {
+                zip.putNextEntry(new ZipEntry("entry-" + index + ".txt"));
+                zip.write('x');
+                zip.closeEntry();
+            }
+        }
+
+        ExportRule.ImportPreview preview = rule.parseImport(output.toByteArray(), "v1.2");
+
+        assertTrue(preview.errors().stream().anyMatch(error -> error.contains("压缩炸弹")));
+    }
+
+    private byte[] zipBomb(String entryName, int size) throws Exception {
+        java.io.ByteArrayOutputStream output = new java.io.ByteArrayOutputStream();
+        try (java.util.zip.ZipOutputStream zip = new java.util.zip.ZipOutputStream(output)) {
+            zip.putNextEntry(new ZipEntry(entryName));
+            zip.write(new byte[size]);
+            zip.closeEntry();
+        }
+        return output.toByteArray();
+    }
+
     private byte[] zipWith(String entryName, String content) throws Exception {
         java.io.ByteArrayOutputStream output = new java.io.ByteArrayOutputStream();
         try (java.util.zip.ZipOutputStream zip = new java.util.zip.ZipOutputStream(output)) {

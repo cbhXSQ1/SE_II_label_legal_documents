@@ -105,6 +105,8 @@ public class AdjudicationAppService {
     private static final String ARBITER_FORBIDDEN = "只有本任务仲裁员可以裁定";
     private static final String EXPERT_FORBIDDEN = "只有领域专家可以回复问题";
     private static final String CONFIRMED_READONLY = "任务已确认，当前为只读状态";
+    private static final String DIAGRAM_OUT_OF_SCOPE = "图示不属于当前任务或文书，无法审查";
+    private static final String DIAGRAM_NOT_READY = "未生成可审查的图示";
     private static final String DUPLICATE_DECISION = "该冲突已经裁定";
     private static final String FINAL_VERSION_BLOCKER = "最终版本尚未生成";
     private static final AllowedActionResolver ACTIONS = new AllowedActionResolver();
@@ -749,17 +751,34 @@ public class AdjudicationAppService {
             return AppResult.fail(CONFIRMED_READONLY + "，不能继续审查图示");
         }
         if (isBlank(command.diagramId())) {
-            return AppResult.fail("未生成可审查的图示");
+            return AppResult.fail(DIAGRAM_NOT_READY);
         }
-        // 前端展示的图示编号可能来自提交内容（临时 id），因此按当前轮 + 文书
-        // 解析到已持久化图示；仍找不到时明确提示未生成，而不是笼统的“图示不存在”。
-        Diagram diagram = resolveDiagram(command);
+        // 审查目标必须落在当前任务 + 文书 + 轮次内：模板/历史数据传入的临时 id
+        // 仍按当前轮解析，但只要 diagramId 真实存在，就必须校验其版本链归属。
+        TaskRound round = currentRound(access.task(), command.documentId(), null);
+        if (round == null) {
+            return AppResult.fail(DIAGRAM_OUT_OF_SCOPE);
+        }
+        Diagram persisted = annotationRepository.findDiagram(command.diagramId()).orElse(null);
+        Diagram diagram;
+        if (persisted != null) {
+            boolean inScope = annotationRepository
+                    .findDiagramInRound(persisted.diagramId(), round.roundId())
+                    .isPresent();
+            if (!inScope) {
+                return AppResult.fail(DIAGRAM_OUT_OF_SCOPE);
+            }
+            diagram = persisted;
+        } else {
+            // 前端展示的图示编号可能来自提交内容（临时 id），按当前轮 + 文书解析。
+            diagram = resolveDiagramByRound(round);
+        }
         if (diagram == null) {
-            return AppResult.fail("未生成可审查的图示");
+            return AppResult.fail(DIAGRAM_NOT_READY);
         }
         if ((diagram.nodes() == null || diagram.nodes().isEmpty())
                 && (diagram.edges() == null || diagram.edges().isEmpty())) {
-            return AppResult.fail("未生成可审查的图示");
+            return AppResult.fail(DIAGRAM_NOT_READY);
         }
         List<Relation> relations = annotationRepository.findRelationsByVersion(diagram.relationVersionId());
         List<String> consistency = diagramRule.checkConsistency(diagram, relations);
@@ -1630,18 +1649,10 @@ public class AdjudicationAppService {
     }
 
     /**
-     * 只接受持久化图示：前端传持久化 diagramId 时直接使用；
-     * 传临时 id（例如 dg1）时，按当前轮 + 文书解析到已保存图示。
+     * 只接受当前轮次内的持久化图示：前端传临时 id（例如 dg1）时，
+     * 按当前轮 + 文书解析到已保存图示；调用方已校验真实 diagramId 的归属。
      */
-    private Diagram resolveDiagram(DiagramReviewCommand command) {
-        if (!isBlank(command.diagramId())) {
-            Diagram persisted = annotationRepository.findDiagram(command.diagramId()).orElse(null);
-            if (persisted != null) {
-                return persisted;
-            }
-        }
-        AnnotationTask task = taskRepository.findById(command.taskId()).orElse(null);
-        TaskRound round = currentRound(task, command.documentId(), null);
+    private Diagram resolveDiagramByRound(TaskRound round) {
         if (round == null) {
             return null;
         }
