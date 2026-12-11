@@ -5,7 +5,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { taskApi, adjudicationApi } from '@/api'
 import { fmtDateTime } from '@/utils/format'
 import { TASK_STATUS, TASK_STATUS_TAG } from '@/utils/dict'
-import { actionableTasks } from '@/utils/tasks'
+import { presentTasks } from '@/utils/taskPresentation'
 import { normalizeWorkflow, workflowLabel, arbitrationLabel } from '@/utils/workflow'
 
 const route = useRoute()
@@ -15,6 +15,20 @@ const taskId = computed(() => String(route.query.taskId || ''))
 const needsPicker = computed(() => !taskId.value)
 
 const pickerTasks = ref([])
+const showPickerHistory = ref(false)
+const conflictCounts = ref({})
+const pickerRows = computed(() => presentTasks(pickerTasks.value, { identity: 'ARBITER' }))
+const PICKER_FINAL_STATUSES = ['STRUCTURED_PENDING']
+const pendingPickerRows = computed(() => pickerRows.value.filter((row) => {
+  if (!PICKER_FINAL_STATUSES.includes(row.status)) return false
+  // 结构化轮仍有未裁定冲突时不能进入最终确认，放到历史区并标注状态。
+  if (row.status === 'STRUCTURED_PENDING') {
+    const count = conflictCounts.value[row.id]
+    return count === undefined || count === null || count === 0
+  }
+  return true
+}))
+const historyPickerRows = computed(() => pickerRows.value.filter((row) => !pendingPickerRows.value.includes(row)))
 const loading = ref(false)
 const readiness = ref(null)
 const taskInfo = ref(null)
@@ -224,12 +238,31 @@ async function loadFinalDetails() {
   }))
 }
 
+async function loadPickerConflicts() {
+  const targets = pickerRows.value.filter((row) => row.status === 'STRUCTURED_PENDING').slice(0, 8)
+  const results = await Promise.all(targets.map(async (row) => {
+    const documentId = row.documents?.[0]?.id || row.raw?.documentId
+    if (!documentId) return [row.id, null]
+    try {
+      const response = await adjudicationApi.intervalConflicts(
+        { taskId: row.id, documentId, round: 'STRUCTURED' },
+        { silent: true }
+      )
+      return [row.id, (response?.conflicts || []).filter((item) => !item.decided).length]
+    } catch (e) {
+      return [row.id, null]
+    }
+  }))
+  conflictCounts.value = Object.fromEntries(results)
+}
+
 async function load() {
   loadError.value = ''
   if (needsPicker.value) {
     loading.value = true
     try {
-      pickerTasks.value = actionableTasks((await taskApi.myTasks()).tasks)
+      pickerTasks.value = (await taskApi.myTasks()).tasks || []
+      await loadPickerConflicts()
     } catch (e) {
       pickerTasks.value = []
     } finally {
@@ -344,34 +377,55 @@ watch(taskId, load)
 
 <template>
   <el-card v-if="needsPicker" shadow="never" v-loading="loading">
-    <template #header><span class="title">选择任务确认最终版本</span></template>
-    <el-table :data="pickerTasks" empty-text="暂无可确认任务">
+    <template #header>
+      <div class="picker-head">
+        <span class="title">待确认最终版本的任务</span>
+        <span class="picker-sub">只列可进入最终确认的任务；已确认任务在下方历史中查看。</span>
+      </div>
+    </template>
+    <el-table :data="pendingPickerRows" empty-text="当前没有可确认任务">
       <el-table-column prop="name" label="任务名称" min-width="220" />
       <el-table-column label="状态" width="130">
         <template #default="{ row }">
-          <el-tag :type="TASK_STATUS_TAG[row.status]" size="small">{{ TASK_STATUS[row.status] || row.status }}</el-tag>
+          <el-tag :type="row.statusTag" size="small">{{ row.statusLabel }}</el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="流程" width="150">
+      <el-table-column label="流程" width="170">
         <template #default="{ row }">
           <div class="workflow-cell">
             <el-tag size="small" effect="plain">{{ row.workflow ? workflowLabel(row.workflow) : '—' }}</el-tag>
             <el-tag
               size="small"
-              :type="row.workflow && !normalizeWorkflow(row.workflow).arbitrationRequired ? 'info' : 'warning'"
+              :type="row.workflow && !row.workflow.arbitrationRequired ? 'info' : 'warning'"
               effect="plain"
             >{{ row.workflow ? arbitrationLabel(row.workflow) : '—' }}</el-tag>
           </div>
         </template>
       </el-table-column>
-      <el-table-column label="截止时间" width="150">
-        <template #default="{ row }">{{ row.due || '—' }}</template>
-      </el-table-column>
-      <el-table-column label="操作" width="140">
+      <el-table-column prop="deadline" label="截止时间" width="160" />
+      <el-table-column label="操作" width="150">
         <template #default="{ row }">
           <el-button type="primary" size="small" @click="router.push({ path: '/arbiter/final', query: { taskId: row.id } })">
             进入最终确认
           </el-button>
+        </template>
+      </el-table-column>
+    </el-table>
+
+    <div v-if="historyPickerRows.length" class="history-toggle">
+      <el-switch v-model="showPickerHistory" size="small" />
+      <span>显示历史与其他任务（{{ historyPickerRows.length }}）</span>
+    </div>
+    <el-table v-if="showPickerHistory" :data="historyPickerRows" empty-text="暂无历史任务">
+      <el-table-column prop="name" label="任务名称" min-width="220" />
+      <el-table-column label="状态" width="130">
+        <template #default="{ row }">
+          <el-tag :type="row.statusTag" size="small">{{ row.statusLabel }}</el-tag>
+        </template>
+      </el-table-column>
+      <el-table-column label="操作" width="130">
+        <template #default="{ row }">
+          <el-button size="small" @click="router.push({ path: '/task/progress', query: { taskId: row.id } })">查看进度</el-button>
         </template>
       </el-table-column>
     </el-table>
@@ -661,6 +715,9 @@ watch(taskId, load)
 
 <style scoped>
 .title { font-weight: 600; }
+.picker-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.picker-sub { color: #909399; font-size: 12px; font-weight: 400; }
+.history-toggle { display: flex; align-items: center; gap: 8px; margin: 14px 0 8px; color: #606266; font-size: 13px; }
 .task-name { font-weight: 400; color: #606266; margin-left: 4px; }
 .head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
 .head-actions { display: flex; gap: 8px; flex-wrap: wrap; }

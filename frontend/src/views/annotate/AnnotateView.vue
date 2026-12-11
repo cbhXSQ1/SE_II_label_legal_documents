@@ -12,6 +12,7 @@ import {
   guideRelationName
 } from '@/utils/guide'
 import { normalizeWorkflow } from '@/utils/workflow'
+import { MY_SUBMISSION, presentTasks } from '@/utils/taskPresentation'
 import ArgumentDiagram from '@/components/ArgumentDiagram.vue'
 
 const auth = useAuthStore()
@@ -206,6 +207,14 @@ const actionBlockedReason = computed(() => {
 // 选择任务
 const pickerTasks = ref([])
 const pickerLoading = ref(false)
+const showPickerHistory = ref(false)
+// 选择页只把“现在能标注”的任务放在主列表，历史/已提交流程折叠到只读区。
+const pickerRows = computed(() => presentTasks(pickerTasks.value, { identity: 'ANNOTATOR' }))
+const actionablePickerRows = computed(() => pickerRows.value.filter((row) => (
+  ['PUBLISHED', 'CUTTING_CONFIRMED', 'REOPENED'].includes(row.status)
+  && (row.status === 'REOPENED' || row.mySubmissionStatus !== MY_SUBMISSION.SUBMITTED)
+)))
+const historyPickerRows = computed(() => pickerRows.value.filter((row) => !actionablePickerRows.value.includes(row)))
 
 const PROP_CODES = computed(() => new Set(guideContent.value.props.map((item) => item.code)))
 const isProp = (t) => PROP_CODES.value.has(t)
@@ -282,12 +291,22 @@ function failLoad(message) {
   ElMessage.error(message)
 }
 
+async function loadPicker() {
+  pickerLoading.value = true
+  try {
+    const result = await taskApi.myTasks()
+    pickerTasks.value = result?.tasks || []
+  } catch (e) {
+    pickerTasks.value = []
+  } finally {
+    pickerLoading.value = false
+  }
+}
+
 async function load() {
   loadError.value = ''
   if (needPicker.value) {
-    pickerLoading.value = true
-    try { pickerTasks.value = (await taskApi.myTasks()).tasks } catch (e) { /* ignore */ }
-    finally { pickerLoading.value = false }
+    await loadPicker()
     return
   }
   if (missingDocument.value) {
@@ -850,16 +869,55 @@ async function onConfirmGuide() {
 </script>
 
 <template>
-  <!-- 未指定任务时：选择任务 -->
+  <!-- 未指定任务时：只列当前可标注任务，历史任务折叠为只读 -->
   <div v-if="needPicker" class="page-card" v-loading="pickerLoading">
-    <div style="font-weight:600; margin-bottom:12px;">请选择要标注的任务</div>
-    <el-table :data="pickerTasks" empty-text="没有分配给你的任务">
-      <el-table-column prop="name" label="任务名称" min-width="220" />
-      <el-table-column prop="guide" label="指南版本" width="100" />
-      <el-table-column prop="due" label="截止时间" width="160" />
+    <div class="picker-head">
+      <div>
+        <div class="picker-title">待我标注</div>
+        <div class="picker-sub">只显示现在可以进入的任务；已提交和已完成的任务在下方历史中查看。</div>
+      </div>
+      <el-button link type="primary" @click="loadPicker">刷新</el-button>
+    </div>
+    <el-table :data="actionablePickerRows" :empty-text="pickerRows.length ? '当前没有待标注任务' : '没有分配给你的任务'">
+      <el-table-column prop="name" label="任务名称" min-width="200" />
+      <el-table-column prop="documentText" label="文书" min-width="160" show-overflow-tooltip />
+      <el-table-column prop="currentRoundLabel" label="当前轮次" width="110" />
+      <el-table-column label="截止时间" width="170">
+        <template #default="{ row }">
+          <div>{{ row.deadline || '—' }}</div>
+          <div v-if="row.showCountdown && row.deadline" class="due-extra" :class="{ overdue: row.overdue }">{{ row.remainingText }}</div>
+        </template>
+      </el-table-column>
       <el-table-column label="操作" width="120">
         <template #default="{ row }">
-          <el-button type="primary" size="small" @click="enterTask(row)">进入标注</el-button>
+          <el-button type="primary" size="small" @click="enterTask(row.raw)">
+            {{ row.nextStep?.actionLabel || '进入标注' }}
+          </el-button>
+        </template>
+      </el-table-column>
+    </el-table>
+
+    <div v-if="historyPickerRows.length" class="history-toggle">
+      <el-switch v-model="showPickerHistory" size="small" />
+      <span>显示历史与只读任务（{{ historyPickerRows.length }}）</span>
+    </div>
+    <el-table v-if="showPickerHistory" :data="historyPickerRows" empty-text="暂无历史任务">
+      <el-table-column prop="name" label="任务名称" min-width="200" />
+      <el-table-column prop="documentText" label="文书" min-width="160" show-overflow-tooltip />
+      <el-table-column prop="currentRoundLabel" label="轮次" width="110" />
+      <el-table-column label="我的提交" width="100">
+        <template #default="{ row }">
+          <el-tag size="small" :type="row.mySubmissionTag">{{ row.mySubmissionLabel }}</el-tag>
+        </template>
+      </el-table-column>
+      <el-table-column label="状态" width="120">
+        <template #default="{ row }">
+          <el-tag size="small" :type="row.statusTag">{{ row.statusLabel }}</el-tag>
+        </template>
+      </el-table-column>
+      <el-table-column label="操作" width="120">
+        <template #default="{ row }">
+          <el-button size="small" @click="router.push({ path: '/task/progress', query: { taskId: row.id } })">查看</el-button>
         </template>
       </el-table-column>
     </el-table>
@@ -1086,6 +1144,12 @@ async function onConfirmGuide() {
 .doc-select { width: 220px; }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .readonly-tip { margin-bottom: 12px; }
+.picker-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.picker-title { font-weight: 600; font-size: 15px; }
+.picker-sub { color: #909399; font-size: 12px; margin-top: 3px; }
+.due-extra { color: #909399; font-size: 12px; margin-top: 2px; }
+.due-extra.overdue { color: #f56c6c; }
+.history-toggle { display: flex; align-items: center; gap: 8px; margin: 14px 0 8px; color: #606266; font-size: 13px; }
 .three-col { flex: 1; display: grid; grid-template-columns: 300px 1fr 1.1fr; gap: 12px; min-height: 0; }
 .three-col.two-col { grid-template-columns: 300px minmax(0, 1fr); }
 .col { background: #fff; border-radius: 8px; padding: 12px; overflow: hidden; display: flex; flex-direction: column; min-width: 0; }

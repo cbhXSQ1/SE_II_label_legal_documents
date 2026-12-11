@@ -299,12 +299,104 @@ export function presentTask(task, options = {}) {
     showMySubmission,
     actions,
     hasAction: (key) => actions.includes(key),
+    nextStep: nextStepOf(task, identity),
     entry: entryOf(task, identity, roundType, documents)
   }
 }
 
 export function presentTasks(tasks, options = {}) {
   return (Array.isArray(tasks) ? tasks : []).map((task) => presentTask(task, options))
+}
+
+/**
+ * 当前角色在这条任务上的“下一步”。
+ * 只做展示与跳转建议，不改变后端状态判断；任务详情/工作台统一消费。
+ * @returns {{text: string, actionLabel: string, path: string, query: object}|null}
+ */
+export function nextStepOf(task, identity = '') {
+  if (!task) return null
+  const status = task.status
+  const workflow = normalizeWorkflow(task.workflow)
+  const documents = documentsOf(task)
+  const documentId = documents[0]?.id || task.documentId || ''
+  const query = { taskId: task.id, ...(documentId ? { documentId } : {}) }
+  const roundType = resolveRoundType(task)
+  const roundName = roundType === 'STRUCTURED' ? '结构化' : '切分'
+  const submission = normalizeSubmissionStatus(task.mySubmissionStatus)
+  const progress = { text: '', actionLabel: ACTION_LABELS.progress, path: '/task/progress', query: { taskId: task.id } }
+
+  if (identity === 'ANNOTATOR') {
+    if (status === 'REOPENED') {
+      return {
+        text: '本轮已重开，请继续完成标注并重新提交',
+        actionLabel: ACTION_LABELS.continueAnnotate,
+        path: '/annotate',
+        query
+      }
+    }
+    if (['PUBLISHED', 'CUTTING_CONFIRMED'].includes(status) && submission !== MY_SUBMISSION.SUBMITTED) {
+      return {
+        text: status === 'CUTTING_CONFIRMED' && workflow.cuttingRequired
+          ? '切分已统一，请按统一切分提交结构化标注'
+          : `${roundName}轮待你提交，请完成标注后提交`,
+        actionLabel: ACTION_LABELS.annotate,
+        path: '/annotate',
+        query
+      }
+    }
+    if (['PUBLISHED', 'CUTTING_CONFIRMED'].includes(status) && submission === MY_SUBMISSION.SUBMITTED) {
+      return { text: '本轮已提交，等待其他标注员或仲裁员处理', actionLabel: ACTION_LABELS.submissionReadOnly, path: '/annotate', query }
+    }
+    if (status === 'CONFIRMED') {
+      return { text: '任务已确认，可查看最终版本', actionLabel: ACTION_LABELS.final, path: '/task/progress', query: { taskId: task.id } }
+    }
+    if (['CUTTING_PENDING', 'STRUCTURED_PENDING'].includes(status)) {
+      return { text: '本轮已提交，等待仲裁员处理，当前只读', actionLabel: ACTION_LABELS.submissionReadOnly, path: '/annotate', query }
+    }
+    if (status === 'WITHDRAWN') {
+      return { text: '任务已撤回，无需继续标注', actionLabel: '查看任务', path: '/task/progress', query: { taskId: task.id } }
+    }
+    return { text: '任务尚未开放标注，请稍后再看', ...progress }
+  }
+
+  if (identity === 'ARBITER') {
+    if (['CUTTING_PENDING', 'STRUCTURED_PENDING', 'REOPENED'].includes(status)) {
+      return { text: `${roundName}轮存在待处理冲突，请逐条裁定`, actionLabel: ACTION_LABELS.decide, path: '/arbiter/decide', query }
+    }
+    if (status === 'CUTTING_CONFIRMED') {
+      return { text: '切分已统一，等待标注员提交结构化标注', ...progress }
+    }
+    if (status === 'CONFIRMED') {
+      return { text: '任务已确认，可查看最终版本与审查记录', actionLabel: ACTION_LABELS.final, path: '/arbiter/final', query }
+    }
+    return { text: '任务尚未进入裁定阶段', ...progress }
+  }
+
+  if (identity === 'TASK_MANAGER') {
+    if (status === 'DRAFT') {
+      return { text: '任务仍是草稿，发布后标注员才能看到', actionLabel: '去发布', path: '/task/list', query: { taskId: task.id } }
+    }
+    if (status === 'PUBLISHED') {
+      return { text: '任务已发布，等待标注员提交本轮标注', ...progress }
+    }
+    if (status === 'CUTTING_PENDING') {
+      return { text: '标注员已提交切分，等待仲裁员裁定冲突', ...progress }
+    }
+    if (status === 'CUTTING_CONFIRMED') {
+      return { text: '切分已统一，等待标注员提交结构化标注', ...progress }
+    }
+    if (status === 'STRUCTURED_PENDING') {
+      return { text: '结构化已提交，等待仲裁员审查图示并最终确认', ...progress }
+    }
+    if (status === 'CONFIRMED') {
+      return { text: '任务已确认，可以导出标注结果', actionLabel: ACTION_LABELS.export, path: '/export', query: {} }
+    }
+    if (status === 'WITHDRAWN') {
+      return { text: '任务已撤回，可重新发布开启新一轮', actionLabel: '去任务列表', path: '/task/list', query: { taskId: task.id } }
+    }
+  }
+
+  return progress
 }
 
 /**

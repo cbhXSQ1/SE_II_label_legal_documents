@@ -1,0 +1,50 @@
+<script setup>
+import { useRouter } from 'vue-router'
+
+const props = defineProps({
+  title: { type: String, default: '' },
+  actionText: { type: String, default: '' },
+  actionTo: { type: String, default: '' },
+  actionQuery: { type: Object, default: () => ({}) },
+  loading: { type: Boolean, default: false },
+  empty: { type: Boolean, default: false },
+  emptyText: { type: String, default: '暂无数据' },
+  emptyActionText: { type: String, default: '' },
+  emptyActionTo: { type: String, default: '' }
+})
+const router = useRouter()
+
+function goAction() {
+  if (props.actionTo) router.push({ path: props.actionTo, query: props.actionQuery })
+}
+function goEmpty() {
+  if (props.emptyActionTo) router.push({ path: props.emptyActionTo })
+}
+</script>
+
+<template>
+  <el-card shadow="never" class="panel" v-loading="props.loading">
+    <template #header>
+      <div class="panel-head">
+        <span class="panel-title">{{ props.title }}</span>
+        <el-button v-if="props.actionText && props.actionTo" link type="primary" @click="goAction">
+          {{ props.actionText }}
+        </el-button>
+      </div>
+    </template>
+    <div v-if="props.empty" class="panel-empty">
+      <span>{{ props.emptyText }}</span>
+      <el-button v-if="props.emptyActionText && props.emptyActionTo" type="primary" plain size="small" @click="goEmpty">
+        {{ props.emptyActionText }}
+      </el-button>
+    </div>
+    <slot v-else />
+  </el-card>
+</template>
+
+<style scoped>
+.panel { height: 100%; }
+.panel-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.panel-title { font-weight: 600; }
+.panel-empty { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; color: #909399; font-size: 13px; padding: 8px 0; }
+</style>

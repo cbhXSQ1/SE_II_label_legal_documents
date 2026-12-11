@@ -3,7 +3,7 @@ import { ref, computed, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { taskApi } from '@/api'
 import { useAuthStore } from '@/store/auth'
-import { presentProgress, presentTasks } from '@/utils/taskPresentation'
+import { presentProgress, presentTasks, nextStepOf } from '@/utils/taskPresentation'
 
 const route = useRoute()
 const router = useRouter()
@@ -29,6 +29,16 @@ const canArbitrate = computed(() => {
   return true
 })
 const progressDocuments = computed(() => stats.value?.documents || [])
+
+// 进度页统一给“下一步”提示：不同角色看到的是自己该做的事。
+const nextStep = computed(() => nextStepOf({
+  id: taskId.value,
+  status: progress.value?.status,
+  workflow: progress.value?.workflow,
+  documents: progressDocuments.value,
+  currentRoundType: stats.value?.currentRoundType,
+  currentRoundSequence: stats.value?.currentRoundSequence
+}, auth.identity))
 
 async function load() {
   loadError.value = ''
@@ -138,6 +148,21 @@ watch(taskId, load)
           </div>
           <div class="unit-hint">统计单位：每篇文书的每位标注员各计一份，多文书不会重复计人</div>
         </el-card>
+
+        <el-alert
+          v-if="nextStep && nextStep.text"
+          class="mb next-step"
+          type="info"
+          :closable="false"
+          show-icon
+          :title="'下一步：' + nextStep.text"
+        >
+          <template v-if="nextStep.path" #default>
+            <el-button link type="primary" size="small" @click="router.push({ path: nextStep.path, query: nextStep.query || {} })">
+              {{ nextStep.actionLabel }}
+            </el-button>
+          </template>
+        </el-alert>
 
         <el-card shadow="never" class="mb">
           <template #header><span class="title">文书</span></template>

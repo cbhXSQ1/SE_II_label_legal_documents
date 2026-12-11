@@ -4,13 +4,12 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { taskApi, adjudicationApi, userApi } from '@/api'
 import {
-  actionableTasks,
   CONFLICT_STAGE_STATUSES,
   defaultRound,
   matchesDocument,
   STRUCTURED_STATUSES
 } from '@/utils/tasks'
-import { TASK_STATUS } from '@/utils/dict'
+import { presentTasks } from '@/utils/taskPresentation'
 import { percent, fmtDateTime } from '@/utils/format'
 import IntervalDiffTable from '@/components/IntervalDiffTable.vue'
 
@@ -23,6 +22,12 @@ const hasPartialParams = computed(() => !!taskId.value !== !!documentId.value)
 const needsPicker = computed(() => !taskId.value && !documentId.value)
 
 const pickerTasks = ref([])
+const showPickerHistory = ref(false)
+// 裁定入口只列当前轮需要处理的任务；已确认任务折叠为历史。
+const pickerRows = computed(() => presentTasks(pickerTasks.value, { identity: 'ARBITER' }))
+const PICKER_DECIDE_STATUSES = ['CUTTING_PENDING', 'STRUCTURED_PENDING', 'REOPENED']
+const pendingPickerRows = computed(() => pickerRows.value.filter((row) => PICKER_DECIDE_STATUSES.includes(row.status)))
+const historyPickerRows = computed(() => pickerRows.value.filter((row) => !PICKER_DECIDE_STATUSES.includes(row.status)))
 const loading = ref(false)
 const round = ref('CUTTING')
 const taskInfo = ref(null)
@@ -251,7 +256,7 @@ async function load() {
   if (needsPicker.value) {
     loading.value = true
     try {
-      pickerTasks.value = actionableTasks((await taskApi.myTasks()).tasks)
+      pickerTasks.value = (await taskApi.myTasks()).tasks || []
     } catch (e) {
       pickerTasks.value = []
     } finally {
@@ -516,15 +521,43 @@ watch([taskId, documentId], load)
 
 <template>
   <el-card v-if="needsPicker" shadow="never" v-loading="loading">
-    <template #header><span class="title">选择任务裁定冲突</span></template>
-    <el-table :data="pickerTasks" empty-text="暂无可裁定任务">
+    <template #header>
+      <div class="picker-head">
+        <span class="title">待裁定任务</span>
+        <span class="picker-sub">只列当前轮需要处理的冲突；已确认任务在下方历史中查看。</span>
+      </div>
+    </template>
+    <el-table :data="pendingPickerRows" empty-text="当前没有待裁定任务">
       <el-table-column prop="name" label="任务名称" min-width="220" />
+      <el-table-column prop="documentText" label="文书" min-width="160" show-overflow-tooltip />
+      <el-table-column prop="currentRoundLabel" label="轮次" width="110" />
       <el-table-column label="状态" width="120">
-        <template #default="{ row }">{{ TASK_STATUS[row.status] || row.status }}</template>
+        <template #default="{ row }">
+          <el-tag size="small" :type="row.statusTag">{{ row.statusLabel }}</el-tag>
+        </template>
       </el-table-column>
       <el-table-column label="操作" width="120">
         <template #default="{ row }">
-          <el-button type="primary" size="small" @click="router.push({ path: '/arbiter/decide', query: { taskId: row.id, documentId: row.documentId } })">裁定</el-button>
+          <el-button type="primary" size="small" @click="router.push({ path: '/arbiter/decide', query: { taskId: row.id, documentId: row.documents?.[0]?.id || row.raw?.documentId } })">去裁定</el-button>
+        </template>
+      </el-table-column>
+    </el-table>
+
+    <div v-if="historyPickerRows.length" class="history-toggle">
+      <el-switch v-model="showPickerHistory" size="small" />
+      <span>显示历史与其他任务（{{ historyPickerRows.length }}）</span>
+    </div>
+    <el-table v-if="showPickerHistory" :data="historyPickerRows" empty-text="暂无历史任务">
+      <el-table-column prop="name" label="任务名称" min-width="220" />
+      <el-table-column prop="documentText" label="文书" min-width="160" show-overflow-tooltip />
+      <el-table-column label="状态" width="120">
+        <template #default="{ row }">
+          <el-tag size="small" :type="row.statusTag">{{ row.statusLabel }}</el-tag>
+        </template>
+      </el-table-column>
+      <el-table-column label="操作" width="130">
+        <template #default="{ row }">
+          <el-button size="small" @click="router.push({ path: '/task/progress', query: { taskId: row.id } })">查看进度</el-button>
         </template>
       </el-table-column>
     </el-table>
@@ -765,6 +798,9 @@ watch([taskId, documentId], load)
 
 <style scoped>
 .title { font-weight: 600; }
+.picker-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.picker-sub { color: #909399; font-size: 12px; font-weight: 400; }
+.history-toggle { display: flex; align-items: center; gap: 8px; margin: 14px 0 8px; color: #606266; font-size: 13px; }
 .head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
 .round-group { margin-left: 12px; }
 .stat { color: #606266; }

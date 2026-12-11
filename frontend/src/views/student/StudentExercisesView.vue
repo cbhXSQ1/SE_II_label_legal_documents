@@ -34,6 +34,16 @@ function load() {
 function enter(row) {
   router.push({ path: '/student/answer', query: { exerciseId: row.id } })
 }
+// 按钮语义按“能不能继续做”区分，避免已批改/已截止还显示“进入作答”。
+function actionLabel(row) {
+  const completion = completionStatus(row).code
+  const task = exerciseStatus(row).code
+  if (task === 'CLOSED' || task === 'WITHDRAWN') return '查看'
+  if (completion === 'GRADED') return row.allowRedo ? '重做' : '查看反馈'
+  if (completion === 'SUBMITTED' || completion === 'PENDING_REVIEW') return '查看提交'
+  if (completion === 'IN_PROGRESS') return '继续作答'
+  return '开始作答'
+}
 onMounted(load)
 </script>
 
@@ -79,10 +89,10 @@ onMounted(load)
           <el-tag :type="completionStatus(row).tag" size="small">{{ completionStatus(row).label }}</el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="操作" width="120">
+      <el-table-column label="操作" width="130">
         <template #default="{ row }">
-          <el-button type="primary" size="small" @click="enter(row)">
-            {{ exerciseStatus(row).code === 'CLOSED' ? '查看' : '进入作答' }}
+          <el-button size="small" :type="completionStatus(row).code === 'GRADED' ? 'default' : 'primary'" @click="enter(row)">
+            {{ actionLabel(row) }}
           </el-button>
         </template>
       </el-table-column>

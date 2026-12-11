@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   MY_SUBMISSION,
   documentsOf,
+  nextStepOf,
   normalizeSubmissionStatus,
   presentProgress,
   presentTask,
@@ -147,5 +148,51 @@ describe('taskPresentation', () => {
     expect(legacy.annotatorCount).toBe(2)
     expect(legacy.submissionCount).toBe(1)
     expect(legacy.documentCount).toBe(1)
+  })
+
+  it('按角色推导下一步：只把可操作入口给对应角色', () => {
+    const annotatorTodo = nextStepOf({ ...baseTask, status: 'PUBLISHED' }, 'ANNOTATOR')
+    expect(annotatorTodo.path).toBe('/annotate')
+    expect(annotatorTodo.actionLabel).toBe('进入标注')
+
+    const annotatorSubmitted = nextStepOf({
+      ...baseTask,
+      status: 'PUBLISHED',
+      mySubmissionStatus: 'SUBMITTED'
+    }, 'ANNOTATOR')
+    expect(annotatorSubmitted.path).toBe('/annotate')
+    expect(annotatorSubmitted.actionLabel).toBe('查看已提交')
+
+    const annotatorStructured = nextStepOf({
+      ...baseTask,
+      status: 'CUTTING_CONFIRMED'
+    }, 'ANNOTATOR')
+    expect(annotatorStructured.path).toBe('/annotate')
+    expect(annotatorStructured.text).toContain('统一切分')
+
+    const arbiter = nextStepOf({ ...baseTask, status: 'CUTTING_PENDING' }, 'ARBITER')
+    expect(arbiter.path).toBe('/arbiter/decide')
+    expect(arbiter.actionLabel).toBe('去裁定')
+
+    const managerDraft = nextStepOf({ ...baseTask, status: 'DRAFT' }, 'TASK_MANAGER')
+    expect(managerDraft.path).toBe('/task/list')
+    expect(managerDraft.actionLabel).toBe('去发布')
+
+    const managerConfirmed = nextStepOf({ ...baseTask, status: 'CONFIRMED' }, 'TASK_MANAGER')
+    expect(managerConfirmed.path).toBe('/export')
+
+    const annotatorConfirmed = nextStepOf({ ...baseTask, status: 'CONFIRMED' }, 'ANNOTATOR')
+    expect(annotatorConfirmed.path).toBe('/task/progress')
+
+    // 未知身份退化为查看进度，不返回空入口
+    const fallback = nextStepOf({ ...baseTask, status: 'PUBLISHED' }, 'UNKNOWN')
+    expect(fallback.path).toBe('/task/progress')
+    expect(nextStepOf(null, 'ANNOTATOR')).toBeNull()
+  })
+
+  it('presentTask 自带下一步，页面不再各自猜', () => {
+    const view = presentTask({ ...baseTask, status: 'STRUCTURED_PENDING' }, { identity: 'ARBITER' })
+    expect(view.nextStep.actionLabel).toBe('去裁定')
+    expect(view.nextStep.query).toEqual({ taskId: 't1', documentId: 'd1' })
   })
 })
