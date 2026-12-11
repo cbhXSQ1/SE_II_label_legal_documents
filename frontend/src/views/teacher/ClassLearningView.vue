@@ -1,7 +1,13 @@
 <script setup>
-import { ref, reactive, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import { teacherApi } from '@/api'
+import {
+  completionStatus,
+  durationText,
+  exerciseStatus,
+  scoreText
+} from '@/utils/teachingPresentation'
 
 const loading = ref(false)
 const students = ref([])
@@ -10,6 +16,11 @@ const classes = ref([])
 const pointOptions = ref([])
 const exerciseOptions = ref([])
 const filters = reactive({ classId: '', studentId: '', pointId: '', exerciseId: '' })
+
+const selectedExercise = computed(() =>
+  exerciseOptions.value.find((item) => (item.exerciseId || item.id) === filters.exerciseId) || null)
+const selectedExerciseStatus = computed(() =>
+  selectedExercise.value ? exerciseStatus(selectedExercise.value) : null)
 
 async function loadClasses() {
   try {
@@ -46,44 +57,10 @@ function resetFilters() {
   filters.exerciseId = ''
   load()
 }
-
-// 后端字段可能叫 submitCount / submittedCount / submissions，也可能嵌在 scores/exercises 里，逐层兜底
-function pickValue(row, keys) {
-  const sources = [row, row.scores, row.exercises, row.stats, row.stat, row.summary]
-  for (const key of keys) {
-    for (const source of sources) {
-      if (source && source[key] !== undefined && source[key] !== null && source[key] !== '') return source[key]
-    }
-  }
-  return undefined
-}
-function submitCount(row) {
-  const value = pickValue(row, ['submitCount', 'submittedCount', 'submissions', 'answeredCount',
-    'submitTimes', 'submitNum', 'submissionCount', 'totalSubmissions'])
-  return value === undefined ? '—' : value
-}
-function averageScore(row) {
-  const value = pickValue(row, ['averageScore', 'avgScore', 'meanScore'])
-  if (value === undefined) return '—'
-  const numeric = Number(value)
-  return Number.isFinite(numeric) ? numeric.toFixed(1) : String(value)
-}
-function formatDuration(value) {
-  if (value === undefined || value === null || value === '') return '—'
-  if (typeof value === 'string' && !/^\d+(\.\d+)?$/.test(value)) return value
-  const total = Math.max(0, Math.round(Number(value) || 0))
-  const hours = Math.floor(total / 3600)
-  const minutes = Math.floor((total % 3600) / 60)
-  const seconds = total % 60
-  if (hours > 0) return `${hours} 时 ${minutes} 分`
-  return minutes > 0 ? `${minutes} 分 ${seconds} 秒` : `${seconds} 秒`
-}
-// 用时：优先取平均用时，其次总用时 / 学习时长
-function durationText(row) {
-  const value = pickValue(row, ['averageDurationSeconds', 'avgDurationSeconds', 'durationSeconds',
-    'totalDurationSeconds', 'studyDurationSeconds', 'duration', 'avgDuration',
-    'averageTimeSeconds', 'usedSeconds', 'timeSpentSeconds', 'averageSeconds', 'totalSeconds'])
-  return formatDuration(value)
+function weakPointNames(row) {
+  const details = row.weakPointDetails || []
+  if (details.length) return details.map((item) => item.pointName || item.pointId)
+  return (row.weakPoints || []).map((item) => (typeof item === 'string' ? item : item.pointName || item.pointId))
 }
 onMounted(async () => {
   await loadClasses()
@@ -107,8 +84,13 @@ onMounted(async () => {
           </el-select>
         </el-form-item>
         <el-form-item label="练习任务">
-          <el-select v-model="filters.exerciseId" clearable placeholder="全部任务" style="width: 200px;">
-            <el-option v-for="e in exerciseOptions" :key="e.exerciseId" :label="e.name" :value="e.exerciseId" />
+          <el-select v-model="filters.exerciseId" clearable placeholder="全部任务" style="width: 220px;">
+            <el-option
+              v-for="e in exerciseOptions"
+              :key="e.exerciseId || e.id"
+              :label="e.name + '（' + exerciseStatus(e).label + '）'"
+              :value="e.exerciseId || e.id"
+            />
           </el-select>
         </el-form-item>
         <el-form-item label="学生ID">
@@ -124,6 +106,19 @@ onMounted(async () => {
         <el-input-number v-model="threshold" :min="0" :max="100" />
         <el-button type="primary" @click="onSaveThreshold">保存</el-button>
       </div>
+      <el-alert
+        v-if="selectedExerciseStatus && selectedExerciseStatus.code === 'CLOSED'"
+        class="closed-tip"
+        type="warning"
+        show-icon
+        :closable="false"
+        :title="'所选练习已截止（' + selectedExercise.deadline?.replace('T', ' ').slice(0, 16) + '）'"
+        description="截止后学生不能再提交，统计仍按已提交的作答计算。"
+      />
+      <div class="metric-note">
+        口径说明：共 <b>{{ students.length }}</b> 名学生；提交数=已提交/已批改的作答次数；平均分只统计已有确定分数的作答，无作答显示“—”；
+        作答用时来自作答计时，材料用时来自学习记录，总用时=作答用时+材料用时。
+      </div>
     </el-card>
 
     <el-card shadow="never">
@@ -137,24 +132,63 @@ onMounted(async () => {
           <template #default="{ row }">{{ row.exercisesCompleted }} / {{ row.exercisesTotal }}</template>
         </el-table-column>
         <el-table-column prop="practiceCount" label="练习次数" width="90" />
-        <el-table-column label="提交数" width="90">
-          <template #default="{ row }">{{ submitCount(row) }}</template>
+        <el-table-column label="提交数" width="80">
+          <template #default="{ row }">{{ row.submittedCount ?? 0 }}</template>
         </el-table-column>
-        <el-table-column prop="bestScore" label="最好成绩" width="90" />
-        <el-table-column prop="recentScore" label="最近成绩" width="90" />
+        <el-table-column label="最好成绩" width="90">
+          <template #default="{ row }">{{ scoreText(row.bestScore) }}</template>
+        </el-table-column>
+        <el-table-column label="最近成绩" width="90">
+          <template #default="{ row }">{{ scoreText(row.recentScore) }}</template>
+        </el-table-column>
         <el-table-column label="平均分" width="90">
-          <template #default="{ row }">{{ averageScore(row) }}</template>
+          <template #default="{ row }">{{ scoreText(row.averageScore) }}</template>
         </el-table-column>
-        <el-table-column label="用时" width="110">
-          <template #default="{ row }">{{ durationText(row) }}</template>
+        <el-table-column label="作答用时" width="110">
+          <template #default="{ row }">{{ durationText(row.answerDurationSeconds) }}</template>
         </el-table-column>
-        <el-table-column prop="completion" label="完成状态" width="110" />
-        <el-table-column label="薄弱知识点" min-width="160">
-          <template #default="{ row }"><el-tag v-for="w in row.weakPoints || []" :key="w" size="small" type="danger" class="mr">{{ w }}</el-tag></template>
+        <el-table-column label="材料用时" width="110">
+          <template #default="{ row }">{{ durationText(row.materialDurationSeconds) }}</template>
+        </el-table-column>
+        <el-table-column label="总用时" width="110">
+          <template #default="{ row }">{{ durationText(row.totalLearningSeconds) }}</template>
+        </el-table-column>
+        <el-table-column label="完成状态（含截止）" width="140">
+          <template #default="{ row }">
+            <el-tag :type="completionStatus({
+              completionCode: row.completionCode,
+              completionLabel: row.completion,
+              completionStatus: row.completion
+            }).tag" size="small">
+              {{ completionStatus({
+                completionCode: row.completionCode,
+                completionLabel: row.completion,
+                completionStatus: row.completion
+              }).label }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="薄弱知识点" min-width="180">
+          <template #default="{ row }">
+            <el-tag
+              v-for="w in weakPointNames(row)"
+              :key="w"
+              size="small"
+              type="danger"
+              class="mr"
+            >{{ w }}</el-tag>
+          </template>
         </el-table-column>
       </el-table>
     </el-card>
   </div>
 </template>
 
-<style scoped>.title { font-weight: 600; } .mb { margin-bottom: 14px; } .bar { display: flex; align-items: center; gap: 12px; } .mr { margin-right: 6px; }</style>
+<style scoped>
+.title { font-weight: 600; }
+.mb { margin-bottom: 14px; }
+.bar { display: flex; align-items: center; gap: 12px; }
+.mr { margin-right: 6px; }
+.closed-tip { margin-top: 12px; }
+.metric-note { margin-top: 12px; color: #909399; font-size: 12px; line-height: 1.8; }
+</style>

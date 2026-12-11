@@ -3,6 +3,13 @@ import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
 import { useRoute, useRouter, onBeforeRouteLeave } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { studentApi } from '@/api'
+import {
+  answerStatus,
+  answerText,
+  differencesOf,
+  durationText,
+  scoreText
+} from '@/utils/teachingPresentation'
 
 const route = useRoute()
 const router = useRouter()
@@ -191,17 +198,31 @@ const pageTitle = computed(() => (exercise.value?.name ? `作答：${exercise.va
 const emptyDescription = computed(() => (exerciseId.value
   ? '练习任务不存在或加载失败，请从练习任务列表重新进入'
   : '请选择练习任务'))
-const scoreText = computed(() => {
-  const score = submittedResult.value?.score
-  return score == null ? '—' : String(score)
-})
 
 function pickLatestSubmitted(list) {
   if (!Array.isArray(list)) return null
   return list
-    .filter((item) => item && item.status !== 'DRAFT'
+    .filter((item) => item && answerStatus(item).code !== 'IN_PROGRESS'
       && (!item.exerciseId || item.exerciseId === exerciseId.value))
     .sort((a, b) => String(b.submittedAt || '').localeCompare(String(a.submittedAt || '')))[0] || null
+}
+
+// 把作答详情（逐题明细、系统/教师反馈）合并进提交结果，页面不必再跳作答记录。
+function applyDetail(result, detail) {
+  if (!detail) return result
+  const statusCode = detail.statusCode || answerStatus(detail.answer || {}).code
+  return {
+    ...result,
+    // 待教师批改时后端库存的是占位 0，页面按“未评分”显示“—”。
+    score: statusCode === 'PENDING_REVIEW' ? null : (detail.answer?.score ?? result.score),
+    statusCode,
+    statusLabel: detail.statusLabel || answerStatus(detail.answer || {}).label,
+    systemFeedback: detail.systemFeedback || result.systemFeedback || '',
+    items: detail.items || result.items || [],
+    differences: detail.differences || result.differences || [],
+    teacherFeedback: detail.teacherFeedback || null,
+    answerDurationSeconds: detail.answerDurationSeconds ?? detail.timing?.durationSeconds ?? result.answerDurationSeconds
+  }
 }
 
 async function load() {
@@ -219,11 +240,22 @@ async function load() {
     const history = await studentApi.answers({ exerciseId: exerciseId.value }, { silent: true }).catch(() => null)
     const latest = pickLatestSubmitted(history?.answers)
     if (latest) {
+      const answerId = latest.answerId || latest.id || ''
+      const status = answerStatus(latest)
       submittedResult.value = {
-        answerId: latest.answerId || latest.id || '',
+        answerId,
         score: latest.score,
-        status: latest.status || '已提交',
-        systemFeedback: latest.feedback || latest.systemFeedback || ''
+        statusCode: status.code,
+        statusLabel: status.label,
+        systemFeedback: '',
+        items: [],
+        differences: [],
+        teacherFeedback: null,
+        answerDurationSeconds: latest.answerDurationSeconds
+      }
+      if (answerId) {
+        const detail = await studentApi.answerDetail(answerId).catch(() => null)
+        if (detail) submittedResult.value = applyDetail(submittedResult.value, detail)
       }
       savedAt.value = ''
     } else {
@@ -290,14 +322,23 @@ async function onSubmit() {
     submittedResult.value = {
       answerId: r?.answerId || '',
       score: r?.score,
-      status: r?.status || '已提交',
-      systemFeedback: r?.systemFeedback || ''
+      statusCode: r?.statusCode,
+      statusLabel: r?.statusLabel || r?.status || '已提交',
+      systemFeedback: r?.systemFeedback || '',
+      items: r?.items || [],
+      differences: r?.differences || [],
+      teacherFeedback: null,
+      answerDurationSeconds: r?.answerDurationSeconds
+    }
+    if (r?.answerId) {
+      const detail = await studentApi.answerDetail(r.answerId).catch(() => null)
+      if (detail) submittedResult.value = applyDetail(submittedResult.value, detail)
     }
     clearAnswers()
     savedAt.value = ''
     markClean()
-    ElMessage.success('提交成功，得分 ' + r.score)
-    if (r.systemFeedback) ElMessage.info(r.systemFeedback)
+    ElMessage.success('提交成功，得分 ' + scoreText(submittedResult.value.score))
+    if (submittedResult.value.systemFeedback) ElMessage.info(submittedResult.value.systemFeedback)
   } catch (e) { /* 拦截器已提示 */ } finally { submitting.value = false }
 }
 
@@ -375,13 +416,42 @@ onBeforeUnmount(() => {
     </template>
     <el-empty v-if="!exercise" :description="emptyDescription" />
     <div v-else-if="submitted">
-      <el-result icon="success" title="已提交" :sub-title="`得分 ${scoreText} · ${submittedResult.status}`">
+      <el-result icon="success" title="已提交" :sub-title="`得分 ${scoreText(submittedResult.score)} · ${submittedResult.statusLabel}`">
         <template #extra>
           <el-button v-if="exercise.allowRedo && !overdue" type="primary" @click="startRedo">再次作答</el-button>
           <el-button @click="goExercises">返回练习列表</el-button>
         </template>
       </el-result>
-      <p v-if="submittedResult.systemFeedback" class="feedback"><b>系统反馈：</b>{{ submittedResult.systemFeedback }}</p>
+      <div class="submit-summary">
+        <span><b>系统反馈：</b>{{ submittedResult.systemFeedback || '—' }}</span>
+        <span><b>教师反馈：</b>{{ submittedResult.teacherFeedback?.content || submittedResult.teacherFeedback?.text || '教师还没有填写反馈' }}</span>
+        <span><b>本次用时：</b>{{ durationText(submittedResult.answerDurationSeconds) }}</span>
+      </div>
+      <div v-for="(item, index) in submittedResult.items || []" :key="item.questionId || index" class="question-block">
+        <div class="question-head">
+          <span class="question-title">{{ index + 1 }}. {{ item.stem || item.questionId }}</span>
+          <el-tag v-if="item.type" size="small" type="info">{{ item.type }}</el-tag>
+          <span class="question-score">得分：{{ scoreText(item.score) }}</span>
+        </div>
+        <div class="question-line"><b>本次作答：</b>{{ answerText(item.answer) }}</div>
+        <div class="question-line">
+          <b>标准答案：</b>{{ item.standardAnswer ? answerText(item.standardAnswer) : '截止后显示' }}
+        </div>
+        <el-table
+          v-if="differencesOf(item.differences).length"
+          :data="differencesOf(item.differences)"
+          size="small"
+          border
+          class="diff-table"
+        >
+          <el-table-column prop="type" label="类型" width="100" />
+          <el-table-column prop="object" label="对象" width="120" />
+          <el-table-column prop="standard" label="标准" min-width="140" />
+          <el-table-column prop="student" label="学生" min-width="140" />
+          <el-table-column prop="note" label="说明" min-width="160" />
+        </el-table>
+        <div v-else class="no-diff">无差异</div>
+      </div>
     </div>
     <div v-else>
       <el-alert
@@ -416,15 +486,26 @@ onBeforeUnmount(() => {
         </el-radio-group>
         <div v-else-if="isAnnotation(q)" class="anno-q">
           <el-tag type="primary" size="small">{{ q.type }}（标注题）</el-tag>
-          <div v-for="section in annotationSections(q)" :key="section" class="anno-section">
-            <div class="anno-label">{{ SECTION_LABELS[section] }}</div>
-            <el-input
-              v-model="annotationAnswers[questionKey(q)][section]"
-              type="textarea"
-              :rows="2"
-              :disabled="formDisabled"
-              :placeholder="'每行一个' + SECTION_LABELS[section] + '结果'"
-            />
+          <div class="anno-layout">
+            <div class="doc-panel">
+              <div class="doc-title">{{ q.documentTitle || '裁判文书原文' }}</div>
+              <div class="doc-text">{{ q.documentText || '未关联文书原文，请联系教师补充。' }}</div>
+              <div v-if="q.documentReasonText" class="doc-reason">
+                <b>裁判理由：</b>{{ q.documentReasonText }}
+              </div>
+            </div>
+            <div class="anno-sections">
+              <div v-for="section in annotationSections(q)" :key="section" class="anno-section">
+                <div class="anno-label">{{ SECTION_LABELS[section] }}</div>
+                <el-input
+                  v-model="annotationAnswers[questionKey(q)][section]"
+                  type="textarea"
+                  :rows="2"
+                  :disabled="formDisabled"
+                  :placeholder="'每行一个' + SECTION_LABELS[section] + '结果'"
+                />
+              </div>
+            </div>
           </div>
         </div>
         <el-input
@@ -462,9 +543,35 @@ onBeforeUnmount(() => {
 .actions { display: flex; align-items: center; gap: 12px; }
 .saved-at { color: #909399; font-size: 12px; }
 .anno-q { display: flex; flex-direction: column; gap: 8px; }
+.anno-layout { display: flex; gap: 12px; align-items: stretch; }
+.doc-panel {
+  flex: 1 1 46%;
+  min-width: 240px;
+  max-height: 320px;
+  overflow: auto;
+  padding: 10px 12px;
+  border: 1px solid #ebeef5;
+  border-radius: 6px;
+  background: #fafafa;
+}
+.doc-title { font-weight: 600; margin-bottom: 6px; }
+.doc-text { white-space: pre-wrap; word-break: break-word; color: #303133; font-size: 13px; line-height: 1.7; }
+.doc-reason { margin-top: 8px; color: #606266; font-size: 13px; white-space: pre-wrap; }
+.anno-sections { flex: 1 1 54%; display: flex; flex-direction: column; gap: 8px; }
 .anno-section { display: flex; gap: 10px; align-items: flex-start; }
 .anno-label { width: 48px; color: #606266; font-size: 13px; line-height: 32px; }
 .standard { margin-top: 8px; }
 .overdue-tip { margin-bottom: 12px; }
-.feedback { margin: 0 auto; max-width: 560px; text-align: center; color: #606266; }
+.submit-summary { display: flex; flex-direction: column; gap: 6px; max-width: 760px; margin: 0 auto 14px; color: #606266; text-align: left; }
+.question-block { border: 1px solid #ebeef5; border-radius: 6px; padding: 12px; margin-bottom: 12px; }
+.question-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 8px; }
+.question-title { font-weight: 600; }
+.question-score { margin-left: auto; color: #606266; }
+.question-line { margin-bottom: 6px; color: #303133; white-space: pre-wrap; word-break: break-word; }
+.diff-table { margin-top: 6px; }
+.no-diff { color: #909399; font-size: 12px; }
+@media (max-width: 700px) {
+  .anno-layout { flex-direction: column; }
+  .doc-panel { max-height: 220px; }
+}
 </style>

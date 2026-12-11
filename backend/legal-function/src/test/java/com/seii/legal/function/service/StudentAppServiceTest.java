@@ -18,6 +18,7 @@ import com.seii.legal.data.entity.AnswerTiming;
 import com.seii.legal.data.entity.CaseInfo;
 import com.seii.legal.data.entity.ClassMember;
 import com.seii.legal.data.entity.DifferenceItem;
+import com.seii.legal.data.entity.Document;
 import com.seii.legal.data.entity.Exercise;
 import com.seii.legal.data.entity.ImportRecord;
 import com.seii.legal.data.entity.KnowledgePoint;
@@ -28,12 +29,15 @@ import com.seii.legal.data.entity.PointScoreRow;
 import com.seii.legal.data.entity.Question;
 import com.seii.legal.data.entity.QuestionVersion;
 import com.seii.legal.data.entity.Role;
+import com.seii.legal.data.entity.StoredFile;
 import com.seii.legal.data.entity.StudentAccountResult;
 import com.seii.legal.data.entity.Submission;
 import com.seii.legal.data.entity.TaskProgress;
 import com.seii.legal.data.entity.TeacherFeedback;
 import com.seii.legal.data.entity.TeachingClass;
 import com.seii.legal.data.repository.AccountRepository;
+import com.seii.legal.data.repository.DocumentRepository;
+import com.seii.legal.data.repository.FileRepository;
 import com.seii.legal.data.repository.SessionRepository;
 import com.seii.legal.data.repository.TeachingAdminRepository;
 import com.seii.legal.data.repository.TeachingRepository;
@@ -42,8 +46,10 @@ import com.seii.legal.function.dto.student.AnswerDraftCommand;
 import com.seii.legal.function.dto.student.AnswerDraftItem;
 import com.seii.legal.function.dto.student.AnswerDraftResult;
 import com.seii.legal.function.dto.student.AnswerSubmitCommand;
+import com.seii.legal.function.dto.student.DifferenceItemView;
 import com.seii.legal.function.dto.student.LearningView;
 import com.seii.legal.function.dto.student.MaterialView;
+import com.seii.legal.function.dto.student.StudentAnswerItem;
 import com.seii.legal.function.dto.student.StudentAnswersView;
 import com.seii.legal.function.dto.student.StudentExerciseDetailView;
 import com.seii.legal.function.dto.student.StudentExercisesView;
@@ -81,11 +87,13 @@ class StudentAppServiceTest {
     private final FakeTeachingAdminRepository teachingAdmin = new FakeTeachingAdminRepository(
             new TeachingClass("c1", "C1", "法学2501", "t1", "2026", now));
     private final FakeTeachingRepository teaching = new FakeTeachingRepository();
+    private final FakeDocumentRepository documents = new FakeDocumentRepository();
+    private final FakeFileRepository files = new FakeFileRepository();
     private final FakeIdentityRule identity = new FakeIdentityRule(Set.of(IdentityType.STUDENT), DataScope.OWN_CLASS);
     private final FakeTeachingRule teachingRule = new FakeTeachingRule();
     private final FakeTaskRule taskRule = new FakeTaskRule();
     private final StudentAppService service = new StudentAppService(
-            sessions, accounts, teachingAdmin, teaching, identity, teachingRule, taskRule,
+            sessions, accounts, teachingAdmin, teaching, documents, files, identity, teachingRule, taskRule,
             new ObjectMapper(), new FakeNotificationService());
 
     @BeforeEach
@@ -111,7 +119,7 @@ class StudentAppServiceTest {
         assertEquals("v1.2", first.guideVersion());
         assertEquals(now.minusHours(2), first.publishedAt());
         assertTrue(first.studied());
-        assertEquals(120, first.durationSeconds());
+        assertEquals(120L, first.materialDurationSeconds());
         assertEquals("已学习", first.completionStatus());
         assertFalse(result.data().materials().get(1).studied());
     }
@@ -223,9 +231,12 @@ class StudentAppServiceTest {
         assertTrue(result.success());
         assertEquals("a1", result.data().answerId());
         assertEquals(70.0, result.data().score());
-        assertEquals("已提交", result.data().status());
+        assertEquals("SUBMITTED", result.data().statusCode());
+        assertEquals("已提交", result.data().statusLabel());
         assertEquals(2, result.data().differences().size());
         assertTrue(result.data().systemFeedback().contains("差异"));
+        assertEquals(2, result.data().items().size());
+        assertEquals("q1", result.data().items().get(0).questionId());
         assertEquals("req-1", teaching.lastRequestId);
         assertEquals(70.0, teaching.updatedScore);
         assertEquals(2, teaching.savedDifferences.size());
@@ -299,7 +310,7 @@ class StudentAppServiceTest {
 
         assertTrue(result.success());
         assertEquals(List.of("a2", "a1"),
-                result.data().answers().stream().map(AnswerRecord::answerId).toList());
+                result.data().answers().stream().map(StudentAnswerItem::answerId).toList());
         assertEquals("u1", teaching.lastAnswersStudentId);
     }
 
@@ -468,7 +479,156 @@ class StudentAppServiceTest {
 
         assertTrue(result.success());
         assertEquals(List.of("a1"),
-                result.data().answers().stream().map(AnswerRecord::answerId).toList());
+                result.data().answers().stream().map(StudentAnswerItem::answerId).toList());
+    }
+
+    @Test
+    void materialViewReturnsAttachmentFileNameAndFormat() {
+        teaching.materials = List.of(new LearningMaterial("m1", "材料m1", "内容", List.of("kp1"),
+                "f1", "c1", "已发布", "t1", now.minusDays(1), "讲义", "v1.2", now.minusHours(2)));
+        files.stored.put("f1", new StoredFile("f1", "讲义.pdf", "pdf", new byte[]{1},
+                "t1", now, "MATERIAL", null));
+
+        AppResult<StudentMaterialsView> result = service.materials("cred");
+
+        assertTrue(result.success());
+        MaterialView view = result.data().materials().get(0);
+        assertEquals("f1", view.fileId());
+        assertEquals("讲义.pdf", view.fileName());
+        assertEquals("pdf", view.fileFormat());
+    }
+
+    @Test
+    void exerciseListShowsClosedStatusAfterDeadline() {
+        teaching.exercises = List.of(exercise("e1", "c1", now.minusMinutes(1), "已发布"));
+
+        AppResult<StudentExercisesView> result = service.exercises("cred");
+
+        assertTrue(result.success());
+        var view = result.data().exercises().get(0);
+        assertEquals("CLOSED", view.statusCode());
+        assertEquals("已截止", view.statusLabel());
+        assertEquals("已截止未提交", view.completionLabel());
+        assertTrue(view.overdue());
+    }
+
+    @Test
+    void exerciseDetailReturnsDocumentTitleAndContent() {
+        teaching.exercise = exercise("e1", "c1", now.plusDays(1), "已发布");
+        teaching.questionPool = List.of(questionWithDocument("q1", "d1"), question("q2"));
+        documents.stored.put("d1", new Document("d1", "张某诉李某案", "（2026）民初1号",
+                "judgement", "判决书原文内容", null, "t1", now, "TASK",
+                com.seii.legal.common.enums.SystemType.TEACHING, "裁判理由：支持关系成立", null));
+
+        AppResult<StudentExerciseDetailView> result = service.exerciseDetail("cred", "e1");
+
+        assertTrue(result.success());
+        StudentQuestionView view = result.data().questions().get(0);
+        assertEquals("d1", view.documentId());
+        assertEquals("张某诉李某案", view.documentTitle());
+        assertEquals("判决书原文内容", view.documentText());
+        assertEquals("裁判理由：支持关系成立", view.documentReasonText());
+        assertEquals("PUBLISHED", result.data().statusCode());
+    }
+
+    @Test
+    void submitAutoCompareFailureMarksPendingReviewWithoutScore() {
+        teaching.exercise = exercise("e1", "c1", now.plusDays(1), "已发布");
+        teaching.questionPool = List.of(question("q1"), question("q2"));
+        teachingRule.scoreThrows = true;
+
+        AppResult<SubmitAnswerResult> result = service.submit("cred",
+                new AnswerSubmitCommand("e1",
+                        List.of(new AnswerDraftItem("q1", "80"), new AnswerDraftItem("q2", "60")),
+                        "req-fail"));
+
+        assertTrue(result.success());
+        assertEquals("PENDING_REVIEW", result.data().statusCode());
+        assertEquals("待教师批改", result.data().statusLabel());
+        assertNull(result.data().score());
+        assertEquals(2, result.data().items().size());
+        assertNull(result.data().items().get(0).score());
+        assertTrue(result.data().systemFeedback().contains("待教师批改"));
+        assertEquals("PENDING_REVIEW", teaching.savedAnswer.status());
+    }
+
+    @Test
+    void answersReturnNullScoreWhilePendingReviewButKeepRealZero() {
+        identity.scope = DataScope.OWN_ANSWERS;
+        teaching.answersByStudent.put("e1", List.of(
+                answer("a1", "e1", "u1", 0, "待教师批改", now),
+                answer("a2", "e1", "u1", 0, "已批改", now.minusMinutes(1))));
+
+        AppResult<StudentAnswersView> result = service.answers("cred", "e1");
+
+        assertTrue(result.success());
+        List<StudentAnswerItem> items = result.data().answers();
+        assertEquals(2, items.size());
+        assertNull(items.get(0).score());
+        assertEquals("PENDING_REVIEW", items.get(0).statusCode());
+        assertEquals(0.0, items.get(1).score());
+        assertEquals("已批改", items.get(1).statusLabel());
+    }
+
+    @Test
+    void answerDetailSeparatesSystemFeedbackFromTeacherFeedback() {
+        identity.scope = DataScope.OWN_ANSWERS;
+        AnswerRecord stored = new AnswerRecord("a1", "e1", "u1", null, "[]", now, 88,
+                "已批改", "老师写的反馈内容", "t1");
+        teaching.answers.put("a1", stored);
+        teaching.differences.put("a1", List.of(new DifferenceItem("标签选择", "P1", "SF", "GF", "注意")));
+        teaching.teacherFeedback.put("a1", new TeacherFeedback("a1", "t1", "老师写的反馈内容", now));
+        teaching.savedTiming = new AnswerTiming("a1", now.minusMinutes(3), now, 180);
+
+        AppResult<AnswerDetailView> result = service.answerDetail("cred", "a1");
+
+        assertTrue(result.success());
+        assertTrue(result.data().systemFeedback().contains("差异"));
+        assertFalse(result.data().systemFeedback().contains("老师写的反馈内容"));
+        assertEquals("老师写的反馈内容", result.data().teacherFeedback().content());
+        assertEquals("GRADED", result.data().statusCode());
+        assertEquals("已批改", result.data().statusLabel());
+        assertEquals(180L, result.data().answerDurationSeconds());
+    }
+
+    @Test
+    void answerDetailReturnsStructuredDifferenceFields() {
+        identity.scope = DataScope.OWN_ANSWERS;
+        teaching.answers.put("a1", answer("a1", "e1", "u1", 80, "已提交", now));
+        teaching.exercise = exercise("e1", "c1", now.plusDays(1), "已发布");
+        teaching.questionPool = List.of(question("q1"));
+        teaching.answerItems.put("a1", List.of(new AnswerItem("i1", "a1", "q1", "B",
+                0.0, List.of(new DifferenceItem("选项", "第1题", "A", "B", "选项不一致", 0, 1)))));
+        teaching.differences.put("a1",
+                List.of(new DifferenceItem("选项", "第1题", "A", "B", "选项不一致", 0, 1)));
+
+        AppResult<AnswerDetailView> result = service.answerDetail("cred", "a1");
+
+        assertTrue(result.success());
+        DifferenceItemView difference = result.data().differences().get(0);
+        assertEquals("选项", difference.type());
+        assertEquals("第1题", difference.object());
+        assertEquals("A", difference.standardValue());
+        assertEquals("B", difference.studentValue());
+        assertEquals("选项不一致", difference.note());
+        assertEquals(0, difference.startOffset());
+        assertEquals(1, difference.endOffset());
+        assertEquals(1, result.data().items().get(0).differences().size());
+    }
+
+    @Test
+    void learningSeparatesAnswerAndMaterialDurations() {
+        identity.scope = DataScope.OWN_ANSWERS;
+        teaching.materials = List.of(material("m1", "c1"));
+        teaching.learningRecords.put("m1", new LearningRecord("u1", "m1", now.minusHours(1), 60));
+        teaching.answersByStudent.put("e1", List.of(answer("a1", "e1", "u1", 88, "已提交", now)));
+        teaching.savedTiming = new AnswerTiming("a1", now.minusMinutes(2), now, 90);
+
+        AppResult<LearningView> result = service.learning("cred", null, null, null, null);
+
+        assertTrue(result.success());
+        assertEquals(60L, result.data().materials().get(0).materialDurationSeconds());
+        assertEquals(90L, result.data().answers().get(0).answerDurationSeconds());
     }
 
     private LearningMaterial material(String id, String classId) {
@@ -491,9 +651,78 @@ class StudentAppServiceTest {
                 List.of("A", "B"), "A", "v1", 1, "已发布");
     }
 
+    private Question questionWithDocument(String id, String documentId) {
+        return new Question(id, "c1", "t1", "关系标注", "题干", documentId, "中", List.of("kp1"), "{}",
+                List.of(), "{\"relation\":[\"S(P1,P2)\"]}", "v1", 1, "已发布");
+    }
+
     private AnswerRecord answer(String id, String exerciseId, String studentId, double score,
                                 String status, LocalDateTime submittedAt) {
         return new AnswerRecord(id, exerciseId, studentId, null, "[]", submittedAt, score, status, null, null);
+    }
+
+    private static final class FakeDocumentRepository implements DocumentRepository {
+        private final Map<String, Document> stored = new HashMap<>();
+
+        @Override
+        public String save(Document document) {
+            stored.put(document.documentId(), document);
+            return document.documentId();
+        }
+
+        @Override
+        public Optional<Document> findById(String documentId) {
+            return Optional.ofNullable(stored.get(documentId));
+        }
+
+        @Override
+        public Optional<Document> findByCaseNo(String caseNo) {
+            return stored.values().stream()
+                    .filter(document -> caseNo.equals(document.caseNo())).findFirst();
+        }
+
+        @Override
+        public PageResult<Document> search(String keyword, com.seii.legal.common.enums.SystemType system,
+                                           int page, int size) {
+            return new PageResult<>(List.copyOf(stored.values()), stored.size(), page, size);
+        }
+
+        @Override
+        public void saveCaseInfo(String documentId, CaseInfo caseInfo, boolean autoParsed,
+                                 boolean manualEdited, String operatorId, LocalDateTime time) {
+        }
+
+        @Override
+        public Optional<CaseInfo> findCaseInfo(String documentId) {
+            return Optional.empty();
+        }
+
+        @Override
+        public void saveRangeChange(String documentId, String beforeRange, String afterRange,
+                                    String operatorId, LocalDateTime time) {
+        }
+    }
+
+    private static final class FakeFileRepository implements FileRepository {
+        private final Map<String, StoredFile> stored = new HashMap<>();
+
+        @Override
+        public String save(String fileName, String format, byte[] content, String uploaderId,
+                           LocalDateTime time, String type) {
+            String fileId = "f" + (stored.size() + 1);
+            stored.put(fileId, new StoredFile(fileId, fileName, format, content, uploaderId, time, type, null));
+            return fileId;
+        }
+
+        @Override
+        public Optional<StoredFile> find(String fileId) {
+            return Optional.ofNullable(stored.get(fileId));
+        }
+
+        @Override
+        public void delete(String fileId) {
+            stored.remove(fileId);
+        }
     }
 
     private static final class FakeSessionRepository implements SessionRepository {
@@ -960,6 +1189,7 @@ class StudentAppServiceTest {
         private double averageResult;
         private String completionResult = "未开始";
         private List<Double> lastScores = List.of();
+        private boolean scoreThrows = false;
 
         @Override
         public boolean uniquePointName(String name, List<KnowledgePoint> points) {
@@ -983,6 +1213,9 @@ class StudentAppServiceTest {
 
         @Override
         public Score score(String answerContent, String standardAnswer, String questionType) {
+            if (scoreThrows) {
+                throw new IllegalStateException("自动比对失败");
+            }
             return scores.getOrDefault(answerContent, new Score(0, List.of()));
         }
 

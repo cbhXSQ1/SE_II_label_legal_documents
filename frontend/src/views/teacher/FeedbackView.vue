@@ -2,6 +2,12 @@
 import { ref, reactive, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import { teacherApi } from '@/api'
+import {
+  answerStatus,
+  differencesOf,
+  durationText,
+  scoreText
+} from '@/utils/teachingPresentation'
 
 const loading = ref(false)
 const list = ref([])
@@ -24,11 +30,6 @@ const SECTION_LABELS = { cut: '切分', element: '要素', relation: '关系', d
 function formatTime(value) {
   if (!value) return '—'
   return String(value).replace('T', ' ').slice(0, 16)
-}
-function formatDuration(seconds) {
-  const total = Number(seconds) || 0
-  const minutes = Math.floor(total / 60)
-  return minutes > 0 ? `${minutes} 分 ${total % 60} 秒` : `${total} 秒`
 }
 function formatAnswer(value) {
   if (value == null || value === '') return '—'
@@ -222,8 +223,14 @@ onMounted(() => {
       <el-table-column label="提交时间" width="170">
         <template #default="{ row }">{{ formatTime(row.submittedAt) }}</template>
       </el-table-column>
-      <el-table-column prop="score" label="得分" width="80" />
-      <el-table-column prop="status" label="状态" width="100" />
+      <el-table-column prop="score" label="得分" width="80">
+        <template #default="{ row }">{{ scoreText(row.score) }}</template>
+      </el-table-column>
+      <el-table-column label="状态" width="120">
+        <template #default="{ row }">
+          <el-tag :type="answerStatus(row).tag" size="small">{{ answerStatus(row).label }}</el-tag>
+        </template>
+      </el-table-column>
       <el-table-column label="操作" width="120">
         <template #default="{ row }">
           <el-button type="primary" size="small" @click="openFeedback(row)">批改/反馈</el-button>
@@ -255,7 +262,8 @@ onMounted(() => {
     <div v-loading="detailLoading">
       <template v-if="detail">
         <p><b>系统反馈：</b>{{ detail.systemFeedback || '—' }}</p>
-        <p v-if="detail.timing"><b>用时：</b>{{ formatDuration(detail.timing.durationSeconds) }}</p>
+        <p v-if="detail.teacherFeedback"><b>教师反馈：</b>{{ detail.teacherFeedback.content || detail.teacherFeedback.text || '—' }}</p>
+        <p v-if="detail.timing"><b>作答用时：</b>{{ durationText(detail.answerDurationSeconds ?? detail.timing.durationSeconds) }}</p>
         <el-table
           :data="detail.items || []"
           size="small"
@@ -267,12 +275,24 @@ onMounted(() => {
           <el-table-column label="作答" width="140">
             <template #default="{ row }">{{ formatAnswer(row.answer) }}</template>
           </el-table-column>
-          <el-table-column prop="score" label="得分" width="70" />
-          <el-table-column prop="questionVersion" label="题目版本" width="90" />
-          <el-table-column label="差异" min-width="180">
+          <el-table-column label="得分" width="70">
+            <template #default="{ row }">{{ scoreText(row.score) }}</template>
+          </el-table-column>
+          <el-table-column label="差异" min-width="240">
             <template #default="{ row }">
-              <div v-for="(d, i) in row.differences || []" :key="i">{{ d.type }}：{{ d.object }}（标准 {{ d.valueA }} / 学生 {{ d.valueB }}）</div>
-              <span v-if="!(row.differences || []).length">无</span>
+              <el-table
+                v-if="differencesOf(row.differences).length"
+                :data="differencesOf(row.differences)"
+                size="small"
+                border
+              >
+                <el-table-column prop="type" label="类型" width="80" />
+                <el-table-column prop="object" label="对象" width="100" />
+                <el-table-column prop="standard" label="标准" min-width="110" />
+                <el-table-column prop="student" label="学生" min-width="110" />
+                <el-table-column prop="note" label="说明" min-width="120" />
+              </el-table>
+              <span v-else>无</span>
             </template>
           </el-table-column>
           <el-table-column label="标准答案" min-width="120">

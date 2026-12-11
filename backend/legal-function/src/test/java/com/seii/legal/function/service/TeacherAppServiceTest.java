@@ -37,6 +37,8 @@ import com.seii.legal.data.repository.TeachingAdminRepository;
 import com.seii.legal.data.repository.TeachingRepository;
 import com.seii.legal.data.entity.GuideVersion;
 import com.seii.legal.data.entity.ReadingRecord;
+import com.seii.legal.function.dto.student.AnswerDetailView;
+import com.seii.legal.function.dto.student.AnswerItemView;
 import com.seii.legal.function.dto.teacher.ClassLearningView;
 import com.seii.legal.function.dto.teacher.ExerciseCommand;
 import com.seii.legal.function.dto.teacher.ExerciseWithdrawCommand;
@@ -50,6 +52,9 @@ import com.seii.legal.function.dto.teacher.QuestionCommand;
 import com.seii.legal.function.dto.teacher.QuestionDeleteCommand;
 import com.seii.legal.function.dto.teacher.QuestionResult;
 import com.seii.legal.function.dto.teacher.TargetedView;
+import com.seii.legal.function.dto.teacher.TeacherAnswerItem;
+import com.seii.legal.function.dto.teacher.TeacherExerciseView;
+import com.seii.legal.function.dto.teacher.TeacherMaterialView;
 import com.seii.legal.function.dto.teacher.ThresholdCommand;
 import com.seii.legal.rule.identity.IdentityRule;
 import com.seii.legal.rule.notification.NotificationService;
@@ -66,6 +71,7 @@ import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class TeacherAppServiceTest {
@@ -443,6 +449,7 @@ class TeacherAppServiceTest {
 
     @Test
     void classLearningUsesDefaultThresholdAndComputesWeakPoints() {
+        teaching.points.put("kp1", point("kp1", "命题要素", "命题要素", TEACHER_ID));
         teachingAdmin.members.add(new ClassMember("c1", "s1", "2025001", LocalDateTime.now(), "ACTIVE"));
         teaching.stats.put("s1", new LearningStat(3, 55.0, 62.0, "已提交"));
         rule.weakPoints = List.of("kp1");
@@ -455,7 +462,8 @@ class TeacherAppServiceTest {
         assertEquals("张三", result.data().students().get(0).name());
         assertEquals(3, result.data().students().get(0).practiceCount());
         assertEquals(55.0, result.data().students().get(0).bestScore());
-        assertEquals(List.of("kp1"), result.data().students().get(0).weakPoints());
+        assertEquals(List.of("命题要素"), result.data().students().get(0).weakPoints());
+        assertEquals("命题要素", result.data().students().get(0).weakPointDetails().get(0).pointName());
         assertEquals(60, rule.lastWeakThreshold);
     }
 
@@ -525,7 +533,7 @@ class TeacherAppServiceTest {
 
         assertTrue(result.success());
         assertEquals(0.0, teaching.scores.get("a1"));
-        assertEquals("已批改", teaching.statuses.get("a1"));
+        assertEquals("GRADED", teaching.statuses.get("a1"));
         assertEquals(1, notifications.sent.size());
     }
 
@@ -587,7 +595,7 @@ class TeacherAppServiceTest {
 
         assertTrue(result.success());
         assertEquals(88.0, teaching.scores.get("a1"));
-        assertEquals("已批改", teaching.statuses.get("a1"));
+        assertEquals("GRADED", teaching.statuses.get("a1"));
         assertEquals("写得好", teaching.feedbacks.get("a1").content());
         assertEquals("s1", notifications.sent.get(0).receiverId());
         assertEquals("TEACHER_FEEDBACK", notifications.sent.get(0).type());
@@ -681,7 +689,9 @@ class TeacherAppServiceTest {
         var student = result.data().students().get(0);
         assertEquals(1, student.submittedCount());
         assertEquals(80.0, student.averageScore());
-        assertEquals(90L, student.studySeconds());
+        assertEquals(90L, student.materialDurationSeconds());
+        assertEquals(0L, student.answerDurationSeconds());
+        assertEquals(90L, student.totalLearningSeconds());
     }
 
     @Test
@@ -728,6 +738,125 @@ class TeacherAppServiceTest {
 
         assertTrue(result.success());
         assertEquals("命题要素", result.data().points().get(0).pointName());
+    }
+
+    @Test
+    void classLearningReturnsNullScoresAndSeparatedDurationsWhenNoAnswers() {
+        teachingAdmin.members.add(new ClassMember("c1", "s1", "2025001", LocalDateTime.now(), "ACTIVE"));
+        teaching.answers.clear();
+        teaching.materials.put("m1", new LearningMaterial("m1", "材料", "内容", List.of("kp1"),
+                null, "c1", "已发布", TEACHER_ID, LocalDateTime.now(), "讲义", "v1.2",
+                LocalDateTime.now()));
+        teaching.learningRecords.add(new LearningRecord("s1", "m1", LocalDateTime.now(), 120));
+
+        AppResult<ClassLearningView> result = service.classLearning(CRED, "c1", null, null, null);
+
+        assertTrue(result.success());
+        var student = result.data().students().get(0);
+        assertNull(student.bestScore());
+        assertNull(student.recentScore());
+        assertNull(student.averageScore());
+        assertEquals(0, student.submittedCount());
+        assertEquals(120L, student.materialDurationSeconds());
+        assertEquals(0L, student.answerDurationSeconds());
+        assertEquals(120L, student.totalLearningSeconds());
+        assertTrue(student.weakPoints().isEmpty());
+    }
+
+    @Test
+    void exercisesExposeClosedStatusAfterDeadline() {
+        teaching.exercises.put("e1", new Exercise("e1", "c1", TEACHER_ID, "练习一", List.of("q1"),
+                LocalDateTime.now().minusMinutes(1), "PUBLISHED", LocalDateTime.now().minusDays(1),
+                null, false, null, LocalDateTime.now().minusDays(1)));
+
+        AppResult<PageResult<TeacherExerciseView>> result = service.exercises(CRED, null, 1, 20);
+
+        assertTrue(result.success());
+        var view = result.data().records().get(0);
+        assertEquals("CLOSED", view.statusCode());
+        assertEquals("已截止", view.statusLabel());
+        assertEquals("e1", view.exerciseId());
+    }
+
+    @Test
+    void materialsExposeAttachmentFileNameAndFormat() {
+        teaching.materials.put("m1", new LearningMaterial("m1", "材料", "内容", List.of("kp1"),
+                "f1", "c1", "已发布", TEACHER_ID, LocalDateTime.now(), "讲义", "v1.2",
+                LocalDateTime.now()));
+        files.files.put("f1", new StoredFile("f1", "讲义.pdf", "pdf", new byte[]{1},
+                TEACHER_ID, LocalDateTime.now(), "MATERIAL", null));
+
+        AppResult<PageResult<TeacherMaterialView>> result = service.materials(CRED, null, 1, 20);
+
+        assertTrue(result.success());
+        var view = result.data().records().get(0);
+        assertEquals("讲义.pdf", view.fileName());
+        assertEquals("pdf", view.fileFormat());
+        assertEquals("f1", view.fileId());
+        assertEquals("PUBLISHED", view.statusCode());
+    }
+
+    @Test
+    void answerDetailKeepsTeacherFeedbackSeparateFromSystemFeedback() {
+        teaching.answers.put("a1", new AnswerRecord("a1", "e1", "s1", null, "[]", LocalDateTime.now(),
+                88, "GRADED", "教师反馈文本", TEACHER_ID));
+        teaching.exercises.put("e1", exercise("e1"));
+        teaching.questions.put("q1", question("q1", 1));
+        teaching.differences.add(new DifferenceItem("选项", "第1题", "A", "B", "选项不一致", 0, 1));
+        teaching.feedbacks.put("a1", new TeacherFeedback("a1", TEACHER_ID, "教师反馈文本", LocalDateTime.now()));
+        teaching.answerItems.put("a1", List.of(new AnswerItem("i1", "a1", "q1", "B", 0.0,
+                List.of(new DifferenceItem("选项", "第1题", "A", "B", "选项不一致", 0, 1)))));
+        teaching.timings.put("a1", new AnswerTiming("a1", LocalDateTime.now().minusMinutes(2),
+                LocalDateTime.now(), 120));
+
+        AppResult<AnswerDetailView> result = service.answerDetail(CRED, "a1");
+
+        assertTrue(result.success());
+        assertTrue(result.data().systemFeedback().contains("差异"));
+        assertFalse(result.data().systemFeedback().contains("教师反馈文本"));
+        assertEquals("教师反馈文本", result.data().teacherFeedback().content());
+        assertEquals("GRADED", result.data().statusCode());
+        assertEquals(120L, result.data().answerDurationSeconds());
+        var difference = result.data().items().get(0).differences().get(0);
+        assertEquals("选项", difference.type());
+        assertEquals("第1题", difference.object());
+        assertEquals("A", difference.standardValue());
+        assertEquals("B", difference.studentValue());
+        assertEquals(0, difference.startOffset());
+        assertEquals(1, difference.endOffset());
+    }
+
+    @Test
+    void answersListReturnsNullScoreWhilePendingReview() {
+        teachingAdmin.members.add(new ClassMember("c1", "s1", "2025001", LocalDateTime.now(), "ACTIVE"));
+        teaching.exercises.put("e1", exercise("e1"));
+        teaching.answers.put("a1", new AnswerRecord("a1", "e1", "s1", null, "[]", LocalDateTime.now(),
+                0, "PENDING_REVIEW", null, null));
+
+        AppResult<PageResult<TeacherAnswerItem>> result = service.answers(CRED, "c1", null, null, 1, 20);
+
+        assertTrue(result.success());
+        var item = result.data().records().get(0);
+        assertNull(item.score());
+        assertEquals("PENDING_REVIEW", item.statusCode());
+        assertEquals("待教师批改", item.statusLabel());
+    }
+
+    @Test
+    void targetedReturnsNoQuestionsWhenNoWeakPoints() {
+        teaching.thresholds.put("c1", 75);
+        teaching.points.put("kp1", point("kp1", "命题要素", "命题要素", TEACHER_ID));
+        teaching.stats.put("kp1", new LearningStat(1, 90.0, 90.0, "已提交"));
+        teaching.questions.put("q1", question("q1", 1));
+        rule.weakPoints = List.of();
+
+        AppResult<TargetedView> result = service.targeted(CRED, "c1", "kp1");
+
+        assertTrue(result.success());
+        assertTrue(result.data().points().isEmpty());
+        assertTrue(result.data().questions().isEmpty());
+        assertEquals(75, result.data().threshold());
+        assertTrue(result.data().basis().contains("75"));
     }
 
     private static KnowledgePoint point(String id, String name, String category, String teacherId) {
@@ -873,6 +1002,8 @@ class TeacherAppServiceTest {
         private final Map<String, Double> scores = new HashMap<>();
         private final Map<String, String> statuses = new HashMap<>();
         private final Map<String, TeacherFeedback> feedbacks = new HashMap<>();
+        private final Map<String, List<AnswerItem>> answerItems = new HashMap<>();
+        private final Map<String, AnswerTiming> timings = new HashMap<>();
         private int feedbackSaves = 0;
         private final List<QuestionVersion> savedVersions = new ArrayList<>();
         private final List<LearningRecord> learningRecords = new ArrayList<>();
@@ -1083,12 +1214,12 @@ class TeacherAppServiceTest {
 
         @Override
         public void saveAnswerItems(String answerId, List<AnswerItem> items) {
-            throw new UnsupportedOperationException();
+            answerItems.put(answerId, new ArrayList<>(items));
         }
 
         @Override
         public List<AnswerItem> findAnswerItems(String answerId) {
-            return List.of();
+            return answerItems.getOrDefault(answerId, List.of());
         }
 
         @Override
@@ -1099,12 +1230,12 @@ class TeacherAppServiceTest {
 
         @Override
         public void saveAnswerTiming(AnswerTiming timing) {
-            throw new UnsupportedOperationException();
+            timings.put(timing.answerId(), timing);
         }
 
         @Override
         public Optional<AnswerTiming> findAnswerTiming(String answerId) {
-            return Optional.empty();
+            return Optional.ofNullable(timings.get(answerId));
         }
 
         @Override

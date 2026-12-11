@@ -1,6 +1,13 @@
 <script setup>
 import { ref, reactive, onMounted } from 'vue'
 import { studentApi } from '@/api'
+import {
+  answerStatus,
+  answerText,
+  differencesOf,
+  durationText,
+  scoreText
+} from '@/utils/teachingPresentation'
 
 const loading = ref(false)
 const list = ref([])
@@ -19,29 +26,11 @@ function formatTime(value) {
   if (!value) return '—'
   return String(value).replace('T', ' ').slice(0, 16)
 }
-const SECTION_LABELS = { cut: '切分', element: '要素', relation: '关系', diagram: '图示' }
-function formatAnswer(value) {
-  if (value == null || value === '') return '—'
-  const text = String(value)
-  if (!text.startsWith('{') && !text.startsWith('[')) return text
-  try {
-    const parsed = JSON.parse(text)
-    if (Array.isArray(parsed)) return parsed.join('、')
-    if (parsed && typeof parsed === 'object' && Object.keys(parsed).length === 1 && 'answer' in parsed) {
-      return String(parsed.answer)
-    }
-    const parts = Object.entries(parsed)
-      .map(([key, item]) => `${SECTION_LABELS[key] || key}：${Array.isArray(item) ? item.join('、') : item}`)
-    return parts.join('；')
-  } catch (e) {
-    return text
-  }
-}
-function formatDuration(seconds) {
-  if (seconds == null) return '—'
-  const total = Number(seconds) || 0
-  const minutes = Math.floor(total / 60)
-  return minutes > 0 ? `${minutes} 分 ${total % 60} 秒` : `${total} 秒`
+
+function detailDifferences() {
+  if (!detail.value) return []
+  if (detail.value.items?.length) return []
+  return differencesOf(detail.value.differences)
 }
 
 async function load() {
@@ -104,8 +93,17 @@ onMounted(load)
       <el-table-column label="提交时间" width="170">
         <template #default="{ row }">{{ formatTime(row.submittedAt) }}</template>
       </el-table-column>
-      <el-table-column prop="score" label="得分" width="80" />
-      <el-table-column prop="status" label="状态" width="110" />
+      <el-table-column label="得分" width="80">
+        <template #default="{ row }">{{ scoreText(row.score) }}</template>
+      </el-table-column>
+      <el-table-column label="用时" width="110">
+        <template #default="{ row }">{{ durationText(row.answerDurationSeconds) }}</template>
+      </el-table-column>
+      <el-table-column label="状态" width="120">
+        <template #default="{ row }">
+          <el-tag :type="answerStatus(row).tag" size="small">{{ answerStatus(row).label }}</el-tag>
+        </template>
+      </el-table-column>
       <el-table-column label="操作" width="120">
         <template #default="{ row }">
           <el-button type="primary" size="small" @click="openDetail(row)">查看差异</el-button>
@@ -114,47 +112,78 @@ onMounted(load)
     </el-table>
   </el-card>
 
-  <el-dialog v-model="detailVisible" title="作答差异与反馈" width="min(920px, 94vw)" class="records-detail-dialog">
+  <el-dialog v-model="detailVisible" title="作答明细与反馈" width="min(960px, 96vw)" class="records-detail-dialog">
     <template v-if="detail">
-      <p><b>系统反馈：</b>{{ detail.systemFeedback || '—' }}</p>
-      <p><b>教师反馈：</b>{{ detail.teacherFeedback?.content || detail.teacherFeedback?.text || '教师还没有填写反馈' }}</p>
-      <p v-if="detail.timing">
-        <b>用时：</b>{{ formatDuration(detail.timing.durationSeconds) }}
-        <span v-if="detail.timing.startedAt">（开始 {{ formatTime(detail.timing.startedAt) }}，完成 {{ formatTime(detail.timing.completedAt) }}）</span>
-      </p>
-      <el-table v-if="detail.items?.length" :data="detail.items" size="small" :max-height="360" border class="mb">
-        <el-table-column prop="stem" label="题目" min-width="180" />
-        <el-table-column prop="type" label="题型" width="90" />
-        <el-table-column label="作答" min-width="180">
-          <template #default="{ row }">
-            <div class="answer-cell">{{ formatAnswer(row.answer) }}</div>
-          </template>
-        </el-table-column>
-        <el-table-column prop="score" label="得分" width="70" />
-        <el-table-column prop="questionVersion" label="题目版本" width="90" />
-        <el-table-column label="差异" min-width="200">
-          <template #default="{ row }">
-            <div class="answer-cell">
-              <div v-for="(d, i) in row.differences || []" :key="i">
-                {{ d.type }}：{{ d.object }}（标准 {{ d.valueA }} / 学生 {{ d.valueB }}）
-              </div>
-              <span v-if="!(row.differences || []).length">无</span>
-            </div>
-          </template>
-        </el-table-column>
-        <el-table-column label="标准答案" min-width="180">
-          <template #default="{ row }">
-            <div class="answer-cell">{{ row.standardAnswer ? formatAnswer(row.standardAnswer) : '截止后显示' }}</div>
-          </template>
-        </el-table-column>
-      </el-table>
-      <template v-if="!detail.items?.length">
-        <p><b>差异明细：</b></p>
-        <div v-if="detail.differences?.length">
-          <div v-for="(d, i) in detail.differences" :key="i" class="diff answer-cell">
-            {{ d.type }}：{{ d.object }}（标准 {{ d.valueA }} / 学生 {{ d.valueB }}）{{ d.note }}
+      <div class="summary">
+        <el-tag :type="answerStatus({ statusCode: detail.statusCode, statusLabel: detail.statusLabel }).tag" size="small">
+          {{ answerStatus({ statusCode: detail.statusCode, statusLabel: detail.statusLabel }).label }}
+        </el-tag>
+        <span><b>得分：</b>{{ scoreText(detail.statusCode === 'PENDING_REVIEW' ? null : detail.answer?.score) }}</span>
+        <span><b>作答用时：</b>{{ durationText(detail.answerDurationSeconds ?? detail.timing?.durationSeconds) }}</span>
+        <span v-if="detail.timing?.startedAt">
+          <b>开始：</b>{{ formatTime(detail.timing.startedAt) }}
+          <b>完成：</b>{{ formatTime(detail.timing.completedAt) }}
+        </span>
+      </div>
+      <el-alert
+        class="mb"
+        type="info"
+        :closable="false"
+        show-icon
+        :title="'系统反馈：' + (detail.systemFeedback || '—')"
+        description="系统反馈由自动比对生成，教师反馈单独展示。"
+      />
+      <el-alert
+        class="mb"
+        type="success"
+        :closable="false"
+        show-icon
+        :title="'教师反馈：' + (detail.teacherFeedback?.content || detail.teacherFeedback?.text || '教师还没有填写反馈')"
+      />
+
+      <template v-if="detail.items?.length">
+        <div v-for="(item, index) in detail.items" :key="item.questionId || index" class="question-block">
+          <div class="question-head">
+            <span class="question-title">{{ index + 1 }}. {{ item.stem || item.questionId }}</span>
+            <el-tag v-if="item.type" size="small" type="info">{{ item.type }}</el-tag>
+            <span class="question-score">得分：{{ scoreText(item.score) }}</span>
           </div>
+          <div class="question-line"><b>作答：</b>{{ answerText(item.answer) }}</div>
+          <div class="question-line">
+            <b>标准答案：</b>{{ item.standardAnswer ? answerText(item.standardAnswer) : '截止后显示' }}
+          </div>
+          <el-table
+            v-if="differencesOf(item.differences).length"
+            :data="differencesOf(item.differences)"
+            size="small"
+            border
+            class="diff-table"
+          >
+            <el-table-column prop="type" label="类型" width="100" />
+            <el-table-column prop="object" label="对象" width="120" />
+            <el-table-column prop="standard" label="标准" min-width="140" />
+            <el-table-column prop="student" label="学生" min-width="140" />
+            <el-table-column prop="note" label="说明" min-width="160" />
+          </el-table>
+          <div v-else class="no-diff">无差异</div>
         </div>
+      </template>
+
+      <template v-else>
+        <p class="section-title">差异明细</p>
+        <el-table
+          v-if="detailDifferences().length"
+          :data="detailDifferences()"
+          size="small"
+          border
+          class="diff-table"
+        >
+          <el-table-column prop="type" label="类型" width="100" />
+          <el-table-column prop="object" label="对象" width="120" />
+          <el-table-column prop="standard" label="标准" min-width="140" />
+          <el-table-column prop="student" label="学生" min-width="140" />
+          <el-table-column prop="note" label="说明" min-width="160" />
+        </el-table>
         <el-empty v-else description="无差异" />
       </template>
     </template>
@@ -165,12 +194,15 @@ onMounted(load)
 .title { font-weight: 600; }
 .mb { margin-bottom: 12px; }
 .filters { margin-bottom: 4px; }
-.answer-cell {
-  max-height: 104px;
-  overflow: auto;
-  word-break: break-word;
-  white-space: pre-wrap;
-}
+.summary { display: flex; flex-wrap: wrap; gap: 16px; align-items: center; margin-bottom: 12px; color: #606266; }
+.question-block { border: 1px solid #ebeef5; border-radius: 6px; padding: 12px; margin-bottom: 12px; }
+.question-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 8px; }
+.question-title { font-weight: 600; }
+.question-score { margin-left: auto; color: #606266; }
+.question-line { margin-bottom: 6px; color: #303133; white-space: pre-wrap; word-break: break-word; }
+.diff-table { margin-top: 6px; }
+.no-diff { color: #909399; font-size: 12px; }
+.section-title { font-weight: 600; margin: 8px 0; }
 </style>
 
 <style>
