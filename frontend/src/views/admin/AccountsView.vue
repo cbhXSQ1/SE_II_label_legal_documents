@@ -193,7 +193,7 @@ onMounted(load)
       </el-table-column>
       <el-table-column label="操作" width="130">
         <template #default="{ row }">
-          <el-button type="primary" size="small" :disabled="saving" @click="openRole(row)">角色和状态</el-button>
+          <el-button link type="primary" size="small" :disabled="saving" @click="openRole(row)">角色设置</el-button>
         </template>
       </el-table-column>
     </el-table>

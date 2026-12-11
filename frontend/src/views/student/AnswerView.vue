@@ -438,7 +438,7 @@ onBeforeUnmount(() => {
         </div>
         <div class="question-line"><b>本次作答：</b>{{ answerText(item.answer) }}</div>
         <div class="question-line">
-          <b>标准答案：</b>{{ item.standardAnswer ? answerText(item.standardAnswer) : '截止后显示' }}
+          <b>标准答案：</b>{{ item.standardAnswer ? answerText(item.standardAnswer) : '发布后显示' }}
         </div>
         <el-table
           v-if="differencesOf(item.differences).length"

@@ -132,7 +132,7 @@ onMounted(load)
       </el-table-column>
       <el-table-column label="操作" width="120">
         <template #default="{ row }">
-          <el-button type="primary" size="small" @click="openDetail(row)">查看差异</el-button>
+          <el-button link type="primary" size="small" @click="openDetail(row)">查看差异</el-button>
         </template>
       </el-table-column>
     </el-table>
