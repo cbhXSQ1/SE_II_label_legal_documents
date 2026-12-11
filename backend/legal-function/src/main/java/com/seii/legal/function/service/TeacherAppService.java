@@ -46,6 +46,7 @@ import com.seii.legal.function.dto.teacher.PointDeleteCommand;
 import com.seii.legal.function.dto.teacher.QuestionCommand;
 import com.seii.legal.function.dto.teacher.QuestionDeleteCommand;
 import com.seii.legal.function.dto.teacher.QuestionResult;
+import com.seii.legal.function.dto.teacher.QuestionUsageView;
 import com.seii.legal.function.dto.teacher.ScoreCommand;
 import com.seii.legal.function.dto.teacher.ScoreItem;
 import com.seii.legal.function.dto.teacher.StudentLearningView;
@@ -439,11 +440,59 @@ public class TeacherAppService {
                 existing == null ? "PUBLISHED" : existing.status());
         String id = teachingRepository.saveQuestion(question);
         teachingRepository.saveQuestionVersion(id, version, standardJson, guideVersion, now);
-        return AppResult.ok(new QuestionResult(id, version));
+        return AppResult.ok(new QuestionResult(id, version, questionUsageCount(id, classId)));
+    }
+
+    /**
+     * 题目被多少练习任务引用：修改/删除前提示影响范围，避免误删正在使用的题目。
+     */
+    @Transactional(readOnly = true)
+    public AppResult<QuestionUsageView> questionUsage(String credential, String questionId) {
+        Auth auth = authenticate(credential, null);
+        if (!auth.ok()) {
+            return AppResult.fail(auth.message());
+        }
+        if (blank(questionId)) {
+            return AppResult.fail("题目标识不能为空");
+        }
+        Question question = teachingRepository.findQuestion(questionId).orElse(null);
+        if (question == null) {
+            return AppResult.fail("题目不存在");
+        }
+        if (!auth.accountId().equals(question.teacherId())) {
+            return AppResult.fail("只能查看自己的题目");
+        }
+        return AppResult.ok(questionUsage(question));
+    }
+
+    private QuestionUsageView questionUsage(Question question) {
+        List<String> ids = new ArrayList<>();
+        List<String> names = new ArrayList<>();
+        if (!blank(question.classId())) {
+            for (Exercise exercise : teachingRepository.findExercises(
+                    question.classId(), null, 1, MAX_SIZE).records()) {
+                if (exercise.questionIds() != null
+                        && exercise.questionIds().contains(question.questionId())) {
+                    ids.add(exercise.exerciseId());
+                    names.add(blank(exercise.name()) ? exercise.exerciseId() : exercise.name());
+                }
+            }
+        }
+        return QuestionUsageView.of(question.questionId(), ids, names);
+    }
+
+    private int questionUsageCount(String questionId, String classId) {
+        if (blank(questionId) || blank(classId)) {
+            return 0;
+        }
+        return (int) teachingRepository.findExercises(classId, null, 1, MAX_SIZE).records().stream()
+                .filter(exercise -> exercise.questionIds() != null
+                        && exercise.questionIds().contains(questionId))
+                .count();
     }
 
     @Transactional
-    public AppResult<Void> deleteQuestion(String credential, QuestionDeleteCommand command) {
+    public AppResult<QuestionUsageView> deleteQuestion(String credential, QuestionDeleteCommand command) {
         Auth auth = authenticate(credential, null);
         if (!auth.ok()) {
             return AppResult.fail(auth.message());
@@ -458,6 +507,8 @@ public class TeacherAppService {
         if (!auth.accountId().equals(existing.teacherId())) {
             return AppResult.fail("只能修改自己的题目");
         }
+        // 删除前先统计引用，响应中返回“被 N 个练习任务使用”，前端可据此提示确认。
+        QuestionUsageView usage = questionUsage(existing);
         // 复用版本机制：作废同样产生新版本，历史作答仍能追溯原标准答案。
         LocalDateTime now = LocalDateTime.now();
         int version = teachingRule.nextVersion(existing);
@@ -469,7 +520,7 @@ public class TeacherAppService {
         String id = teachingRepository.saveQuestion(deleted);
         teachingRepository.saveQuestionVersion(id, version, existing.standardJson(),
                 existing.guideVersion(), now);
-        return AppResult.ok(null, List.of("查看题目列表"));
+        return AppResult.ok(usage, List.of("查看题目列表"));
     }
 
     @Transactional(readOnly = true)
@@ -562,6 +613,24 @@ public class TeacherAppService {
         LocalDateTime exerciseNow = LocalDateTime.now();
         String name = command.name() != null
                 ? command.name() : existing == null ? null : existing.name();
+        // 针对性练习：后端重新校验薄弱知识点，前端禁用按钮只是体验优化，不能作为唯一防线。
+        if (publish && !keepPublished && Boolean.TRUE.equals(command.targeted())) {
+            int threshold = blank(classId) ? DEFAULT_THRESHOLD
+                    : teachingRepository.findWeakThreshold(classId).orElse(DEFAULT_THRESHOLD);
+            List<String> pointIds = teachingRepository
+                    .findKnowledgePoints(auth.accountId(), null, 1, MAX_SIZE).records().stream()
+                    .map(KnowledgePoint::pointId).collect(Collectors.toList());
+            if (weakBestScores(classId, pointIds, threshold).isEmpty()) {
+                return AppResult.fail("本班暂无薄弱知识点，无法发布针对性练习");
+            }
+        }
+        // 重复双击/重复提交防护：新建任务时同名且短时间内已创建则直接复用，避免生成重复任务。
+        if (existing == null) {
+            String duplicated = recentDuplicateExercise(classId, name);
+            if (duplicated != null) {
+                return AppResult.ok(new IdResult(duplicated), List.of("查看练习列表"));
+            }
+        }
         String description = command.description() != null
                 ? command.description() : existing == null ? null : existing.description();
         boolean allowRedo = command.allowRedo() != null
@@ -594,6 +663,26 @@ public class TeacherAppService {
             guideRepository.saveReference("EXERCISE", id, command.guideVersion());
         }
         return AppResult.ok(new IdResult(id));
+    }
+
+    /**
+     * 同名短时去重：双击发布时第二次请求会命中刚创建的任务，直接复用而不重复建任务。
+     */
+    private String recentDuplicateExercise(String classId, String name) {
+        if (blank(classId) || blank(name)) {
+            return null;
+        }
+        LocalDateTime since = LocalDateTime.now().minusSeconds(120);
+        String target = name.trim();
+        for (Exercise exercise : teachingRepository.findExercises(classId, null, 1, MAX_SIZE).records()) {
+            if (exercise.name() == null || !target.equals(exercise.name().trim())) {
+                continue;
+            }
+            if (exercise.createdAt() != null && !exercise.createdAt().isBefore(since)) {
+                return exercise.exerciseId();
+            }
+        }
+        return null;
     }
 
     private String firstForeignQuestion(String classId, List<String> questionIds) {
@@ -869,18 +958,39 @@ public class TeacherAppService {
         if (ids.isEmpty()) {
             return AppResult.ok(new TargetedView(List.of(), List.of(), threshold, basis));
         }
+        Map<String, Double> weak = weakBestScores(classId, ids, threshold);
+        // 没有薄弱知识点时不再用整库题目兜底：页面应禁用发布，而不是推荐一批无关题目。
+        List<Question> pool = teachingRepository.findQuestions(classId, null, 1, MAX_SIZE).records();
+        List<Question> selected = weak.isEmpty() ? List.of()
+                : teachingRule.targetedQuestions(new ArrayList<>(weak.keySet()), pool);
+        Map<String, String> pointNames = new HashMap<>();
+        for (KnowledgePoint point : teachingRepository.findKnowledgePoints(
+                auth.accountId(), null, 1, MAX_SIZE).records()) {
+            pointNames.put(point.pointId(), point.name());
+        }
+        List<TargetedPointView> points = weak.entrySet().stream()
+                .map(entry -> new TargetedPointView(entry.getKey(),
+                        entry.getValue(),
+                        pointNames.getOrDefault(entry.getKey(), "未知知识点")))
+                .sorted(Comparator.comparing(TargetedPointView::bestScore,
+                        Comparator.nullsLast(Comparator.naturalOrder())))
+                .collect(Collectors.toList());
+        return AppResult.ok(new TargetedView(points, selected, threshold, basis));
+    }
+
+    /**
+     * 计算薄弱知识点及其最好成绩：只统计有作答记录的知识点，
+     * 避免把“未学”误报成“薄弱”。针对性练习发布与推荐共用同一口径。
+     */
+    private Map<String, Double> weakBestScores(String classId, List<String> pointIds, int threshold) {
+        List<String> attempted = new ArrayList<>();
         List<Integer> practiceCounts = new ArrayList<>();
         List<Double> bestScores = new ArrayList<>();
         List<Double> recentScores = new ArrayList<>();
-        List<String> attempted = new ArrayList<>();
         Map<String, Double> bestByPoint = new LinkedHashMap<>();
-        for (String pointId : ids) {
+        for (String pointId : pointIds) {
             LearningStat stat = teachingRepository.findLearningStat(null, classId, pointId, null, null, null);
-            if (stat == null) {
-                stat = new LearningStat(0, 0, 0, "未开始");
-            }
-            // 没有作答记录的知识点不参与薄弱判定，避免把“未学”误报成“薄弱”。
-            if (stat.practiceCount() <= 0) {
+            if (stat == null || stat.practiceCount() <= 0) {
                 continue;
             }
             attempted.add(pointId);
@@ -889,25 +999,16 @@ public class TeacherAppService {
             recentScores.add(stat.latestScore());
             bestByPoint.put(pointId, stat.bestScore());
         }
-        List<String> weak = attempted.isEmpty() ? List.of()
-                : teachingRule.weakPoints(new TeachingRule.KnowledgeStat(attempted, practiceCounts,
-                        bestScores, recentScores), threshold);
-        // 没有薄弱知识点时不再用整库题目兜底：页面应禁用发布，而不是推荐一批无关题目。
-        List<Question> pool = teachingRepository.findQuestions(classId, null, 1, MAX_SIZE).records();
-        List<Question> selected = weak.isEmpty() ? List.of() : teachingRule.targetedQuestions(weak, pool);
-        Map<String, String> pointNames = new HashMap<>();
-        for (KnowledgePoint point : teachingRepository.findKnowledgePoints(
-                auth.accountId(), null, 1, MAX_SIZE).records()) {
-            pointNames.put(point.pointId(), point.name());
+        if (attempted.isEmpty()) {
+            return Map.of();
         }
-        List<TargetedPointView> points = weak.stream()
-                .map(pointId -> new TargetedPointView(pointId,
-                        bestByPoint.get(pointId),
-                        pointNames.getOrDefault(pointId, "未知知识点")))
-                .sorted(Comparator.comparing(TargetedPointView::bestScore,
-                        Comparator.nullsLast(Comparator.naturalOrder())))
-                .collect(Collectors.toList());
-        return AppResult.ok(new TargetedView(points, selected, threshold, basis));
+        List<String> weak = teachingRule.weakPoints(new TeachingRule.KnowledgeStat(attempted, practiceCounts,
+                bestScores, recentScores), threshold);
+        Map<String, Double> result = new LinkedHashMap<>();
+        for (String pointId : weak) {
+            result.put(pointId, bestByPoint.get(pointId));
+        }
+        return result;
     }
 
     @Transactional

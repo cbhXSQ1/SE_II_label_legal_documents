@@ -29,6 +29,14 @@ public interface ApplicationRepository {
     }
 
     /**
+     * 读取已处理（非待审批）的账号申请，供教学管理员查看审批历史。
+     */
+    default PageResult<AccountApplication> findProcessed(IdentityType approverIdentity, SystemType system,
+                                                          int page, int size) {
+        return new PageResult<>(List.of(), 0L, page, size);
+    }
+
+    /**
      * 查询同一登录名是否已有待审批申请，用于阻止重复提交。
      */
     Optional<AccountApplication> findPendingByAccount(String account);

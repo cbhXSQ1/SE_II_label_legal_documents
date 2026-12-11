@@ -16,6 +16,19 @@ async function load() {
   try { list.value = (await teachingAdminApi.classes()).records || [] } catch (e) { /* ignore */ } finally { loading.value = false }
 }
 
+const MEMBER_STATUS = {
+  ACTIVE: '在班',
+  ENABLED: '在班',
+  LEFT: '已退班',
+  REMOVED: '已退班',
+  DISABLED: '停用'
+}
+
+function memberStatusText(row) {
+  if (!row) return '—'
+  return row.statusLabel || MEMBER_STATUS[String(row.status || '').toUpperCase()] || row.status || '—'
+}
+
 function normalizeMembers(result) {
   const raw = Array.isArray(result)
     ? result
@@ -26,7 +39,8 @@ function normalizeMembers(result) {
     name: item.name || '',
     account: item.account || '',
     status: item.status || '',
-    joinedAt: item.joinedAt || item.createdAt || ''
+    statusLabel: item.statusLabel || MEMBER_STATUS[String(item.status || '').toUpperCase()] || '',
+    joinedAt: String(item.joinedAt || item.createdAt || '').replace('T', ' ').slice(0, 19)
   }))
 }
 
@@ -96,17 +110,17 @@ onMounted(load)
         <el-descriptions-item label="成员人数">{{ memberCount }}</el-descriptions-item>
       </el-descriptions>
       <el-table :data="members" empty-text="暂无班级成员">
-        <el-table-column prop="studentNo" label="学号 / 账号" width="150" show-overflow-tooltip />
-        <el-table-column prop="name" label="姓名" width="120" show-overflow-tooltip />
-        <el-table-column prop="account" label="登录账号" min-width="130" show-overflow-tooltip />
-        <el-table-column prop="status" label="状态" width="100">
-          <template #default="{ row }">
-            <span v-if="row.status === 'ENABLED' || row.status === '在班'">{{ row.status === 'ENABLED' ? '启用' : row.status }}</span>
-            <span v-else-if="row.status === 'DISABLED'">停用</span>
-            <span v-else>{{ row.status || '—' }}</span>
-          </template>
+        <el-table-column prop="studentNo" label="学号" width="130" show-overflow-tooltip />
+        <el-table-column prop="account" label="登录账号" min-width="130" show-overflow-tooltip>
+          <template #default="{ row }">{{ row.account || '—' }}</template>
         </el-table-column>
-        <el-table-column prop="joinedAt" label="加入时间" width="170" show-overflow-tooltip />
+        <el-table-column prop="name" label="姓名" width="110" show-overflow-tooltip />
+        <el-table-column label="状态" width="100">
+          <template #default="{ row }">{{ memberStatusText(row) }}</template>
+        </el-table-column>
+        <el-table-column label="加入时间" width="170" show-overflow-tooltip>
+          <template #default="{ row }">{{ row.joinedAt || '—' }}</template>
+        </el-table-column>
       </el-table>
     </div>
     <template #footer><el-button @click="membersVisible = false">关闭</el-button></template>

@@ -12,8 +12,9 @@ const currentVersion = ref('')
 const threshold = ref(60)
 const basis = ref('')
 const form = reactive({ name: '', description: '', deadline: '', classId: '', questionIds: [] })
+const publishing = ref(false)
 
-const canPublish = computed(() => weakPoints.value.length > 0)
+const canPublish = computed(() => weakPoints.value.length > 0 && !publishing.value)
 
 function pointName(pointId) {
   const point = pointOptions.value.find((p) => p.pointId === pointId)
@@ -63,12 +64,14 @@ async function load() {
   } catch (e) { /* 拦截器已提示 */ } finally { loading.value = false }
 }
 async function onPublish() {
+  if (publishing.value) return
   if (!form.classId) { ElMessage.warning('请选择班级'); return }
   // 与后端保持一致：没有薄弱知识点时不推荐题目，也不应发布针对性练习。
   if (weakPoints.value.length === 0) { ElMessage.warning('本班暂无薄弱知识点，无需发布针对性练习'); return }
   if (form.questionIds.length === 0) { ElMessage.warning('请选择题目'); return }
   if (!form.deadline) { ElMessage.warning('请选择截止时间'); return }
   if (!currentVersion.value) { ElMessage.warning('暂无可用指南版本，请先完成指南导入'); return }
+  publishing.value = true
   try {
     await teacherApi.saveExercise({
       name: form.name || '针对性练习',
@@ -78,10 +81,13 @@ async function onPublish() {
       guideVersion: currentVersion.value,
       classId: form.classId,
       questionIds: form.questionIds,
-      publish: true
+      publish: true,
+      // 后端据此重新校验薄弱知识点；requestId 防止连点生成重复任务
+      targeted: true,
+      requestId: 'targeted-' + Date.now()
     })
     ElMessage.success('针对性练习已发布（指南版本 ' + currentVersion.value + '）')
-  } catch (e) { /* 拦截器已提示 */ }
+  } catch (e) { /* 拦截器已提示 */ } finally { publishing.value = false }
 }
 onMounted(async () => {
   await loadClasses()
@@ -152,7 +158,7 @@ onMounted(async () => {
       <el-form inline>
         <el-form-item label="任务名称"><el-input v-model="form.name" placeholder="针对性练习" /></el-form-item>
         <el-form-item label="截止时间"><el-date-picker v-model="form.deadline" type="datetime" value-format="YYYY-MM-DD HH:mm:ss" /></el-form-item>
-        <el-form-item><el-button type="primary" :disabled="!canPublish" @click="onPublish">发布针对性练习</el-button></el-form-item>
+        <el-form-item><el-button type="primary" :disabled="!canPublish" :loading="publishing" @click="onPublish">发布针对性练习</el-button></el-form-item>
       </el-form>
     </el-card>
   </div>

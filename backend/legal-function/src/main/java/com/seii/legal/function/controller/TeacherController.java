@@ -18,6 +18,7 @@ import com.seii.legal.function.dto.teacher.PointDeleteCommand;
 import com.seii.legal.function.dto.teacher.QuestionCommand;
 import com.seii.legal.function.dto.teacher.QuestionDeleteCommand;
 import com.seii.legal.function.dto.teacher.QuestionResult;
+import com.seii.legal.function.dto.teacher.QuestionUsageView;
 import com.seii.legal.function.dto.teacher.ScoreCommand;
 import com.seii.legal.function.dto.teacher.TargetedView;
 import com.seii.legal.function.dto.teacher.TeacherAnswerItem;
@@ -116,10 +117,18 @@ public class TeacherController {
     }
 
     @PostMapping("/questions/delete")
-    public AppResult<Void> deleteQuestion(
+    public AppResult<QuestionUsageView> deleteQuestion(
             @RequestHeader("Authorization") String credential,
             @RequestBody QuestionDeleteCommand command) {
         return teacherAppService.deleteQuestion(credential, command);
+    }
+
+    /** 题目被练习任务引用的数量；修改/删除前用于提示“已被 N 个任务使用”。 */
+    @GetMapping("/questions/usage")
+    public AppResult<QuestionUsageView> questionUsage(
+            @RequestHeader("Authorization") String credential,
+            @RequestParam("questionId") String questionId) {
+        return teacherAppService.questionUsage(credential, questionId);
     }
 
     @GetMapping("/exercises")

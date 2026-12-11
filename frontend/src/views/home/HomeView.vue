@@ -1,20 +1,88 @@
 <script setup>
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, reactive } from 'vue'
 import { useRouter } from 'vue-router'
 import { useAuthStore } from '@/store/auth'
-import { taskApi } from '@/api'
+import { taskApi, studentApi, notificationApi } from '@/api'
 import { navFor } from '@/utils/nav'
 import { presentTasks } from '@/utils/taskPresentation'
+import { completionStatus, exerciseStatus, scoreText } from '@/utils/teachingPresentation'
+import { normalizeNotificationPage } from '@/utils/notification'
 
 const auth = useAuthStore()
 const router = useRouter()
 
 const isTaskRole = ['ANNOTATOR', 'ARBITER', 'TASK_MANAGER'].includes(auth.identity)
+const isStudent = computed(() => auth.identity === 'STUDENT')
 const tasks = ref([])
 const loading = ref(false)
 const quickLinks = computed(() => navFor(auth.identity).filter((n) => n.path !== '/'))
 // 状态、轮次、我的提交、允许动作统一由 presenter 推导
 const rows = computed(() => presentTasks(tasks.value, { identity: auth.identity }))
+
+// 学生首页摘要：待做练习、最近成绩、未读教师反馈/通知。
+// 三项各自独立请求，任一失败只把该卡片显示为“—”，不影响其他卡片。
+const studentSummary = reactive({
+  loading: false,
+  allExercises: [],
+  pending: [],
+  recentScores: [],
+  unreadCount: 0,
+  unreadItems: [],
+  failed: { exercises: false, answers: false, notifications: false }
+})
+
+function exerciseName(id) {
+  const found = studentSummary.allExercises.find((item) => item.id === id)
+  return found?.name || id || '—'
+}
+
+async function loadStudentSummary() {
+  studentSummary.loading = true
+  const [exercisesResult, answersResult, notificationsResult] = await Promise.allSettled([
+    studentApi.exercises(),
+    studentApi.answers({}),
+    notificationApi.list({ read: false, page: 1, size: 5 }, { silent: true })
+  ])
+
+  if (exercisesResult.status === 'fulfilled') {
+    const list = exercisesResult.value?.exercises || exercisesResult.value?.records || []
+    studentSummary.allExercises = list
+    studentSummary.pending = list
+      .filter((item) => {
+        const completion = completionStatus(item).code
+        const status = exerciseStatus(item).code
+        return status !== 'CLOSED' && !['SUBMITTED', 'PENDING_REVIEW', 'GRADED', 'CLOSED'].includes(completion)
+      })
+      .sort((a, b) => String(a.deadline || '').localeCompare(String(b.deadline || '')))
+      .slice(0, 5)
+    studentSummary.failed.exercises = false
+  } else {
+    studentSummary.failed.exercises = true
+  }
+
+  if (answersResult.status === 'fulfilled') {
+    const list = answersResult.value?.answers || answersResult.value?.records || []
+    studentSummary.recentScores = list
+      .filter((item) => item.score !== null && item.score !== undefined)
+      .sort((a, b) => String(b.submittedAt || '').localeCompare(String(a.submittedAt || '')))
+      .slice(0, 5)
+    studentSummary.failed.answers = false
+  } else {
+    studentSummary.failed.answers = true
+  }
+
+  if (notificationsResult.status === 'fulfilled') {
+    const page = normalizeNotificationPage(notificationsResult.value)
+    const unread = page.records.filter((item) => !item.read)
+    studentSummary.unreadItems = unread.slice(0, 5)
+    studentSummary.unreadCount = unread.length || page.total || 0
+    studentSummary.failed.notifications = false
+  } else {
+    studentSummary.failed.notifications = true
+  }
+
+  studentSummary.loading = false
+}
 
 function openTask(row) {
   if (!row.entry?.path) return
@@ -26,6 +94,9 @@ onMounted(async () => {
     loading.value = true
     try { tasks.value = (await taskApi.myTasks()).tasks || [] } catch (e) { /* 拦截器已提示 */ }
     finally { loading.value = false }
+  }
+  if (isStudent.value) {
+    await loadStudentSummary()
   }
 })
 </script>
@@ -100,8 +171,65 @@ onMounted(async () => {
       </el-table>
     </el-card>
 
+    <!-- 学生首页：待做练习 / 最近成绩 / 未读教师反馈与通知 -->
+    <div v-if="isStudent" class="student-grid" v-loading="studentSummary.loading">
+      <el-card shadow="never" class="summary-card">
+        <template #header>
+          <div class="summary-head">
+            <span class="summary-title">待做练习</span>
+            <el-button link type="primary" @click="router.push('/student/exercises')">去练习</el-button>
+          </div>
+        </template>
+        <div v-if="studentSummary.failed.exercises" class="summary-empty">—</div>
+        <div v-else-if="studentSummary.pending.length === 0" class="summary-empty">暂无待做练习</div>
+        <ul v-else class="summary-list">
+          <li v-for="item in studentSummary.pending" :key="item.id || item.exerciseId">
+            <span class="item-name">{{ item.name }}</span>
+            <span class="item-meta">{{ completionStatus(item).label }}<template v-if="item.deadline"> · 截止 {{ String(item.deadline).replace('T', ' ').slice(0, 16) }}</template></span>
+          </li>
+        </ul>
+      </el-card>
+
+      <el-card shadow="never" class="summary-card">
+        <template #header>
+          <div class="summary-head">
+            <span class="summary-title">最近成绩</span>
+            <el-button link type="primary" @click="router.push('/student/records')">查看记录</el-button>
+          </div>
+        </template>
+        <div v-if="studentSummary.failed.answers" class="summary-empty">—</div>
+        <div v-else-if="studentSummary.recentScores.length === 0" class="summary-empty">暂无已出分记录</div>
+        <ul v-else class="summary-list">
+          <li v-for="item in studentSummary.recentScores" :key="item.answerId || item.id">
+            <span class="item-name">{{ exerciseName(item.exerciseId) }}</span>
+            <span class="item-meta">{{ scoreText(item.score) }} 分<template v-if="item.submittedAt"> · {{ String(item.submittedAt).replace('T', ' ').slice(0, 16) }}</template></span>
+          </li>
+        </ul>
+      </el-card>
+
+      <el-card shadow="never" class="summary-card">
+        <template #header>
+          <div class="summary-head">
+            <span class="summary-title">未读教师反馈 / 通知</span>
+            <el-button link type="primary" @click="router.push('/notifications')">全部通知</el-button>
+          </div>
+        </template>
+        <div v-if="studentSummary.failed.notifications" class="summary-empty">—</div>
+        <template v-else>
+          <div class="summary-count">未读 {{ studentSummary.unreadCount }} 条</div>
+          <ul v-if="studentSummary.unreadItems.length" class="summary-list">
+            <li v-for="item in studentSummary.unreadItems" :key="item.id">
+              <span class="item-name">{{ item.content }}</span>
+              <span class="item-meta">{{ item.time }}</span>
+            </li>
+          </ul>
+          <div v-else class="summary-empty">没有未读反馈或通知</div>
+        </template>
+      </el-card>
+    </div>
+
     <!-- 其他角色：快捷入口 -->
-    <div v-else class="quick-grid">
+    <div v-if="!isTaskRole && !isStudent" class="quick-grid">
       <el-card v-for="n in quickLinks" :key="n.path" shadow="hover" class="quick-card" @click="router.push(n.path)">
         <div class="quick-title">{{ n.title }}</div>
       </el-card>
@@ -120,4 +248,14 @@ onMounted(async () => {
 .quick-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 14px; }
 .quick-card { cursor: pointer; }
 .quick-title { font-weight: 600; font-size: 15px; }
+.student-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+.summary-card { min-height: 150px; }
+.summary-head { display: flex; justify-content: space-between; align-items: center; }
+.summary-title { font-weight: 600; }
+.summary-count { color: #606266; font-size: 13px; margin-bottom: 6px; }
+.summary-empty { color: #909399; font-size: 13px; }
+.summary-list { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 8px; }
+.summary-list li { display: flex; flex-direction: column; gap: 2px; }
+.item-name { font-size: 14px; color: #303133; }
+.item-meta { font-size: 12px; color: #909399; }
 </style>

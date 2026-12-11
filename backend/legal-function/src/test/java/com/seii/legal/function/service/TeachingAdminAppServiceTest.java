@@ -30,6 +30,7 @@ import com.seii.legal.function.dto.teachingadmin.ApplicationQuery;
 import com.seii.legal.function.dto.teachingadmin.ApplicationView;
 import com.seii.legal.function.dto.teachingadmin.ClassQuery;
 import com.seii.legal.function.dto.teachingadmin.ClassView;
+import com.seii.legal.function.dto.teachingadmin.ClassMembersView;
 import com.seii.legal.function.dto.teachingadmin.ImportCommand;
 import com.seii.legal.function.dto.teachingadmin.ImportPreviewResult;
 import com.seii.legal.function.dto.teachingadmin.ImportResult;
@@ -426,6 +427,7 @@ class TeachingAdminAppServiceTest {
         ApplicationView view = result.data().records().get(0);
         assertEquals("a1", view.id());
         assertEquals("a1", view.applicationId());
+        assertEquals("zhang", view.account());
         assertEquals("张老师", view.name());
         assertEquals("课程组", view.unit());
         assertEquals(SystemType.TEACHING, view.system());
@@ -438,6 +440,63 @@ class TeachingAdminAppServiceTest {
         assertEquals(SystemType.TEACHING, applications.lastSystem);
         assertEquals(1, applications.lastPage);
         assertEquals(20, applications.lastSize);
+    }
+
+    @Test
+    void listApplicationsSupportsAllAndProcessedFilters() {
+        AccountApplication approved = application("a2", SystemType.TEACHING, IdentityType.TEACHER,
+                ApplicationStatus.APPROVED);
+        applications.allPage = new PageResult<>(List.of(approved), 1, 1, 20);
+        applications.processedPage = new PageResult<>(List.of(approved), 1, 1, 20);
+
+        AppResult<PageResult<ApplicationView>> all = service.listApplications("cred",
+                new ApplicationQuery("全部", 1, 20));
+        AppResult<PageResult<ApplicationView>> processed = service.listApplications("cred",
+                new ApplicationQuery("已处理", 1, 20));
+
+        assertTrue(all.success());
+        assertNull(applications.lastStatus);
+        assertEquals(ApplicationStatus.APPROVED, all.data().records().get(0).status());
+        assertTrue(processed.success());
+        assertEquals(1, processed.data().records().size());
+        assertEquals(ApplicationStatus.APPROVED, processed.data().records().get(0).status());
+        assertEquals("zhang", processed.data().records().get(0).account());
+    }
+
+    @Test
+    void listApplicationsMapsApprovedStatusForHistory() {
+        AccountApplication approved = application("a3", SystemType.TEACHING, IdentityType.TEACHER,
+                ApplicationStatus.APPROVED);
+        applications.processedPage = new PageResult<>(List.of(approved), 1, 1, 20);
+
+        AppResult<PageResult<ApplicationView>> result = service.listApplications("cred",
+                new ApplicationQuery("PROCESSED", 1, 20));
+
+        assertTrue(result.success());
+        assertEquals(1, result.data().records().size());
+    }
+
+    @Test
+    void classMembersExposeAccountChineseStatusAndFormattedTime() {
+        TeachingClass teachingClass = new TeachingClass("c1", "法学2501", "法学2501班", "teacher1", "2026秋", NOW);
+        teaching.classes.put("c1", teachingClass);
+        accounts.accounts.put("s1", account("s1", "s001", "张三", AccountStatus.ENABLED,
+                new Role("STUDENT", "学生", SystemType.TEACHING)));
+        teaching.classMemberMap.put("c1", List.of(
+                new ClassMember("c1", "s1", "S001", NOW, "ACTIVE")));
+
+        AppResult<ClassMembersView> result = service.classMembers("cred", "c1");
+
+        assertTrue(result.success());
+        assertEquals(1, result.data().studentCount());
+        ClassMembersView.Member member = result.data().members().get(0);
+        assertEquals("s1", member.accountId());
+        assertEquals("s001", member.account());
+        assertEquals("S001", member.studentNo());
+        assertEquals("张三", member.name());
+        assertEquals("ACTIVE", member.status());
+        assertEquals("在班", member.statusLabel());
+        assertEquals("2026-11-28 10:00:00", member.joinedAt());
     }
 
     @Test
@@ -731,6 +790,7 @@ class TeachingAdminAppServiceTest {
     private static final class FakeApplicationRepository implements ApplicationRepository {
         private final Map<String, AccountApplication> applications = new LinkedHashMap<>();
         private PageResult<AccountApplication> pendingPage = new PageResult<>(List.of(), 0, 1, 20);
+        private PageResult<AccountApplication> allPage = new PageResult<>(List.of(), 0, 1, 20);
         private IdentityType lastApproverIdentity;
         private SystemType lastSystem;
         private int lastPage;
@@ -738,6 +798,7 @@ class TeachingAdminAppServiceTest {
         private ApplicationStatus lastStatus;
         private String lastApproverId;
         private ApprovalRecord savedApproval;
+        private PageResult<AccountApplication> processedPage = new PageResult<>(List.of(), 0, 1, 20);
 
         @Override
         public String save(AccountApplication application) {
@@ -758,6 +819,31 @@ class TeachingAdminAppServiceTest {
             lastPage = page;
             lastSize = size;
             return pendingPage;
+        }
+
+        @Override
+        public PageResult<AccountApplication> findApplications(IdentityType approverIdentity, SystemType system,
+                                                               ApplicationStatus status, int page, int size) {
+            lastApproverIdentity = approverIdentity;
+            lastSystem = system;
+            lastStatus = status;
+            lastPage = page;
+            lastSize = size;
+            if (status == null) {
+                return allPage;
+            }
+            return status == ApplicationStatus.PENDING ? pendingPage : processedPage;
+        }
+
+        @Override
+        public PageResult<AccountApplication> findProcessed(IdentityType approverIdentity, SystemType system,
+                                                            int page, int size) {
+            lastApproverIdentity = approverIdentity;
+            lastSystem = system;
+            lastStatus = null;
+            lastPage = page;
+            lastSize = size;
+            return processedPage;
         }
 
         @Override

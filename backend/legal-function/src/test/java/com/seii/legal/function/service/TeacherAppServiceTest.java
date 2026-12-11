@@ -51,6 +51,7 @@ import com.seii.legal.function.dto.teacher.PointDeleteCommand;
 import com.seii.legal.function.dto.teacher.QuestionCommand;
 import com.seii.legal.function.dto.teacher.QuestionDeleteCommand;
 import com.seii.legal.function.dto.teacher.QuestionResult;
+import com.seii.legal.function.dto.teacher.QuestionUsageView;
 import com.seii.legal.function.dto.teacher.TargetedView;
 import com.seii.legal.function.dto.teacher.TeacherAnswerItem;
 import com.seii.legal.function.dto.teacher.TeacherExerciseView;
@@ -718,13 +719,60 @@ class TeacherAppServiceTest {
     @Test
     void deleteQuestionMarksDeletedAndBumpsVersion() {
         teaching.questions.put("q1", question("q1", 2));
+        teaching.exercises.put("e1", new Exercise("e1", "c1", TEACHER_ID, "练习一", List.of("q1"),
+                LocalDateTime.now().plusDays(3), "已发布", LocalDateTime.now(), "说明", true, "v1.2",
+                LocalDateTime.now()));
 
-        AppResult<Void> result = service.deleteQuestion(CRED, new QuestionDeleteCommand("q1"));
+        AppResult<QuestionUsageView> result = service.deleteQuestion(CRED, new QuestionDeleteCommand("q1"));
 
         assertTrue(result.success());
+        assertEquals(1, result.data().usageCount());
+        assertEquals(List.of("e1"), result.data().exerciseIds());
         assertEquals(3, teaching.questions.get("q1").version());
         assertEquals("DELETED", teaching.questions.get("q1").status());
         assertEquals(3, teaching.savedVersions.get(0).version());
+    }
+
+    @Test
+    void questionUsageReportsExercisesUsingQuestion() {
+        teaching.questions.put("q1", question("q1", 1));
+        teaching.exercises.put("e1", new Exercise("e1", "c1", TEACHER_ID, "练习一", List.of("q1"),
+                LocalDateTime.now().plusDays(3), "已发布", LocalDateTime.now(), "说明", true, "v1.2",
+                LocalDateTime.now()));
+
+        AppResult<QuestionUsageView> result = service.questionUsage(CRED, "q1");
+
+        assertTrue(result.success());
+        assertEquals(1, result.data().usageCount());
+        assertTrue(result.data().message().contains("已被 1 个练习任务使用"));
+    }
+
+    @Test
+    void saveTargetedExerciseRejectsWhenNoWeakPoints() {
+        teaching.questions.put("q1", question("q1", 1));
+
+        AppResult<IdResult> result = service.saveExercise(CRED,
+                new ExerciseCommand(null, "针对性练习", "说明", LocalDateTime.now().plusDays(2), true,
+                        "v1.2", "c1", List.of("q1"), true, true, null));
+
+        assertFalse(result.success());
+        assertEquals("本班暂无薄弱知识点，无法发布针对性练习", result.message());
+        assertTrue(teaching.savedExercises.isEmpty());
+    }
+
+    @Test
+    void saveExerciseDeduplicatesRecentSameNameTask() {
+        teaching.questions.put("q1", question("q1", 1));
+        ExerciseCommand command = new ExerciseCommand(null, "练习一", "说明",
+                LocalDateTime.now().plusDays(2), true, "v1.2", "c1", List.of("q1"));
+
+        AppResult<IdResult> first = service.saveExercise(CRED, command);
+        AppResult<IdResult> second = service.saveExercise(CRED, command);
+
+        assertTrue(first.success());
+        assertTrue(second.success());
+        assertEquals(first.data().id(), second.data().id());
+        assertEquals(1, teaching.savedExercises.size());
     }
 
     @Test

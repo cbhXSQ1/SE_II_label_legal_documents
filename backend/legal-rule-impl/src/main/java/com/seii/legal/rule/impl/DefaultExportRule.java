@@ -646,7 +646,30 @@ public class DefaultExportRule implements ExportRule {
         if (manifest == null || !manifest.isObject()) {
             return new ImportPreview("", 0, 0, false, List.of("manifest.json 格式错误"));
         }
+        if (!isOwnExportPackage(manifest)) {
+            return new ImportPreview("", 0, 0, false,
+                    List.of("不是本系统的导出包，请上传由本系统导出的 ZIP 文件"));
+        }
         return parsePackage(manifest, manifestText, entries, currentGuideVersion);
+    }
+
+    /**
+     * 判断 manifest 是否为本系统导出包：优先看 format 标记，
+     * 兼容旧包（无 format）时检查本系统 manifest 必有的字段。
+     * 这样普通的 ZIP、其他系统的 manifest 会得到“不是本系统的导出包”而不是笼统的解析失败。
+     */
+    private boolean isOwnExportPackage(JsonNode manifest) {
+        String format = firstText(manifest, "format");
+        if (!blank(format)) {
+            return EXPORT_FORMAT.equalsIgnoreCase(format.trim());
+        }
+        for (String key : List.of("formatVersion", "taskId", "taskName", "guideVersion",
+                "documentId", "documentCount", "submissionCount", "files", "annotators")) {
+            if (manifest.has(key)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private ImportPreview parsePackage(

@@ -166,6 +166,33 @@ class AuthAppServiceTest {
     }
 
     @Test
+    void applicationStatusReturnsLoginAccountAndDisplayNames() {
+        applications.pendingLogin = "20250001";
+
+        AppResult<com.seii.legal.function.dto.teachingadmin.ApplicationView> result =
+                service.applicationStatus(null, "20250001");
+
+        assertTrue(result.success());
+        var view = result.data();
+        assertEquals("app-pending", view.applicationId());
+        assertEquals("20250001", view.account());
+        assertEquals("李四", view.name());
+        assertEquals(SystemType.TEACHING, view.system());
+        assertEquals(SystemType.TEACHING.displayName(), view.systemName());
+        assertEquals(IdentityType.STUDENT, view.identity());
+        assertEquals(IdentityType.STUDENT.displayName(), view.identityName());
+        assertEquals("/login", view.loginUrl());
+        assertFalse(view.submittedAt() == null || view.submittedAt().isBlank());
+        // 查询结果不得回传任何密码字段
+        List<String> components = java.util.Arrays.stream(
+                        com.seii.legal.function.dto.teachingadmin.ApplicationView.class.getRecordComponents())
+                .map(java.lang.reflect.RecordComponent::getName)
+                .toList();
+        assertFalse(components.contains("password"));
+        assertFalse(components.contains("passwordHash"));
+    }
+
+    @Test
     void applyRejectsIdentityNotBelongingToSystem() {
         AppResult<ApplyResult> result = service.apply(new ApplyCommand(
                 "张三", "法学院", "zhangsan_login", SystemType.TEACHING, IdentityType.ADMIN,
