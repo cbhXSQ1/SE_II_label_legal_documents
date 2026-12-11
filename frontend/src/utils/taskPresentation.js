@@ -117,7 +117,7 @@ function remainingText(deadline, now = Date.now()) {
   return diff >= 0 ? `剩余 ${span}` : `已逾期 ${span}`
 }
 
-/** 后端未返回 currentRoundType 时的唯一回退点（兼容旧数据）。 */
+/** 后端未返回 currentRoundType 时的唯一回退点（兼容旧数据 / Mock）。 */
 export function resolveRoundType(task) {
   if (!task) return null
   const explicit = String(task.currentRoundType || task.roundType || task.myRoundType || '').toUpperCase()
@@ -261,7 +261,7 @@ export function presentTask(task, options = {}) {
   const roundType = resolveRoundType(task)
   const roundSequence = task.currentRoundSequence ?? null
   const submissionStatus = normalizeSubmissionStatus(task.mySubmissionStatus)
-  // 后端未返回提交字段且没有任何轮次信息（旧数据）时显示占位符，避免误报“无轮次”
+  // 后端未返回提交字段且没有任何轮次信息（旧数据/Mock）时显示占位符，避免误报“无轮次”
   const submissionKnown = task.mySubmissionStatus != null
     || task.currentRoundId != null
     || task.currentRoundType != null

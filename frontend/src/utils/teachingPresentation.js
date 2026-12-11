@@ -1,6 +1,6 @@
 // 教学模块统一展示口径：练习状态、作答状态、完成状态、剩余时间、用时、分数、差异。
 // 页面只消费这里的结果；后端返回 statusCode/statusLabel 时优先使用，
-// 旧后端只有中文 status 时才在本地按同一规则回退。
+// Mock / 旧后端只有中文 status 时才在本地按同一规则回退。
 
 export const EXERCISE_STATUS = {
   DRAFT: { label: '草稿', tag: 'info' },

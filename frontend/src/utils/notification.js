@@ -1,5 +1,5 @@
 // 站内通知的展示辅助：兼容后端实体（notificationId/sentAt）
-// 与接口文档 / 旧数据（id/time）两种字段命名。
+// 与接口文档 / Mock（id/time）两种字段命名。
 
 export const NOTIFICATION_TYPES = {
   APPROVAL_RESULT: { label: '审批结果', tag: 'success' },
@@ -49,7 +49,7 @@ export function normalizeNotificationPage(data) {
   }
 }
 
-// 未读数量：优先使用后端 total；若旧接口返回记录已覆盖 total，则按记录统计。
+// 未读数量：优先使用后端 total；若返回记录已覆盖 total（Mock 忽略 read 过滤），则按记录统计。
 export async function fetchUnreadCount(api) {
   const data = await api.list({ read: false, page: 1, size: 100 }, { silent: true })
   const page = normalizeNotificationPage(data)

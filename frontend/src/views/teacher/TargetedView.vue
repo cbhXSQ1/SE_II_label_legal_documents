@@ -21,7 +21,7 @@ function pointName(pointId) {
   return point?.name || ''
 }
 
-// 后端返回结构化知识点（pointId/pointName/bestScore）；旧数据可能只返回字符串，这里统一兜底。
+// 后端返回结构化知识点（pointId/pointName/bestScore）；Mock 可能只返回字符串，这里统一兜底。
 function normalizePoints(raw) {
   return (Array.isArray(raw) ? raw : []).map((item) => {
     if (item && typeof item === 'object') {
