@@ -118,7 +118,7 @@ public class AdjudicationController {
     }
 
     @PostMapping("/expert-reply")
-    public AppResult<Void> expertReply(
+    public AppResult<String> expertReply(
             @RequestHeader("Authorization") String credential,
             @RequestBody ExpertReplyCommand command) {
         return adjudicationAppService.replyExpert(credential, command);

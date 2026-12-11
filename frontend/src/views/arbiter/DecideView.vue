@@ -107,6 +107,13 @@ const currentExpertQuestion = computed(() => {
   if (!current.value?.conflictId) return null
   return questionsByConflict.value.get(current.value.conflictId) || null
 })
+// 冲突行已经带后端下发的专家状态时以它为准，避免问题列表尚未刷新导致重复提交。
+const currentWaiting = computed(() => {
+  const status = String(current.value?.expertStatus || '').toUpperCase()
+  if (status === 'WAITING_EXPERT') return true
+  if (status === 'REPLIED') return false
+  return !!currentExpertQuestion.value && !isReplied(currentExpertQuestion.value)
+})
 
 const readOnly = computed(() => taskInfo.value?.status === 'CONFIRMED')
 const stageReady = computed(() => CONFLICT_STAGE_STATUSES.includes(taskInfo.value?.status))
@@ -192,7 +199,11 @@ async function loadExpertQuestions() {
   try {
     const res = await adjudicationApi.expertQuestionsOfTask(taskId.value, { silent: true })
     const list = Array.isArray(res) ? res : (res?.records || res?.questions || res?.items || [])
-    expertQuestions.value = Array.isArray(list) ? list.filter(Boolean) : []
+    // 多文书任务的冲突编号可能重复，当前裁定页只取本片文书的问题。
+    const scoped = Array.isArray(list)
+      ? list.filter((item) => item && (!item.documentId || item.documentId === documentId.value))
+      : []
+    expertQuestions.value = scoped
   } catch (e) {
     expertQuestions.value = []
   } finally {
@@ -356,6 +367,10 @@ function openDecide(row, options = {}) {
 }
 
 function openExpert(row) {
+  if (String(row?.expertStatus || '').toUpperCase() === 'WAITING_EXPERT') {
+    ElMessage.info('该冲突正在等待专家回复，请勿重复提交')
+    return
+  }
   const existing = questionsByConflict.value.get(row.conflictId)
   if (existing && !isReplied(existing)) {
     ElMessage.info('该冲突已有待回复的专家问题，请等待专家回复后再重新裁定')
@@ -438,6 +453,10 @@ async function onAskExpert() {
     ElMessage.warning('任务已确认，当前为只读状态，不能继续提交领域专家')
     return
   }
+  if (currentWaiting.value) {
+    ElMessage.info('该冲突正在等待专家回复，请勿重复提交')
+    return
+  }
   if (!reason.value.trim()) {
     ElMessage.warning('请填写裁定理由')
     return
@@ -461,7 +480,12 @@ async function onAskExpert() {
       .join('\n')
     await adjudicationApi.expertQuestion({
       taskId: taskId.value,
+      documentId: documentId.value,
+      round: round.value,
       conflictId: current.value.conflictId,
+      conflictStart: current.value.start,
+      conflictEnd: current.value.end,
+      conflictText: current.value.text,
       guideClause,
       conflictLabel,
       annotatorResults: expertForm.annotatorResults,
@@ -470,7 +494,9 @@ async function onAskExpert() {
       // 裁定理由仍必填，随问题一并留档
       reason: reason.value.trim()
     })
-    // 只创建专家问题，不再调用 decide：冲突保持未裁定，等专家回复后再裁定
+    // 只创建专家问题，不再调用 decide：冲突保持未裁定，等专家回复后再裁定。
+    // 立即把当前行标记为等待专家，避免弹窗关闭前的重复点击。
+    current.value.expertStatus = 'WAITING_EXPERT'
     decideVisible.value = false
     ElMessage.success('已提交领域专家，回复后可重新裁定')
     await Promise.all([loadConflicts(), loadExpertQuestions()])
@@ -601,6 +627,12 @@ watch([taskId, documentId], load)
         <el-table-column label="冲突" width="130">
           <template #default="{ row }">{{ row.conflictLabel || row.conflictId || '—' }}</template>
         </el-table-column>
+        <el-table-column label="文书 / 区间" min-width="150">
+          <template #default="{ row }">
+            <div>{{ row.documentTitle || row.documentId || '—' }}</div>
+            <div class="muted">{{ row.start != null && row.end != null ? `[${row.start}, ${row.end})` : '—' }}</div>
+          </template>
+        </el-table-column>
         <el-table-column label="问题" min-width="200">
           <template #default="{ row }">{{ questionContent(row) }}</template>
         </el-table-column>
@@ -613,7 +645,7 @@ watch([taskId, documentId], load)
         <el-table-column label="状态" width="110">
           <template #default="{ row }">
             <el-tag size="small" :type="QUESTION_STATUS_TAG[questionStatus(row)] || 'info'">
-              {{ QUESTION_STATUS_LABEL[questionStatus(row)] || row.status || '—' }}
+              {{ row.statusLabel || QUESTION_STATUS_LABEL[questionStatus(row)] || row.status || '—' }}
             </el-tag>
           </template>
         </el-table-column>
@@ -663,8 +695,9 @@ watch([taskId, documentId], load)
         <el-form-item label="处理方式">
           <el-radio-group v-model="mode">
             <el-radio value="adopt">采纳标注员结果</el-radio>
-            <el-radio value="expert">提交领域专家</el-radio>
+            <el-radio value="expert" :disabled="currentWaiting">提交领域专家</el-radio>
           </el-radio-group>
+          <div v-if="currentWaiting" class="hint">该冲突正在等待专家回复，暂不能重复提交</div>
         </el-form-item>
 
         <template v-if="mode === 'adopt'">
@@ -725,7 +758,7 @@ watch([taskId, documentId], load)
     </template>
     <template #footer>
       <el-button :disabled="submitting" @click="decideVisible = false">取消</el-button>
-      <el-button type="primary" :loading="submitting" @click="onSubmit">{{ mode === 'expert' ? '提交专家' : '保存裁定' }}</el-button>
+      <el-button type="primary" :loading="submitting" :disabled="mode === 'expert' && currentWaiting" @click="onSubmit">{{ mode === 'expert' ? '提交专家' : '保存裁定' }}</el-button>
     </template>
   </el-dialog>
 </template>

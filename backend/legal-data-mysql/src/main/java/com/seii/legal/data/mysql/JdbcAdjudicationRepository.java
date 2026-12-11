@@ -37,7 +37,10 @@ public class JdbcAdjudicationRepository implements AdjudicationRepository {
             rs.getString("question_id"), rs.getString("task_id"), rs.getString("document_id"),
             rs.getString("conflict_id"), rs.getString("expert_id"), rs.getString("content"),
             QuestionStatus.valueOf(rs.getString("status")), rs.getObject("asked_at", LocalDateTime.class),
-            rs.getObject("replied_at", LocalDateTime.class));
+            rs.getObject("replied_at", LocalDateTime.class), rs.getString("round_id"),
+            rs.getObject("conflict_start", Integer.class), rs.getObject("conflict_end", Integer.class),
+            rs.getString("conflict_text"), rs.getString("task_name_snapshot"),
+            rs.getString("document_title_snapshot"), rs.getString("guide_clause"));
 
     private static final RowMapper<ExpertReply> EXPERT_REPLY = (rs, index) -> new ExpertReply(
             rs.getString("reply_id"), rs.getString("question_id"), rs.getString("expert_id"),
@@ -133,16 +136,26 @@ public class JdbcAdjudicationRepository implements AdjudicationRepository {
     }
 
     @Override
+    @Transactional
     public String saveExpertQuestion(ExpertQuestion question) {
         String id = JdbcRows.id(question.questionId());
-        jdbc.update("""
-                INSERT INTO expert_question
-                    (question_id, task_id, document_id, conflict_id, expert_id, content, status, asked_at, replied_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                id, question.taskId(), question.documentId(), question.conflictId(), question.expertId(),
-                question.content(), question.status() == null ? null : question.status().name(), question.askedAt(),
-                question.repliedAt());
+        try {
+            jdbc.update("""
+                    INSERT INTO expert_question
+                        (question_id, task_id, document_id, conflict_id, expert_id, content, status, asked_at,
+                         replied_at, round_id, conflict_start, conflict_end, conflict_text,
+                         task_name_snapshot, document_title_snapshot, guide_clause)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    id, question.taskId(), question.documentId(), question.conflictId(), question.expertId(),
+                    question.content(), question.status() == null ? null : question.status().name(),
+                    question.askedAt(), question.repliedAt(), question.roundId(), question.conflictStart(),
+                    question.conflictEnd(), question.conflictText(), question.taskNameSnapshot(),
+                    question.documentTitleSnapshot(), question.guideClause());
+        } catch (DuplicateKeyException duplicate) {
+            // 唯一索引（round_id + conflict_id，仅 PENDING）把并发重复提问收敛为同一冲突下的单条问题。
+            throw new DataConflictException("该冲突已有待回复的专家问题");
+        }
         return id;
     }
 
@@ -171,10 +184,29 @@ public class JdbcAdjudicationRepository implements AdjudicationRepository {
 
     @Override
     public Optional<ExpertQuestion> findPendingExpertQuestion(String taskId, String conflictId) {
+        // 仅作为迁移前数据的回退：新数据一定带 round_id，由 findPendingExpertQuestionByRound 负责。
         return jdbc.query("""
-                SELECT * FROM expert_question WHERE task_id=? AND conflict_id=? AND status='PENDING'
+                SELECT * FROM expert_question
+                WHERE task_id=? AND conflict_id=? AND status='PENDING' AND round_id IS NULL
                 ORDER BY asked_at DESC, question_id DESC LIMIT 1
                 """, EXPERT_QUESTION, taskId, conflictId).stream().findFirst();
+    }
+
+    @Override
+    public Optional<ExpertQuestion> findPendingExpertQuestionByRound(String roundId, String conflictId) {
+        return jdbc.query("""
+                SELECT * FROM expert_question
+                WHERE round_id=? AND conflict_id=? AND status='PENDING'
+                ORDER BY asked_at DESC, question_id DESC LIMIT 1
+                """, EXPERT_QUESTION, roundId, conflictId).stream().findFirst();
+    }
+
+    @Override
+    public List<ExpertQuestion> findExpertQuestionsByRound(String roundId) {
+        return jdbc.query("""
+                SELECT * FROM expert_question WHERE round_id=?
+                ORDER BY asked_at, question_id
+                """, EXPERT_QUESTION, roundId);
     }
 
     @Override

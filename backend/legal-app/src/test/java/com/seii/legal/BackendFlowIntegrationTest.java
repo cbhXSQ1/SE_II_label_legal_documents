@@ -49,7 +49,8 @@ class BackendFlowIntegrationTest {
             "V012__structured_guide_content.sql",
             "V013__adjudication_reason.sql",
             "V014__task_workflow.sql",
-            "V015__document_archive.sql"
+            "V015__document_archive.sql",
+            "V016__expert_question_lifecycle.sql"
     };
 
     @Autowired

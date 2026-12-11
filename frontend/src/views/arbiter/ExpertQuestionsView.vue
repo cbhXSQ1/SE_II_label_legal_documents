@@ -1,5 +1,5 @@
 <script setup>
-import { ref, onMounted } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import { adjudicationApi } from '@/api'
 import { fmtDateTime } from '@/utils/format'
@@ -7,6 +7,10 @@ import { fmtDateTime } from '@/utils/format'
 const loading = ref(false)
 const replying = ref(false)
 const questions = ref([])
+const total = ref(0)
+const page = ref(1)
+const size = ref(10)
+const status = ref('PENDING')
 const loadError = ref('')
 
 const replyVisible = ref(false)
@@ -25,11 +29,17 @@ const STATUS_TAG = {
   NEED_MORE: 'info',
   UNANSWERABLE: 'danger'
 }
-function statusText(status) {
-  return STATUS_LABEL[status] || status || '-'
+const STATUS_OPTIONS = [
+  { value: 'PENDING', label: '待回复' },
+  { value: 'REPLIED', label: '已回复' },
+  { value: 'NEED_MORE', label: '需要补充信息' },
+  { value: 'UNANSWERABLE', label: '无法判断' }
+]
+function statusText(row) {
+  return row?.statusLabel || STATUS_LABEL[row?.status] || row?.status || '-'
 }
-function statusTag(status) {
-  return STATUS_TAG[status] || 'info'
+function statusTag(row) {
+  return STATUS_TAG[row?.status] || 'info'
 }
 function replyText(row) {
   if (!row) return '—'
@@ -41,18 +51,46 @@ function replyText(row) {
     .join('；')
   return merged || '—'
 }
+function rangeText(row) {
+  if (row?.start == null || row?.end == null) return '—'
+  return `[${row.start}, ${row.end})`
+}
+function taskText(row) {
+  return row?.taskName || row?.taskId || '—'
+}
+function documentText(row) {
+  return row?.documentTitle || row?.documentId || '—'
+}
+const emptyText = computed(() => (status.value === 'PENDING' ? '暂无待回复问题' : '暂无符合条件的专家问题'))
 
 async function load() {
   loading.value = true
   loadError.value = ''
   try {
-    questions.value = (await adjudicationApi.expertQuestions()).records || []
+    const params = { page: page.value, size: size.value }
+    if (status.value) params.status = status.value
+    const data = await adjudicationApi.expertQuestions(params)
+    const payload = Array.isArray(data) ? { records: data, total: data.length } : (data || {})
+    questions.value = payload.records || []
+    total.value = Number(payload.total)
+    if (!Number.isFinite(total.value)) total.value = questions.value.length
   } catch (e) {
     questions.value = []
+    total.value = 0
     loadError.value = e?.message || '问题列表加载失败'
   } finally {
     loading.value = false
   }
+}
+
+function onFilterChange() {
+  page.value = 1
+  load()
+}
+
+function onPageChange(next) {
+  page.value = next
+  load()
 }
 
 function openReply(row) {
@@ -105,7 +143,17 @@ onMounted(load)
 
 <template>
   <el-card shadow="never" v-loading="loading">
-    <template #header><span class="title">待回复问题</span></template>
+    <template #header>
+      <div class="head">
+        <span class="title">专家问题</span>
+        <div class="head-actions">
+          <el-select v-model="status" size="small" style="width: 140px;" @change="onFilterChange">
+            <el-option v-for="item in STATUS_OPTIONS" :key="item.value" :label="item.label" :value="item.value" />
+          </el-select>
+          <el-button size="small" :loading="loading" @click="load">刷新</el-button>
+        </div>
+      </div>
+    </template>
     <el-alert
       v-if="loadError"
       type="error"
@@ -114,27 +162,54 @@ onMounted(load)
       :title="loadError"
       class="mb"
     />
-    <el-table :data="questions" empty-text="暂无待回复问题">
-      <el-table-column prop="taskId" label="任务" width="80" />
-      <el-table-column label="冲突标签" width="110">
-        <template #default="{ row }">{{ row.conflictLabel || row.conflictId || '-' }}</template>
-      </el-table-column>
-      <el-table-column label="问题内容" min-width="240">
+    <el-table :data="questions" :empty-text="emptyText">
+      <el-table-column label="任务" min-width="140">
         <template #default="{ row }">
-          {{ row.content || [row.guideClause, row.annotatorResults].filter(Boolean).join('；') || '-' }}
+          <div class="primary">{{ taskText(row) }}</div>
+          <div class="sub">{{ row.taskId || '' }}</div>
         </template>
       </el-table-column>
-      <el-table-column label="回复内容" min-width="220">
+      <el-table-column label="文书" min-width="140">
+        <template #default="{ row }">
+          <div class="primary">{{ documentText(row) }}</div>
+          <div class="sub">{{ row.documentId || '' }}</div>
+        </template>
+      </el-table-column>
+      <el-table-column label="区间" width="110">
+        <template #default="{ row }">
+          <span class="mono">{{ rangeText(row) }}</span>
+          <div class="sub">{{ row.conflictLabel || row.conflictId || '' }}</div>
+        </template>
+      </el-table-column>
+      <el-table-column label="原文" min-width="180">
+        <template #default="{ row }">
+          <span :class="{ muted: !row.conflictText }">{{ row.conflictText || '—' }}</span>
+        </template>
+      </el-table-column>
+      <el-table-column label="指南条款" min-width="130">
+        <template #default="{ row }">
+          <span :class="{ muted: !row.guideClause }">{{ row.guideClause || '—' }}</span>
+        </template>
+      </el-table-column>
+      <el-table-column label="标注结果" min-width="170">
+        <template #default="{ row }">
+          <span :class="{ muted: !row.annotatorResults }">{{ row.annotatorResults || '—' }}</span>
+        </template>
+      </el-table-column>
+      <el-table-column label="回复内容" min-width="180">
         <template #default="{ row }">
           <span :class="{ muted: replyText(row) === '—' }">{{ replyText(row) }}</span>
         </template>
       </el-table-column>
-      <el-table-column label="回复时间" width="150">
-        <template #default="{ row }">{{ fmtDateTime(row.repliedAt) || '—' }}</template>
-      </el-table-column>
-      <el-table-column label="状态" width="120">
+      <el-table-column label="时间" width="150">
         <template #default="{ row }">
-          <el-tag :type="statusTag(row.status)" size="small">{{ statusText(row.status) }}</el-tag>
+          <div class="sub">提问 {{ fmtDateTime(row.askedAt) || '—' }}</div>
+          <div class="sub">回复 {{ fmtDateTime(row.repliedAt) || '—' }}</div>
+        </template>
+      </el-table-column>
+      <el-table-column label="状态" width="110">
+        <template #default="{ row }">
+          <el-tag :type="statusTag(row)" size="small">{{ statusText(row) }}</el-tag>
         </template>
       </el-table-column>
       <el-table-column label="操作" width="100">
@@ -144,11 +219,24 @@ onMounted(load)
         </template>
       </el-table-column>
     </el-table>
+    <div v-if="total > size" class="pager">
+      <el-pagination
+        background
+        layout="prev, pager, next, total"
+        :current-page="page"
+        :page-size="size"
+        :total="total"
+        @current-change="onPageChange"
+      />
+    </div>
   </el-card>
 
-  <el-dialog v-model="replyVisible" title="回复问题" width="520px">
+  <el-dialog v-model="replyVisible" title="回复问题" width="560px">
     <template v-if="current">
-      <p><b>冲突标签：</b>{{ current.conflictLabel || current.conflictId || '-' }}</p>
+      <p><b>任务：</b>{{ taskText(current) }}</p>
+      <p><b>文书：</b>{{ documentText(current) }}</p>
+      <p><b>区间：</b>{{ rangeText(current) }}　<b>冲突：</b>{{ current.conflictLabel || current.conflictId || '-' }}</p>
+      <p><b>原文：</b>{{ current.conflictText || '-' }}</p>
       <p><b>指南条款：</b>{{ current.guideClause || '-' }}</p>
       <p><b>各标注员结果：</b>{{ current.annotatorResults || current.content || '-' }}</p>
       <el-form label-width="90px">
@@ -176,6 +264,12 @@ onMounted(load)
 
 <style scoped>
 .title { font-weight: 600; }
+.head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+.head-actions { display: flex; align-items: center; gap: 8px; }
+.primary { font-weight: 600; word-break: break-all; }
+.sub { color: #909399; font-size: 12px; word-break: break-all; }
+.mono { font-family: Consolas, Monaco, monospace; }
 .mb { margin-bottom: 12px; }
 .muted { color: #909399; }
+.pager { display: flex; justify-content: flex-end; margin-top: 14px; overflow-x: auto; }
 </style>
