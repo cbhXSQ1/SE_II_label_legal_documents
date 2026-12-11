@@ -6,6 +6,8 @@ import { IDENTITIES } from '@/utils/dict'
 
 const loading = ref(false)
 const submitting = ref(false)
+const provisioned = ref(null)
+const credentialVisible = ref(false)
 const list = ref([])
 const reviewVisible = ref(false)
 const current = ref(null)
@@ -69,14 +71,20 @@ async function onReview() {
   }
   submitting.value = true
   try {
-    await teachingAdminApi.review({
+    const result = await teachingAdminApi.review({
       applicationId: current.value.applicationId || current.value.id,
       action: action.value,
       identity: current.value.identity,
       note: note.value.trim()
     })
     reviewVisible.value = false
-    ElMessage.success('已处理，可在“已处理”中查看历史')
+    if (action.value === 'APPROVE' && result?.temporaryPassword) {
+      // 临时密码只在审批响应里返回一次。
+      provisioned.value = result
+      credentialVisible.value = true
+    } else {
+      ElMessage.success('已处理，可在“已处理”中查看历史')
+    }
     await load()
   } catch (e) {
     /* 错误提示已由请求层统一处理 */
@@ -148,10 +156,24 @@ onMounted(load)
       <el-button type="primary" :loading="submitting" @click="onReview">确认</el-button>
     </template>
   </el-dialog>
+
+  <el-dialog v-model="credentialVisible" title="账号已创建" width="min(480px, 94vw)">
+    <template v-if="provisioned">
+      <el-alert type="warning" :closable="false" show-icon
+        title="临时密码仅显示这一次，请立即转交申请人，并提醒首次登录后修改密码。" />
+      <p><b>登录账号：</b>{{ provisioned.account }}</p>
+      <p><b>临时密码：</b><code>{{ provisioned.temporaryPassword }}</code></p>
+      <p v-if="provisioned.mustChangePassword" class="hint-line">首次登录后请立即修改密码。</p>
+    </template>
+    <template #footer>
+      <el-button type="primary" @click="credentialVisible = false">我已记录</el-button>
+    </template>
+  </el-dialog>
 </template>
 
 <style scoped>
 .title { font-weight: 600; }
 .head { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; }
 .done { color: #909399; font-size: 12px; }
+.hint-line { color: #909399; font-size: 12px; }
 </style>

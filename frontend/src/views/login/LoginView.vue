@@ -304,7 +304,7 @@ async function onSubmitApply() {
         <div class="result-line">申请人：{{ queryResult.name || '—' }}</div>
         <div class="result-line">申请系统与身份：{{ systemIdentityText(queryResult) }}</div>
         <div class="result-line">申请时间：{{ queryResult.submittedAt || queryResult.appliedAt || '—' }}</div>
-        <div class="result-line">审批说明：{{ queryResult.reason || '暂无审批说明' }}</div>
+        <div class="result-line">审批说明：如需详细说明，请联系管理员</div>
         <div class="result-line">登录方式：{{ loginWay(queryResult) }}</div>
       </el-alert>
       <template #footer>

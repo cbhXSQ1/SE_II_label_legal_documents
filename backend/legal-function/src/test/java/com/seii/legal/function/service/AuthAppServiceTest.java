@@ -17,6 +17,7 @@ import com.seii.legal.data.repository.ApplicationRepository;
 import com.seii.legal.data.repository.SessionRepository;
 import com.seii.legal.function.dto.ApplyCommand;
 import com.seii.legal.function.dto.ApplyResult;
+import com.seii.legal.function.dto.ApplicationStatusView;
 import com.seii.legal.function.dto.LoginCommand;
 import com.seii.legal.function.dto.OptionsView;
 import com.seii.legal.function.dto.SelectCommand;
@@ -166,30 +167,34 @@ class AuthAppServiceTest {
     }
 
     @Test
-    void applicationStatusReturnsLoginAccountAndDisplayNames() {
+    void applicationStatusReturnsMaskedFieldsOnly() {
         applications.pendingLogin = "20250001";
 
-        AppResult<com.seii.legal.function.dto.teachingadmin.ApplicationView> result =
+        AppResult<ApplicationStatusView> result =
                 service.applicationStatus(null, "20250001");
 
         assertTrue(result.success());
         var view = result.data();
         assertEquals("app-pending", view.applicationId());
-        assertEquals("20250001", view.account());
-        assertEquals("李四", view.name());
+        // 匿名查询不返回完整姓名 / 账号，也不返回单位、申请说明与审批说明。
+        assertEquals("李*", view.name());
+        assertEquals("20***01", view.account());
         assertEquals(SystemType.TEACHING, view.system());
         assertEquals(SystemType.TEACHING.displayName(), view.systemName());
         assertEquals(IdentityType.STUDENT, view.identity());
         assertEquals(IdentityType.STUDENT.displayName(), view.identityName());
         assertEquals("/login", view.loginUrl());
         assertFalse(view.submittedAt() == null || view.submittedAt().isBlank());
-        // 查询结果不得回传任何密码字段
+        // 查询结果不得回传任何密码 / 单位 / 审批说明字段
         List<String> components = java.util.Arrays.stream(
-                        com.seii.legal.function.dto.teachingadmin.ApplicationView.class.getRecordComponents())
+                        ApplicationStatusView.class.getRecordComponents())
                 .map(java.lang.reflect.RecordComponent::getName)
                 .toList();
         assertFalse(components.contains("password"));
         assertFalse(components.contains("passwordHash"));
+        assertFalse(components.contains("unit"));
+        assertFalse(components.contains("note"));
+        assertFalse(components.contains("reason"));
     }
 
     @Test
@@ -221,7 +226,7 @@ class AuthAppServiceTest {
                 null, null, null));
 
         assertFalse(result.success());
-        assertEquals("账号已经存在", result.message());
+        assertEquals("该登录账号暂不可用，请更换账号或联系管理员", result.message());
     }
 
     @Test

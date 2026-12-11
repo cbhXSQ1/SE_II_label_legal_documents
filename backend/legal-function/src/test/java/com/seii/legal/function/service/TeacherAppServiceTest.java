@@ -39,6 +39,7 @@ import com.seii.legal.data.entity.GuideVersion;
 import com.seii.legal.data.entity.ReadingRecord;
 import com.seii.legal.function.dto.student.AnswerDetailView;
 import com.seii.legal.function.dto.student.AnswerItemView;
+import com.seii.legal.function.support.FileUploadValidator;
 import com.seii.legal.function.dto.teacher.ClassLearningView;
 import com.seii.legal.function.dto.teacher.ExerciseCommand;
 import com.seii.legal.function.dto.teacher.ExerciseWithdrawCommand;
@@ -313,8 +314,7 @@ class TeacherAppServiceTest {
                         List.of("kp1"), "c1", false));
 
         assertFalse(result.success());
-        assertEquals("不支持该文件格式，仅支持 doc/docx/pdf/txt/md/zip/png/jpg/jpeg/svg",
-                result.message());
+        assertEquals(FileUploadValidator.FILE_UNSUPPORTED, result.message());
         assertTrue(teaching.savedMaterials.isEmpty());
     }
 

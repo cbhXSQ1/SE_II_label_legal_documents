@@ -4,6 +4,7 @@ import com.seii.legal.common.result.AppResult;
 import com.seii.legal.data.entity.StoredFile;
 import com.seii.legal.data.repository.FileRepository;
 import com.seii.legal.function.support.AuthActionTemplate;
+import com.seii.legal.function.support.FileAccessPolicy;
 import com.seii.legal.function.support.FileUploadValidator;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -11,6 +12,7 @@ import java.time.LocalDateTime;
 import java.util.Locale;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -30,10 +32,15 @@ public class FileController {
 
     private final FileRepository fileRepository;
     private final AuthActionTemplate authTemplate;
+    private final FileAccessPolicy accessPolicy;
 
-    public FileController(FileRepository fileRepository, AuthActionTemplate authTemplate) {
+    public FileController(
+            FileRepository fileRepository,
+            AuthActionTemplate authTemplate,
+            FileAccessPolicy accessPolicy) {
         this.fileRepository = fileRepository;
         this.authTemplate = authTemplate;
+        this.accessPolicy = accessPolicy;
     }
 
     @PostMapping("/upload")
@@ -70,18 +77,34 @@ public class FileController {
     }
 
     @GetMapping("/{fileId}")
-    public ResponseEntity<byte[]> download(@PathVariable String fileId) {
-        StoredFile file = fileRepository.find(fileId).orElse(null);
-        if (file == null || file.content() == null) {
-            return ResponseEntity.notFound().build();
+    public ResponseEntity<byte[]> download(
+            @RequestHeader(value = "Authorization", required = false) String credential,
+            @PathVariable String fileId) {
+        if (credential == null || credential.isBlank()) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
-        return ResponseEntity.ok()
-                .header(HttpHeaders.CONTENT_DISPOSITION,
-                        ContentDisposition.attachment()
-                                .filename(file.fileName(), StandardCharsets.UTF_8)
-                                .build().toString())
-                .contentType(mediaType(file.format(), file.fileName()))
-                .body(file.content());
+        AppResult<ResponseEntity<byte[]>> result = authTemplate.execute(
+                credential, null, null, null, null, context -> {
+                    StoredFile file = fileRepository.find(fileId).orElse(null);
+                    if (file == null || file.content() == null) {
+                        return AppResult.ok(ResponseEntity.notFound().build());
+                    }
+                    if (!accessPolicy.canAccess(context.user(), context.account(), file)) {
+                        return AppResult.ok(ResponseEntity.status(HttpStatus.FORBIDDEN).build());
+                    }
+                    return AppResult.ok(ResponseEntity.ok()
+                            .header(HttpHeaders.CONTENT_DISPOSITION,
+                                    ContentDisposition.attachment()
+                                            .filename(file.fileName(), StandardCharsets.UTF_8)
+                                            .build().toString())
+                            .header("X-Content-Type-Options", "nosniff")
+                            .contentType(mediaType(file.format(), file.fileName()))
+                            .body(file.content()));
+                });
+        if (!result.success() || result.data() == null) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
+        }
+        return result.data();
     }
 
     private static MediaType mediaType(String format, String fileName) {
@@ -94,7 +117,6 @@ public class FileController {
             case "json" -> MediaType.APPLICATION_JSON;
             case "tsv" -> MediaType.parseMediaType("text/tab-separated-values");
             case "csv" -> MediaType.parseMediaType("text/csv");
-            case "svg" -> MediaType.parseMediaType("image/svg+xml");
             case "png" -> MediaType.IMAGE_PNG;
             case "jpg", "jpeg" -> MediaType.IMAGE_JPEG;
             case "xlsx" -> MediaType.parseMediaType(

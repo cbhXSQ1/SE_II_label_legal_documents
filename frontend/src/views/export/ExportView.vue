@@ -129,6 +129,30 @@ function downloadFile(url, fileName) {
   link.remove()
 }
 
+function fileIdFromDownloadUrl(url) {
+  const match = String(url || '').match(/\/app\/file\/([^/?#]+)/)
+  return match ? decodeURIComponent(match[1]) : ''
+}
+
+// /app/file 已要求登录并做归属校验，不能再直接用 <a href> 匿名跳转；
+// 这里改用带 Authorization 的 blob 下载。
+async function downloadExport(url, fileName) {
+  const fileId = fileIdFromDownloadUrl(url)
+  if (!fileId) {
+    downloadFile(url, fileName)
+    return
+  }
+  const blob = await fileApi.download(fileId)
+  const objectUrl = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = objectUrl
+  link.download = fileName || ''
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  setTimeout(() => URL.revokeObjectURL(objectUrl), 2000)
+}
+
 async function onCreate() {
   const invalid = validateExportForm()
   if (invalid) { ElMessage.warning(invalid); return }
@@ -138,7 +162,7 @@ async function onCreate() {
     const r = await exportApi.create({ ...exportForm, fileName, requestId: 'req-' + Date.now() })
     const savedName = r.fileName || fileName
     ElMessage.success('导出成功：' + savedName)
-    downloadFile(r.downloadUrl, savedName)
+    await downloadExport(r.downloadUrl, savedName)
     exportVisible.value = false
   } catch (e) { /* 拦截器已提示 */ } finally { exporting.value = false }
 }

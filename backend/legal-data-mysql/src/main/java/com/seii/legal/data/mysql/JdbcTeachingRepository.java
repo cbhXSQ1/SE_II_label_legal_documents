@@ -214,6 +214,14 @@ public class JdbcTeachingRepository implements TeachingRepository {
     }
 
     @Override
+    public List<LearningMaterial> findMaterialsByFileId(String fileId) {
+        if (fileId == null || fileId.isBlank()) {
+            return List.of();
+        }
+        return jdbc.query("SELECT * FROM learning_material WHERE file_id = ?", LEARNING_MATERIAL, fileId);
+    }
+
+    @Override
     @Transactional
     public String saveQuestion(Question question) {
         lockPoints(question.pointIds());

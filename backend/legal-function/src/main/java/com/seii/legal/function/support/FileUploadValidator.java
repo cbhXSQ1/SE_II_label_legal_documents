@@ -11,16 +11,16 @@ public final class FileUploadValidator {
 
     public static final String DOCUMENT_UNSUPPORTED = "仅支持 Word / PDF / 纯文本文件";
     public static final String FILE_UNSUPPORTED =
-            "不支持该文件格式，仅支持 doc/docx/pdf/txt/md/zip/png/jpg/jpeg/svg";
+            "不支持该文件格式，仅支持 doc/docx/pdf/txt/md/zip/png/jpg/jpeg";
     public static final String EMPTY_CONTENT = "文件内容为空";
 
     /** Word / PDF / 纯文本。 */
     public static final Set<String> DOCUMENT_EXTENSIONS =
             Set.of("doc", "docx", "pdf", "txt", "md", "csv");
 
-    /** 学习材料 / 通用附件。 */
+    /** 学习材料 / 通用附件；SVG 可携带脚本，禁止上传。 */
     public static final Set<String> MATERIAL_EXTENSIONS =
-            Set.of("doc", "docx", "pdf", "txt", "md", "zip", "png", "jpg", "jpeg", "svg");
+            Set.of("doc", "docx", "pdf", "txt", "md", "zip", "png", "jpg", "jpeg");
 
     private static final Set<String> SPREADSHEET_EXTENSIONS = Set.of("xlsx", "xls", "csv");
     private static final Set<String> ARCHIVE_EXTENSIONS = Set.of("zip");
@@ -150,7 +150,7 @@ public final class FileUploadValidator {
             case "png" -> startsWith(content,
                     new int[]{0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A});
             case "jpg", "jpeg" -> startsWith(content, new int[]{0xFF, 0xD8, 0xFF});
-            case "txt", "md", "csv", "json", "svg" -> looksLikeText(content);
+            case "txt", "md", "csv", "json" -> looksLikeText(content);
             default -> true;
         };
     }

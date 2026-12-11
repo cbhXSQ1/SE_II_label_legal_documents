@@ -13,12 +13,12 @@ import com.seii.legal.data.repository.ApplicationRepository;
 import com.seii.legal.data.repository.SessionRepository;
 import com.seii.legal.function.dto.ApplyCommand;
 import com.seii.legal.function.dto.ApplyResult;
+import com.seii.legal.function.dto.ApplicationStatusView;
 import com.seii.legal.function.dto.IdentityOptionView;
 import com.seii.legal.function.dto.LoginCommand;
 import com.seii.legal.function.dto.OptionsView;
 import com.seii.legal.function.dto.SelectCommand;
 import com.seii.legal.function.dto.SessionView;
-import com.seii.legal.function.dto.teachingadmin.ApplicationView;
 import com.seii.legal.rule.identity.IdentityRule;
 import java.time.LocalDateTime;
 import java.util.Arrays;
@@ -139,7 +139,7 @@ public class AuthAppService {
     }
 
     @Transactional(readOnly = true)
-    public AppResult<ApplicationView> applicationStatus(String applicationId, String account) {
+    public AppResult<ApplicationStatusView> applicationStatus(String applicationId, String account) {
         AccountApplication app = null;
         if (applicationId != null && !applicationId.isBlank()) {
             app = applicationRepository.findById(applicationId.trim()).orElse(null);
@@ -147,9 +147,10 @@ public class AuthAppService {
             app = applicationRepository.findLatestByAccount(account.trim()).orElse(null);
         }
         if (app == null) {
-            return AppResult.fail("申请记录不存在，请检查申请编号或登录账号");
+            // 两种查询方式使用同一提示，避免通过响应差异枚举账号是否存在。
+            return AppResult.fail("未找到匹配的申请记录，请检查申请编号或登录账号");
         }
-        return AppResult.ok(ApplicationView.of(app));
+        return AppResult.ok(ApplicationStatusView.of(app));
     }
 
     @Transactional
@@ -212,7 +213,8 @@ public class AuthAppService {
                 : "u_" + UUID.randomUUID().toString().substring(0, 8);
 
         if (accountRepository.findByAccount(login).isPresent()) {
-            return AppResult.fail("账号已经存在");
+            // 统一措辞，不暴露“该登录名是否已注册”，避免申请接口成为账号枚举器。
+            return AppResult.fail("该登录账号暂不可用，请更换账号或联系管理员");
         }
         for (String candidate : Arrays.asList(requestedAccount, studentNo, teacherNo, login)) {
             if (candidate != null && applicationRepository.findPendingByAccount(candidate).isPresent()) {

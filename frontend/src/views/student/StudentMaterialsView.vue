@@ -26,8 +26,9 @@ const attachmentFileId = computed(() => current.value?.fileId || '')
 const attachmentName = computed(() => current.value?.fileName || '')
 const canPreview = computed(() => {
   const name = String(current.value?.fileName || current.value?.fileFormat || current.value?.format || '').toLowerCase()
-  return /\.(pdf|png|jpe?g|gif|webp|svg|txt|md|csv)$/.test(name)
-    || /^(pdf|png|jpe?g|gif|webp|svg|txt|md|csv)$/.test(name)
+  // SVG 可携带脚本，只允许下载，不在浏览器中直接打开预览。
+  return /\.(pdf|png|jpe?g|gif|webp|txt|md|csv)$/.test(name)
+    || /^(pdf|png|jpe?g|gif|webp|txt|md|csv)$/.test(name)
 })
 
 function triggerBlob(blob, fileName) {

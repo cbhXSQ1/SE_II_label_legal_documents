@@ -253,6 +253,22 @@ public class JdbcTaskRepository implements TaskRepository {
     }
 
     @Override
+    public boolean isDocumentParticipant(String accountId, String documentId) {
+        if (accountId == null || accountId.isBlank() || documentId == null || documentId.isBlank()) {
+            return false;
+        }
+        Boolean exists = jdbc.queryForObject("""
+                SELECT EXISTS(
+                    SELECT 1 FROM annotation_task
+                    WHERE JSON_CONTAINS(document_ids, JSON_QUOTE(?))
+                      AND (publisher_id = ? OR arbiter_id = ?
+                           OR JSON_CONTAINS(annotator_ids, JSON_QUOTE(?)))
+                )
+                """, Boolean.class, documentId, accountId, accountId, accountId);
+        return Boolean.TRUE.equals(exists);
+    }
+
+    @Override
     public TaskProgress findProgress(String taskId) {
         return jdbc.query("""
                 WITH task AS (

@@ -44,7 +44,9 @@ import com.seii.legal.data.repository.GuideRepository;
 import com.seii.legal.data.repository.SessionRepository;
 import com.seii.legal.data.repository.TaskRepository;
 import com.seii.legal.data.repository.TeachingAdminRepository;
-import com.seii.legal.function.dto.AdminDtos;import com.seii.legal.function.event.DomainNotificationEvent;
+import com.seii.legal.function.dto.AdminDtos;
+import com.seii.legal.function.dto.teachingadmin.ProvisionedAccountResult;
+import com.seii.legal.function.event.DomainNotificationEvent;
 import com.seii.legal.function.event.NotificationEventListener;
 import com.seii.legal.function.support.AuthActionTemplate;
 import com.seii.legal.function.support.GuideVersionRegistry;
@@ -110,17 +112,27 @@ class AdminAppServiceTest {
                 .thenReturn(ApplicationStatus.APPROVED);
         when(accountRepository.save(any(Account.class))).thenReturn("acc-new");
 
-        AppResult<Void> res = service.reviewApplication(
+        AppResult<ProvisionedAccountResult> res = service.reviewApplication(
                 "cred-admin",
                 new AdminDtos.ReviewApplicationRequest("app-1", AccountRule.ApprovalAction.APPROVE, null, "同意"));
 
         assertTrue(res.success());
+        ArgumentCaptor<Account> accountCaptor = ArgumentCaptor.forClass(Account.class);
+        verify(accountRepository).save(accountCaptor.capture());
+        String temporaryPassword = accountCaptor.getValue().password();
+        // 不得再写死 123456，临时密码只在审批响应中返回一次。
+        assertFalse("123456".equals(temporaryPassword));
+        assertEquals(12, temporaryPassword.length());
+        assertEquals("20260001", res.data().account());
+        assertEquals(temporaryPassword, res.data().temporaryPassword());
+        assertTrue(res.data().mustChangePassword());
         verify(accountRepository).saveRoles(eq("acc-new"), any(), eq("u1"), any());
         ArgumentCaptor<DomainNotificationEvent> captor = ArgumentCaptor.forClass(DomainNotificationEvent.class);
         verify(eventPublisher).publishEvent(captor.capture());
         assertEquals(List.of("acc-new"), captor.getValue().receiverIds());
         assertTrue(captor.getValue().content().contains("已批准"));
         assertFalse(captor.getValue().content().contains("APPROVED"));
+        assertFalse(captor.getValue().content().contains(temporaryPassword));
         assertTrue(captor.getValue().sendMail());
     }
 
@@ -133,7 +145,7 @@ class AdminAppServiceTest {
                 LocalDateTime.now(), null, null, "已处理");
         when(applicationRepository.findById("app-1")).thenReturn(Optional.of(app));
 
-        AppResult<Void> res = service.reviewApplication(
+        AppResult<ProvisionedAccountResult> res = service.reviewApplication(
                 "cred-admin",
                 new AdminDtos.ReviewApplicationRequest("app-1", AccountRule.ApprovalAction.APPROVE, null, null));
 
@@ -155,7 +167,7 @@ class AdminAppServiceTest {
         when(accountRule.checkRoleCombination(List.of(IdentityType.ADMIN, IdentityType.STUDENT)))
                 .thenReturn("管理员不能与学生、教师、标注员等业务身份同时授予");
 
-        AppResult<Void> res = service.reviewApplication(
+        AppResult<ProvisionedAccountResult> res = service.reviewApplication(
                 "cred-admin",
                 new AdminDtos.ReviewApplicationRequest("app-1", AccountRule.ApprovalAction.APPROVE,
                         List.of(IdentityType.ADMIN, IdentityType.STUDENT), "同意"));
@@ -179,7 +191,7 @@ class AdminAppServiceTest {
                 "u9", "20260001", "123456", "张三", "法学院", AccountStatus.ENABLED,
                 List.of(new Role("STUDENT", "学生", SystemType.TEACHING)))));
 
-        AppResult<Void> res = service.reviewApplication(
+        AppResult<ProvisionedAccountResult> res = service.reviewApplication(
                 "cred-admin",
                 new AdminDtos.ReviewApplicationRequest("app-1", AccountRule.ApprovalAction.APPROVE, null, "同意"));
 
@@ -229,7 +241,7 @@ class AdminAppServiceTest {
         when(accountRule.nextApplicationStatus(ApplicationStatus.PENDING, AccountRule.ApprovalAction.RETURN))
                 .thenReturn(ApplicationStatus.RETURNED);
 
-        AppResult<Void> res = service.reviewApplication("cred-admin",
+        AppResult<ProvisionedAccountResult> res = service.reviewApplication("cred-admin",
                 new AdminDtos.ReviewApplicationRequest("app-1", AccountRule.ApprovalAction.RETURN,
                         null, "  "));
 

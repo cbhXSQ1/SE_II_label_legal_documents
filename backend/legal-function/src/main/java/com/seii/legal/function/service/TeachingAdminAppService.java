@@ -9,6 +9,7 @@ import com.seii.legal.common.enums.SystemType;
 import com.seii.legal.common.exception.AuthException;
 import com.seii.legal.common.page.PageResult;
 import com.seii.legal.common.result.AppResult;
+import com.seii.legal.common.security.AccountPasswords;
 import com.seii.legal.data.entity.Account;
 import com.seii.legal.data.entity.AccountApplication;
 import com.seii.legal.data.entity.ApprovalRecord;
@@ -37,9 +38,11 @@ import com.seii.legal.function.dto.teachingadmin.ImportPreviewResult;
 import com.seii.legal.function.dto.teachingadmin.ImportPreviewRow;
 import com.seii.legal.function.dto.teachingadmin.ImportResult;
 import com.seii.legal.function.dto.teachingadmin.ImportResultView;
+import com.seii.legal.function.dto.teachingadmin.ProvisionedAccountResult;
 import com.seii.legal.function.dto.teachingadmin.ReviewCommand;
 import com.seii.legal.function.dto.teachingadmin.ResetPasswordCommand;
 import com.seii.legal.function.dto.teachingadmin.ResetPasswordResult;
+import com.seii.legal.function.support.FunctionHelpers;
 import com.seii.legal.function.support.ImportFormatException;
 import com.seii.legal.function.support.TeachingImportTemplate;
 import com.seii.legal.function.support.TimeFormats;
@@ -57,7 +60,6 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
-import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -344,8 +346,7 @@ public class TeachingAdminAppService {
         if (teachingIdentity(account) != IdentityType.STUDENT) {
             return AppResult.fail("只能重置学生账号密码");
         }
-        String temporaryPassword = UUID.randomUUID().toString()
-                .replace("-", "").substring(0, 12);
+        String temporaryPassword = AccountPasswords.temporaryPassword();
         accountRepository.updatePassword(account.accountId(), temporaryPassword,
                 auth.user().accountId(), LocalDateTime.now());
         return AppResult.ok(new ResetPasswordResult(account.accountId(), account.account(),
@@ -411,7 +412,7 @@ public class TeachingAdminAppService {
     }
 
     @Transactional
-    public AppResult<Void> reviewApplication(String credential, ReviewCommand command) {
+    public AppResult<ProvisionedAccountResult> reviewApplication(String credential, ReviewCommand command) {
         AuthOutcome auth = authorize(credential, REVIEW_FORBIDDEN, null);
         if (!auth.ok()) {
             return AppResult.fail(auth.message());
@@ -451,6 +452,8 @@ public class TeachingAdminAppService {
             return AppResult.fail("请填写退回补充原因");
         }
         String approvedAccountId = null;
+        String approvedLogin = null;
+        String temporaryPassword = null;
         if (action == AccountRule.ApprovalAction.APPROVE) {
             String loginCode = application.account() == null ? null : application.account().trim();
             if (loginCode == null || loginCode.isEmpty()) {
@@ -460,9 +463,9 @@ public class TeachingAdminAppService {
                 return AppResult.fail("账号已经存在，无法批准该申请");
             }
             List<Role> roles = List.of(new Role(identity.name(), identity.displayName(), SystemType.TEACHING));
-            String initialPassword = application.password() == null || application.password().isBlank()
-                    ? "123456" : application.password();
-            approvedAccountId = accountRepository.save(new Account(null, loginCode, initialPassword,
+            temporaryPassword = AccountPasswords.temporaryPassword();
+            approvedLogin = loginCode;
+            approvedAccountId = accountRepository.save(new Account(null, loginCode, temporaryPassword,
                     application.name(), application.unit(), AccountStatus.ENABLED, roles));
             accountRepository.saveRoles(approvedAccountId, roles, operatorId, now);
         }
@@ -472,7 +475,9 @@ public class TeachingAdminAppService {
         }
         applicationRepository.saveApproval(new ApprovalRecord(null, application.applicationId(), action.name(),
                 operatorId, now, command.note()));
-        return AppResult.ok(null, List.of("查看教学账号"));
+        ProvisionedAccountResult provisioned = approvedAccountId == null ? null
+                : new ProvisionedAccountResult(approvedAccountId, approvedLogin, temporaryPassword, true);
+        return AppResult.ok(provisioned, List.of("查看教学账号"));
     }
 
     private void notifyApproved(String accountId) {
@@ -568,7 +573,7 @@ public class TeachingAdminAppService {
     }
 
     private int size(Integer size) {
-        return size == null || size <= 0 ? 20 : size;
+        return FunctionHelpers.normalizeSize(size);
     }
 
     private Optional<StoredFile> findImportFile(ImportCommand command) {

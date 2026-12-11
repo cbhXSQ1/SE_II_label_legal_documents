@@ -6,7 +6,8 @@ public record PageResult<T>(List<T> records, long total, int page, int size) {
 
     public static final int DEFAULT_PAGE = 1;
     public static final int DEFAULT_SIZE = 20;
-    public static final int MAX_SIZE = 200;
+    /** 统一分页上限：任何入口的单页条数都不得超过该值，避免单请求拉取全表。 */
+    public static final int MAX_SIZE = 100;
 
     public int totalPages() {
         return size <= 0 ? 0 : (int) Math.ceil((double) total / size);

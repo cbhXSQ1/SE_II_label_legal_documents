@@ -94,6 +94,15 @@ public class JdbcDocumentRepository implements DocumentRepository {
     }
 
     @Override
+    public Optional<Document> findByFileId(String fileId) {
+        if (fileId == null || fileId.isBlank()) {
+            return Optional.empty();
+        }
+        return jdbc.query("SELECT * FROM legal_document WHERE file_id=?",
+                DOCUMENT, fileId).stream().findFirst();
+    }
+
+    @Override
     public PageResult<Document> search(String keyword, SystemType system, int page, int size) {
         String query = keyword == null ? "" : keyword;
         String source = system == null ? null : system.name();

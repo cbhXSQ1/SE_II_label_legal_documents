@@ -1,13 +1,13 @@
 // 上传文件的扩展名白名单与前端校验，需与后端 FileUploadValidator 保持一致。
 
 export const DOCUMENT_EXTENSIONS = ['doc', 'docx', 'pdf', 'txt', 'md', 'csv']
-export const MATERIAL_EXTENSIONS = ['doc', 'docx', 'pdf', 'txt', 'md', 'zip', 'png', 'jpg', 'jpeg', 'svg']
+export const MATERIAL_EXTENSIONS = ['doc', 'docx', 'pdf', 'txt', 'md', 'zip', 'png', 'jpg', 'jpeg']
 
 export const DOCUMENT_ACCEPT = '.doc,.docx,.pdf,.txt,.md,.csv'
-export const MATERIAL_ACCEPT = '.doc,.docx,.pdf,.txt,.md,.zip,.png,.jpg,.jpeg,.svg'
+export const MATERIAL_ACCEPT = '.doc,.docx,.pdf,.txt,.md,.zip,.png,.jpg,.jpeg'
 
 export const DOCUMENT_UNSUPPORTED = '仅支持 Word / PDF / 纯文本文件'
-export const MATERIAL_UNSUPPORTED = '不支持该文件格式，仅支持 doc/docx/pdf/txt/md/zip/png/jpg/jpeg/svg'
+export const MATERIAL_UNSUPPORTED = '不支持该文件格式，仅支持 doc/docx/pdf/txt/md/zip/png/jpg/jpeg'
 export const EMPTY_CONTENT = '文件内容为空'
 
 export function extensionOf(fileName) {

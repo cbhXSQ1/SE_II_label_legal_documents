@@ -3,11 +3,11 @@ package com.seii.legal.function.controller;
 import com.seii.legal.common.result.AppResult;
 import com.seii.legal.function.dto.ApplyCommand;
 import com.seii.legal.function.dto.ApplyResult;
+import com.seii.legal.function.dto.ApplicationStatusView;
 import com.seii.legal.function.dto.LoginCommand;
 import com.seii.legal.function.dto.OptionsView;
 import com.seii.legal.function.dto.SelectCommand;
 import com.seii.legal.function.dto.SessionView;
-import com.seii.legal.function.dto.teachingadmin.ApplicationView;
 import com.seii.legal.function.service.AuthAppService;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -50,7 +50,7 @@ public class AuthController {
     }
 
     @GetMapping("/application")
-    public AppResult<ApplicationView> application(
+    public AppResult<ApplicationStatusView> application(
             @RequestParam(value = "applicationId", required = false) String applicationId,
             @RequestParam(value = "account", required = false) String account) {
         return authAppService.applicationStatus(applicationId, account);

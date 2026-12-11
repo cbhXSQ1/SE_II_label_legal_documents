@@ -165,8 +165,18 @@ async function downloadAttachment() {
   } catch (e) { ElMessage.error(attachmentErrorMessage(e)) }
 }
 
+// SVG 等可携带脚本的格式不在浏览器内直接打开，只允许下载。
+function previewSupported(name) {
+  return /\.(pdf|png|jpe?g|gif|webp|txt|md|csv)$/i.test(String(name || ''))
+    || /^(pdf|png|jpe?g|gif|webp|txt|md|csv)$/i.test(String(name || ''))
+}
+
 async function previewAttachment() {
   if (!form.fileId) { ElMessage.warning('该材料还没有附件'); return }
+  if (!previewSupported(form.fileName || form.fileId)) {
+    ElMessage.warning('该格式不支持在线预览，请使用“下载”')
+    return
+  }
   try {
     const blob = await fileApi.download(form.fileId)
     const url = URL.createObjectURL(blob)
@@ -180,6 +190,10 @@ async function previewAttachment() {
 async function previewRow(row) {
   const attachment = attachmentOf(row)
   if (!attachment.fileId) { ElMessage.warning('该材料还没有附件'); return }
+  if (!previewSupported(attachment.fileName || attachment.fileFormat)) {
+    ElMessage.warning('该格式不支持在线预览，请使用“下载”')
+    return
+  }
   try {
     const blob = await fileApi.download(attachment.fileId)
     const url = URL.createObjectURL(blob)
@@ -378,7 +392,7 @@ onMounted(load)
           :on-exceed="onFileExceed"
         >
           <el-button>选择文件{{ hasAttachment ? '（替换附件）' : '' }}</el-button>
-          <template #tip><div class="el-upload__tip">可选，支持 Word / PDF / 文本 / ZIP / 图片（.doc/.docx/.pdf/.txt/.md/.zip/.png/.jpg/.jpeg/.svg）；保存时上传并关联 fileId，选择新文件会替换原附件</div></template>
+          <template #tip><div class="el-upload__tip">可选，支持 Word / PDF / 文本 / ZIP / 图片（.doc/.docx/.pdf/.txt/.md/.zip/.png/.jpg/.jpeg）；保存时上传并关联 fileId，选择新文件会替换原附件</div></template>
         </el-upload>
       </el-form-item>
     </el-form>

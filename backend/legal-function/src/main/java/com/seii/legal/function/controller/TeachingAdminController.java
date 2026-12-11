@@ -16,6 +16,7 @@ import com.seii.legal.function.dto.teachingadmin.ImportResultView;
 import com.seii.legal.function.dto.teachingadmin.ReviewCommand;
 import com.seii.legal.function.dto.teachingadmin.ResetPasswordCommand;
 import com.seii.legal.function.dto.teachingadmin.ResetPasswordResult;
+import com.seii.legal.function.dto.teachingadmin.ProvisionedAccountResult;
 import com.seii.legal.function.service.TeachingAdminAppService;
 import com.seii.legal.function.support.TeachingImportTemplate;
 import java.nio.charset.StandardCharsets;
@@ -130,7 +131,7 @@ public class TeachingAdminController {
     }
 
     @PostMapping("/applications/review")
-    public AppResult<Void> review(
+    public AppResult<ProvisionedAccountResult> review(
             @RequestHeader("Authorization") String credential,
             @RequestBody ReviewCommand command) {
         return teachingAdminAppService.reviewApplication(credential, command);
