@@ -27,6 +27,7 @@ const loading = ref(false)
 const round = ref('CUTTING')
 const taskInfo = ref(null)
 const loadError = ref('')
+const phaseNotice = ref('')
 
 function emptyData() {
   return { annotators: [], agreement: null, difference: null, documentText: '', conflicts: [], warnings: [] }
@@ -333,7 +334,11 @@ function openRow(row, nextMode, options = {}) {
   const replied = questionsByConflict.value.get(row.conflictId)
   expertReplyId.value = options.expertReplyId
     || (replied && isReplied(replied) ? replyIdOf(replied) : '')
-  const preferred = (row.values || []).find((item) => item.covered !== false && adoptValue(item))
+  // 跨行元素只用于展示，默认值必须排除，避免把“覆盖更大区间”误当成当前行结果。
+  const preferred = (row.values || []).find(
+    (item) => item.covered !== false && item.crossRow !== true && adoptValue(item)
+  )
+    || (row.values || []).find((item) => item.covered !== false && adoptValue(item))
     || (row.values || [])[0]
   selectedAnnotatorId.value = preferred?.annotatorId || ''
   Object.assign(expertForm, {
@@ -401,6 +406,7 @@ async function onDecide() {
   const name = picked.annotatorName || annotatorName(picked.annotatorId)
   submitting.value = true
   try {
+    const decidedRound = round.value
     await adjudicationApi.decide({
       ...baseDecidePayload(current.value, picked.annotatorId, result),
       valueA: result,
@@ -411,7 +417,14 @@ async function onDecide() {
     })
     decideVisible.value = false
     ElMessage.success('已保存裁定结果')
-    await loadConflicts()
+    // 最后一条冲突裁定可能推进阶段并关闭当前轮；重新加载任务后再取冲突，
+    // 避免继续用已关闭轮次请求导致“当前轮次不存在”。
+    await load()
+    if (decidedRound === 'CUTTING' && taskInfo.value?.status !== 'CUTTING_PENDING') {
+      phaseNotice.value = '切分阶段已完成，已进入结构化标注阶段'
+    } else if (decidedRound === 'STRUCTURED' && taskInfo.value?.status === 'STRUCTURED_PENDING') {
+      phaseNotice.value = ''
+    }
   } catch (e) {
     // 拦截器已提示（如“该冲突已经裁定”）
   } finally {
@@ -531,6 +544,14 @@ watch([taskId, documentId], load)
         :closable="false"
         show-icon
         :title="statusHint"
+        class="mb"
+      />
+      <el-alert
+        v-if="phaseNotice"
+        type="success"
+        :closable="false"
+        show-icon
+        :title="phaseNotice"
         class="mb"
       />
       <div class="stat-row">
@@ -658,6 +679,7 @@ watch([taskId, documentId], load)
                 <span class="radio-name">{{ item.annotatorName || annotatorName(item.annotatorId) }}</span>
                 <template v-if="item.covered !== false">
                   <el-tag size="small" effect="plain">{{ valueText(item) }}</el-tag>
+                  <el-tag v-if="item.crossRow" size="small" type="warning" effect="plain">覆盖更大区间，不建议直接采用</el-tag>
                   <span v-if="item.detail" class="radio-detail">{{ item.detail }}</span>
                 </template>
                 <el-tag v-else size="small" type="warning" effect="plain">不同切分/未覆盖</el-tag>

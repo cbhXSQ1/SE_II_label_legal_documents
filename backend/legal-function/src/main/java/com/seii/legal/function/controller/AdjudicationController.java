@@ -9,6 +9,7 @@ import com.seii.legal.function.dto.adjudication.ConflictListView;
 import com.seii.legal.function.dto.adjudication.ConflictQuery;
 import com.seii.legal.function.dto.adjudication.DecideCommand;
 import com.seii.legal.function.dto.adjudication.DiagramReviewCommand;
+import com.seii.legal.function.dto.adjudication.DiagramReviewView;
 import com.seii.legal.function.dto.adjudication.ExpertQuestionCommand;
 import com.seii.legal.function.dto.adjudication.ExpertQuestionCreated;
 import com.seii.legal.function.dto.adjudication.ExpertQuestionView;
@@ -21,6 +22,7 @@ import com.seii.legal.function.dto.adjudication.FinalVersionView;
 import com.seii.legal.function.dto.adjudication.IntervalConflictList;
 import com.seii.legal.function.dto.adjudication.IntervalConflictQuery;
 import com.seii.legal.function.dto.adjudication.UnifiedCutCommand;
+import com.seii.legal.function.dto.adjudication.UnifiedCutView;
 import com.seii.legal.function.service.AdjudicationAppService;
 import java.util.Arrays;
 import java.util.List;
@@ -129,6 +131,15 @@ public class AdjudicationController {
         return adjudicationAppService.reviewDiagram(credential, command);
     }
 
+    /** 图示审查页读取持久化审查记录。 */
+    @GetMapping("/diagram-reviews")
+    public AppResult<List<DiagramReviewView>> diagramReviews(
+            @RequestHeader("Authorization") String credential,
+            @RequestParam String taskId,
+            @RequestParam String documentId) {
+        return adjudicationAppService.diagramReviews(credential, taskId, documentId);
+    }
+
     @GetMapping("/final")
     public AppResult<FinalVersionView> finalVersion(
             @RequestHeader("Authorization") String credential,
@@ -152,7 +163,7 @@ public class AdjudicationController {
     }
 
     @PostMapping("/unified-cut")
-    public AppResult<Void> unifiedCut(
+    public AppResult<UnifiedCutView> unifiedCut(
             @RequestHeader("Authorization") String credential,
             @RequestBody UnifiedCutCommand command) {
         return adjudicationAppService.unifiedCut(credential, command);

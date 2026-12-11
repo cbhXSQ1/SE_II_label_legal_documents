@@ -205,6 +205,12 @@ public class JdbcAdjudicationRepository implements AdjudicationRepository {
     }
 
     @Override
+    public Optional<ExpertReply> findExpertReply(String replyId) {
+        return jdbc.query("SELECT * FROM expert_reply WHERE reply_id=?", EXPERT_REPLY, replyId)
+                .stream().findFirst();
+    }
+
+    @Override
     public void updateQuestionStatus(String questionId, QuestionStatus status) {
         if (jdbc.update("UPDATE expert_question SET status=? WHERE question_id=?", status.name(), questionId) == 0)
             throw new DataConflictException("问题不存在");

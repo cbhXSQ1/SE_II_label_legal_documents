@@ -42,6 +42,12 @@ public interface AnnotationRepository {
 
     Optional<Diagram> findDiagramByRelationVersion(String relationVersionId);
 
+    /** 当前轮次最新持久化图示；annotatorId 为空时取该轮最新一张。 */
+    Optional<Diagram> findDiagramByRound(String roundId, String annotatorId);
+
+    /** 关系版本所属的要素版本，用于从图示反查版本链。 */
+    Optional<String> findElementVersionByRelationVersion(String relationVersionId);
+
     void saveDraft(Draft draft);
 
     Optional<Draft> findDraft(String taskId, String documentId, String annotatorId);

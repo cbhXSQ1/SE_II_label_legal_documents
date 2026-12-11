@@ -39,6 +39,9 @@ public interface AdjudicationRepository {
 
     Optional<ExpertReply> findLatestExpertReply(String questionId);
 
+    /** 按回复编号读取，用于裁定前校验 expertReplyId 的归属。 */
+    Optional<ExpertReply> findExpertReply(String replyId);
+
     void updateQuestionStatus(String questionId, QuestionStatus status);
 
     List<DiagramReview> findDiagramReviews(String taskId, String documentId);

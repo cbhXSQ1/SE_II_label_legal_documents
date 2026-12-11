@@ -1515,6 +1515,16 @@ class TaskAppServiceTest {
         }
 
         @Override
+        public Optional<Diagram> findDiagramByRound(String roundId, String annotatorId) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public Optional<String> findElementVersionByRelationVersion(String relationVersionId) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
         public void saveDraft(Draft draft) {
             throw new UnsupportedOperationException();
         }

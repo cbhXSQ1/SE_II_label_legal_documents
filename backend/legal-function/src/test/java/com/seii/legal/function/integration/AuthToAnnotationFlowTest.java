@@ -27,6 +27,7 @@ import com.seii.legal.function.service.AnnotationAppService;
 import com.seii.legal.function.service.AuthAppService;
 import com.seii.legal.function.support.AnnotationPayloadAdapter;
 import com.seii.legal.function.support.AuthActionTemplate;
+import com.seii.legal.function.support.RoundPolicy;
 import com.seii.legal.rule.annotation.DiagramRule;
 import com.seii.legal.rule.annotation.ElementRule;
 import com.seii.legal.rule.annotation.RelationRule;
@@ -93,6 +94,7 @@ class AuthToAnnotationFlowTest {
                 template,
                 tasks,
                 annotations,
+                new RoundPolicy(),
                 mock(TaskRule.class),
                 mock(SegmentationRule.class),
                 mock(ElementRule.class),

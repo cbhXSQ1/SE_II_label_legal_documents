@@ -874,6 +874,16 @@ class ExportAppServiceTest {
         }
 
         @Override
+        public Optional<Diagram> findDiagramByRound(String roundId, String annotatorId) {
+            return diagrams.values().stream().findFirst();
+        }
+
+        @Override
+        public Optional<String> findElementVersionByRelationVersion(String relationVersionId) {
+            return Optional.empty();
+        }
+
+        @Override
         public void saveDraft(com.seii.legal.data.entity.Draft draft) {
             throw new UnsupportedOperationException();
         }
@@ -990,6 +1000,11 @@ class ExportAppServiceTest {
 
         @Override
         public Optional<ExpertReply> findLatestExpertReply(String questionId) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public Optional<ExpertReply> findExpertReply(String replyId) {
             throw new UnsupportedOperationException();
         }
 

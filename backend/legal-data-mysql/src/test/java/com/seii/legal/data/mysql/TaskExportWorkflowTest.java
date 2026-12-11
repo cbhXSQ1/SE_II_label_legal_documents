@@ -58,6 +58,9 @@ class TaskExportWorkflowTest {
         String diagram = annotations.saveDiagram(new Diagram(null, relations, List.of("node"), List.of(), "{}", 1, "OPEN", "actor2", NOW));
         assertEquals(diagram, annotations.findDiagramByRelationVersion(relations).orElseThrow().diagramId());
         assertEquals(List.of("node"), annotations.findDiagram(diagram).orElseThrow().nodes());
+        assertEquals(diagram, annotations.findDiagramByRound(round, "actor2").orElseThrow().diagramId());
+        assertEquals(diagram, annotations.findDiagramByRound(round, null).orElseThrow().diagramId());
+        assertEquals(elements, annotations.findElementVersionByRelationVersion(relations).orElseThrow());
         tasks.closeRound(round, NOW);
         assertTrue(annotations.findDraft(id, "doc", "actor2").isEmpty());
         assertEquals(draft, annotations.findDraftByRound(round, "actor2").orElseThrow());

@@ -39,6 +39,7 @@ import com.seii.legal.function.dto.annotation.SubmitCommand;
 import com.seii.legal.function.dto.annotation.SubmitView;
 import com.seii.legal.function.support.AnnotationPayloadAdapter;
 import com.seii.legal.function.support.AuthActionTemplate;
+import com.seii.legal.function.support.RoundPolicy;
 import com.seii.legal.rule.annotation.DiagramRule;
 import com.seii.legal.rule.annotation.ElementRule;
 import com.seii.legal.rule.annotation.RelationRule;
@@ -80,8 +81,9 @@ class AnnotationAppServiceTest {
     private final AnnotationPayloadAdapter adapter = new AnnotationPayloadAdapter(mapper);
     private final AuthActionTemplate authTemplate =
             new AuthActionTemplate(sessions, accounts, identities);
+    private final RoundPolicy roundPolicy = new RoundPolicy();
     private final AnnotationAppService service = new AnnotationAppService(
-            authTemplate, tasks, annotations, taskRuleFake,
+            authTemplate, tasks, annotations, roundPolicy, taskRuleFake,
             segmentationRuleFake, elementRuleFake, relationRuleFake, diagramRuleFake, adapter);
 
     @BeforeEach
@@ -284,6 +286,13 @@ class AnnotationAppServiceTest {
         assertEquals("v1", saved.guideVersion());
         assertEquals(SubmissionStatus.SUBMITTED, saved.status());
         assertEquals(2, adapter.fromStorageJson(saved.content()).segments().size());
+        assertEquals(1, annotations.savedCuts.size());
+        assertEquals("r-cut", annotations.savedCuts.get(0).roundId());
+        assertEquals(1, annotations.savedCuts.get(0).cutPoints().size());
+        assertNotNull(result.data().cutVersionId());
+        assertNull(result.data().elementVersionId());
+        assertNull(result.data().diagramId());
+        assertTrue(annotations.savedElements.isEmpty());
     }
 
     @Test
@@ -401,6 +410,43 @@ class AnnotationAppServiceTest {
         assertTrue(result.success());
         assertEquals(RoundType.STRUCTURED, annotations.savedSubmission.round());
         assertEquals("r-str", annotations.savedSubmission.roundId());
+        assertNotNull(result.data().cutVersionId());
+        assertNotNull(result.data().elementVersionId());
+        assertNotNull(result.data().relationVersionId());
+        assertNotNull(result.data().diagramId());
+        assertEquals(2, annotations.savedElements.get(result.data().elementVersionId()).size());
+        assertEquals(1, annotations.savedRelations.get(result.data().relationVersionId()).size());
+        assertEquals(2, annotations.savedDiagrams.get(result.data().diagramId()).nodes().size());
+    }
+
+    @Test
+    void submitStructuredRoundRejectsEmptyDiagramBeforePersisting() {
+        useStructuredRound();
+        SubmitCommand command = new SubmitCommand("t1", "d1", null, null, pieces(), segments(),
+                relationPayload(), List.of(Map.of("id", "dg-empty")), "req-1");
+
+        AppResult<SubmitView> result = service.submit("cred-1", command);
+
+        assertFalse(result.success());
+        assertEquals("图示内容为空，请重新生成", result.message());
+        assertNull(annotations.savedSubmission);
+        assertTrue(annotations.savedCuts.isEmpty());
+        assertTrue(annotations.savedElements.isEmpty());
+        assertTrue(annotations.savedRelations.isEmpty());
+        assertTrue(annotations.savedDiagrams.isEmpty());
+    }
+
+    @Test
+    void loadReturnsPersistedDiagramIdForReview() {
+        useStructuredRound();
+        taskRuleFake.nextStatus = TaskStatus.STRUCTURED_PENDING;
+        service.submit("cred-1", submitCommand("req-1"));
+
+        AppResult<LoadAnnotationView> result = service.load("cred-1", "t1", "d1");
+
+        assertTrue(result.success());
+        assertTrue(result.data().submitted());
+        assertEquals("dg-0", result.data().diagramId());
     }
 
     @Test
@@ -665,80 +711,114 @@ class AnnotationAppServiceTest {
         private RuntimeException saveSubmissionError;
         private String lastDraftRoundId;
         private String lastSubmissionRoundId;
+        private final List<CutVersion> savedCuts = new ArrayList<>();
+        private final Map<String, List<Element>> savedElements = new HashMap<>();
+        private final Map<String, List<Relation>> savedRelations = new HashMap<>();
+        private final Map<String, Diagram> savedDiagrams = new HashMap<>();
+        private String nextVersionId = "v-1";
 
         @Override
         public String saveCutVersion(CutVersion version) {
-            throw new UnsupportedOperationException();
+            CutVersion saved = new CutVersion(nextVersionId, version.taskId(), version.documentId(),
+                    version.annotatorId(), version.round(), version.roundId(),
+                    version.cutPoints(), version.paragraphIds(), version.savedAt());
+            savedCuts.add(saved);
+            return saved.versionId();
         }
 
         @Override
         public Optional<CutVersion> findCutVersion(String versionId) {
-            throw new UnsupportedOperationException();
+            return savedCuts.stream().filter(cut -> cut.versionId().equals(versionId)).findFirst();
         }
 
         @Override
         public Optional<CutVersion> findCutVersion(String taskId, String documentId, String annotatorId, RoundType round) {
-            throw new UnsupportedOperationException();
+            return Optional.empty();
         }
 
         @Override
         public Optional<CutVersion> findCutVersionByRound(String roundId, String annotatorId) {
-            throw new UnsupportedOperationException();
+            return savedCuts.stream()
+                    .filter(cut -> cut.roundId().equals(roundId)
+                            && (annotatorId == null
+                            ? cut.annotatorId() == null
+                            : annotatorId.equals(cut.annotatorId())))
+                    .reduce((first, second) -> second);
         }
 
         @Override
         public String saveElements(String cutVersionId, List<Element> elements) {
-            throw new UnsupportedOperationException();
+            String versionId = "e-" + savedElements.size();
+            savedElements.put(versionId, List.copyOf(elements));
+            return versionId;
         }
 
         @Override
         public List<Element> findElements(String cutVersionId) {
-            throw new UnsupportedOperationException();
+            return List.of();
         }
 
         @Override
         public List<Element> findElementsByVersion(String elementVersionId) {
-            throw new UnsupportedOperationException();
+            return savedElements.getOrDefault(elementVersionId, List.of());
         }
 
         @Override
         public Optional<String> findLatestElementVersion(String cutVersionId) {
-            throw new UnsupportedOperationException();
+            return savedElements.keySet().stream().reduce((first, second) -> second);
         }
 
         @Override
         public String saveRelations(String elementVersionId, List<Relation> relations) {
-            throw new UnsupportedOperationException();
+            String versionId = "r-" + savedRelations.size();
+            savedRelations.put(versionId, List.copyOf(relations));
+            return versionId;
         }
 
         @Override
         public List<Relation> findRelations(String elementVersionId) {
-            throw new UnsupportedOperationException();
+            return List.of();
         }
 
         @Override
         public List<Relation> findRelationsByVersion(String relationVersionId) {
-            throw new UnsupportedOperationException();
+            return savedRelations.getOrDefault(relationVersionId, List.of());
         }
 
         @Override
         public Optional<String> findLatestRelationVersion(String elementVersionId) {
-            throw new UnsupportedOperationException();
+            return savedRelations.keySet().stream().reduce((first, second) -> second);
         }
 
         @Override
         public String saveDiagram(Diagram diagram) {
-            throw new UnsupportedOperationException();
+            String id = "dg-" + savedDiagrams.size();
+            savedDiagrams.put(id, new Diagram(id, diagram.relationVersionId(), diagram.nodes(),
+                    diagram.edges(), diagram.layout(), diagram.version(), diagram.reviewStatus(),
+                    diagram.createdBy(), diagram.createdAt()));
+            return id;
         }
 
         @Override
         public Optional<Diagram> findDiagram(String diagramId) {
-            throw new UnsupportedOperationException();
+            return Optional.ofNullable(savedDiagrams.get(diagramId));
         }
 
         @Override
         public Optional<Diagram> findDiagramByRelationVersion(String relationVersionId) {
-            throw new UnsupportedOperationException();
+            return savedDiagrams.values().stream()
+                    .filter(diagram -> relationVersionId.equals(diagram.relationVersionId()))
+                    .findFirst();
+        }
+
+        @Override
+        public Optional<Diagram> findDiagramByRound(String roundId, String annotatorId) {
+            return savedDiagrams.values().stream().findFirst();
+        }
+
+        @Override
+        public Optional<String> findElementVersionByRelationVersion(String relationVersionId) {
+            return savedElements.keySet().stream().findFirst();
         }
 
         @Override

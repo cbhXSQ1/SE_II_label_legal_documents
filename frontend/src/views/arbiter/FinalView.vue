@@ -513,7 +513,13 @@ watch(taskId, load)
                 >生成统一切分</el-button>
                 <span v-if="!canChooseSource && annotatorOptions.length" class="muted">默认采用第一位标注员</span>
               </template>
-              <span v-else class="muted">{{ confirmed ? '任务已确认' : (doc.unifiedCutReady ? '已完成' : '—') }}</span>
+              <span v-else class="muted">
+                <template v-if="doc.unifiedCutReady">
+                  采用 {{ doc.unifiedCutSourceName || '已保存的统一切分' }}
+                  <template v-if="doc.unifiedCutVersionId">· 版本 {{ doc.unifiedCutVersionId }}</template>
+                </template>
+                <template v-else>—</template>
+              </span>
             </div>
           </div>
 
@@ -530,7 +536,7 @@ watch(taskId, load)
             <div class="check-action">
               <span v-if="confirmed" class="muted">任务已确认</span>
               <span v-else-if="structuredReady(doc)" class="muted">已完成</span>
-              <span v-else class="muted">需标注员完成并提交结构化标注</span>
+              <span v-else class="muted">结构化标注尚未完成</span>
             </div>
           </div>
 
