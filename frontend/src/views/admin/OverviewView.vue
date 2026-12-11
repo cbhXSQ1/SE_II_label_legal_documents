@@ -1,22 +1,30 @@
 <script setup>
 import { ref, onMounted } from 'vue'
 import { adminApi } from '@/api'
+import { useLoadState } from '@/composables/useLoadState'
+import LoadError from '@/components/LoadError.vue'
 
 const PAGE_SIZE = 20
 
-const loading = ref(false)
 const page = ref(1)
-const data = ref({ taskCount: 0, conflictCount: 0, tasks: [] })
+// 概览整体作为一次加载：失败时保留上次统计，不显示全 0
+const {
+  loading,
+  data,
+  error: loadError,
+  warning: refreshWarning,
+  run
+} = useLoadState({ taskCount: 0, conflictCount: 0, tasks: [] })
 
-async function load() {
-  loading.value = true
-  try {
-    data.value = await adminApi.overview({ page: page.value, size: PAGE_SIZE })
-  } catch (e) {
-    data.value = { taskCount: 0, conflictCount: 0, tasks: [] }
-  } finally {
-    loading.value = false
-  }
+function load() {
+  return run(async ({ silent }) => {
+    const result = await adminApi.overview({ page: page.value, size: PAGE_SIZE }, { silent })
+    return {
+      taskCount: result?.taskCount || 0,
+      conflictCount: result?.conflictCount || 0,
+      tasks: result?.tasks || []
+    }
+  })
 }
 
 function onPageChange(p) {
@@ -29,6 +37,21 @@ onMounted(load)
 
 <template>
   <div v-loading="loading">
+    <LoadError
+      v-if="loadError"
+      :message="loadError"
+      :retrying="loading"
+      @retry="load"
+    />
+    <LoadError
+      v-else-if="refreshWarning"
+      variant="warning"
+      :message="refreshWarning"
+      :retrying="loading"
+      retry-text="重新加载"
+      @retry="load"
+    />
+    <template v-if="!loadError">
     <div class="stat-row">
       <div class="stat"><div class="num">{{ data.taskCount }}</div><div class="lbl">任务总数</div></div>
       <div class="stat">
@@ -77,6 +100,7 @@ onMounted(load)
         />
       </div>
     </el-card>
+    </template>
   </div>
 </template>
 

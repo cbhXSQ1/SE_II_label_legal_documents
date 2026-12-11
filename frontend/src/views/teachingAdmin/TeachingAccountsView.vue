@@ -1,33 +1,35 @@
 <script setup>
-import { ref, onMounted } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { teachingAdminApi } from '@/api'
+import { useLoadState } from '@/composables/useLoadState'
+import LoadError from '@/components/LoadError.vue'
 import { IDENTITIES } from '@/utils/dict'
 
 const PAGE_SIZE = 20
 
-const loading = ref(false)
-const list = ref([])
+const {
+  loading,
+  data: pageData,
+  error: loadError,
+  warning: refreshWarning,
+  run
+} = useLoadState({ records: [], total: 0 })
+// 失败时保留上次成功的数据，不清空成“暂无账号”
+const list = computed(() => pageData.value?.records || [])
+const total = computed(() => pageData.value?.total || 0)
 const page = ref(1)
-const total = ref(0)
 
 const resettingId = ref('')
 const passwordVisible = ref(false)
 const passwordInfo = ref({ accountId: '', name: '', account: '', password: '' })
 const copied = ref(false)
 
-async function load() {
-  loading.value = true
-  try {
-    const data = await teachingAdminApi.accounts({ page: page.value, size: PAGE_SIZE })
-    list.value = data.records || []
-    total.value = data.total || 0
-  } catch (e) {
-    list.value = []
-    total.value = 0
-  } finally {
-    loading.value = false
-  }
+function load() {
+  return run(async ({ silent }) => {
+    const data = await teachingAdminApi.accounts({ page: page.value, size: PAGE_SIZE }, { silent })
+    return { records: data.records || [], total: data.total || 0 }
+  })
 }
 
 function onPageChange(p) {
@@ -94,6 +96,21 @@ onMounted(load)
 <template>
   <el-card shadow="never" v-loading="loading">
     <template #header><span class="title">教学系统账号</span></template>
+    <LoadError
+      v-if="loadError"
+      :message="loadError"
+      :retrying="loading"
+      @retry="load"
+    />
+    <LoadError
+      v-else-if="refreshWarning"
+      variant="warning"
+      :message="refreshWarning"
+      :retrying="loading"
+      retry-text="重新加载"
+      @retry="load"
+    />
+    <template v-if="!loadError">
     <el-table :data="list" empty-text="暂无账号">
       <el-table-column prop="account" label="账号" width="150" show-overflow-tooltip />
       <el-table-column prop="name" label="姓名" width="120" show-overflow-tooltip />
@@ -129,6 +146,7 @@ onMounted(load)
         @current-change="onPageChange"
       />
     </div>
+    </template>
   </el-card>
 
   <el-dialog

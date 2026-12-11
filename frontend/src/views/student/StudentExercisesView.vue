@@ -1,7 +1,9 @@
 <script setup>
-import { ref, onMounted } from 'vue'
+import { onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { studentApi } from '@/api'
+import { useLoadState } from '@/composables/useLoadState'
+import LoadError from '@/components/LoadError.vue'
 import {
   completionStatus,
   exerciseStatus,
@@ -9,17 +11,25 @@ import {
 } from '@/utils/teachingPresentation'
 
 const router = useRouter()
-const loading = ref(false)
-const list = ref([])
+const {
+  loading,
+  data: list,
+  error: loadError,
+  warning: refreshWarning,
+  run
+} = useLoadState([])
 
 function formatTime(value) {
   if (!value) return '—'
   return String(value).replace('T', ' ').slice(0, 16)
 }
 
-async function load() {
-  loading.value = true
-  try { list.value = (await studentApi.exercises()).exercises || [] } catch (e) { /* ignore */ } finally { loading.value = false }
+// 加载失败时保留旧列表并置页面内错误/警告，不把失败当“暂无练习任务”
+function load() {
+  return run(async ({ silent }) => {
+    const result = await studentApi.exercises({ silent })
+    return result.exercises || []
+  })
 }
 function enter(row) {
   router.push({ path: '/student/answer', query: { exerciseId: row.id } })
@@ -30,7 +40,21 @@ onMounted(load)
 <template>
   <el-card shadow="never" v-loading="loading">
     <template #header><span class="title">练习任务（本班已发布）</span></template>
-    <el-table :data="list" empty-text="暂无练习任务">
+    <LoadError
+      v-if="loadError"
+      :message="loadError"
+      :retrying="loading"
+      @retry="load"
+    />
+    <LoadError
+      v-else-if="refreshWarning"
+      variant="warning"
+      :message="refreshWarning"
+      :retrying="loading"
+      retry-text="重新加载"
+      @retry="load"
+    />
+    <el-table v-if="!loadError" :data="list" empty-text="暂无练习任务">
       <el-table-column prop="name" label="任务名称" min-width="200" />
       <el-table-column label="截止时间" width="170">
         <template #default="{ row }">{{ formatTime(row.deadline) }}</template>

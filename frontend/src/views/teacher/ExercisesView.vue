@@ -2,6 +2,8 @@
 import { ref, reactive, computed, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { teacherApi, guideApi } from '@/api'
+import { useLoadState } from '@/composables/useLoadState'
+import LoadError from '@/components/LoadError.vue'
 import { QUESTION_TYPES } from '@/utils/dict'
 import { exerciseStatus } from '@/utils/teachingPresentation'
 
@@ -33,16 +35,23 @@ const STANDARD_FIELDS = {
   ]
 }
 
-const loading = ref(false)
-const exercises = ref([])
-const questions = ref([])
+const {
+  loading,
+  data: lists,
+  error: loadError,
+  warning: refreshWarning,
+  run
+} = useLoadState({ exercises: [], questions: [], classes: [], points: [] })
+// 模板沿用 exercises/questions/classes/points，失败时保留上一次的数据
+const exercises = computed(() => lists.value.exercises)
+const questions = computed(() => lists.value.questions)
+const classes = computed(() => lists.value.classes)
+const points = computed(() => lists.value.points)
 const activeTab = ref('exercises')
 const guideVersions = ref([])
 const currentGuideVersion = ref('')
 
 const exerciseVisible = ref(false)
-const classes = ref([])
-const points = ref([])
 const exerciseForm = reactive({
   id: '', name: '', description: '', deadline: '', allowRedo: true,
   guideVersion: '', classId: '', questionIds: [], status: ''
@@ -155,20 +164,23 @@ async function loadGuides() {
 }
 
 async function load() {
-  loading.value = true
-  try {
+  const result = await run(async ({ silent }) => {
     const [e, q, c, p] = await Promise.all([
-      teacherApi.exercises(),
-      teacherApi.questions(),
-      teacherApi.classes().catch(() => []),
-      teacherApi.points({ page: 1, size: 200 }).catch(() => ({ records: [] }))
+      teacherApi.exercises(undefined, { silent }),
+      teacherApi.questions(undefined, { silent }),
+      teacherApi.classes({ silent }).catch(() => []),
+      teacherApi.points({ page: 1, size: 200 }, { silent }).catch(() => ({ records: [] }))
     ])
-    exercises.value = e.records || []
-    questions.value = q.records || []
-    classes.value = c || []
-    points.value = p.records || []
-    if (!guideVersions.value.length) await loadGuides()
-  } catch (err) { /* ignore */ } finally { loading.value = false }
+    return {
+      exercises: e.records || [],
+      questions: q.records || [],
+      classes: c || [],
+      points: p.records || []
+    }
+  })
+  // 指南版本是辅助数据：主列表成功后再补，失败不影响列表展示
+  if (result.ok && !guideVersions.value.length) await loadGuides()
+  return result
 }
 
 async function openExercise(row = null) {
@@ -426,7 +438,21 @@ onMounted(load)
 
 <template>
   <el-card shadow="never" v-loading="loading">
-    <el-tabs v-model="activeTab">
+    <LoadError
+      v-if="loadError"
+      :message="loadError"
+      :retrying="loading"
+      @retry="load"
+    />
+    <LoadError
+      v-else-if="refreshWarning"
+      variant="warning"
+      :message="refreshWarning"
+      :retrying="loading"
+      retry-text="重新加载"
+      @retry="load"
+    />
+    <el-tabs v-if="!loadError" v-model="activeTab">
       <el-tab-pane label="练习任务" name="exercises">
         <div class="mb"><el-button type="primary" @click="openExercise()">新建练习任务</el-button></div>
         <el-table :data="exercises" empty-text="暂无练习任务">

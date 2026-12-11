@@ -2,10 +2,16 @@
 import { ref, computed, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import { studentApi, fileApi } from '@/api'
+import { useLoadState } from '@/composables/useLoadState'
+import LoadError from '@/components/LoadError.vue'
 
-const loading = ref(false)
-const list = ref([])
-const loadError = ref('')
+const {
+  loading,
+  data: list,
+  error: loadError,
+  warning: refreshWarning,
+  run
+} = useLoadState([])
 const detailVisible = ref(false)
 const current = ref(null)
 const openedAt = ref(0)
@@ -65,23 +71,12 @@ async function previewAttachment() {
   } catch (e) { ElMessage.error(attachmentErrorMessage(e)) }
 }
 
-// 业务错误统一用中文提示，避免把 Axios 的英文信息透出给用户
-function chineseMessage(error, fallback) {
-  const raw = error?.response?.data?.message || error?.message || ''
-  return /[\u4e00-\u9fa5]/.test(raw) ? raw : fallback
-}
-
-const emptyText = computed(() => (loadError.value ? '学习材料加载失败，请重试' : '暂无学习材料'))
-
-async function load() {
-  loading.value = true
-  loadError.value = ''
-  try {
-    list.value = (await studentApi.materials()).materials || []
-  } catch (e) {
-    list.value = []
-    loadError.value = chineseMessage(e, '学习材料加载失败，请重试')
-  } finally { loading.value = false }
+// 加载失败时保留旧列表并置页面内错误/警告，不把失败当“暂无学习材料”
+function load() {
+  return run(async ({ silent }) => {
+    const result = await studentApi.materials({ silent })
+    return result.materials || []
+  })
 }
 
 async function confirmRead() {
@@ -108,13 +103,21 @@ onMounted(load)
 <template>
   <el-card shadow="never" v-loading="loading">
     <template #header><span class="title">学习材料（本班已发布）</span></template>
-    <el-alert v-if="loadError" type="error" :closable="false" class="load-error">
-      <template #title>
-        {{ loadError }}
-        <el-button link type="primary" @click="load">重试</el-button>
-      </template>
-    </el-alert>
-    <el-table :data="list" :empty-text="emptyText">
+    <LoadError
+      v-if="loadError"
+      :message="loadError"
+      :retrying="loading"
+      @retry="load"
+    />
+    <LoadError
+      v-else-if="refreshWarning"
+      variant="warning"
+      :message="refreshWarning"
+      :retrying="loading"
+      retry-text="重新加载"
+      @retry="load"
+    />
+    <el-table v-if="!loadError" :data="list" empty-text="暂无学习材料">
       <el-table-column prop="title" label="标题" min-width="200" />
       <el-table-column prop="type" label="类型" width="100" />
       <el-table-column prop="guideVersion" label="指南版本" width="100" />
@@ -162,7 +165,6 @@ onMounted(load)
 
 <style scoped>
 .title { font-weight: 600; }
-.load-error { margin-bottom: 12px; }
 .attachment { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .attachment-actions { display: flex; align-items: center; gap: 4px; }
 </style>
