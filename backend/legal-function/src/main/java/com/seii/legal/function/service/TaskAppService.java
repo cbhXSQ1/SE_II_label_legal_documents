@@ -3,13 +3,13 @@ package com.seii.legal.function.service;
 import com.seii.legal.common.enums.IdentityType;
 import com.seii.legal.common.enums.LoginUser;
 import com.seii.legal.common.enums.RoundType;
-import com.seii.legal.common.enums.SubmissionStatus;
 import com.seii.legal.common.enums.SystemType;
 import com.seii.legal.common.enums.TaskStatus;
 import com.seii.legal.common.page.PageResult;
 import com.seii.legal.common.result.AppResult;
 import com.seii.legal.data.entity.Account;
 import com.seii.legal.data.entity.AnnotationTask;
+import com.seii.legal.data.entity.Document;
 import com.seii.legal.data.entity.Submission;
 import com.seii.legal.data.entity.TaskAssignment;
 import com.seii.legal.data.entity.TaskChangeLog;
@@ -18,12 +18,14 @@ import com.seii.legal.data.entity.TaskRound;
 import com.seii.legal.data.entity.TaskWorkflow;
 import com.seii.legal.data.repository.AccountRepository;
 import com.seii.legal.data.repository.AnnotationRepository;
+import com.seii.legal.data.repository.DocumentRepository;
 import com.seii.legal.data.repository.GuideRepository;
 import com.seii.legal.data.repository.TaskRepository;
 import com.seii.legal.function.dto.task.AnnotatorProgress;
 import com.seii.legal.function.dto.task.CreateTaskCommand;
 import com.seii.legal.function.dto.task.ReopenTaskCommand;
 import com.seii.legal.function.dto.task.TaskDetailView;
+import com.seii.legal.function.dto.task.TaskDocumentView;
 import com.seii.legal.function.dto.task.TaskIdView;
 import com.seii.legal.function.dto.task.TaskListItem;
 import com.seii.legal.function.dto.task.TaskListView;
@@ -32,6 +34,7 @@ import com.seii.legal.function.dto.task.UpdateTaskCommand;
 import com.seii.legal.function.dto.task.WithdrawTaskCommand;
 import com.seii.legal.function.support.AllowedActionResolver;
 import com.seii.legal.function.support.AuthActionTemplate;
+import com.seii.legal.function.support.RoundPolicy;
 import com.seii.legal.function.support.TaskDocumentAdapter;
 import com.seii.legal.function.support.TaskQueryDispatcher;
 import com.seii.legal.rule.identity.IdentityRule;
@@ -41,10 +44,10 @@ import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Optional;
 import java.util.Set;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -54,7 +57,6 @@ public class TaskAppService {
 
     private static final DateTimeFormatter TIME_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
     private static final String TASK_REFERENCE = "TASK";
-    private static final String ROUND_OPEN = "OPEN";
     private static final String ONLY_MANAGER = "只有任务管理者可以执行该操作";
     private static final String TASK_MISSING = "任务不存在";
     private static final String NO_ACCESS = "无权查看该任务";
@@ -63,6 +65,7 @@ public class TaskAppService {
     private static final String NO_ROLE = "账号没有该身份";
     private static final String SUBMITTED = "已提交";
     private static final String NOT_SUBMITTED = "未提交";
+    private static final String NO_ROUND = "无轮次";
     private static final String DEADLINE_PAST = "截止时间不能早于当前时间";
     private static final String DEADLINE_MISSING = "缺少：截止时间";
     private static final String NAME_MISSING = "任务名称不能为空";
@@ -83,12 +86,16 @@ public class TaskAppService {
     private final TaskRule taskRule;
     private final TaskDocumentAdapter documentAdapter;
     private final TaskQueryDispatcher queryDispatcher;
+    private final DocumentRepository documentRepository;
+    private final RoundPolicy roundPolicy;
+    private final TaskLifecycleService lifecycle;
 
     public TaskAppService(AuthActionTemplate authTemplate, AccountRepository accountRepository,
                           IdentityRule identityRule, TaskRepository taskRepository,
                           AnnotationRepository annotationRepository, GuideRepository guideRepository,
                           TaskRule taskRule, TaskDocumentAdapter documentAdapter,
-                          TaskQueryDispatcher queryDispatcher) {
+                          TaskQueryDispatcher queryDispatcher, DocumentRepository documentRepository,
+                          RoundPolicy roundPolicy, TaskLifecycleService lifecycle) {
         this.authTemplate = authTemplate;
         this.accountRepository = accountRepository;
         this.identityRule = identityRule;
@@ -98,6 +105,9 @@ public class TaskAppService {
         this.taskRule = taskRule;
         this.documentAdapter = documentAdapter;
         this.queryDispatcher = queryDispatcher;
+        this.documentRepository = documentRepository;
+        this.roundPolicy = roundPolicy;
+        this.lifecycle = lifecycle;
     }
 
     @Transactional
@@ -151,12 +161,7 @@ public class TaskAppService {
                     taskRepository.saveAssignment(taskId, annotatorIds, command.arbiterId(), now);
                     guideRepository.saveReference(TASK_REFERENCE, taskId, command.guideVersion());
                     // 每篇文书各自开启首轮，多文书任务互不阻塞。
-                    RoundType firstRound = workflow.cuttingRequired()
-                            ? RoundType.CUTTING : RoundType.STRUCTURED;
-                    for (String documentId : documentIds) {
-                        taskRepository.saveRound(new TaskRound(null, taskId, documentId,
-                                firstRound, 1, ROUND_OPEN, now, null));
-                    }
+                    lifecycle.ensureRounds(taskId, documentIds, workflow);
                     return AppResult.ok(new TaskIdView(taskId),
                             ACTIONS.resolve(status, IdentityType.TASK_MANAGER));
                 });
@@ -189,6 +194,12 @@ public class TaskAppService {
                             ? taskRule.publishStatus(task.workflow()) : next;
                     taskRepository.updateStatus(taskId, target, ctx.user().accountId(),
                             LocalDateTime.now());
+                    // 撤回后再发布必须开新轮，旧提交只作为只读历史；草稿发布只补建缺失的首轮。
+                    if (task.status() == TaskStatus.WITHDRAWN) {
+                        lifecycle.openNextRounds(task);
+                    } else {
+                        lifecycle.ensureRounds(taskId, task.documentIds(), task.workflow());
+                    }
                     return AppResult.ok(null, ACTIONS.resolve(target, IdentityType.TASK_MANAGER));
                 });
     }
@@ -261,7 +272,7 @@ public class TaskAppService {
                     if (task.status() == TaskStatus.DRAFT
                             && (!Objects.equals(documentIds, task.documentIds())
                             || workflow.cuttingRequired() != task.workflow().cuttingRequired())) {
-                        syncRounds(taskId, task.documentIds(), documentIds, workflow, now);
+                        lifecycle.syncDraftRounds(taskId, task.documentIds(), documentIds, workflow);
                     }
                     if (command.annotatorIds() != null || command.arbiterId() != null
                             || command.removeAnnotatorIds() != null
@@ -305,6 +316,8 @@ public class TaskAppService {
                     LocalDateTime now = LocalDateTime.now();
                     taskRepository.update(taskId, changes, ctx.user().accountId(), now);
                     taskRepository.updateStatus(taskId, next, ctx.user().accountId(), now);
+                    // 暂停当前轮：关闭 open 轮，保留历史提交只读，重新发布时再开新轮。
+                    lifecycle.closeAllRounds(task);
                     return AppResult.ok(null, ACTIONS.resolve(next, IdentityType.TASK_MANAGER));
                 });
     }
@@ -320,13 +333,30 @@ public class TaskAppService {
                     if (!ctx.account().accountId().equals(task.publisherId())) {
                         return AppResult.fail(ONLY_MANAGER);
                     }
-                    // 仅草稿允许删除/作废，避免破坏已发布任务及其轮次。
-                    if (task.status() != TaskStatus.DRAFT) {
-                        return AppResult.fail("只有草稿任务可以删除");
+                    // 仅未生效任务允许删除：草稿或已撤回，避免破坏已发布/已确认任务的历史数据。
+                    if (task.status() != TaskStatus.DRAFT && task.status() != TaskStatus.WITHDRAWN) {
+                        return AppResult.fail("只有草稿或已撤回任务可以删除");
+                    }
+                    // 已产生提交的撤回任务保留历史数据（提交记录外键指向轮次），不能物理删除。
+                    if (task.status() == TaskStatus.WITHDRAWN && hasSubmissions(task)) {
+                        return AppResult.fail("该任务已有提交记录，不能删除；可保留只读历史或重新发布");
                     }
                     taskRepository.delete(taskId);
                     return AppResult.ok(null, List.of());
                 });
+    }
+
+    private boolean hasSubmissions(AnnotationTask task) {
+        for (String documentId : safeList(task.documentIds())) {
+            for (TaskRound round : taskRepository.findRounds(task.taskId(), documentId)) {
+                List<Submission> submissions = annotationRepository.findSubmissionsByRound(
+                        round.roundId(), null);
+                if (submissions != null && !submissions.isEmpty()) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     @Transactional
@@ -343,32 +373,21 @@ public class TaskAppService {
                     if (task.status() == TaskStatus.CONFIRMED) {
                         return AppResult.fail(CONFIRMED);
                     }
+                    String documentId = command != null ? command.documentId() : null;
+                    if (documentId != null && !documentId.isBlank()
+                            && !safeList(task.documentIds()).contains(documentId)) {
+                        return AppResult.fail("文书不属于该任务");
+                    }
                     TaskStatus next = taskRule.nextStatus(
                             task.status(), TaskRule.TaskAction.REOPEN);
                     if (next == null) {
                         return AppResult.fail("当前状态不能重开");
                     }
-                    List<String> documentIds = safeList(task.documentIds());
-                    LocalDateTime now = LocalDateTime.now();
-                    // 每篇文书各自重开新一轮，轮次序号按文书独立递增。
-                    for (String documentId : documentIds) {
-                        TaskRound oldRound = selectRound(taskId, documentId,
-                                command != null ? command.round() : null);
-                        int sequence = 1;
-                        RoundType type = task.workflow() != null
-                                && !task.workflow().cuttingRequired()
-                                ? RoundType.STRUCTURED : RoundType.CUTTING;
-                        if (oldRound != null) {
-                            if (oldRound.closedAt() == null) {
-                                taskRepository.closeRound(oldRound.roundId(), now);
-                            }
-                            sequence = oldRound.sequence() + 1;
-                            type = oldRound.type();
-                        }
-                        taskRepository.saveRound(new TaskRound(null, taskId, documentId, type,
-                                sequence, ROUND_OPEN, now, null));
-                    }
-                    taskRepository.updateStatus(taskId, next, ctx.user().accountId(), now);
+                    // 只轮转目标文书，其他文书的当前轮不受影响。
+                    lifecycle.reopen(task, documentId,
+                            command != null ? command.round() : null);
+                    taskRepository.updateStatus(taskId, next, ctx.user().accountId(),
+                            LocalDateTime.now());
                     return AppResult.ok(null, ACTIONS.resolve(next, IdentityType.TASK_MANAGER));
                 });
     }
@@ -400,7 +419,7 @@ public class TaskAppService {
             List<TaskListItem> items = result.records().stream()
                     .filter(task -> identity != IdentityType.ANNOTATOR
                             || task.status() != TaskStatus.DRAFT)
-                    .map(this::toListItem)
+                    .map(task -> toListItem(task, identity, user.accountId()))
                     .toList();
             return AppResult.ok(new TaskListView(items, result.total(), result.page(), result.size()));
         });
@@ -423,13 +442,18 @@ public class TaskAppService {
                     ? assignment.arbiterId() : task.arbiterId());
             String publisher = accountRepository.findById(task.publisherId())
                     .map(Account::name).orElse(task.publisherId());
+            TaskRound currentRound = currentRoundOf(task);
             TaskDetailView view = new TaskDetailView(task.taskId(), task.name(),
                     task.description(), formatTime(task.deadline()), task.guideVersion(),
                     documentAdapter.toDocumentId(task.documentIds()),
                     task.documentIds() == null ? List.of() : task.documentIds(),
                     annotators, arbiter,
                     task.status(), publisher, formatTime(task.publishedAt()),
-                    task.withdrawReason(), task.annotatorIds(), task.workflow());
+                    task.withdrawReason(), task.annotatorIds(), task.workflow(),
+                    taskDocuments(task),
+                    currentRound == null ? null : currentRound.type(),
+                    currentRound == null ? null : currentRound.sequence(),
+                    currentRound == null ? null : currentRound.roundId());
             return AppResult.ok(view, ACTIONS.resolve(task.status(), ctx.user().identity()));
         });
     }
@@ -449,68 +473,92 @@ public class TaskAppService {
                 return AppResult.fail(NO_ACCESS);
             }
             TaskAssignment assignment = taskRepository.findAssignment(taskId).orElse(null);
-            List<String> annotatorIds = assignment != null
-                    ? assignment.annotatorIds() : task.annotatorIds();
-            if (annotatorIds == null) {
-                annotatorIds = List.of();
-            }
-            List<Submission> submissions = progressRounds(task).stream()
+            List<String> annotatorIds = distinct(assignment != null
+                    ? assignment.annotatorIds() : task.annotatorIds());
+            List<TaskRound> rounds = roundPolicy.currentRounds(taskRepository, task);
+            List<Submission> submissions = rounds.stream()
                     .flatMap(round -> annotationRepository.findSubmissionsByRound(
                             round.roundId(), null).stream())
                     .toList();
-            Map<String, Submission> latest = latestSubmissions(submissions);
-            TaskProgress progress = taskRepository.findProgress(taskId);
-            if (progress == null) {
-                int due = annotatorIds.size();
-                int submittedCount = latest.size();
-                progress = new TaskProgress(due, submittedCount,
-                        Math.max(0, due - submittedCount), 0, 0, 0.0);
+            Map<String, Map<String, Submission>> byRound = latestByRound(submissions);
+
+            // 统计单位为“文书 × 标注员”：多文书任务不会把同一标注员重复计成多人。
+            int documentCount = rounds.isEmpty()
+                    ? Math.max(1, safeList(task.documentIds()).size()) : rounds.size();
+            int annotatorCount = annotatorIds.size();
+            int due = documentCount * annotatorCount;
+            int submissionCount = 0;
+            int confirmedDocumentCount = 0;
+            Map<String, Submission> annotatorLatest = new HashMap<>();
+            Map<String, Integer> annotatorSubmittedDocs = new HashMap<>();
+            for (TaskRound round : rounds) {
+                Map<String, Submission> perRound = byRound.getOrDefault(round.roundId(), Map.of());
+                boolean allSubmitted = true;
+                for (String annotatorId : annotatorIds) {
+                    Submission submission = perRound.get(annotatorId);
+                    if (submission == null || !RoundPolicy.active(submission)) {
+                        allSubmitted = false;
+                        continue;
+                    }
+                    submissionCount++;
+                    annotatorSubmittedDocs.merge(annotatorId, 1, Integer::sum);
+                    Submission existing = annotatorLatest.get(annotatorId);
+                    if (existing == null || isAfter(submission.submittedAt(), existing.submittedAt())) {
+                        annotatorLatest.put(annotatorId, submission);
+                    }
+                }
+                if (allSubmitted && !annotatorIds.isEmpty()) {
+                    confirmedDocumentCount++;
+                }
             }
+
             List<AnnotatorProgress> annotators = new ArrayList<>();
             for (String annotatorId : annotatorIds) {
                 String name = accountRepository.findById(annotatorId)
                         .map(Account::name).orElse(annotatorId);
-                Submission submission = latest.get(annotatorId);
+                Submission submission = annotatorLatest.get(annotatorId);
+                boolean submittedAll = submission != null
+                        && annotatorSubmittedDocs.getOrDefault(annotatorId, 0) >= documentCount;
                 String submittedAt = submission != null
                         ? formatTime(submission.submittedAt()) : null;
                 annotators.add(new AnnotatorProgress(annotatorId, name,
                         submittedAt != null ? submittedAt : "",
-                        submission != null ? SUBMITTED : NOT_SUBMITTED));
+                        submittedAll ? SUBMITTED : NOT_SUBMITTED));
             }
+
+            TaskProgress progress = taskRepository.findProgress(taskId);
+            int adjudicated = progress != null ? progress.conflictCount() : 0;
+            int confirmed = progress != null ? progress.confirmedCount() : 0;
             // conflictCount 历史语义为已裁定冲突数；未裁定数由冲突组减去已裁定数得到。
-            int adjudicated = progress.conflictCount();
-            int pending = Math.max(0, countConflictingRounds(submissions) - adjudicated);
-            TaskProgressView view = new TaskProgressView(progress.expectedCount(),
-                    progress.submittedCount(), progress.unsubmittedCount(),
-                    adjudicated, progress.confirmedCount(), annotators, adjudicated, pending);
+            int conflicts = countConflictingRounds(submissions);
+            int pending = Math.max(0, conflicts - adjudicated);
+            TaskRound currentRound = rounds.isEmpty() ? null : rounds.get(0);
+            TaskProgressView view = new TaskProgressView(
+                    due, submissionCount, Math.max(0, due - submissionCount),
+                    adjudicated, confirmed, annotators, adjudicated, pending,
+                    annotatorCount, documentCount, submissionCount, confirmedDocumentCount,
+                    currentRound == null ? null : currentRound.type(),
+                    currentRound == null ? null : currentRound.sequence(),
+                    taskDocuments(task), task.status());
             return AppResult.ok(view, ACTIONS.resolve(task.status(), ctx.user().identity()));
         });
     }
 
-    private List<TaskRound> progressRounds(AnnotationTask task) {
-        List<TaskRound> selected = new ArrayList<>();
-        for (String documentId : safeList(task.documentIds())) {
-            TaskRound chosen = null;
-            for (RoundType type : roundOrder(task.status())) {
-                Optional<TaskRound> open = taskRepository.findCurrentRound(
-                        task.taskId(), documentId, type);
-                if (open.isPresent()) {
-                    chosen = open.get();
-                    break;
-                }
+    private Map<String, Map<String, Submission>> latestByRound(List<Submission> submissions) {
+        Map<String, Map<String, Submission>> result = new HashMap<>();
+        for (Submission submission : submissions) {
+            if (submission == null || submission.roundId() == null
+                    || submission.annotatorId() == null) {
+                continue;
             }
-            if (chosen == null) {
-                for (TaskRound item : taskRepository.findRounds(task.taskId(), documentId)) {
-                    if (chosen == null || item.sequence() > chosen.sequence()) {
-                        chosen = item;
-                    }
-                }
-            }
-            if (chosen != null) {
-                selected.add(chosen);
+            Map<String, Submission> perRound = result.computeIfAbsent(
+                    submission.roundId(), key -> new HashMap<>());
+            Submission existing = perRound.get(submission.annotatorId());
+            if (existing == null || isAfter(submission.submittedAt(), existing.submittedAt())) {
+                perRound.put(submission.annotatorId(), submission);
             }
         }
-        return selected;
+        return result;
     }
 
     /** 统计提交内容不一致的轮次数，用于推导未裁定冲突数。 */
@@ -521,8 +569,8 @@ public class TaskAppService {
                     || submission.annotatorId() == null) {
                 continue;
             }
-            if (submission.status() != SubmissionStatus.SUBMITTED
-                    && submission.status() != SubmissionStatus.LOCKED) {
+            if (submission.status() != com.seii.legal.common.enums.SubmissionStatus.SUBMITTED
+                    && submission.status() != com.seii.legal.common.enums.SubmissionStatus.LOCKED) {
                 continue;
             }
             String key = submission.roundId() + "|" + submission.annotatorId();
@@ -533,7 +581,7 @@ public class TaskAppService {
         }
         Map<String, Set<String>> contentsByRound = new HashMap<>();
         for (Submission submission : latest.values()) {
-            contentsByRound.computeIfAbsent(submission.roundId(), key -> new java.util.HashSet<>())
+            contentsByRound.computeIfAbsent(submission.roundId(), key -> new HashSet<>())
                     .add(String.valueOf(submission.content()));
         }
         int conflicts = 0;
@@ -543,82 +591,6 @@ public class TaskAppService {
             }
         }
         return conflicts;
-    }
-
-    private static List<RoundType> roundOrder(TaskStatus status) {
-        if (status != null
-                && (status == TaskStatus.CUTTING_CONFIRMED
-                || status == TaskStatus.STRUCTURED_PENDING
-                || status == TaskStatus.CONFIRMED)) {
-            return List.of(RoundType.STRUCTURED, RoundType.CUTTING);
-        }
-        return List.of(RoundType.CUTTING, RoundType.STRUCTURED);
-    }
-
-    private TaskRound selectRound(String taskId, String documentId, Integer round) {
-        List<TaskRound> rounds = taskRepository.findRounds(taskId, documentId);
-        if (round != null) {
-            for (TaskRound item : rounds) {
-                if (item.sequence() == round) {
-                    return item;
-                }
-            }
-        }
-        TaskRound current = null;
-        for (TaskRound item : rounds) {
-            if (current == null || item.sequence() > current.sequence()) {
-                current = item;
-            }
-        }
-        return current;
-    }
-
-    /** 草稿调整文书或切分要求后，保证每篇文书都有与流程配置一致的首轮。 */
-    private void syncRounds(String taskId, List<String> previousDocumentIds,
-                            List<String> documentIds, TaskWorkflow workflow, LocalDateTime now) {
-        RoundType expected = workflow.cuttingRequired() ? RoundType.CUTTING : RoundType.STRUCTURED;
-        // 移除的文书关闭其未关闭轮次。
-        for (String removed : safeList(previousDocumentIds)) {
-            if (documentIds.contains(removed)) {
-                continue;
-            }
-            for (TaskRound round : taskRepository.findRounds(taskId, removed)) {
-                if (round.closedAt() == null) {
-                    taskRepository.closeRound(round.roundId(), now);
-                }
-            }
-        }
-        for (String documentId : documentIds) {
-            List<TaskRound> rounds = taskRepository.findRounds(taskId, documentId);
-            boolean openExpected = rounds.stream()
-                    .anyMatch(round -> round.type() == expected && round.closedAt() == null);
-            if (openExpected) {
-                continue;
-            }
-            int sequence = rounds.stream()
-                    .filter(round -> round.type() == expected)
-                    .mapToInt(TaskRound::sequence)
-                    .max()
-                    .orElse(0) + 1;
-            for (TaskRound round : rounds) {
-                if (round.closedAt() == null) {
-                    taskRepository.closeRound(round.roundId(), now);
-                }
-            }
-            taskRepository.saveRound(new TaskRound(null, taskId, documentId, expected,
-                    sequence, ROUND_OPEN, now, null));
-        }
-    }
-
-    private Map<String, Submission> latestSubmissions(List<Submission> submissions) {
-        Map<String, Submission> latest = new HashMap<>();
-        for (Submission submission : submissions) {
-            Submission existing = latest.get(submission.annotatorId());
-            if (existing == null || isAfter(submission.submittedAt(), existing.submittedAt())) {
-                latest.put(submission.annotatorId(), submission);
-            }
-        }
-        return latest;
     }
 
     private static boolean isAfter(LocalDateTime left, LocalDateTime right) {
@@ -641,12 +613,66 @@ public class TaskAppService {
         return account.accountId().equals(task.arbiterId());
     }
 
-    private TaskListItem toListItem(AnnotationTask task) {
+    private TaskListItem toListItem(AnnotationTask task, IdentityType identity, String accountId) {
+        TaskRound currentRound = currentRoundOf(task);
+        MySubmission mySubmission = identity == IdentityType.ANNOTATOR
+                ? mySubmission(task, accountId) : MySubmission.none();
         return new TaskListItem(task.taskId(), task.name(), task.guideVersion(),
                 formatTime(task.deadline()), task.status(), task.system() == SystemType.TEACHING,
                 displayNames(task.annotatorIds()), displayName(task.arbiterId()),
                 documentAdapter.toDocumentId(task.documentIds()), task.annotatorIds(),
-                task.workflow());
+                task.workflow(),
+                currentRound == null ? null : currentRound.type(),
+                currentRound == null ? null : currentRound.sequence(),
+                currentRound == null ? null : currentRound.roundId(),
+                mySubmission.status(), mySubmission.submittedAt() == null
+                        ? null : formatTime(mySubmission.submittedAt()),
+                taskDocuments(task));
+    }
+
+    private TaskRound currentRoundOf(AnnotationTask task) {
+        List<TaskRound> rounds = roundPolicy.currentRounds(taskRepository, task);
+        return rounds.isEmpty() ? null : rounds.get(0);
+    }
+
+    /**
+     * 我的提交状态按当前轮次统计：所有文书当前轮都已提交才算“已提交”，
+     * 任一文书缺提交即为“未提交”；没有可提交轮次时为“无轮次”。
+     */
+    private MySubmission mySubmission(AnnotationTask task, String accountId) {
+        List<TaskRound> rounds = roundPolicy.currentRounds(taskRepository, task);
+        if (rounds.isEmpty()) {
+            return new MySubmission(NO_ROUND, null);
+        }
+        boolean allSubmitted = true;
+        LocalDateTime latest = null;
+        for (TaskRound round : rounds) {
+            Submission mine = annotationRepository.findSubmissionsByRound(round.roundId(), accountId)
+                    .stream()
+                    .filter(RoundPolicy::active)
+                    .max((left, right) -> isAfter(left.submittedAt(), right.submittedAt())
+                            ? 1 : (isAfter(right.submittedAt(), left.submittedAt()) ? -1 : 0))
+                    .orElse(null);
+            if (mine == null) {
+                allSubmitted = false;
+                continue;
+            }
+            if (isAfter(mine.submittedAt(), latest)) {
+                latest = mine.submittedAt();
+            }
+        }
+        return new MySubmission(allSubmitted ? SUBMITTED : NOT_SUBMITTED, latest);
+    }
+
+    private List<TaskDocumentView> taskDocuments(AnnotationTask task) {
+        List<TaskDocumentView> documents = new ArrayList<>();
+        for (String documentId : safeList(task.documentIds())) {
+            Document document = documentRepository.findById(documentId).orElse(null);
+            documents.add(new TaskDocumentView(documentId,
+                    document != null && document.title() != null ? document.title() : documentId,
+                    document != null ? document.caseNo() : null));
+        }
+        return documents;
     }
 
     private List<String> displayNames(List<String> accountIds) {
@@ -686,11 +712,27 @@ public class TaskAppService {
         return values != null ? values : List.of();
     }
 
+    private static List<String> distinct(List<String> values) {
+        if (values == null) {
+            return List.of();
+        }
+        return values.stream()
+                .filter(value -> value != null && !value.isBlank())
+                .distinct()
+                .toList();
+    }
+
     private static int normalizePage(int page) {
         return page > 0 ? page : 1;
     }
 
     private static int normalizeSize(int size) {
         return size > 0 ? size : 20;
+    }
+
+    private record MySubmission(String status, LocalDateTime submittedAt) {
+        static MySubmission none() {
+            return new MySubmission(null, null);
+        }
     }
 }

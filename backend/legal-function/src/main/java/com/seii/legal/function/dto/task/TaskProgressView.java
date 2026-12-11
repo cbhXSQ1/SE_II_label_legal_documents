@@ -1,13 +1,16 @@
 package com.seii.legal.function.dto.task;
 
+import com.seii.legal.common.enums.RoundType;
+import com.seii.legal.common.enums.TaskStatus;
 import java.util.List;
 
 /**
  * 任务进度视图。
  *
- * <p>{@code conflictCount} 表示已裁定冲突数（历史字段，保持兼容），
- * {@code adjudicatedConflicts}/{@code pendingConflicts} 使用“已裁定/未裁定”语义，
- * 避免把已裁定数继续当作待裁定数展示。</p>
+ * <p>统计单位明确为“文书 × 标注员”：多文书任务下，每篇文书的每位标注员各计一份，
+ * 不会把多篇文书的提交重复计成人数。旧字段 {@code due/submitted/unsubmitted/conflictCount/
+ * confirmedCount} 保留以兼容旧页面，含义与新的 pair 统计保持一致。
+ * {@code confirmedDocumentCount} 表示当前轮所有标注员都已提交的文书数。</p>
  */
 public record TaskProgressView(
         int due,
@@ -17,11 +20,19 @@ public record TaskProgressView(
         int confirmedCount,
         List<AnnotatorProgress> annotators,
         int adjudicatedConflicts,
-        int pendingConflicts
+        int pendingConflicts,
+        int annotatorCount,
+        int documentCount,
+        int submissionCount,
+        int confirmedDocumentCount,
+        RoundType currentRoundType,
+        Integer currentRoundSequence,
+        List<TaskDocumentView> documents,
+        TaskStatus status
 ) {
     public TaskProgressView(int due, int submitted, int unsubmitted, int conflictCount,
                             int confirmedCount, List<AnnotatorProgress> annotators) {
         this(due, submitted, unsubmitted, conflictCount, confirmedCount, annotators,
-                conflictCount, 0);
+                conflictCount, 0, due, 1, submitted, 0, null, null, List.of(), null);
     }
 }

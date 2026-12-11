@@ -65,6 +65,7 @@ public class ExportAppService {
     private final DocumentRepository documentRepository;
     private final GuideRepository guideRepository;
     private final ExportRule exportRule;
+    private final TaskLifecycleService taskLifecycle;
 
     public ExportAppService(
             SessionRepository sessionRepository,
@@ -77,7 +78,8 @@ public class ExportAppService {
             AnnotationRepository annotationRepository,
             DocumentRepository documentRepository,
             GuideRepository guideRepository,
-            ExportRule exportRule) {
+            ExportRule exportRule,
+            TaskLifecycleService taskLifecycle) {
         this.sessionRepository = sessionRepository;
         this.accountRepository = accountRepository;
         this.identityRule = identityRule;
@@ -89,6 +91,7 @@ public class ExportAppService {
         this.documentRepository = documentRepository;
         this.guideRepository = guideRepository;
         this.exportRule = exportRule;
+        this.taskLifecycle = taskLifecycle;
     }
 
     @Transactional(readOnly = true)
@@ -270,7 +273,7 @@ public class ExportAppService {
         AnnotationTask draft = new AnnotationTask(
                 null,
                 SystemType.ANNOTATION,
-                preview.taskName(),
+                importTaskName(preview.taskName()),
                 importDescription(preview),
                 now.plusDays(7),
                 guideVersion,
@@ -283,8 +286,16 @@ public class ExportAppService {
                 null,
                 null);
         String taskId = taskRepository.save(draft);
+        // 导入的草稿同样进入统一轮次模型，发布后可直接标注。
+        taskLifecycle.ensureRounds(taskId, documentIds, draft.workflow());
         exportRepository.bindImportFingerprint(fingerprint, taskId);
         return AppResult.ok(new ImportResult(taskId, preview), List.of("修改任务", "发布任务"));
+    }
+
+    /** 导入任务默认加“（导入）”后缀，避免与源任务同名难以区分。 */
+    private String importTaskName(String taskName) {
+        String name = blank(taskName) ? "导入任务" : taskName.trim();
+        return name.endsWith("（导入）") ? name : name + "（导入）";
     }
 
     /**
