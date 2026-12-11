@@ -11,8 +11,26 @@ import javax.crypto.spec.PBEKeySpec;
 public final class AccountPasswords {
     private static final String PREFIX = "pbkdf2-sha256$600000$";
     private static final SecureRandom RANDOM = new SecureRandom();
+    private static final String DUMMY = createDummyHash();
 
     private AccountPasswords() {}
+
+    /**
+     * 恒时失败用的假哈希：账号不存在时仍执行一次等价 PBKDF2，
+     * 避免通过登录耗时枚举账号是否存在。
+     */
+    public static String dummyHash() {
+        return DUMMY;
+    }
+
+    private static String createDummyHash() {
+        byte[] salt = new byte[16];
+        RANDOM.nextBytes(salt);
+        byte[] verifier = new byte[32];
+        RANDOM.nextBytes(verifier);
+        var base64 = Base64.getEncoder();
+        return PREFIX + base64.encodeToString(salt) + "$" + base64.encodeToString(verifier);
+    }
 
     public static String encode(String password) {
         if (password == null) return null;

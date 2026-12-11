@@ -1160,7 +1160,9 @@ class AdjudicationAppServiceTest {
     void reviewDiagramSavesReview() {
         login("u-arb", IdentityType.ARBITER);
         task("t1", "u-arb", TaskStatus.STRUCTURED_PENDING, "d1");
+        round("r1", "t1", "d1", RoundType.STRUCTURED);
         annotations.diagrams.put("dg1", new Diagram("dg1", "rel1", List.of("P1"), List.of("P1->n1"), "{}", 1, null, "u", NOW));
+        annotations.diagramRounds.put("dg1", "r1");
 
         AppResult<Void> result = service.reviewDiagram("cred",
                 new DiagramReviewCommand("t1", "d1", "dg1", true, List.of()));
@@ -1171,6 +1173,43 @@ class AdjudicationAppServiceTest {
         assertEquals("通过", review.result());
         assertEquals("u-arb", review.reviewerId());
         assertEquals(1, diagramRule.checkCalls);
+    }
+
+    @Test
+    void reviewDiagramRejectsDiagramFromAnotherDocumentOrRound() {
+        login("u-arb", IdentityType.ARBITER);
+        task("t1", "u-arb", TaskStatus.STRUCTURED_PENDING, "d1");
+        round("r1", "t1", "d1", RoundType.STRUCTURED);
+        round("r2", "t1", "d2", RoundType.STRUCTURED);
+        annotations.diagrams.put("dg-other-doc",
+                new Diagram("dg-other-doc", "rel2", List.of("P1"), List.of("P1->n1"), "{}", 1, null, "u", NOW));
+        annotations.diagramRounds.put("dg-other-doc", "r2");
+
+        AppResult<Void> result = service.reviewDiagram("cred",
+                new DiagramReviewCommand("t1", "d1", "dg-other-doc", true, List.of()));
+
+        assertFalse(result.success());
+        assertEquals("图示不属于当前任务或文书，无法审查", result.message());
+        assertNull(adjudications.lastReview);
+    }
+
+    @Test
+    void reviewDiagramRejectsDiagramFromAnotherTask() {
+        login("u-arb", IdentityType.ARBITER);
+        task("t1", "u-arb", TaskStatus.STRUCTURED_PENDING, "d1");
+        round("r1", "t1", "d1", RoundType.STRUCTURED);
+        task("t2", "u-arb", TaskStatus.STRUCTURED_PENDING, "d9");
+        round("r9", "t2", "d9", RoundType.STRUCTURED);
+        annotations.diagrams.put("dg-foreign",
+                new Diagram("dg-foreign", "rel9", List.of("P1"), List.of("P1->n1"), "{}", 1, null, "u", NOW));
+        annotations.diagramRounds.put("dg-foreign", "r9");
+
+        AppResult<Void> result = service.reviewDiagram("cred",
+                new DiagramReviewCommand("t1", "d1", "dg-foreign", true, List.of()));
+
+        assertFalse(result.success());
+        assertEquals("图示不属于当前任务或文书，无法审查", result.message());
+        assertNull(adjudications.lastReview);
     }
 
     @Test
@@ -1204,7 +1243,9 @@ class AdjudicationAppServiceTest {
     void reviewDiagramRejectsPassedWhenConsistencyFails() {
         login("u-arb", IdentityType.ARBITER);
         task("t1", "u-arb", TaskStatus.STRUCTURED_PENDING, "d1");
+        round("r1", "t1", "d1", RoundType.STRUCTURED);
         annotations.diagrams.put("dg1", new Diagram("dg1", "rel1", List.of("P1"), List.of("P1->n1"), "{}", 1, null, "u", NOW));
+        annotations.diagramRounds.put("dg1", "r1");
         diagramRule.consistency = List.of("符号错误");
 
         AppResult<Void> result = service.reviewDiagram("cred",
@@ -2258,6 +2299,7 @@ class AdjudicationAppServiceTest {
         private Optional<String> latestRelationVersion = Optional.empty();
         private Optional<Diagram> diagramByRelationVersion = Optional.empty();
         private final Map<String, Diagram> diagrams = new HashMap<>();
+        private final Map<String, String> diagramRounds = new HashMap<>();
         private final Map<String, List<Relation>> relationsByVersion = new HashMap<>();
         private String lastSubmissionRoundId;
 
@@ -2370,6 +2412,16 @@ class AdjudicationAppServiceTest {
                 return diagramByRelationVersion;
             }
             return diagrams.values().stream().findFirst();
+        }
+
+        @Override
+        public Optional<Diagram> findDiagramInRound(String diagramId, String roundId) {
+            Diagram diagram = diagrams.get(diagramId);
+            if (diagram == null) {
+                return Optional.empty();
+            }
+            return roundId.equals(diagramRounds.get(diagramId))
+                    ? Optional.of(diagram) : Optional.empty();
         }
 
         @Override

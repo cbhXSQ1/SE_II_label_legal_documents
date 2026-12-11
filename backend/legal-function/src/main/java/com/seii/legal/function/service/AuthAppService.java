@@ -62,7 +62,11 @@ public class AuthAppService {
             return AppResult.fail("账号或密码错误");
         }
         Account account = accountRepository.findByAccount(command.account()).orElse(null);
-        if (account == null || !AccountPasswords.matches(account.password(), command.password())) {
+        // 账号不存在时也对假哈希做一次等价校验，保持与“密码错误”近似恒时；
+        // 外部错误文案与状态不变，避免泄露账号是否存在。
+        String storedPassword = account == null ? AccountPasswords.dummyHash() : account.password();
+        boolean passwordMatched = AccountPasswords.matches(storedPassword, command.password());
+        if (account == null || !passwordMatched) {
             return AppResult.fail("账号或密码错误");
         }
         if (!identityRule.isEnabled(account)) {

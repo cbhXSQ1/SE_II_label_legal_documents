@@ -341,6 +341,17 @@ public class JdbcAnnotationRepository implements AnnotationRepository {
     }
 
     @Override
+    public Optional<Diagram> findDiagramInRound(String diagramId, String roundId) {
+        return jdbc.query("""
+                SELECT d.* FROM annotation_diagram d
+                JOIN relation_version rv ON rv.version_id = d.relation_version_id
+                JOIN element_version ev ON ev.version_id = rv.element_version_id
+                JOIN cut_version cv ON cv.version_id = ev.cut_version_id
+                WHERE d.diagram_id = ? AND cv.round_id = ?
+                """, DIAGRAM, diagramId, roundId).stream().findFirst();
+    }
+
+    @Override
     public Optional<String> findElementVersionByRelationVersion(String relationVersionId) {
         return jdbc.queryForList("""
                 SELECT element_version_id FROM relation_version WHERE version_id = ?

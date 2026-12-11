@@ -45,6 +45,9 @@ public interface AnnotationRepository {
     /** 当前轮次最新持久化图示；annotatorId 为空时取该轮最新一张。 */
     Optional<Diagram> findDiagramByRound(String roundId, String annotatorId);
 
+    /** 指定轮次内的持久化图示；用于校验审查目标图示的归属，跨轮次/跨文书返回空。 */
+    Optional<Diagram> findDiagramInRound(String diagramId, String roundId);
+
     /** 关系版本所属的要素版本，用于从图示反查版本链。 */
     Optional<String> findElementVersionByRelationVersion(String relationVersionId);
 

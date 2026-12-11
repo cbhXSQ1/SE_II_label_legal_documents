@@ -7,6 +7,7 @@ import com.seii.legal.common.enums.LoginUser;
 import com.seii.legal.common.enums.SystemType;
 import com.seii.legal.common.page.PageResult;
 import com.seii.legal.common.result.AppResult;
+import com.seii.legal.common.security.AccountPasswords;
 import com.seii.legal.data.entity.Account;
 import com.seii.legal.data.entity.AccountApplication;
 import com.seii.legal.data.entity.AccountChangeLog;
@@ -72,6 +73,39 @@ class AuthAppServiceTest {
         assertFalse(result.success());
         assertEquals("账号或密码错误", result.message());
         assertTrue(sessions.saved.isEmpty());
+    }
+
+    @Test
+    void loginUsesSamePasswordVerificationForUnknownAccount() {
+        String verifier = AccountPasswords.encode("secret");
+        FakeAccountRepository encodedAccounts = new FakeAccountRepository(account(
+                "u1", "alice", verifier, AccountStatus.ENABLED,
+                List.of(new Role("ANNOTATOR", "标注员", SystemType.ANNOTATION))));
+        AuthAppService timingService = new AuthAppService(
+                sessions, encodedAccounts, applications, identities);
+
+        long existingStart = System.nanoTime();
+        AppResult<SessionView> wrongPassword = timingService.login(
+                new LoginCommand("alice", "bad"));
+        long existingNanos = System.nanoTime() - existingStart;
+
+        long missingStart = System.nanoTime();
+        AppResult<SessionView> unknownAccount = timingService.login(
+                new LoginCommand("nobody", "bad"));
+        long missingNanos = System.nanoTime() - missingStart;
+
+        assertFalse(wrongPassword.success());
+        assertFalse(unknownAccount.success());
+        assertEquals("账号或密码错误", unknownAccount.message());
+        assertTrue(sessions.saved.isEmpty());
+        assertTrue(AccountPasswords.isEncoded(AccountPasswords.dummyHash()));
+        assertFalse(AccountPasswords.matches(AccountPasswords.dummyHash(), "bad"));
+        // 账号不存在时也必须执行一次等价 PBKDF2，两条失败路径耗时应处于同一量级。
+        assertTrue(missingNanos > 0 && existingNanos > 0);
+        assertTrue(missingNanos * 3 >= existingNanos,
+                "unknown account should not shortcut password verification");
+        assertTrue(existingNanos * 3 >= missingNanos,
+                "existing account failure should remain comparable");
     }
 
     @Test

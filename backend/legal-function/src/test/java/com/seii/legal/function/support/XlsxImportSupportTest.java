@@ -69,6 +69,41 @@ class XlsxImportSupportTest {
         assertTrue(broken.getMessage().contains("Excel"));
     }
 
+    @Test
+    void rejectsZipBombAndOversizedEntryCount() throws Exception {
+        ImportFormatException bomb = assertThrows(ImportFormatException.class,
+                () -> XlsxSheetReader.readFirstSheet(zipBomb("xl/worksheets/sheet1.xml", 2 * 1024 * 1024)));
+        assertTrue(bomb.getMessage().contains("压缩炸弹"));
+
+        ImportFormatException manyEntries = assertThrows(ImportFormatException.class,
+                () -> XlsxSheetReader.readFirstSheet(zipWithManyEntries()));
+        assertTrue(manyEntries.getMessage().contains("压缩炸弹"));
+    }
+
+    private static byte[] zipBomb(String entryName, int size) throws IOException {
+        try (ByteArrayOutputStream output = new ByteArrayOutputStream();
+             ZipOutputStream zip = new ZipOutputStream(output, StandardCharsets.UTF_8)) {
+            zip.putNextEntry(new ZipEntry(entryName));
+            zip.write(new byte[size]);
+            zip.closeEntry();
+            zip.finish();
+            return output.toByteArray();
+        }
+    }
+
+    private static byte[] zipWithManyEntries() throws IOException {
+        try (ByteArrayOutputStream output = new ByteArrayOutputStream();
+             ZipOutputStream zip = new ZipOutputStream(output, StandardCharsets.UTF_8)) {
+            for (int index = 0; index < 2001; index++) {
+                zip.putNextEntry(new ZipEntry("entry-" + index + ".txt"));
+                zip.write('x');
+                zip.closeEntry();
+            }
+            zip.finish();
+            return output.toByteArray();
+        }
+    }
+
     private static byte[] workbookWithSharedStrings() {
         String worksheet = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>"
                 + "<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheetData>"

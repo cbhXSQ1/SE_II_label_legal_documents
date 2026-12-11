@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.seii.legal.common.xlsx.XlsxSheetWriter;
+import com.seii.legal.common.zip.SafeZipReader;
 import com.seii.legal.data.entity.CutVersion;
 import com.seii.legal.data.entity.Diagram;
 import com.seii.legal.data.entity.Element;
@@ -13,7 +14,6 @@ import com.seii.legal.data.entity.GuideVersion;
 import com.seii.legal.data.entity.Relation;
 import com.seii.legal.data.entity.Submission;
 import com.seii.legal.rule.export.ExportRule;
-import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -23,14 +23,12 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
-import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.zip.ZipEntry;
-import java.util.zip.ZipInputStream;
 import java.util.zip.ZipOutputStream;
 import org.springframework.stereotype.Component;
 
@@ -629,7 +627,14 @@ public class DefaultExportRule implements ExportRule {
         if (!isZip(file)) {
             return new ImportPreview("", 0, 0, false, List.of(ZIP_MAGIC_ERROR));
         }
-        Map<String, byte[]> entries = readZip(file);
+        Map<String, byte[]> entries;
+        try {
+            entries = SafeZipReader.readAll(file);
+        } catch (SafeZipReader.LimitExceededException exception) {
+            return new ImportPreview("", 0, 0, false, List.of(SafeZipReader.LIMIT_MESSAGE));
+        } catch (IOException exception) {
+            return new ImportPreview("", 0, 0, false, List.of("ZIP 导出包为空或已损坏"));
+        }
         if (entries.isEmpty()) {
             return new ImportPreview("", 0, 0, false, List.of("ZIP 导出包为空或已损坏"));
         }
@@ -825,23 +830,6 @@ public class DefaultExportRule implements ExportRule {
         return (file[2] == 0x03 && file[3] == 0x04)
                 || (file[2] == 0x05 && file[3] == 0x06)
                 || (file[2] == 0x07 && file[3] == 0x08);
-    }
-
-    private Map<String, byte[]> readZip(byte[] file) {
-        Map<String, byte[]> entries = new LinkedHashMap<>();
-        try (ZipInputStream zip = new ZipInputStream(
-                new ByteArrayInputStream(file), StandardCharsets.UTF_8)) {
-            ZipEntry entry;
-            while ((entry = zip.getNextEntry()) != null) {
-                if (entry.isDirectory()) {
-                    continue;
-                }
-                entries.put(entry.getName(), zip.readAllBytes());
-            }
-        } catch (IOException exception) {
-            return Map.of();
-        }
-        return entries;
     }
 
     private String textEntry(Map<String, byte[]> entries, String name) {
