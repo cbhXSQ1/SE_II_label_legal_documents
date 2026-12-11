@@ -138,6 +138,9 @@ public class DefaultGuideRule implements GuideRule {
             for (int i = 0; i < tables.getLength(); i++) {
                 Element table = (Element) tables.item(i);
                 NodeList tableRows = table.getElementsByTagName("w:tr");
+                if (isExampleTable(tableRows)) {
+                    continue;
+                }
                 for (int j = 0; j < tableRows.getLength(); j++) {
                     Element row = (Element) tableRows.item(j);
                     NodeList cells = row.getElementsByTagName("w:tc");
@@ -163,6 +166,23 @@ public class DefaultGuideRule implements GuideRule {
         } catch (Exception exception) {
             throw new BusinessException(PARSE_ERROR);
         }
+    }
+
+    /**
+     * “类别 | 示例”表只列示例句，不含标签定义；按“代码 | 名称”解析会把示例句当成名称，
+     * 与正式编码表冲突并误报“标签代码重复”。这类表整体跳过。
+     */
+    private static boolean isExampleTable(NodeList tableRows) {
+        if (tableRows == null || tableRows.getLength() == 0) {
+            return false;
+        }
+        NodeList cells = ((Element) tableRows.item(0)).getElementsByTagName("w:tc");
+        List<String> header = new ArrayList<>();
+        for (int k = 0; k < cells.getLength(); k++) {
+            header.add(textOf((Element) cells.item(k)).trim());
+        }
+        return header.contains("示例") && !header.contains("名称")
+                && !header.contains("代码") && !header.contains("标签");
     }
 
     private static String documentXml(byte[] content) {
@@ -565,12 +585,21 @@ public class DefaultGuideRule implements GuideRule {
             }
         }
 
-        /** 同一个代码在“网格 + 编码表”里重复出现但名称一致属于正常；名称冲突才提示。 */
+        /**
+         * 同一个代码在“网格 + 编码表”里重复出现但名称一致属于正常；名称冲突才提示。
+         * 真实指南会用更具体的中文名重复说明同一代码（如 SM 先叫“个别规范判断”，
+         * 子类型表里叫“普通个别规范判断”），这种包含关系属于细化，不是冲突。
+         */
         private static boolean conflictingName(String left, String right) {
             if (left == null || left.isBlank() || right == null || right.isBlank()) {
                 return false;
             }
-            return !left.trim().equals(right.trim());
+            String first = left.trim();
+            String second = right.trim();
+            if (first.equals(second)) {
+                return false;
+            }
+            return !first.contains(second) && !second.contains(first);
         }
 
         private GuideParseResult toResult() {
