@@ -1,0 +1,151 @@
+import { describe, expect, it } from 'vitest'
+import {
+  MY_SUBMISSION,
+  documentsOf,
+  normalizeSubmissionStatus,
+  presentProgress,
+  presentTask,
+  resolveRoundType,
+  roundLabel
+} from '@/utils/taskPresentation'
+
+const baseTask = {
+  id: 't1',
+  name: '合同标注',
+  status: 'PUBLISHED',
+  deadline: '2030-01-01 10:00:00',
+  workflow: {
+    template: 'FULL',
+    cuttingRequired: true,
+    structuredRequired: true,
+    diagramReviewRequired: true,
+    arbitrationRequired: true
+  },
+  documents: [
+    { id: 'd1', title: '借款合同判决书', caseNo: '（2026）京0101民初1号' },
+    { id: 'd2', title: '买卖合同判决书', caseNo: '（2026）京0101民初2号' }
+  ]
+}
+
+describe('taskPresentation', () => {
+  it('优先使用后端推导的当前轮次字段', () => {
+    const view = presentTask({
+      ...baseTask,
+      status: 'STRUCTURED_PENDING',
+      currentRoundType: 'STRUCTURED',
+      currentRoundSequence: 2
+    }, { identity: 'ANNOTATOR' })
+
+    expect(view.currentRoundType).toBe('STRUCTURED')
+    expect(view.currentRoundLabel).toBe('结构化第 2 轮')
+    expect(view.documents).toHaveLength(2)
+    expect(view.documentText).toBe('借款合同判决书、买卖合同判决书')
+  })
+
+  it('旧数据缺少轮次字段时按状态与流程回退', () => {
+    expect(resolveRoundType({ status: 'PUBLISHED', workflow: baseTask.workflow })).toBe('CUTTING')
+    expect(resolveRoundType({ status: 'CUTTING_CONFIRMED', workflow: baseTask.workflow })).toBe('STRUCTURED')
+    expect(resolveRoundType({
+      status: 'PUBLISHED',
+      workflow: { ...baseTask.workflow, cuttingRequired: false }
+    })).toBe('STRUCTURED')
+    expect(roundLabel('CUTTING', 1)).toBe('切分第 1 轮')
+    expect(roundLabel(null, null)).toBe('—')
+  })
+
+  it('撤回后提供重新发布/修改/删除入口且不显示倒计时', () => {
+    const view = presentTask({ ...baseTask, status: 'WITHDRAWN' }, { identity: 'TASK_MANAGER' })
+
+    expect(view.actions).toEqual(['republish', 'edit', 'delete', 'withdrawReason'])
+    expect(view.showCountdown).toBe(false)
+    expect(view.stageLabel).toContain('已撤回')
+  })
+
+  it('已确认任务只保留查看/导出且不显示倒计时', () => {
+    const manager = presentTask({ ...baseTask, status: 'CONFIRMED' }, { identity: 'TASK_MANAGER' })
+    const annotator = presentTask({ ...baseTask, status: 'CONFIRMED' }, { identity: 'ANNOTATOR' })
+
+    expect(manager.actions).toEqual(['final', 'export'])
+    expect(annotator.actions).toEqual(['final'])
+    expect(manager.showCountdown).toBe(false)
+  })
+
+  it('我的提交只对标注员展示，并兼容后端中文/布尔值', () => {
+    expect(normalizeSubmissionStatus(MY_SUBMISSION.SUBMITTED)).toBe('已提交')
+    expect(normalizeSubmissionStatus('SUBMITTED')).toBe('已提交')
+    expect(normalizeSubmissionStatus(true)).toBe('已提交')
+    expect(normalizeSubmissionStatus('无轮次')).toBe('无轮次')
+    expect(normalizeSubmissionStatus(undefined)).toBe('无轮次')
+
+    const annotator = presentTask({
+      ...baseTask,
+      mySubmissionStatus: '已提交',
+      mySubmissionAt: '2026-09-28 14:20:00'
+    }, { identity: 'ANNOTATOR' })
+    expect(annotator.showMySubmission).toBe(true)
+    expect(annotator.mySubmissionLabel).toBe('已提交')
+    expect(annotator.mySubmissionTag).toBe('success')
+
+    const manager = presentTask({ ...baseTask, mySubmissionStatus: '已提交' }, { identity: 'TASK_MANAGER' })
+    expect(manager.showMySubmission).toBe(false)
+  })
+
+  it('文书字段缺失时回退到 documentIds', () => {
+    expect(documentsOf({ documentIds: ['d1', 'd2'] })).toEqual([
+      { id: 'd1', title: 'd1', caseNo: '' },
+      { id: 'd2', title: 'd2', caseNo: '' }
+    ])
+    expect(documentsOf({ documentId: 'd9' })).toEqual([{ id: 'd9', title: 'd9', caseNo: '' }])
+    expect(documentsOf({})).toEqual([])
+  })
+
+  it('仲裁员只在存在可裁定轮次时进入裁定页', () => {
+    const pending = presentTask({ ...baseTask, status: 'CUTTING_PENDING' }, { identity: 'ARBITER' })
+    expect(pending.entry.path).toBe('/arbiter/decide')
+    expect(pending.entry.query.documentId).toBe('d1')
+
+    const published = presentTask({ ...baseTask, status: 'PUBLISHED' }, { identity: 'ARBITER' })
+    expect(published.entry.path).toBe('/task/progress')
+  })
+
+  it('标注员在重开任务上可继续提交', () => {
+    const view = presentTask({
+      ...baseTask,
+      status: 'REOPENED',
+      currentRoundType: 'CUTTING',
+      currentRoundSequence: 2
+    }, { identity: 'ANNOTATOR' })
+
+    expect(view.actions).toEqual(['annotate'])
+    expect(view.entry.label).toBe('继续标注')
+    expect(view.entry.path).toBe('/annotate')
+  })
+
+  it('进度按文书×标注员统计并兼容旧字段', () => {
+    const stats = presentProgress({
+      annotatorCount: 2,
+      documentCount: 2,
+      due: 4,
+      submissionCount: 3,
+      unsubmitted: 1,
+      confirmedDocumentCount: 1,
+      currentRoundType: 'CUTTING',
+      currentRoundSequence: 1,
+      pendingConflicts: 2,
+      adjudicatedConflicts: 1,
+      annotators: [{ id: 'liu', status: '已提交' }, { id: 'chen', status: '未提交' }],
+      documents: [{ id: 'd1', title: '借款合同判决书', caseNo: '1号' }]
+    })
+    expect(stats.currentRoundLabel).toBe('切分第 1 轮')
+    expect(stats.due).toBe(4)
+    expect(stats.submissionCount).toBe(3)
+    expect(stats.confirmedDocumentCount).toBe(1)
+    expect(stats.documents[0].title).toBe('借款合同判决书')
+
+    // Mock/旧后端只有 due/submitted 时不会显示全 0
+    const legacy = presentProgress({ due: 2, submitted: 1, unsubmitted: 1, annotators: [{}, {}] })
+    expect(legacy.annotatorCount).toBe(2)
+    expect(legacy.submissionCount).toBe(1)
+    expect(legacy.documentCount).toBe(1)
+  })
+})

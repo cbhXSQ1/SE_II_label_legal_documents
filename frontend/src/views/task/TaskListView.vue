@@ -3,7 +3,7 @@ import { ref, reactive, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { taskApi, documentApi, userApi, guideApi } from '@/api'
-import { TASK_STATUS, TASK_STATUS_TAG } from '@/utils/dict'
+import { presentTasks } from '@/utils/taskPresentation'
 import {
   WORKFLOW_TEMPLATES,
   DEFAULT_WORKFLOW_TEMPLATE,
@@ -22,6 +22,9 @@ const keyword = ref('')
 const page = ref(1)
 const size = ref(10)
 const total = ref(0)
+
+// 列表行统一由 presenter 输出：状态、阶段、当前轮次、我的提交、允许动作、倒计时。
+const rows = computed(() => presentTasks(tasks.value, { identity: 'TASK_MANAGER' }))
 
 const createVisible = ref(false)
 const createForm = reactive({
@@ -56,20 +59,14 @@ const editMinAnnotators = computed(() => minAnnotators(editWorkflow.value))
 const detailVisible = ref(false)
 const detailLoading = ref(false)
 const taskDetail = ref(null)
+const detailView = computed(() => taskDetail.value
+  ? presentTask(taskDetail.value, { identity: 'TASK_MANAGER' }) : null)
 
-// 与 TaskRule.nextStatus 保持一致：仅草稿/已发布可修改，裁定期可重开本轮
-const UPDATABLE = ['DRAFT', 'PUBLISHED']
-const REOPENABLE = ['CUTTING_PENDING', 'CUTTING_CONFIRMED', 'STRUCTURED_PENDING']
-function canUpdate(status) { return UPDATABLE.includes(status) }
-function canReopen(status) { return REOPENABLE.includes(status) }
-
-// 列表/详情上的流程标签；后端未返回 workflow 时显示占位符而不是误标为“完整”
-function rowWorkflowLabel(row) {
-  return row?.workflow ? workflowLabel(row.workflow) : '—'
-}
-function rowArbitrationLabel(row) {
-  return row?.workflow ? arbitrationLabel(row.workflow) : '—'
-}
+// 重开本轮：可指定只轮转某篇文书
+const reopenVisible = ref(false)
+const reopenForm = reactive({ id: '', name: '', documentId: '', reason: '' })
+const reopenDocuments = ref([])
+const reopening = ref(false)
 
 function isPastDeadline(value) {
   if (!value) return false
@@ -158,44 +155,59 @@ async function onCreate() {
   } catch (e) { /* 拦截器已提示 */ } finally { creating.value = false }
 }
 
-async function onPublish(t) {
-  await taskApi.publish(t.id)
+async function onPublish(row) {
+  await taskApi.publish(row.id)
   ElMessage.success('已发布')
   load()
 }
 
-async function onWithdraw(t) {
-  try { await ElMessageBox.confirm('确认撤回该任务？已提交的标注结果保留。', '撤回任务', { type: 'warning' }) } catch (e) { return }
-  await taskApi.withdraw(t.id, { reason: '手动撤回' })
+// 重新发布：旧提交只读保留，系统会开启新一轮，历史提交不会阻塞新标注员。
+async function onRepublish(row) {
+  try {
+    await ElMessageBox.confirm(
+      `确认重新发布「${row.name}」？将开启新一轮，旧提交仅作只读历史保留，新轮从空白提交开始。`,
+      '重新发布',
+      { type: 'warning', confirmButtonText: '重新发布', cancelButtonText: '取消' }
+    )
+  } catch (e) { return }
+  await taskApi.publish(row.id)
+  ElMessage.success('已重新发布并开启新一轮')
+  load()
+}
+
+async function onWithdraw(row) {
+  try { await ElMessageBox.confirm('确认撤回该任务？当前轮将暂停，已提交的标注结果保留为只读历史。', '撤回任务', { type: 'warning' }) } catch (e) { return }
+  await taskApi.withdraw(row.id, { reason: '手动撤回' })
   ElMessage.success('已撤回')
   load()
 }
 
-// 仅草稿允许删除；已发布任务请使用撤回/重开，保留历史数据
-async function onDeleteDraft(t) {
+// 仅草稿或已撤回任务允许删除；已发布任务请使用撤回/重开，保留历史数据
+async function onDelete(row) {
+  const isDraft = row.status === 'DRAFT'
   try {
     await ElMessageBox.confirm(
-      `确认删除草稿「${t.name}」？删除后不可恢复。`,
-      '删除草稿',
+      `确认删除${isDraft ? '草稿' : '已撤回任务'}「${row.name}」？删除后不可恢复。`,
+      isDraft ? '删除草稿' : '删除任务',
       { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' }
     )
   } catch (e) { return }
   try {
-    await taskApi.remove(t.id)
-    ElMessage.success('草稿已删除')
+    await taskApi.remove(row.id)
+    ElMessage.success(isDraft ? '草稿已删除' : '任务已删除')
     if (tasks.value.length === 1 && page.value > 1) page.value -= 1
     load()
   } catch (e) { /* 拦截器已提示 */ }
 }
 
-function toProgress(t) {
-  router.push({ path: '/task/progress', query: { taskId: t.id } })
+function toProgress(row) {
+  router.push({ path: '/task/progress', query: { taskId: row.id } })
 }
 
 // 修改任务：优先使用详情返回的 annotatorIds 回填，避免同名学生/改名导致按姓名反查失败
-async function openEdit(t) {
+async function openEdit(row) {
   try {
-    const [d] = await Promise.all([taskApi.detail(t.id), loadPeople()])
+    const [d] = await Promise.all([taskApi.detail(row.id), loadPeople()])
     const names = d.annotators || []
     const ids = Array.isArray(d.annotatorIds) ? d.annotatorIds : null
     let annotatorIds = []
@@ -217,7 +229,7 @@ async function openEdit(t) {
       ? arbiters.value.find((u) => u.id === d.arbiterId)
       : arbiters.value.find((u) => u.name === d.arbiter)
     Object.assign(editForm, {
-      id: t.id,
+      id: row.id,
       name: d.name || '',
       description: d.description || '',
       deadline: d.deadline || '',
@@ -226,7 +238,7 @@ async function openEdit(t) {
       arbiterReason: ''
     })
     editOriginalDeadline.value = d.deadline || ''
-    editOriginalStatus.value = d.status || t.status || ''
+    editOriginalStatus.value = d.status || row.status || ''
     const wf = normalizeWorkflow(d.workflow)
     editStoredWorkflow.value = wf
     editTemplate.value = wf.template
@@ -275,39 +287,44 @@ async function onEdit() {
   } catch (e) { /* 拦截器已提示 */ } finally { editing.value = false }
 }
 
-// D16：撤回任务在 allowedActions 中包含“查看撤回原因”，这里提供对应入口
-async function onViewWithdrawReason(t) {
+// 撤回任务在 allowedActions 中包含“查看撤回原因”，这里提供对应入口
+async function onViewWithdrawReason(row) {
   try {
-    const d = await taskApi.detail(t.id)
+    const d = await taskApi.detail(row.id)
     await ElMessageBox.alert(d.withdrawReason || '未填写撤回原因', '撤回原因', {
       confirmButtonText: '知道了'
     })
   } catch (e) { /* 拦截器已提示 */ }
 }
 
-async function onReopen(t) {
-  let reason = ''
-  try {
-    const r = await ElMessageBox.prompt(
-      '重开本轮会关闭当前轮次并开启新一轮：已提交标注、裁定与最终版本保留为只读历史，需重新完成本轮流程后才能再次确认最终版本。可填写重开原因：',
-      `重开本轮${t?.name ? '：' + t.name : ''}`,
-      { confirmButtonText: '确认重开', cancelButtonText: '取消', inputPlaceholder: '重开原因（可选）' }
-    )
-    reason = (r.value || '').trim()
-  } catch (e) { return }
-  try {
-    await taskApi.reopen(t.id, reason ? { reason } : {})
-    ElMessage.success('已重开本轮，可开始新一轮标注')
-    load()
-  } catch (e) { /* 拦截器已提示 */ }
+async function onReopen(row) {
+  reopenForm.id = row.id
+  reopenForm.name = row.name
+  reopenForm.reason = ''
+  reopenDocuments.value = row.documents || []
+  reopenForm.documentId = reopenDocuments.value[0]?.id || ''
+  reopenVisible.value = true
 }
 
-async function openTaskDetail(t) {
+async function confirmReopen() {
+  if (reopening.value) return
+  reopening.value = true
+  try {
+    const payload = { reason: reopenForm.reason || undefined }
+    if (reopenForm.documentId) payload.documentId = reopenForm.documentId
+    await taskApi.reopen(reopenForm.id, payload)
+    ElMessage.success('已重开本轮，可开始新一轮标注')
+    reopenVisible.value = false
+    load()
+  } catch (e) { /* 拦截器已提示 */ } finally { reopening.value = false }
+}
+
+async function openTaskDetail(row) {
   detailVisible.value = true
   detailLoading.value = true
   taskDetail.value = null
   try {
-    taskDetail.value = await taskApi.detail(t.id)
+    taskDetail.value = await taskApi.detail(row.id)
   } catch (e) {
     detailVisible.value = false
   } finally {
@@ -338,40 +355,64 @@ onMounted(load)
       <el-button type="primary" @click="onSearch">查询</el-button>
       <el-button @click="onResetSearch">重置</el-button>
     </div>
-    <div class="mobile-hint">表格较宽，左右滑动可查看完整内容与操作按钮</div>
-    <el-table :data="tasks" empty-text="暂无任务">
+    <div class="mobile-hint">表格较宽，可左右滑动查看；操作列固定在右侧，更多操作在“更多”菜单中</div>
+    <el-table :data="rows" empty-text="暂无任务" style="width: 100%;">
       <el-table-column prop="name" label="任务名称" min-width="200" />
+      <el-table-column label="文书" min-width="180">
+        <template #default="{ row }">
+          <el-tooltip v-if="row.documentText.length > 18" :content="row.documentText" placement="top">
+            <span class="ellipsis">{{ row.documentText }}</span>
+          </el-tooltip>
+          <span v-else>{{ row.documentText }}</span>
+        </template>
+      </el-table-column>
       <el-table-column prop="guide" label="指南版本" width="100" />
-      <el-table-column prop="due" label="截止时间" width="160" />
+      <el-table-column prop="deadline" label="截止时间" width="160" />
       <el-table-column label="标注员" min-width="130">
-        <template #default="{ row }">{{ (row.annotators || []).join('、') }}</template>
+        <template #default="{ row }">{{ (row.raw.annotators || []).join('、') }}</template>
+      </el-table-column>
+      <el-table-column label="当前轮次" width="120">
+        <template #default="{ row }">{{ row.currentRoundLabel }}</template>
       </el-table-column>
       <el-table-column label="流程" width="150">
         <template #default="{ row }">
           <div class="workflow-cell">
-            <el-tag size="small" effect="plain">{{ rowWorkflowLabel(row) }}</el-tag>
-            <el-tag size="small" :type="row.workflow && !normalizeWorkflow(row.workflow).arbitrationRequired ? 'info' : 'warning'" effect="plain">
-              {{ rowArbitrationLabel(row) }}
+            <el-tag size="small" effect="plain">{{ row.workflow ? workflowLabel(row.workflow) : '—' }}</el-tag>
+            <el-tag size="small" :type="row.workflow.arbitrationRequired ? 'warning' : 'info'" effect="plain">
+              {{ row.workflow.arbitrationRequired ? '需仲裁' : '免仲裁' }}
             </el-tag>
           </div>
         </template>
       </el-table-column>
-      <el-table-column prop="arbiter" label="仲裁员" width="90" />
+      <el-table-column label="仲裁员" width="90">
+        <template #default="{ row }">{{ row.raw.arbiter || '—' }}</template>
+      </el-table-column>
       <el-table-column label="状态" width="120">
         <template #default="{ row }">
-          <el-tag :type="TASK_STATUS_TAG[row.status]" size="small">{{ TASK_STATUS[row.status] || row.status }}</el-tag>
+          <el-tag :type="row.statusTag" size="small">{{ row.statusLabel }}</el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="操作" width="430">
+      <el-table-column label="操作" width="320" fixed="right">
         <template #default="{ row }">
-          <el-button v-if="row.status === 'DRAFT'" type="primary" size="small" @click="onPublish(row)">发布</el-button>
-          <el-button v-if="row.status === 'DRAFT'" type="danger" size="small" plain @click="onDeleteDraft(row)">删除草稿</el-button>
-          <el-button v-if="row.status === 'PUBLISHED'" type="danger" size="small" @click="onWithdraw(row)">撤回</el-button>
-          <el-button v-if="row.status === 'WITHDRAWN'" size="small" @click="onViewWithdrawReason(row)">查看撤回原因</el-button>
-          <el-button v-if="canUpdate(row.status)" size="small" @click="openEdit(row)">修改任务</el-button>
-          <el-button v-if="canReopen(row.status)" size="small" type="warning" @click="onReopen(row)">重开本轮</el-button>
-          <el-button size="small" @click="openTaskDetail(row)">任务详情</el-button>
-          <el-button size="small" @click="toProgress(row)">进度</el-button>
+          <el-button v-if="row.hasAction('publish')" type="primary" size="small" @click="onPublish(row)">发布</el-button>
+          <el-button v-if="row.hasAction('republish')" type="primary" size="small" @click="onRepublish(row)">重新发布</el-button>
+          <el-button v-if="row.hasAction('withdraw')" type="danger" size="small" @click="onWithdraw(row)">撤回</el-button>
+          <el-button v-if="row.hasAction('reopen')" size="small" type="warning" @click="onReopen(row)">重开本轮</el-button>
+          <el-dropdown trigger="click" style="margin-left: 8px;">
+            <el-button size="small">更多</el-button>
+            <template #dropdown>
+              <el-dropdown-menu>
+                <el-dropdown-item @click="openTaskDetail(row)">任务详情</el-dropdown-item>
+                <el-dropdown-item @click="toProgress(row)">查看进度</el-dropdown-item>
+                <el-dropdown-item v-if="row.hasAction('edit')" @click="openEdit(row)">修改任务</el-dropdown-item>
+                <el-dropdown-item v-if="row.hasAction('withdrawReason')" @click="onViewWithdrawReason(row)">查看撤回原因</el-dropdown-item>
+                <el-dropdown-item v-if="row.hasAction('export')" @click="router.push('/export')">导出数据</el-dropdown-item>
+                <el-dropdown-item v-if="row.hasAction('delete')" divided @click="onDelete(row)">
+                  {{ row.status === 'DRAFT' ? '删除草稿' : '删除任务' }}
+                </el-dropdown-item>
+              </el-dropdown-menu>
+            </template>
+          </el-dropdown>
         </template>
       </el-table-column>
     </el-table>
@@ -437,7 +478,7 @@ onMounted(load)
         >
           <el-option v-for="d in documents" :key="d.id" :label="d.title" :value="d.id" />
         </el-select>
-        <div class="form-hint">已选 {{ createForm.documentIds.length }} 份文书；多份文书会分别生成标注任务</div>
+        <div class="form-hint">已选 {{ createForm.documentIds.length }} 份文书；每份文书会独立生成轮次，互不阻塞</div>
       </el-form-item>
       <el-form-item label="标注员" required>
         <el-select v-model="createForm.annotatorIds" multiple collapse-tags style="width: 100%;" :placeholder="`至少选择 ${createMinAnnotators} 名标注员`">
@@ -518,31 +559,68 @@ onMounted(load)
     </template>
   </el-dialog>
 
-  <el-dialog v-model="detailVisible" title="任务详情" width="640px">
-    <el-descriptions v-if="taskDetail" :column="2" border>
-      <el-descriptions-item label="任务名称" :span="2">{{ taskDetail.name }}</el-descriptions-item>
-      <el-descriptions-item label="任务说明" :span="2">{{ taskDetail.description || '—' }}</el-descriptions-item>
-      <el-descriptions-item label="指南版本">{{ taskDetail.guideVersion || '—' }}</el-descriptions-item>
+  <el-dialog v-model="reopenVisible" title="重开本轮" width="520px">
+    <el-alert
+      type="warning"
+      :closable="false"
+      show-icon
+      title="重开会关闭所选文书的当前轮并开启新一轮。已提交标注、裁定与最终版本保留为只读历史，需重新完成本轮流程后才能再次确认。"
+      class="form-alert"
+    />
+    <el-form label-width="90px" class="reopen-form" @submit.prevent>
+      <el-form-item label="任务">{{ reopenForm.name }}</el-form-item>
+      <el-form-item label="文书" required>
+        <el-select v-if="reopenDocuments.length > 1" v-model="reopenForm.documentId" style="width: 100%;">
+          <el-option v-for="doc in reopenDocuments" :key="doc.id" :label="doc.title" :value="doc.id" />
+        </el-select>
+        <span v-else>{{ reopenDocuments[0]?.title || '—' }}</span>
+        <div class="form-hint">只轮转所选文书，其他文书的当前轮不受影响</div>
+      </el-form-item>
+      <el-form-item label="重开原因">
+        <el-input v-model="reopenForm.reason" placeholder="重开原因（可选）" />
+      </el-form-item>
+    </el-form>
+    <template #footer>
+      <el-button @click="reopenVisible = false">取消</el-button>
+      <el-button type="warning" :loading="reopening" :disabled="reopening" @click="confirmReopen">确认重开</el-button>
+    </template>
+  </el-dialog>
+
+  <el-dialog v-model="detailVisible" title="任务详情" width="680px" v-loading="detailLoading">
+    <el-descriptions v-if="detailView" :column="2" border>
+      <el-descriptions-item label="任务名称" :span="2">{{ detailView.name }}</el-descriptions-item>
+      <el-descriptions-item label="任务说明" :span="2">{{ detailView.raw.description || '—' }}</el-descriptions-item>
+      <el-descriptions-item label="指南版本">{{ detailView.guide || '—' }}</el-descriptions-item>
       <el-descriptions-item label="流程">
         <div class="workflow-cell">
-          <el-tag size="small" effect="plain">{{ rowWorkflowLabel(taskDetail) }}</el-tag>
-          <el-tag size="small" :type="taskDetail.workflow && !normalizeWorkflow(taskDetail.workflow).arbitrationRequired ? 'info' : 'warning'" effect="plain">
-            {{ rowArbitrationLabel(taskDetail) }}
+          <el-tag size="small" effect="plain">{{ workflowLabel(detailView.workflow) }}</el-tag>
+          <el-tag size="small" :type="detailView.workflow.arbitrationRequired ? 'warning' : 'info'" effect="plain">
+            {{ arbitrationLabel(detailView.workflow) }}
           </el-tag>
         </div>
       </el-descriptions-item>
-      <el-descriptions-item label="截止时间">{{ taskDetail.deadline || '—' }}</el-descriptions-item>
-      <el-descriptions-item label="标注员" :span="2">{{ (taskDetail.annotators || []).join('、') || '—' }}</el-descriptions-item>
-      <el-descriptions-item label="仲裁员">{{ taskDetail.arbiter || '—' }}</el-descriptions-item>
+      <el-descriptions-item label="截止时间">{{ detailView.deadline || '—' }}</el-descriptions-item>
+      <el-descriptions-item label="当前轮次">{{ detailView.currentRoundLabel }}</el-descriptions-item>
+      <el-descriptions-item label="阶段">{{ detailView.stageLabel }}</el-descriptions-item>
       <el-descriptions-item label="状态">
-        <el-tag :type="TASK_STATUS_TAG[taskDetail.status]" size="small">{{ TASK_STATUS[taskDetail.status] || taskDetail.status }}</el-tag>
+        <el-tag :type="detailView.statusTag" size="small">{{ detailView.statusLabel }}</el-tag>
       </el-descriptions-item>
-      <el-descriptions-item label="创建人">{{ taskDetail.publisher || '—' }}</el-descriptions-item>
-      <el-descriptions-item label="发布时间">{{ taskDetail.publishedAt || '—' }}</el-descriptions-item>
+      <el-descriptions-item label="标注员" :span="2">{{ (detailView.raw.annotators || []).join('、') || '—' }}</el-descriptions-item>
+      <el-descriptions-item label="仲裁员">{{ detailView.raw.arbiter || '—' }}</el-descriptions-item>
+      <el-descriptions-item label="创建人">{{ detailView.raw.publisher || '—' }}</el-descriptions-item>
+      <el-descriptions-item label="发布时间">{{ detailView.raw.publishedAt || '—' }}</el-descriptions-item>
       <el-descriptions-item label="文书" :span="2">
-        {{ (taskDetail.documentIds && taskDetail.documentIds.length ? taskDetail.documentIds : [taskDetail.documentId]).filter(Boolean).join('、') || '—' }}
+        <div v-if="detailView.documents.length" class="doc-list">
+          <div v-for="doc in detailView.documents" :key="doc.id" class="doc-item">
+            <span>{{ doc.title }}</span>
+            <span v-if="doc.caseNo" class="doc-case">（{{ doc.caseNo }}）</span>
+          </div>
+        </div>
+        <span v-else>—</span>
       </el-descriptions-item>
-      <el-descriptions-item label="撤回原因" :span="2">{{ taskDetail.withdrawReason || '—' }}</el-descriptions-item>
+      <el-descriptions-item v-if="detailView.status === 'WITHDRAWN'" label="撤回原因" :span="2">
+        {{ detailView.raw.withdrawReason || '—' }}
+      </el-descriptions-item>
     </el-descriptions>
     <template #footer>
       <el-button @click="detailVisible = false">关闭</el-button>
@@ -555,14 +633,17 @@ onMounted(load)
 .title { font-weight: 600; }
 .toolbar { display: flex; gap: 8px; margin-bottom: 12px; }
 .pager { display: flex; justify-content: flex-end; margin-top: 12px; }
-.mobile-hint { display: none; }
+.mobile-hint { display: block; margin-bottom: 8px; color: #909399; font-size: 12px; }
 .form-hint { color: #e6a23c; font-size: 12px; line-height: 1.4; margin-top: 4px; }
 .workflow-cell { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
 .workflow-radio { display: flex; flex-wrap: wrap; gap: 4px 16px; }
 .form-alert { margin-top: 8px; }
+.reopen-form { margin-top: 14px; }
+.ellipsis { display: inline-block; max-width: 170px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+.doc-list { display: flex; flex-direction: column; gap: 4px; }
+.doc-case { color: #909399; }
 @media (max-width: 600px) {
   .toolbar { flex-wrap: wrap; }
-  .mobile-hint { display: block; margin-bottom: 8px; color: #909399; font-size: 12px; }
   .pager { justify-content: center; }
 }
 </style>

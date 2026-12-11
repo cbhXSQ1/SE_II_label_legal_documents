@@ -28,6 +28,23 @@ class AllowedActionResolverTest {
     }
 
     @Test
+    void managerCanRepublishWithdrawnTask() {
+        List<String> actions = resolver.resolve(TaskStatus.WITHDRAWN, IdentityType.TASK_MANAGER);
+        assertTrue(actions.contains("重新发布"));
+        assertTrue(actions.contains("修改任务"));
+        assertTrue(actions.contains("删除任务"));
+        assertTrue(actions.contains("查看撤回原因"));
+    }
+
+    @Test
+    void confirmedTaskOnlyOffersReadAndExport() {
+        List<String> manager = resolver.resolve(TaskStatus.CONFIRMED, IdentityType.TASK_MANAGER);
+        assertEquals(List.of("查看最终版本", "导出数据"), manager);
+        assertEquals(List.of("查看最终版本"),
+                resolver.resolve(TaskStatus.CONFIRMED, IdentityType.ANNOTATOR));
+    }
+
+    @Test
     void nullStatusOrIdentityReturnsEmpty() {
         assertEquals(List.of(), resolver.resolve(null, IdentityType.ARBITER));
         assertEquals(List.of(), resolver.resolve(TaskStatus.DRAFT, null));

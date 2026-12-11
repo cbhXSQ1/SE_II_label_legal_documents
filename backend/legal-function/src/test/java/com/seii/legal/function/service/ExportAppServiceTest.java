@@ -50,6 +50,7 @@ import com.seii.legal.function.dto.export.ExportResult;
 import com.seii.legal.function.dto.export.ExportTaskListView;
 import com.seii.legal.function.dto.export.ImportCommand;
 import com.seii.legal.function.dto.export.ImportResult;
+import com.seii.legal.function.support.RoundPolicy;
 import com.seii.legal.rule.export.ExportRule;
 import com.seii.legal.rule.identity.IdentityRule;
 import java.io.ByteArrayOutputStream;
@@ -87,9 +88,11 @@ class ExportAppServiceTest {
     private final FakeDocumentRepository documents = new FakeDocumentRepository();
     private final FakeGuideRepository guides = new FakeGuideRepository();
     private final FakeExportRule rule = new FakeExportRule();
+    private final RoundPolicy roundPolicy = new RoundPolicy();
+    private final TaskLifecycleService lifecycle = new TaskLifecycleService(tasks, roundPolicy);
     private final ExportAppService service = new ExportAppService(
             sessions, accounts, identities, tasks, exports, files, adjudications, annotations,
-            documents, guides, rule);
+            documents, guides, rule, lifecycle);
 
     @Test
     void exportableTasksFiltersConfirmedTasksOfManager() {
@@ -377,11 +380,18 @@ class ExportAppServiceTest {
         assertEquals("导入任务", result.data().preview().taskName());
         AnnotationTask draft = tasks.lastSaved;
         assertNotNull(draft);
-        assertEquals("导入任务", draft.name());
+        assertEquals("导入任务（导入）", draft.name());
         assertEquals(SystemType.ANNOTATION, draft.system());
         assertEquals(TaskStatus.DRAFT, draft.status());
         assertEquals("u-mgr", draft.publisherId());
         assertEquals(1, tasks.saveCalls);
+        // 导入草稿同样进入统一轮次模型：每篇文书各开首轮。
+        assertEquals(1, tasks.rounds.size());
+        TaskRound round = tasks.rounds.values().iterator().next();
+        assertEquals("doc1", round.documentId());
+        assertEquals(RoundType.CUTTING, round.type());
+        assertEquals(1, round.sequence());
+        assertNull(round.closedAt());
     }
 
     @Test
@@ -402,7 +412,7 @@ class ExportAppServiceTest {
         assertEquals("v1.2", rule.lastCurrentGuide);
         AnnotationTask draft = tasks.lastSaved;
         assertNotNull(draft);
-        assertEquals("期末练习", draft.name());
+        assertEquals("期末练习（导入）", draft.name());
         assertEquals("v1.1", draft.guideVersion());
         assertEquals(List.of("d1"), draft.documentIds());
         assertEquals(List.of("a1"), draft.annotatorIds());
@@ -574,6 +584,7 @@ class ExportAppServiceTest {
 
     private static final class FakeTaskRepository implements TaskRepository {
         private final Map<String, AnnotationTask> tasks = new HashMap<>();
+        private final Map<String, TaskRound> rounds = new HashMap<>();
         private AnnotationTask lastSaved;
         private String lastManagerId;
         private int saveCalls;
@@ -623,27 +634,44 @@ class ExportAppServiceTest {
 
         @Override
         public String saveRound(TaskRound round) {
-            throw new UnsupportedOperationException();
+            String id = round.roundId() != null ? round.roundId() : "r" + (rounds.size() + 1);
+            rounds.put(id, new TaskRound(id, round.taskId(), round.documentId(), round.type(),
+                    round.sequence(), round.status(), round.openedAt(), round.closedAt()));
+            return id;
         }
 
         @Override
         public Optional<TaskRound> findRound(String roundId) {
-            throw new UnsupportedOperationException();
+            return Optional.ofNullable(rounds.get(roundId));
         }
 
         @Override
         public Optional<TaskRound> findCurrentRound(String taskId, String documentId, RoundType type) {
-            throw new UnsupportedOperationException();
+            return rounds.values().stream()
+                    .filter(round -> round.taskId().equals(taskId))
+                    .filter(round -> round.documentId().equals(documentId))
+                    .filter(round -> type == null || round.type() == type)
+                    .filter(round -> round.closedAt() == null)
+                    .findFirst();
         }
 
         @Override
         public List<TaskRound> findRounds(String taskId, String documentId) {
-            throw new UnsupportedOperationException();
+            return rounds.values().stream()
+                    .filter(round -> round.taskId().equals(taskId))
+                    .filter(round -> round.documentId().equals(documentId))
+                    .sorted((left, right) -> Integer.compare(left.sequence(), right.sequence()))
+                    .toList();
         }
 
         @Override
         public void closeRound(String roundId, LocalDateTime time) {
-            throw new UnsupportedOperationException();
+            TaskRound round = rounds.get(roundId);
+            if (round != null) {
+                rounds.put(roundId, new TaskRound(round.roundId(), round.taskId(),
+                        round.documentId(), round.type(), round.sequence(), "CLOSED",
+                        round.openedAt(), time));
+            }
         }
 
         @Override

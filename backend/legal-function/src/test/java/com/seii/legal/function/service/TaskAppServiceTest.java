@@ -17,6 +17,7 @@ import com.seii.legal.data.entity.AnnotationTask;
 import com.seii.legal.data.entity.CaseInfo;
 import com.seii.legal.data.entity.CutVersion;
 import com.seii.legal.data.entity.Diagram;
+import com.seii.legal.data.entity.Document;
 import com.seii.legal.data.entity.Draft;
 import com.seii.legal.data.entity.Element;
 import com.seii.legal.data.entity.GuideVersion;
@@ -31,6 +32,7 @@ import com.seii.legal.data.entity.TaskRound;
 import com.seii.legal.data.entity.TaskWorkflow;
 import com.seii.legal.data.repository.AccountRepository;
 import com.seii.legal.data.repository.AnnotationRepository;
+import com.seii.legal.data.repository.DocumentRepository;
 import com.seii.legal.data.repository.GuideRepository;
 import com.seii.legal.data.repository.SessionRepository;
 import com.seii.legal.data.repository.TaskRepository;
@@ -38,7 +40,9 @@ import com.seii.legal.function.dto.task.AnnotatorProgress;
 import com.seii.legal.function.dto.task.CreateTaskCommand;
 import com.seii.legal.function.dto.task.ReopenTaskCommand;
 import com.seii.legal.function.dto.task.TaskDetailView;
+import com.seii.legal.function.dto.task.TaskDocumentView;
 import com.seii.legal.function.dto.task.TaskIdView;
+import com.seii.legal.function.dto.task.TaskListItem;
 import com.seii.legal.function.dto.task.TaskListView;
 import com.seii.legal.function.dto.task.TaskProgressView;
 import com.seii.legal.function.dto.task.UpdateTaskCommand;
@@ -48,6 +52,7 @@ import com.seii.legal.function.support.AnnotatorTaskQueryStrategy;
 import com.seii.legal.function.support.ArbiterTaskQueryStrategy;
 import com.seii.legal.function.support.AuthActionTemplate;
 import com.seii.legal.function.support.ManagerTaskQueryStrategy;
+import com.seii.legal.function.support.RoundPolicy;
 import com.seii.legal.function.support.TaskDocumentAdapter;
 import com.seii.legal.function.support.TaskQueryDispatcher;
 import com.seii.legal.rule.identity.IdentityRule;
@@ -67,6 +72,7 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -77,6 +83,8 @@ class TaskAppServiceTest {
             account("mgr", "manager", "李管理", IdentityType.TASK_MANAGER),
             account("a1", "annot1", "张标注", IdentityType.ANNOTATOR),
             account("a2", "annot2", "王标注", IdentityType.ANNOTATOR),
+            account("liu", "liu", "刘标注", IdentityType.ANNOTATOR),
+            account("chen", "chen", "陈标注", IdentityType.ANNOTATOR),
             account("arb", "arbiter", "赵仲裁", IdentityType.ARBITER),
             account("tea", "teacher", "李老师", IdentityType.TEACHER),
             account("root", "admin", "钱管理", IdentityType.ADMIN)));
@@ -84,7 +92,10 @@ class TaskAppServiceTest {
     private final FakeTaskRepository tasks = new FakeTaskRepository();
     private final FakeAnnotationRepository annotations = new FakeAnnotationRepository();
     private final FakeGuideRepository guides = new FakeGuideRepository();
+    private final FakeDocumentRepository documents = new FakeDocumentRepository();
     private final FakeTaskRule rules = new FakeTaskRule();
+    private final RoundPolicy roundPolicy = new RoundPolicy();
+    private final TaskLifecycleService lifecycle = new TaskLifecycleService(tasks, roundPolicy);
     private final TaskQueryDispatcher dispatcher = new TaskQueryDispatcher(List.of(
             new ManagerTaskQueryStrategy(tasks),
             new AnnotatorTaskQueryStrategy(tasks),
@@ -94,13 +105,21 @@ class TaskAppServiceTest {
             new AuthActionTemplate(sessions, accounts, identities);
     private final TaskAppService service = new TaskAppService(
             authTemplate, accounts, identities, tasks, annotations, guides, rules,
-            new TaskDocumentAdapter(), dispatcher);
+            new TaskDocumentAdapter(), dispatcher, documents, roundPolicy, lifecycle);
 
     TaskAppServiceTest() {
+        documents.put(new Document("d1", "借款合同判决书", "（2026）京0101民初1号",
+                "原始判决书", "", null, null, null, null, SystemType.ANNOTATION, null, null));
+        documents.put(new Document("d2", "买卖合同判决书", "（2026）京0101民初2号",
+                "原始判决书", "", null, null, null, null, SystemType.ANNOTATION, null, null));
         sessions.saved.put("cred-mgr", new LoginUser("mgr", SystemType.ANNOTATION,
                 IdentityType.TASK_MANAGER, "cred-mgr", LocalDateTime.now().plusHours(1)));
         sessions.saved.put("cred-a1", new LoginUser("a1", SystemType.ANNOTATION,
                 IdentityType.ANNOTATOR, "cred-a1", LocalDateTime.now().plusHours(1)));
+        sessions.saved.put("cred-liu", new LoginUser("liu", SystemType.ANNOTATION,
+                IdentityType.ANNOTATOR, "cred-liu", LocalDateTime.now().plusHours(1)));
+        sessions.saved.put("cred-chen", new LoginUser("chen", SystemType.ANNOTATION,
+                IdentityType.ANNOTATOR, "cred-chen", LocalDateTime.now().plusHours(1)));
         sessions.saved.put("cred-arb", new LoginUser("arb", SystemType.ANNOTATION,
                 IdentityType.ARBITER, "cred-arb", LocalDateTime.now().plusHours(1)));
         sessions.saved.put("cred-tea", new LoginUser("tea", SystemType.TEACHING,
@@ -496,7 +515,8 @@ class TaskAppServiceTest {
         assertEquals(TaskStatus.WITHDRAWN, tasks.tasks.get("t1").status());
         assertEquals("重复任务", tasks.tasks.get("t1").withdrawReason());
         assertEquals(TaskRule.TaskAction.WITHDRAW, rules.lastAction);
-        assertEquals(List.of("查看撤回原因"), result.allowedActions());
+        assertEquals(List.of("重新发布", "修改任务", "删除任务", "查看撤回原因"),
+                result.allowedActions());
     }
 
     @Test
@@ -794,7 +814,7 @@ class TaskAppServiceTest {
         AppResult<Void> result = service.delete("cred-mgr", "t1");
 
         assertFalse(result.success());
-        assertEquals("只有草稿任务可以删除", result.message());
+        assertEquals("只有草稿或已撤回任务可以删除", result.message());
         assertTrue(tasks.tasks.containsKey("t1"));
     }
 
@@ -808,6 +828,33 @@ class TaskAppServiceTest {
 
         assertFalse(result.success());
         assertEquals("只有任务管理者可以执行该操作", result.message());
+        assertTrue(tasks.tasks.containsKey("t1"));
+    }
+
+    @Test
+    void deleteAllowsWithdrawnTaskWithoutSubmissions() {
+        tasks.put(task("t1", TaskStatus.WITHDRAWN));
+        tasks.rounds.put("r1", new TaskRound("r1", "t1", "d1", RoundType.CUTTING, 1, "CLOSED",
+                LocalDateTime.of(2026, 9, 1, 9, 0), LocalDateTime.of(2026, 9, 2, 9, 0)));
+
+        AppResult<Void> result = service.delete("cred-mgr", "t1");
+
+        assertTrue(result.success());
+        assertFalse(tasks.tasks.containsKey("t1"));
+    }
+
+    @Test
+    void deleteRejectsWithdrawnTaskWithSubmissions() {
+        tasks.put(task("t1", TaskStatus.WITHDRAWN));
+        tasks.rounds.put("r1", new TaskRound("r1", "t1", "d1", RoundType.CUTTING, 1, "CLOSED",
+                LocalDateTime.of(2026, 9, 1, 9, 0), LocalDateTime.of(2026, 9, 2, 9, 0)));
+        annotations.submissions.add(submission("t1", "d1", "r1", "liu",
+                "{}", LocalDateTime.of(2026, 9, 1, 10, 0)));
+
+        AppResult<Void> result = service.delete("cred-mgr", "t1");
+
+        assertFalse(result.success());
+        assertTrue(result.message().contains("不能删除"));
         assertTrue(tasks.tasks.containsKey("t1"));
     }
 
@@ -871,6 +918,212 @@ class TaskAppServiceTest {
         assertEquals(List.of("d1", "d2"), tasks.tasks.get("t1").documentIds());
         assertEquals(2, tasks.rounds.size());
         assertTrue(tasks.findCurrentRound("t1", "d2", RoundType.CUTTING).isPresent());
+    }
+
+    @Test
+    void createWithTwoDocumentsPublishesWithOpenRoundPerDocument() {
+        AppResult<TaskIdView> created = service.create("cred-mgr", new CreateTaskCommand(
+                "多文书任务", "说明", "2030-01-01 10:00:00", "v1.2", null,
+                List.of("a1", "a2"), "arb", true, TaskWorkflow.full(),
+                List.of("d1", "d2")));
+        assertTrue(created.success());
+        String taskId = created.data().taskId();
+
+        AppResult<Void> published = service.publish("cred-mgr", taskId);
+        assertTrue(published.success());
+        assertEquals(TaskStatus.PUBLISHED, tasks.tasks.get(taskId).status());
+        assertEquals(2, tasks.rounds.size());
+        for (String documentId : List.of("d1", "d2")) {
+            TaskRound round = tasks.findCurrentRound(taskId, documentId, RoundType.CUTTING)
+                    .orElseThrow();
+            assertEquals(1, round.sequence());
+            assertNull(round.closedAt());
+        }
+    }
+
+    @Test
+    void publishCreatesRoundsForLegacyDraftWithoutRounds() {
+        tasks.put(multiDocumentTask("t1", TaskStatus.DRAFT));
+
+        AppResult<Void> result = service.publish("cred-mgr", "t1");
+
+        assertTrue(result.success());
+        assertEquals(2, tasks.rounds.size());
+        assertTrue(tasks.findCurrentRound("t1", "d1", RoundType.CUTTING).isPresent());
+        assertTrue(tasks.findCurrentRound("t1", "d2", RoundType.CUTTING).isPresent());
+    }
+
+    @Test
+    void listShowsMySubmissionPerCurrentRoundWithoutAdvancingStatus() {
+        tasks.put(multiDocumentTask("t1", TaskStatus.PUBLISHED));
+        tasks.rounds.put("r1", openRound("r1", "t1", "d1", RoundType.CUTTING, 1));
+        tasks.rounds.put("r2", openRound("r2", "t1", "d2", RoundType.CUTTING, 1));
+        // liu 只提交了 D1，chen 尚未提交。
+        annotations.submissions.add(submission("t1", "d1", "r1", "liu",
+                "{\"d1\":1}", LocalDateTime.of(2026, 9, 28, 14, 20)));
+
+        AppResult<TaskListView> liu = service.myTasks("cred-liu", SystemType.ANNOTATION, 1, 20);
+        assertTrue(liu.success());
+        TaskListItem liuItem = liu.data().tasks().get(0);
+        assertEquals("未提交", liuItem.mySubmissionStatus());
+        assertEquals("2026-09-28 14:20:00", liuItem.mySubmissionAt());
+        assertEquals(RoundType.CUTTING, liuItem.currentRoundType());
+        assertEquals(1, liuItem.currentRoundSequence());
+        assertEquals(TaskStatus.PUBLISHED, tasks.tasks.get("t1").status());
+
+        AppResult<TaskListView> chen = service.myTasks("cred-chen", SystemType.ANNOTATION, 1, 20);
+        assertTrue(chen.success());
+        assertEquals("未提交", chen.data().tasks().get(0).mySubmissionStatus());
+        assertEquals(null, chen.data().tasks().get(0).mySubmissionAt());
+    }
+
+    @Test
+    void listMarksSubmittedWhenEveryDocumentRoundSubmitted() {
+        tasks.put(multiDocumentTask("t1", TaskStatus.PUBLISHED));
+        tasks.rounds.put("r1", openRound("r1", "t1", "d1", RoundType.CUTTING, 1));
+        tasks.rounds.put("r2", openRound("r2", "t1", "d2", RoundType.CUTTING, 1));
+        annotations.submissions.add(submission("t1", "d1", "r1", "liu",
+                "{\"d1\":1}", LocalDateTime.of(2026, 9, 28, 14, 20)));
+        annotations.submissions.add(submission("t1", "d2", "r2", "liu",
+                "{\"d2\":1}", LocalDateTime.of(2026, 9, 28, 14, 25)));
+
+        AppResult<TaskListView> liu = service.myTasks("cred-liu", SystemType.ANNOTATION, 1, 20);
+
+        assertTrue(liu.success());
+        assertEquals("已提交", liu.data().tasks().get(0).mySubmissionStatus());
+        assertEquals("2026-09-28 14:25:00", liu.data().tasks().get(0).mySubmissionAt());
+    }
+
+    @Test
+    void withdrawThenRepublishOpensNewRoundAndIgnoresOldSubmission() {
+        tasks.put(task("t1", TaskStatus.PUBLISHED, TaskWorkflow.full(), List.of("liu", "chen")));
+        tasks.rounds.put("r1", openRound("r1", "t1", "d1", RoundType.CUTTING, 1));
+        annotations.submissions.add(submission("t1", "d1", "r1", "liu",
+                "{\"old\":1}", LocalDateTime.of(2026, 9, 28, 14, 20)));
+
+        AppResult<Void> withdrawn = service.withdraw("cred-mgr", "t1",
+                new WithdrawTaskCommand("换人重做"));
+        assertTrue(withdrawn.success());
+        assertEquals(TaskStatus.WITHDRAWN, tasks.tasks.get("t1").status());
+        assertNotNull(tasks.rounds.get("r1").closedAt());
+        assertTrue(withdrawn.allowedActions().contains("重新发布"));
+
+        AppResult<Void> republished = service.publish("cred-mgr", "t1");
+        assertTrue(republished.success());
+        assertEquals(TaskStatus.PUBLISHED, tasks.tasks.get("t1").status());
+        assertEquals(2, tasks.rounds.size());
+        TaskRound current = tasks.findCurrentRound("t1", "d1", RoundType.CUTTING).orElseThrow();
+        assertEquals(2, current.sequence());
+        assertFalse(current.roundId().equals("r1"));
+
+        // 旧提交属于已关闭轮次，不阻塞新轮。
+        assertTrue(annotations.submissions.stream()
+                .allMatch(item -> item.roundId().equals("r1")));
+        AppResult<TaskListView> liu = service.myTasks("cred-liu", SystemType.ANNOTATION, 1, 20);
+        assertTrue(liu.success());
+        assertEquals("未提交", liu.data().tasks().get(0).mySubmissionStatus());
+        assertEquals(2, liu.data().tasks().get(0).currentRoundSequence());
+    }
+
+    @Test
+    void reopenRotatesOnlyTargetDocument() {
+        tasks.put(multiDocumentTask("t1", TaskStatus.STRUCTURED_PENDING));
+        tasks.rounds.put("r1", openRound("r1", "t1", "d1", RoundType.STRUCTURED, 1));
+        tasks.rounds.put("r2", openRound("r2", "t1", "d2", RoundType.STRUCTURED, 1));
+
+        AppResult<Void> result = service.reopen("cred-mgr", "t1",
+                new ReopenTaskCommand(null, "只看 D1", "d1"));
+
+        assertTrue(result.success());
+        assertEquals(TaskStatus.REOPENED, tasks.tasks.get("t1").status());
+        assertNotNull(tasks.rounds.get("r1").closedAt());
+        assertNull(tasks.rounds.get("r2").closedAt());
+        assertEquals(3, tasks.rounds.size());
+        TaskRound rotated = tasks.findCurrentRound("t1", "d1", RoundType.STRUCTURED).orElseThrow();
+        assertEquals(2, rotated.sequence());
+        assertEquals("r2", tasks.findCurrentRound("t1", "d2", RoundType.STRUCTURED)
+                .orElseThrow().roundId());
+    }
+
+    @Test
+    void reopenRejectsDocumentOutsideTask() {
+        tasks.put(task("t1", TaskStatus.STRUCTURED_PENDING));
+        tasks.rounds.put("r1", openRound("r1", "t1", "d1", RoundType.STRUCTURED, 1));
+
+        AppResult<Void> result = service.reopen("cred-mgr", "t1",
+                new ReopenTaskCommand(null, "误传", "d9"));
+
+        assertFalse(result.success());
+        assertEquals("文书不属于该任务", result.message());
+        assertNull(tasks.rounds.get("r1").closedAt());
+    }
+
+    @Test
+    void listDetailProgressShareRoundSubmissionAndDocumentModel() {
+        tasks.put(multiDocumentTask("t1", TaskStatus.PUBLISHED));
+        tasks.rounds.put("r1", openRound("r1", "t1", "d1", RoundType.CUTTING, 1));
+        tasks.rounds.put("r2", openRound("r2", "t1", "d2", RoundType.CUTTING, 1));
+        annotations.submissions.add(submission("t1", "d1", "r1", "liu",
+                "{\"a\":1}", LocalDateTime.of(2026, 9, 28, 14, 20)));
+        annotations.submissions.add(submission("t1", "d1", "r1", "chen",
+                "{\"a\":1}", LocalDateTime.of(2026, 9, 28, 14, 21)));
+        annotations.submissions.add(submission("t1", "d2", "r2", "liu",
+                "{\"a\":1}", LocalDateTime.of(2026, 9, 28, 14, 22)));
+
+        AppResult<TaskListView> list = service.myTasks("cred-mgr", SystemType.ANNOTATION, 1, 20);
+        AppResult<TaskDetailView> detail = service.detail("cred-mgr", "t1");
+        AppResult<TaskProgressView> progress = service.progress("cred-mgr", "t1");
+        assertTrue(list.success());
+        assertTrue(detail.success());
+        assertTrue(progress.success());
+
+        TaskListItem item = list.data().tasks().get(0);
+        assertEquals(RoundType.CUTTING, item.currentRoundType());
+        assertEquals(1, item.currentRoundSequence());
+        assertEquals("r1", item.currentRoundId());
+        assertEquals(2, item.documents().size());
+        assertEquals("借款合同判决书", item.documents().get(0).title());
+        assertEquals("（2026）京0101民初1号", item.documents().get(0).caseNo());
+
+        TaskDetailView view = detail.data();
+        assertEquals(List.of("d1", "d2"), view.documentIds());
+        assertEquals(2, view.documents().size());
+        assertEquals("买卖合同判决书", view.documents().get(1).title());
+        assertEquals(RoundType.CUTTING, view.currentRoundType());
+        assertEquals(1, view.currentRoundSequence());
+
+        TaskProgressView stats = progress.data();
+        assertEquals(2, stats.annotatorCount());
+        assertEquals(2, stats.documentCount());
+        assertEquals(4, stats.due());
+        assertEquals(3, stats.submissionCount());
+        assertEquals(1, stats.unsubmitted());
+        assertEquals(1, stats.confirmedDocumentCount());
+        assertEquals(RoundType.CUTTING, stats.currentRoundType());
+        assertEquals(1, stats.currentRoundSequence());
+        assertEquals("已提交", stats.annotators().get(0).status());
+        assertEquals("未提交", stats.annotators().get(1).status());
+    }
+
+    private static TaskRound openRound(String roundId, String taskId, String documentId,
+                                       RoundType type, int sequence) {
+        return new TaskRound(roundId, taskId, documentId, type, sequence, "OPEN",
+                LocalDateTime.of(2026, 9, 1, 9, 0), null);
+    }
+
+    private static Submission submission(String taskId, String documentId, String roundId,
+                                         String annotatorId, String content,
+                                         LocalDateTime submittedAt) {
+        return new Submission("s-" + roundId + "-" + annotatorId, taskId, documentId,
+                RoundType.CUTTING, roundId, annotatorId, submittedAt, "v1.2", content,
+                SubmissionStatus.SUBMITTED, null);
+    }
+
+    private static AnnotationTask multiDocumentTask(String id, TaskStatus status) {
+        return new AnnotationTask(id, SystemType.ANNOTATION, "多文书任务", "说明",
+                LocalDateTime.of(2030, 1, 1, 10, 0), "v1.2", List.of("d1", "d2"),
+                List.of("liu", "chen"), "arb", status, true, "mgr", null, null,
+                TaskWorkflow.full());
     }
 
     private CreateTaskCommand createCommand(boolean draft) {
@@ -1336,6 +1589,54 @@ class TaskAppServiceTest {
 
         @Override
         public Optional<ReadingRecord> findReadingRecord(String userId, String version) {
+            throw new UnsupportedOperationException();
+        }
+    }
+
+    private static final class FakeDocumentRepository implements DocumentRepository {
+        private final Map<String, Document> documents = new HashMap<>();
+
+        private void put(Document document) {
+            documents.put(document.documentId(), document);
+        }
+
+        @Override
+        public String save(Document document) {
+            put(document);
+            return document.documentId();
+        }
+
+        @Override
+        public Optional<Document> findById(String documentId) {
+            return Optional.ofNullable(documents.get(documentId));
+        }
+
+        @Override
+        public Optional<Document> findByCaseNo(String caseNo) {
+            return documents.values().stream()
+                    .filter(document -> caseNo.equals(document.caseNo()))
+                    .findFirst();
+        }
+
+        @Override
+        public PageResult<Document> search(String keyword, SystemType system, int page, int size) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public void saveCaseInfo(String documentId, CaseInfo caseInfo, boolean autoParsed,
+                                 boolean manualEdited, String operatorId, LocalDateTime time) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public Optional<CaseInfo> findCaseInfo(String documentId) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public void saveRangeChange(String documentId, String beforeRange, String afterRange,
+                                    String operatorId, LocalDateTime time) {
             throw new UnsupportedOperationException();
         }
     }
