@@ -45,6 +45,11 @@ public class JdbcGuideRepository implements GuideRepository {
     }
 
     @Override
+    public List<GuideVersion> findAll() {
+        return jdbc.query(SELECT_VERSION + "ORDER BY imported_at DESC, version", VERSION_ROW);
+    }
+
+    @Override
     public String saveVersion(GuideVersion version) {
         String fileId = version.fileId();
         try {

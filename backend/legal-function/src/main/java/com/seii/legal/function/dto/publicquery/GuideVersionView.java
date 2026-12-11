@@ -6,6 +6,7 @@ public record GuideVersionView(
         String version,
         LocalDateTime importedAt,
         String operator,
-        String scope
+        String scope,
+        boolean current
 ) {
 }

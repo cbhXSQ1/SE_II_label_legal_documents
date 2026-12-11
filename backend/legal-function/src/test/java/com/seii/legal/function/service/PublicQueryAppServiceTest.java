@@ -16,8 +16,10 @@ import com.seii.legal.data.entity.Role;
 import com.seii.legal.data.repository.AccountRepository;
 import com.seii.legal.data.repository.GuideRepository;
 import com.seii.legal.data.repository.SessionRepository;
+import com.seii.legal.function.dto.publicquery.GuideCurrentView;
 import com.seii.legal.function.dto.publicquery.GuideListResult;
 import com.seii.legal.function.dto.publicquery.UserListResult;
+import com.seii.legal.function.support.GuideVersionRegistry;
 import com.seii.legal.rule.identity.IdentityRule;
 import java.time.LocalDateTime;
 import java.util.HashMap;
@@ -38,7 +40,8 @@ class PublicQueryAppServiceTest {
     private final FakeAccountRepository accounts = new FakeAccountRepository();
     private final FakeGuideRepository guides = new FakeGuideRepository();
     private final FakeIdentityRule identities = new FakeIdentityRule(true, Set.of(IdentityType.ANNOTATOR));
-    private final PublicQueryAppService service = new PublicQueryAppService(sessions, accounts, guides, identities);
+    private final PublicQueryAppService service = new PublicQueryAppService(
+            sessions, accounts, new GuideVersionRegistry(guides), identities);
 
     PublicQueryAppServiceTest() {
         sessions.saved.put("cred-1", new LoginUser("manager", SystemType.ANNOTATION,
@@ -109,6 +112,39 @@ class PublicQueryAppServiceTest {
         assertEquals("admin", result.data().versions().get(0).operator());
         assertEquals("全部", result.data().versions().get(0).scope());
         assertEquals(LocalDateTime.of(2026, 11, 27, 10, 30), result.data().versions().get(0).importedAt());
+        assertEquals("v1.2", result.data().currentVersion());
+        assertTrue(result.data().versions().get(0).current());
+    }
+
+    @Test
+    void currentGuideReturnsLatestActiveVersionWithoutLogin() {
+        guides.all.add(guide("v1.2", "ACTIVE", LocalDateTime.of(2026, 11, 20, 9, 0), "全部任务"));
+        guides.all.add(guide("v1.3", "ACTIVE", LocalDateTime.of(2026, 12, 1, 9, 0), "标注任务"));
+        guides.available.addAll(guides.all);
+
+        AppResult<GuideCurrentView> result = service.currentGuide();
+
+        assertTrue(result.success());
+        assertEquals("v1.3", result.data().version());
+        assertEquals("指南 v1.3", result.data().name());
+        assertEquals("标注任务", result.data().scope());
+        assertEquals(LocalDateTime.of(2026, 12, 1, 9, 0), result.data().importedAt());
+        assertTrue(result.data().current());
+    }
+
+    @Test
+    void currentGuideReturnsNullWhenOnlyArchivedVersionsExist() {
+        guides.all.add(guide("v1.1", "ARCHIVED", LocalDateTime.of(2026, 10, 1, 9, 0), "历史"));
+
+        AppResult<GuideCurrentView> result = service.currentGuide();
+
+        assertTrue(result.success());
+        assertNull(result.data());
+    }
+
+    private static GuideVersion guide(String version, String status, LocalDateTime importedAt, String scope) {
+        return new GuideVersion(version, scope, importedAt, "admin", status,
+                List.of(), List.of(), List.of(), GuideCatalog.diagramRules(), null);
     }
 
     @Test
@@ -225,15 +261,21 @@ class PublicQueryAppServiceTest {
 
     private static final class FakeGuideRepository implements GuideRepository {
         private final List<GuideVersion> available = new java.util.ArrayList<>();
+        private final List<GuideVersion> all = new java.util.ArrayList<>();
 
         @Override
         public Optional<GuideVersion> findVersion(String version) {
-            return available.stream().filter(v -> v.version().equals(version)).findFirst();
+            return all.stream().filter(v -> v.version().equals(version)).findFirst();
         }
 
         @Override
         public List<GuideVersion> findAvailable() {
             return available;
+        }
+
+        @Override
+        public List<GuideVersion> findAll() {
+            return all;
         }
 
         @Override

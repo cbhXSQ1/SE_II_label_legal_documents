@@ -9,12 +9,13 @@ import com.seii.legal.data.entity.Account;
 import com.seii.legal.data.entity.GuideVersion;
 import com.seii.legal.data.entity.Role;
 import com.seii.legal.data.repository.AccountRepository;
-import com.seii.legal.data.repository.GuideRepository;
 import com.seii.legal.data.repository.SessionRepository;
+import com.seii.legal.function.dto.publicquery.GuideCurrentView;
 import com.seii.legal.function.dto.publicquery.GuideListResult;
 import com.seii.legal.function.dto.publicquery.GuideVersionView;
 import com.seii.legal.function.dto.publicquery.UserListResult;
 import com.seii.legal.function.dto.publicquery.UserView;
+import com.seii.legal.function.support.GuideVersionRegistry;
 import com.seii.legal.rule.identity.IdentityRule;
 import java.util.List;
 import java.util.Objects;
@@ -26,17 +27,17 @@ public class PublicQueryAppService {
 
     private final SessionRepository sessionRepository;
     private final AccountRepository accountRepository;
-    private final GuideRepository guideRepository;
+    private final GuideVersionRegistry guideVersionRegistry;
     private final IdentityRule identityRule;
 
     public PublicQueryAppService(
             SessionRepository sessionRepository,
             AccountRepository accountRepository,
-            GuideRepository guideRepository,
+            GuideVersionRegistry guideVersionRegistry,
             IdentityRule identityRule) {
         this.sessionRepository = sessionRepository;
         this.accountRepository = accountRepository;
-        this.guideRepository = guideRepository;
+        this.guideVersionRegistry = guideVersionRegistry;
         this.identityRule = identityRule;
     }
 
@@ -75,17 +76,36 @@ public class PublicQueryAppService {
         if (auth.failure() != null) {
             return AppResult.fail(auth.failure());
         }
-        List<GuideVersion> available = guideRepository.findAvailable();
-        List<GuideVersionView> versions = available == null
-                ? List.of()
-                : available.stream()
-                        .map(version -> new GuideVersionView(
-                                version.version(),
-                                version.importedAt(),
-                                version.operatorId(),
-                                version.scope()))
-                        .toList();
-        return AppResult.ok(new GuideListResult(versions));
+        String currentVersion = guideVersionRegistry.current()
+                .map(GuideVersion::version)
+                .orElse(null);
+        List<GuideVersionView> versions = guideVersionRegistry.available().stream()
+                .map(version -> new GuideVersionView(
+                        version.version(),
+                        version.importedAt(),
+                        version.operatorId(),
+                        version.scope(),
+                        version.version().equals(currentVersion)))
+                .toList();
+        return AppResult.ok(new GuideListResult(versions, currentVersion));
+    }
+
+    /**
+     * 当前生效指南版本。登录页需要在登录前展示，故不要求 Authorization；
+     * 只暴露版本号、展示名、导入时间、适用范围，不包含指南内容。
+     */
+    @Transactional(readOnly = true)
+    public AppResult<GuideCurrentView> currentGuide() {
+        GuideCurrentView view = guideVersionRegistry.current()
+                .map(version -> new GuideCurrentView(
+                        version.version(),
+                        GuideVersionRegistry.displayName(version),
+                        version.importedAt(),
+                        version.scope(),
+                        version.status(),
+                        true))
+                .orElse(null);
+        return AppResult.ok(view);
     }
 
     private Auth authenticate(String credential) {

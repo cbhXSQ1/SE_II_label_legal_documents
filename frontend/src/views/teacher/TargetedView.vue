@@ -1,5 +1,5 @@
 <script setup>
-import { ref, reactive, computed, onMounted } from 'vue'
+import { ref, reactive, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import { teacherApi, guideApi } from '@/api'
 
@@ -8,13 +8,10 @@ const weakPoints = ref([])
 const questions = ref([])
 const classes = ref([])
 const pointOptions = ref([])
-const guideVersions = ref([])
+const currentVersion = ref('')
 const threshold = ref(60)
 const basis = ref('')
 const form = reactive({ name: '', description: '', deadline: '', classId: '', questionIds: [] })
-
-// 当前指南版本：取版本列表第一条（后端按最新版本排序）
-const currentVersion = computed(() => guideVersions.value[0]?.version || '')
 
 function pointName(pointId) {
   const point = pointOptions.value.find((p) => p.pointId === pointId)
@@ -48,8 +45,8 @@ async function loadPointOptions() {
   } catch (e) { /* 拦截器已提示 */ }
 }
 async function loadGuides() {
-  const g = await guideApi.list().catch(() => ({ versions: [] }))
-  guideVersions.value = g.versions || []
+  const current = await guideApi.current().catch(() => null)
+  currentVersion.value = current?.version || ''
 }
 async function load() {
   loading.value = true

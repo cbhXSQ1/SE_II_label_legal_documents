@@ -37,6 +37,7 @@ const exercises = ref([])
 const questions = ref([])
 const activeTab = ref('exercises')
 const guideVersions = ref([])
+const currentGuideVersion = ref('')
 
 const exerciseVisible = ref(false)
 const classes = ref([])
@@ -141,8 +142,12 @@ function buildStandard() {
 }
 
 async function loadGuides() {
-  const g = await guideApi.list().catch(() => ({ versions: [] }))
+  const [g, current] = await Promise.all([
+    guideApi.list().catch(() => ({ versions: [] })),
+    guideApi.current().catch(() => null)
+  ])
   guideVersions.value = g.versions || []
+  currentGuideVersion.value = current?.version || ''
   return guideVersions.value
 }
 
@@ -166,7 +171,7 @@ async function load() {
 async function openExercise(row = null) {
   // 按钮 @click 可能把 MouseEvent 传进来，这里统一兜底为“新建”
   if (!row || typeof row !== 'object' || row instanceof Event) row = null
-  const versions = guideVersions.value.length ? guideVersions.value : await loadGuides()
+  if (!guideVersions.value.length) await loadGuides()
   const classId = row?.classId || classes.value[0]?.classId || ''
   Object.assign(exerciseForm, {
     id: row?.exerciseId || row?.id || '',
@@ -174,7 +179,7 @@ async function openExercise(row = null) {
     description: row?.description || '',
     deadline: row?.deadline ? String(row.deadline).replace('T', ' ').slice(0, 19) : '',
     allowRedo: row ? !!row.allowRedo : true,
-    guideVersion: row?.guideVersion || versions[0]?.version || '',
+    guideVersion: row?.guideVersion || currentGuideVersion.value,
     classId,
     questionIds: (row?.questionIds || []).slice(),
     status: row?.status || ''
@@ -283,7 +288,7 @@ async function toggleAnswers(row) {
 
 async function openQuestion(row = null) {
   if (!row || typeof row !== 'object' || row instanceof Event) row = null
-  const versions = guideVersions.value.length ? guideVersions.value : await loadGuides()
+  if (!guideVersions.value.length) await loadGuides()
   const standard = parseStandard(row)
   const pointIds = row ? (row.pointIds || row.points || []).slice() : []
   const rawOptions = row ? (row.options || []).slice(0, 6) : ['', '']
@@ -292,7 +297,7 @@ async function openQuestion(row = null) {
     id: row ? (row.questionId || row.id) : '',
     type: row?.type || '单选',
     stem: row?.stem || '',
-    guideVersion: row?.guideVersion || versions[0]?.version || '',
+    guideVersion: row?.guideVersion || currentGuideVersion.value,
     difficulty: row?.difficulty || '中',
     pointIds,
     options: options.length ? options : ['', ''],
@@ -505,7 +510,9 @@ onMounted(load)
       <el-form-item label="题干"><el-input v-model="questionForm.stem" type="textarea" :rows="3" /></el-form-item>
       <el-form-item label="指南版本">
         <el-select v-model="questionForm.guideVersion" style="width: 100%;" placeholder="与练习任务的指南版本保持一致">
-          <el-option v-for="g in guideVersions" :key="g.version" :label="g.version" :value="g.version" />
+          <el-option v-for="g in guideVersions" :key="g.version"
+            :label="g.version + (g.current || g.version === currentGuideVersion ? '（当前生效）' : '')"
+            :value="g.version" />
         </el-select>
       </el-form-item>
       <el-form-item label="难度">

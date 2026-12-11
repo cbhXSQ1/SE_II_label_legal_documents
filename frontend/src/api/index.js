@@ -38,7 +38,9 @@ export const userApi = {
   list: (params) => request.get('/user/list', { params })
 }
 export const guideApi = {
-  list: () => request.get('/guide/list')
+  list: () => request.get('/guide/list'),
+  // 当前生效指南版本：登录页、教师端统一读这一份（silent 避免未登录时弹错误提示）
+  current: (config = {}) => request.get('/guide/current', { silent: true, ...config })
 }
 
 // ==================== 任务 ====================

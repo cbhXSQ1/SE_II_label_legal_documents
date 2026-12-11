@@ -26,7 +26,13 @@ import com.seii.legal.common.result.AppResult;
 import com.seii.legal.data.entity.Account;
 import com.seii.legal.data.entity.AccountApplication;
 import com.seii.legal.data.entity.AnnotationTask;
+import com.seii.legal.data.entity.GuideCatalog;
+import com.seii.legal.data.entity.GuideDiagramRules;
+import com.seii.legal.data.entity.GuideRelationItem;
+import com.seii.legal.data.entity.GuideTypeItem;
+import com.seii.legal.data.entity.GuideVersion;
 import com.seii.legal.data.entity.Role;
+import com.seii.legal.data.entity.StoredFile;
 import com.seii.legal.data.entity.Submission;
 import com.seii.legal.data.entity.TaskProgress;
 import com.seii.legal.data.entity.TaskRound;
@@ -41,6 +47,7 @@ import com.seii.legal.data.repository.TeachingAdminRepository;
 import com.seii.legal.function.dto.AdminDtos;import com.seii.legal.function.event.DomainNotificationEvent;
 import com.seii.legal.function.event.NotificationEventListener;
 import com.seii.legal.function.support.AuthActionTemplate;
+import com.seii.legal.function.support.GuideVersionRegistry;
 import com.seii.legal.rule.guide.GuideRule;
 import com.seii.legal.rule.identity.AccountRule;
 import com.seii.legal.rule.identity.IdentityRule;
@@ -86,6 +93,7 @@ class AdminAppServiceTest {
         AuthActionTemplate authTemplate = new AuthActionTemplate(sessionRepository, accountRepository, identityRule);
         service = new AdminAppService(
                 authTemplate, applicationRepository, accountRepository, guideRepository,
+                new GuideVersionRegistry(guideRepository),
                 fileRepository, taskRepository, annotationRepository, teachingAdminRepository,
                 accountRule, guideRule, eventPublisher);
     }
@@ -287,6 +295,163 @@ class AdminAppServiceTest {
 
         verify(notificationService).sendInApp("u2", "已通过", "APPROVAL_RESULT");
         verify(notificationService).sendMail("u2", "审批结果", "已通过");
+    }
+
+    @Test
+    void guideDetailRejectsMissingVersion() {
+        stubAdminSession();
+        when(guideRepository.findVersion("v1.1")).thenReturn(Optional.empty());
+
+        AppResult<AdminDtos.GuideDetailResponse> result = service.guideDetail("cred-admin", "v1.1");
+
+        assertFalse(result.success());
+        assertEquals("指南版本不存在", result.message());
+    }
+
+    @Test
+    void parseGuideReportsZeroLabelsAsErrorsAndDisallowsSave() {
+        stubAdminSession();
+        StoredFile file = new StoredFile("f-empty", "空指南.docx", "docx", new byte[]{1}, "u1",
+                LocalDateTime.now(), "GUIDE", null);
+        when(fileRepository.find("f-empty")).thenReturn(Optional.of(file));
+        when(guideRule.parseLabels(file.content(), file.format())).thenReturn(
+                new GuideRule.GuideParseResult(emptyContent(), 0,
+                        List.of(), List.of("未从指南文件中解析到任何标签")));
+
+        AppResult<AdminDtos.GuideParseResponse> result = service.parseGuide(
+                "cred-admin", new AdminDtos.GuideParseRequest("f-empty"));
+
+        assertTrue(result.success());
+        assertEquals(0, result.data().parsedCount());
+        assertEquals(List.of("未从指南文件中解析到任何标签"), result.data().errors());
+        assertFalse(result.data().canSave());
+        assertTrue(result.data().nonProps().isEmpty());
+        assertFalse(result.data().content().diagramRules().legend().size() > 0);
+    }
+
+    @Test
+    void parseGuideReturnsWarningsAndParsedCount() {
+        stubAdminSession();
+        StoredFile file = new StoredFile("f-ok", "指南.docx", "docx", new byte[]{1}, "u1",
+                LocalDateTime.now(), "GUIDE", null);
+        when(fileRepository.find("f-ok")).thenReturn(Optional.of(file));
+        when(guideRule.parseLabels(file.content(), file.format())).thenReturn(
+                new GuideRule.GuideParseResult(fullContent(), 16,
+                        List.of("未解析到图示规则说明，可在保存前手工补充"), List.of()));
+
+        AppResult<AdminDtos.GuideParseResponse> result = service.parseGuide(
+                "cred-admin", new AdminDtos.GuideParseRequest("f-ok"));
+
+        assertTrue(result.success());
+        assertEquals(16, result.data().parsedCount());
+        assertEquals(1, result.data().warnings().size());
+        assertTrue(result.data().errors().isEmpty());
+        assertTrue(result.data().canSave());
+        assertEquals(1, result.data().nonProps().size());
+        assertEquals(1, result.data().relations().size());
+    }
+
+    @Test
+    void importGuideRejectsZeroLabelParseAndDoesNotSave() {
+        stubAdminSession();
+        StoredFile file = new StoredFile("f-empty", "空指南.docx", "docx", new byte[]{1}, "u1",
+                LocalDateTime.now(), "GUIDE", null);
+        when(fileRepository.find("f-empty")).thenReturn(Optional.of(file));
+        when(guideRule.parseLabels(file.content(), file.format())).thenReturn(
+                new GuideRule.GuideParseResult(emptyContent(), 0,
+                        List.of(), List.of("未从指南文件中解析到任何标签")));
+        when(guideRepository.findAll()).thenReturn(List.of());
+        when(guideRule.canSaveVersion(eq("v1.4"), any())).thenReturn(true);
+
+        AppResult<AdminDtos.ImportGuideResponse> result = service.importGuide("cred-admin",
+                new AdminDtos.ImportGuideRequest("v1.4", "全部任务", "f-empty", null));
+
+        assertFalse(result.success());
+        assertTrue(result.message().contains("未从指南文件中解析到任何标签"));
+        verify(guideRepository, never()).saveVersion(any(GuideVersion.class));
+    }
+
+    @Test
+    void importGuideRejectsContentWithDuplicateCodesWithoutDefaultFallback() {
+        stubAdminSession();
+        when(guideRepository.findAll()).thenReturn(List.of());
+        when(guideRule.canSaveVersion(eq("v1.4"), any())).thenReturn(true);
+        GuideDiagramRules emptyRules = new GuideDiagramRules(java.util.Map.of(), java.util.Map.of(), List.of());
+        AdminDtos.GuideContentPayload payload = new AdminDtos.GuideContentPayload(
+                List.of(new GuideTypeItem("IS", "争议焦点", "非命题")),
+                List.of(new GuideTypeItem("SF", "个别事实判断", "事实")),
+                List.of(new GuideRelationItem("S", "支持关系"), new GuideRelationItem("S", "重复关系")),
+                emptyRules);
+
+        AppResult<AdminDtos.ImportGuideResponse> result = service.importGuide("cred-admin",
+                new AdminDtos.ImportGuideRequest("v1.4", "全部任务", null, payload));
+
+        assertFalse(result.success());
+        assertTrue(result.message().contains("指南标签代码不能重复"));
+        verify(guideRepository, never()).saveVersion(any(GuideVersion.class));
+    }
+
+    @Test
+    void importGuideRejectsMissingRelationTypesInsteadOfUsingDefaults() {
+        stubAdminSession();
+        when(guideRepository.findAll()).thenReturn(List.of());
+        when(guideRule.canSaveVersion(eq("v1.4"), any())).thenReturn(true);
+        AdminDtos.GuideContentPayload payload = new AdminDtos.GuideContentPayload(
+                List.of(new GuideTypeItem("IS", "争议焦点", "非命题")),
+                List.of(new GuideTypeItem("SF", "个别事实判断", "事实")),
+                List.of(),
+                new GuideDiagramRules(java.util.Map.of(), java.util.Map.of(), List.of()));
+
+        AppResult<AdminDtos.ImportGuideResponse> result = service.importGuide("cred-admin",
+                new AdminDtos.ImportGuideRequest("v1.4", "全部任务", null, payload));
+
+        assertFalse(result.success());
+        assertTrue(result.message().contains("指南缺少关系类型"));
+        verify(guideRepository, never()).saveVersion(any(GuideVersion.class));
+    }
+
+    @Test
+    void listGuidesMarksCurrentVersionAmongActiveAndArchived() {
+        stubAdminSession();
+        GuideVersion old = guide("v1.2", "ACTIVE", LocalDateTime.of(2026, 11, 20, 9, 0));
+        GuideVersion current = guide("v1.3", "ACTIVE", LocalDateTime.of(2026, 12, 1, 9, 0));
+        GuideVersion archived = guide("v1.1", "ARCHIVED", LocalDateTime.of(2026, 10, 1, 9, 0));
+        when(guideRepository.findAvailable()).thenReturn(List.of(current, old));
+        when(guideRepository.findAll()).thenReturn(List.of(current, old, archived));
+
+        AppResult<AdminDtos.GuideListResponse> result = service.listGuides("cred-admin");
+
+        assertTrue(result.success());
+        assertEquals("v1.3", result.data().currentVersion());
+        assertEquals("v1.3", result.data().latest());
+        assertEquals(3, result.data().versions().size());
+        assertTrue(result.data().versions().get(0).current());
+        assertEquals("v1.3", result.data().versions().get(0).version());
+        AdminDtos.GuideVersionItem archivedItem = result.data().versions().stream()
+                .filter(item -> "v1.1".equals(item.version())).findFirst().orElseThrow();
+        assertFalse(archivedItem.current());
+        assertEquals("ARCHIVED", archivedItem.status());
+    }
+
+    private static GuideVersion guide(String version, String status, LocalDateTime importedAt) {
+        return new GuideVersion(version, "全部任务", importedAt, "u1", status,
+                List.of(new GuideTypeItem("IS", "争议焦点", "非命题")),
+                List.of(new GuideTypeItem("SF", "个别事实判断", "事实")),
+                List.of(new GuideRelationItem("S", "支持关系")),
+                GuideCatalog.diagramRules(), null);
+    }
+
+    private static GuideRule.GuideContent emptyContent() {
+        return new GuideRule.GuideContent(List.of(), List.of(), List.of(),
+                new GuideDiagramRules(java.util.Map.of(), java.util.Map.of(), List.of()));
+    }
+
+    private static GuideRule.GuideContent fullContent() {
+        return new GuideRule.GuideContent(
+                List.of(new GuideTypeItem("IS", "争议焦点", "非命题")),
+                List.of(new GuideTypeItem("SF", "个别事实判断", "事实")),
+                List.of(new GuideRelationItem("S", "支持关系")),
+                GuideCatalog.diagramRules());
     }
 
     private void stubAdminSession() {

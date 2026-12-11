@@ -79,7 +79,7 @@ public final class AdminDtos {
     ) {
     }
 
-    public record ImportGuideResponse(String version) {
+    public record ImportGuideResponse(String version, List<String> warnings) {
     }
 
     public record GuideParseRequest(String fileId) {
@@ -93,7 +93,11 @@ public final class AdminDtos {
             List<GuideTypeItem> props,
             List<GuideRelationItem> relations,
             GuideDiagramRules diagramRules,
-            GuideContentPayload content
+            GuideContentPayload content,
+            int parsedCount,
+            List<String> warnings,
+            List<String> errors,
+            boolean canSave
     ) {
     }
 
@@ -117,7 +121,8 @@ public final class AdminDtos {
             String importedAt,
             String operator,
             String scope,
-            String status
+            String status,
+            boolean current
     ) {
         /** 兼容旧调用方使用的 operatorName 字段。 */
         public String operatorName() {
@@ -127,8 +132,13 @@ public final class AdminDtos {
 
     public record GuideListResponse(
             List<GuideVersionItem> versions,
-            String latest
+            String latest,
+            String currentVersion
     ) {
+        public GuideListResponse(List<GuideVersionItem> versions, String latest) {
+            this(versions, latest, latest);
+        }
+
         /** 兼容旧调用方使用的 list 字段。 */
         public List<GuideVersionItem> list() {
             return versions;

@@ -14,7 +14,6 @@ import com.seii.legal.data.entity.AccountApplication;
 import com.seii.legal.data.entity.AccountChangeLog;
 import com.seii.legal.data.entity.AnnotationTask;
 import com.seii.legal.data.entity.ApprovalRecord;
-import com.seii.legal.data.entity.GuideCatalog;
 import com.seii.legal.data.entity.GuideDiagramRules;
 import com.seii.legal.data.entity.GuideEdgeRule;
 import com.seii.legal.data.entity.GuideNodeRule;
@@ -37,6 +36,7 @@ import com.seii.legal.function.dto.AdminDtos;
 import com.seii.legal.function.event.DomainNotificationEvent;
 import com.seii.legal.function.support.AuthActionTemplate;
 import com.seii.legal.function.support.FunctionHelpers;
+import com.seii.legal.function.support.GuideVersionRegistry;
 import com.seii.legal.function.support.TimeFormats;
 import com.seii.legal.rule.guide.GuideRule;
 import com.seii.legal.rule.identity.AccountRule;
@@ -65,6 +65,7 @@ public class AdminAppService {
     private final ApplicationRepository applicationRepository;
     private final AccountRepository accountRepository;
     private final GuideRepository guideRepository;
+    private final GuideVersionRegistry guideVersionRegistry;
     private final FileRepository fileRepository;
     private final TaskRepository taskRepository;
     private final AnnotationRepository annotationRepository;
@@ -78,6 +79,7 @@ public class AdminAppService {
             ApplicationRepository applicationRepository,
             AccountRepository accountRepository,
             GuideRepository guideRepository,
+            GuideVersionRegistry guideVersionRegistry,
             FileRepository fileRepository,
             TaskRepository taskRepository,
             AnnotationRepository annotationRepository,
@@ -89,6 +91,7 @@ public class AdminAppService {
         this.applicationRepository = applicationRepository;
         this.accountRepository = accountRepository;
         this.guideRepository = guideRepository;
+        this.guideVersionRegistry = guideVersionRegistry;
         this.fileRepository = fileRepository;
         this.taskRepository = taskRepository;
         this.annotationRepository = annotationRepository;
@@ -326,7 +329,7 @@ public class AdminAppService {
             if (request.scope() == null || request.scope().isBlank()) {
                 return AppResult.fail("适用范围不能为空");
             }
-            List<GuideVersion> existing = guideRepository.findAvailable();
+            List<GuideVersion> existing = guideRepository.findAll();
             if (!guideRule.canSaveVersion(request.version(), existing)) {
                 return AppResult.fail("版本号已存在");
             }
@@ -335,6 +338,7 @@ public class AdminAppService {
             List<GuideTypeItem> props;
             List<GuideRelationItem> relations;
             GuideDiagramRules diagramRules;
+            List<String> parseWarnings = List.of();
             if (request.content() != null) {
                 nonProps = safeList(request.content().nonProps());
                 props = safeList(request.content().props());
@@ -343,28 +347,23 @@ public class AdminAppService {
             } else if (request.fileId() != null && !request.fileId().isBlank()) {
                 StoredFile file = fileRepository.find(request.fileId())
                         .orElseThrow(() -> new BusinessException("指南文件不存在"));
-                GuideRule.GuideContent parsed = guideRule.readLabels(file.content(), file.format());
-                nonProps = safeList(parsed.nonPropositionTypes());
-                props = safeList(parsed.propositionTypes());
-                relations = safeList(parsed.relationTypes());
-                diagramRules = parsed.diagramRules();
+                GuideRule.GuideParseResult parsed =
+                        guideRule.parseLabels(file.content(), file.format());
+                if (parsed.hasErrors()) {
+                    return AppResult.fail("指南文件解析未通过：" + String.join("；", parsed.errors()));
+                }
+                nonProps = safeList(parsed.content().nonPropositionTypes());
+                props = safeList(parsed.content().propositionTypes());
+                relations = safeList(parsed.content().relationTypes());
+                diagramRules = parsed.content().diagramRules();
+                parseWarnings = safeList(parsed.warnings());
             } else {
                 return AppResult.fail("请上传指南文件或提供解析后的标签内容");
             }
-            if (nonProps.isEmpty() && props.isEmpty() && relations.isEmpty()) {
-                return AppResult.fail("没有可保存的指南标签，请先解析文件或手工填写");
-            }
-            if (nonProps.isEmpty()) {
-                nonProps = GuideCatalog.nonPropositionTypes();
-            }
-            if (props.isEmpty()) {
-                props = GuideCatalog.propositionTypes();
-            }
-            if (relations.isEmpty()) {
-                relations = GuideCatalog.relationTypes();
-            }
-            if (!uniqueCodes(props) || !uniqueCodes(nonProps) || !uniqueRelationCodes(relations)) {
-                return AppResult.fail("指南标签代码不能重复");
+            // 保存绝不能悄悄用内置默认标签补齐：缺任何一类都要求管理员显式补全。
+            List<String> contentErrors = contentErrors(nonProps, props, relations);
+            if (!contentErrors.isEmpty()) {
+                return AppResult.fail(String.join("；", contentErrors));
             }
             GuideDiagramRules normalizedRules = normalizeDiagramRules(diagramRules, props, relations);
 
@@ -373,7 +372,7 @@ public class AdminAppService {
                     request.scope().trim(),
                     TimeFormats.now(),
                     ctx.user().accountId(),
-                    "ACTIVE",
+                    GuideVersionRegistry.STATUS_ACTIVE,
                     nonProps,
                     props,
                     relations,
@@ -382,8 +381,32 @@ public class AdminAppService {
             );
             guideRule.ensureReadOnly(version);
             String savedVersion = guideRepository.saveVersion(version);
-            return AppResult.ok(new AdminDtos.ImportGuideResponse(savedVersion), List.of("查看指南版本列表"));
+            return AppResult.ok(new AdminDtos.ImportGuideResponse(savedVersion, parseWarnings),
+                    List.of("查看指南版本列表"));
         });
+    }
+
+    /** 三类标签缺一不可，且代码不能重复；返回可读的错误列表。 */
+    private static List<String> contentErrors(
+            List<GuideTypeItem> nonProps, List<GuideTypeItem> props, List<GuideRelationItem> relations) {
+        List<String> errors = new ArrayList<>();
+        if (nonProps.isEmpty() && props.isEmpty() && relations.isEmpty()) {
+            errors.add("没有可保存的指南标签，请先解析文件或手工填写");
+            return errors;
+        }
+        if (nonProps.isEmpty()) {
+            errors.add("指南缺少非命题要素");
+        }
+        if (props.isEmpty()) {
+            errors.add("指南缺少命题要素");
+        }
+        if (relations.isEmpty()) {
+            errors.add("指南缺少关系类型");
+        }
+        if (!uniqueCodes(props) || !uniqueCodes(nonProps) || !uniqueRelationCodes(relations)) {
+            errors.add("指南标签代码不能重复");
+        }
+        return errors;
     }
 
     @Transactional(readOnly = true)
@@ -395,17 +418,22 @@ public class AdminAppService {
             }
             StoredFile file = fileRepository.find(request.fileId())
                     .orElseThrow(() -> new BusinessException("指南文件不存在"));
-            GuideRule.GuideContent parsed = guideRule.readLabels(file.content(), file.format());
-            List<GuideTypeItem> nonProps = safeList(parsed.nonPropositionTypes());
-            List<GuideTypeItem> props = safeList(parsed.propositionTypes());
-            List<GuideRelationItem> relations = safeList(parsed.relationTypes());
-            GuideDiagramRules diagramRules = normalizeDiagramRules(
-                    parsed.diagramRules(), props, relations);
+            GuideRule.GuideParseResult parsed = guideRule.parseLabels(file.content(), file.format());
+            List<GuideTypeItem> nonProps = safeList(parsed.content().nonPropositionTypes());
+            List<GuideTypeItem> props = safeList(parsed.content().propositionTypes());
+            List<GuideRelationItem> relations = safeList(parsed.content().relationTypes());
+            GuideDiagramRules diagramRules = parsed.content().diagramRules() == null
+                    ? new GuideDiagramRules(Map.of(), Map.of(), List.of())
+                    : parsed.content().diagramRules();
             AdminDtos.GuideContentPayload content = new AdminDtos.GuideContentPayload(
                     nonProps, props, relations, diagramRules);
             return AppResult.ok(new AdminDtos.GuideParseResponse(
                     file.fileId(), file.fileName(), file.format(),
-                    nonProps, props, relations, diagramRules, content));
+                    nonProps, props, relations, diagramRules, content,
+                    parsed.parsedCount(),
+                    safeList(parsed.warnings()),
+                    safeList(parsed.errors()),
+                    parsed.canSave()));
         });
     }
 
@@ -413,7 +441,7 @@ public class AdminAppService {
     public AppResult<AdminDtos.GuideDetailResponse> guideDetail(
             String credential, String version) {
         return authTemplate.execute(credential, ADMIN_ONLY, null, null, "仅管理员可查看指南版本", ctx -> {
-            GuideVersion guide = guideRepository.findVersion(version).orElse(null);
+            GuideVersion guide = guideVersionRegistry.find(version).orElse(null);
             if (guide == null) {
                 return AppResult.fail("指南版本不存在");
             }
@@ -438,18 +466,21 @@ public class AdminAppService {
     @Transactional(readOnly = true)
     public AppResult<AdminDtos.GuideListResponse> listGuides(String credential) {
         return authTemplate.execute(credential, ADMIN_ONLY, null, null, "仅管理员可查看指南版本管理", ctx -> {
-            List<GuideVersion> list = guideRepository.findAvailable();
+            List<GuideVersion> list = guideVersionRegistry.all();
+            String currentVersion = guideVersionRegistry.current()
+                    .map(GuideVersion::version)
+                    .orElse(null);
             List<AdminDtos.GuideVersionItem> items = list.stream()
                     .map(g -> new AdminDtos.GuideVersionItem(
                             g.version(),
                             TimeFormats.format(g.importedAt()),
                             resolveUserName(g.operatorId()),
                             g.scope(),
-                            g.status()
+                            g.status(),
+                            g.version().equals(currentVersion)
                     ))
                     .toList();
-            String latest = items.isEmpty() ? null : items.get(0).version();
-            return AppResult.ok(new AdminDtos.GuideListResponse(items, latest));
+            return AppResult.ok(new AdminDtos.GuideListResponse(items, currentVersion, currentVersion));
         });
     }
 
@@ -624,15 +655,15 @@ public class AdminAppService {
 
     private static GuideDiagramRules normalizeDiagramRules(
             GuideDiagramRules rules, List<GuideTypeItem> props, List<GuideRelationItem> relations) {
-        GuideDiagramRules defaults = GuideCatalog.diagramRules();
-        Map<String, GuideNodeRule> nodes = new LinkedHashMap<>(defaults.nodes());
+        // 只根据传入的标签生成节点/连线规则，不再用内置指南字典补齐，避免把默认标签写进版本。
+        Map<String, GuideNodeRule> nodes = new LinkedHashMap<>();
         for (GuideTypeItem item : props) {
-            nodes.putIfAbsent(item.code(), new GuideNodeRule(
+            nodes.put(item.code(), new GuideNodeRule(
                     "rect", "light", "#409eff", item.name()));
         }
-        Map<String, GuideEdgeRule> edges = new LinkedHashMap<>(defaults.edges());
+        Map<String, GuideEdgeRule> edges = new LinkedHashMap<>();
         for (GuideRelationItem item : relations) {
-            edges.putIfAbsent(item.code(), new GuideEdgeRule(
+            edges.put(item.code(), new GuideEdgeRule(
                     item.lineStyle(), item.arrow(), item.color(),
                     "circle", "hollow", item.name()));
         }
@@ -652,8 +683,8 @@ public class AdminAppService {
                 });
             }
         }
-        List<String> legend = rules == null || rules.legend() == null || rules.legend().isEmpty()
-                ? defaults.legend() : List.copyOf(rules.legend());
+        List<String> legend = rules == null || rules.legend() == null
+                ? List.of() : List.copyOf(rules.legend());
         return new GuideDiagramRules(Map.copyOf(nodes), Map.copyOf(edges), legend);
     }
 

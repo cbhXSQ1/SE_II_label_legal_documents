@@ -2,6 +2,7 @@ package com.seii.legal.function.controller;
 
 import com.seii.legal.common.enums.IdentityType;
 import com.seii.legal.common.result.AppResult;
+import com.seii.legal.function.dto.publicquery.GuideCurrentView;
 import com.seii.legal.function.dto.publicquery.GuideListResult;
 import com.seii.legal.function.dto.publicquery.UserListResult;
 import com.seii.legal.function.service.PublicQueryAppService;
@@ -34,5 +35,11 @@ public class PublicQueryController {
     @GetMapping("/guide/list")
     public AppResult<GuideListResult> listGuides(@RequestHeader("Authorization") String credential) {
         return publicQueryAppService.listGuides(credential);
+    }
+
+    /** 当前生效指南版本：登录页与教师端在登录前/登录后都读这一份。 */
+    @GetMapping("/guide/current")
+    public AppResult<GuideCurrentView> currentGuide() {
+        return publicQueryAppService.currentGuide();
     }
 }

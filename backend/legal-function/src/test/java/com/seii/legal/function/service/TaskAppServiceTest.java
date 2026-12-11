@@ -1568,6 +1568,11 @@ class TaskAppServiceTest {
         }
 
         @Override
+        public List<GuideVersion> findAll() {
+            return List.of();
+        }
+
+        @Override
         public String saveVersion(GuideVersion version) {
             throw new UnsupportedOperationException();
         }
