@@ -302,7 +302,7 @@ const seed = {
     { id: 'kp3', teacherId: 'u2', name: '文本切割', category: '文本切割', description: '按句号/分号/逗号切分', difficulty: '易', materialCount: 0, questionCount: 1 }
   ],
   materials: [
-    { id: 'm1', materialId: 'm1', teacherId: 'u2', title: '指南讲解：命题要素', type: '指南讲解', guideVersion: 'v1.2', points: ['kp1'], pointIds: ['kp1'], classId: 'c1', content: '', fileId: '', status: '已发布', publishedAt: '2026-09-20 10:00' }
+    { id: 'm1', materialId: 'm1', teacherId: 'u2', title: '指南讲解：命题要素', type: '指南讲解', guideVersion: 'v1.2', points: ['kp1'], pointIds: ['kp1'], classId: 'c1', content: '', fileId: 'f_m1', fileName: '指南讲解-命题要素.pdf', fileFormat: 'pdf', status: '已发布', publishedAt: '2026-09-20 10:00' }
   ],
   questions: [
     { id: 'q1', classId: 'c1', teacherId: 'u2', type: '单选', stem: '“应当理解为”最可能对应哪一标签？', difficulty: '中', points: ['kp1'], options: ['GM-L 法律条文', 'GM-I 法律解释', 'GM-U 习惯与行业惯例'], answer: 1, version: 1, status: '已发布' },
