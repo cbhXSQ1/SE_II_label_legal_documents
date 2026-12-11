@@ -1,6 +1,7 @@
 package com.seii.legal.function.service;
 
 import com.seii.legal.common.enums.IdentityType;
+import com.seii.legal.common.exception.BusinessException;
 import com.seii.legal.common.result.AppResult;
 import com.seii.legal.data.entity.AnnotationTask;
 import com.seii.legal.data.entity.GuideVersion;
@@ -10,6 +11,7 @@ import com.seii.legal.data.repository.TaskRepository;
 import com.seii.legal.function.dto.annotation.ConfirmGuideCommand;
 import com.seii.legal.function.dto.annotation.TaskGuideView;
 import com.seii.legal.function.support.AuthActionTemplate;
+import com.seii.legal.function.support.GuideVersionRegistry;
 import com.seii.legal.function.support.TimeFormats;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -29,14 +31,17 @@ public class AnnotationGuideAppService {
     private final AuthActionTemplate authTemplate;
     private final TaskRepository taskRepository;
     private final GuideRepository guideRepository;
+    private final GuideVersionRegistry guideVersionRegistry;
 
     public AnnotationGuideAppService(
             AuthActionTemplate authTemplate,
             TaskRepository taskRepository,
-            GuideRepository guideRepository) {
+            GuideRepository guideRepository,
+            GuideVersionRegistry guideVersionRegistry) {
         this.authTemplate = authTemplate;
         this.taskRepository = taskRepository;
         this.guideRepository = guideRepository;
+        this.guideVersionRegistry = guideVersionRegistry;
     }
 
     @Transactional(readOnly = true)
@@ -52,7 +57,7 @@ public class AnnotationGuideAppService {
                     }
                     String version = guideRepository.findReference(TASK_REFERENCE, taskId)
                             .orElse(task.guideVersion());
-                    GuideVersion guide = guideRepository.findVersion(version).orElse(null);
+                    GuideVersion guide = guideVersionRegistry.find(version).orElse(null);
                     boolean confirmed = guideRepository
                             .findReadingRecord(ctx.user().accountId(), version)
                             .map(ReadingRecord::confirmed)
@@ -87,9 +92,14 @@ public class AnnotationGuideAppService {
                     }
                     String version = guideRepository.findReference(TASK_REFERENCE, command.taskId())
                             .orElse(task.guideVersion());
-                    if (version == null || guideRepository.findVersion(version).isEmpty()) {
-                        return AppResult.fail("指南版本 " + version
-                                + " 已不存在，请联系管理员补充或调整任务绑定版本");
+                    if (version == null || version.isBlank()) {
+                        return AppResult.fail("任务未绑定指南版本，请联系管理员补充或调整任务绑定版本");
+                    }
+                    try {
+                        guideVersionRegistry.resolve(version);
+                    } catch (BusinessException exception) {
+                        return AppResult.fail(exception.getMessage()
+                                + "，请联系管理员补充或调整任务绑定版本");
                     }
                     LocalDateTime now = TimeFormats.now();
                     guideRepository.saveReadingRecord(new ReadingRecord(

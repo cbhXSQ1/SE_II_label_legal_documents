@@ -89,12 +89,14 @@ public class DefaultGuideRule implements GuideRule {
 
     @Override
     public GuideContent readLabels(byte[] guideFile, String format) {
+        return parseLabels(guideFile, format).content();
+    }
+
+    @Override
+    public GuideParseResult parseLabels(byte[] guideFile, String format) {
         boolean docx = isDocx(format, guideFile);
         ExtractedContent extracted;
         if (guideFile == null || guideFile.length == 0) {
-            if (docx) {
-                throw new BusinessException(PARSE_ERROR);
-            }
             extracted = new ExtractedContent(List.of(), List.of());
         } else if (docx) {
             extracted = extractDocx(guideFile);
@@ -107,10 +109,7 @@ public class DefaultGuideRule implements GuideRule {
         if (parsed.isEmpty()) {
             parsed = parsePrefixedLines(extracted.paragraphs());
         }
-        if (docx && parsed.isEmpty()) {
-            throw new BusinessException(PARSE_ERROR);
-        }
-        return parsed.toContent();
+        return parsed.toResult();
     }
 
     private static boolean isDocx(String format, byte[] content) {
@@ -224,11 +223,9 @@ public class DefaultGuideRule implements GuideRule {
                 String name = nameCode.group(1).trim();
                 String group = groupFromHeading(first, code);
                 if (PROPOSITION_CODES.contains(code)) {
-                    parsed.propositions.putIfAbsent(code,
-                            new GuideTypeItem(code, name, group, null));
+                    parsed.addProposition(new GuideTypeItem(code, name, group, null));
                 } else {
-                    parsed.nonPropositions.putIfAbsent(code,
-                            new GuideTypeItem(code, name, group, null));
+                    parsed.addNonProposition(new GuideTypeItem(code, name, group, null));
                 }
                 parsed.found = true;
             }
@@ -252,7 +249,7 @@ public class DefaultGuideRule implements GuideRule {
                 if (!name.isEmpty()) {
                     GuideRelationItem known = GuideCatalog.relation(relationCode);
                     String formal = cells.size() > 2 ? blankToNull(cells.get(2)) : null;
-                    parsed.relations.putIfAbsent(relationCode, new GuideRelationItem(
+                    parsed.addRelationItem(new GuideRelationItem(
                             relationCode,
                             name,
                             known == null ? "solid" : known.lineStyle(),
@@ -273,11 +270,9 @@ public class DefaultGuideRule implements GuideRule {
                     String description = cells.size() > 2 && isDescription(cells.get(2))
                             ? cells.get(2).trim() : null;
                     if (NON_PROPOSITION_CODES.contains(code)) {
-                        parsed.nonPropositions.putIfAbsent(code,
-                                new GuideTypeItem(code, name, null, description));
+                        parsed.addNonProposition(new GuideTypeItem(code, name, null, description));
                     } else {
-                        parsed.propositions.putIfAbsent(code,
-                                new GuideTypeItem(code, name, groupOf(code), description));
+                        parsed.addProposition(new GuideTypeItem(code, name, groupOf(code), description));
                     }
                     parsed.found = true;
                 }
@@ -350,9 +345,9 @@ public class DefaultGuideRule implements GuideRule {
             return;
         }
         if (proposition) {
-            parsed.propositions.putIfAbsent(item.code(), item);
+            parsed.addProposition(item);
         } else {
-            parsed.nonPropositions.putIfAbsent(item.code(), item);
+            parsed.addNonProposition(item);
         }
     }
 
@@ -362,7 +357,7 @@ public class DefaultGuideRule implements GuideRule {
             return;
         }
         GuideRelationItem known = GuideCatalog.relation(item.code());
-        parsed.relations.putIfAbsent(item.code(), new GuideRelationItem(
+        parsed.addRelationItem(new GuideRelationItem(
                 item.code(),
                 item.name() == null ? item.code() : item.name(),
                 known == null ? "solid" : known.lineStyle(),
@@ -544,22 +539,89 @@ public class DefaultGuideRule implements GuideRule {
         private final Map<String, GuideRelationItem> relations = new LinkedHashMap<>();
         private final Map<String, GuideEdgeRule> edgeRules = new LinkedHashMap<>();
         private final List<String> legend = new ArrayList<>();
+        private final java.util.Set<String> duplicateCodes = new java.util.TreeSet<>();
         private boolean found;
 
         private boolean isEmpty() {
             return !found && nonPropositions.isEmpty() && propositions.isEmpty() && relations.isEmpty();
         }
 
+        private void addNonProposition(GuideTypeItem item) {
+            addType(nonPropositions, item);
+        }
+
+        private void addProposition(GuideTypeItem item) {
+            addType(propositions, item);
+        }
+
+        private void addType(Map<String, GuideTypeItem> target, GuideTypeItem item) {
+            if (item == null || item.code() == null) {
+                return;
+            }
+            GuideTypeItem existing = target.putIfAbsent(item.code(), item);
+            if (existing != null && conflictingName(existing.name(), item.name())) {
+                duplicateCodes.add(item.code());
+            }
+        }
+
+        private void addRelationItem(GuideRelationItem item) {
+            if (item == null || item.code() == null) {
+                return;
+            }
+            GuideRelationItem existing = relations.putIfAbsent(item.code(), item);
+            if (existing != null && conflictingName(existing.name(), item.name())) {
+                duplicateCodes.add(item.code());
+            }
+        }
+
+        /** 同一个代码在“网格 + 编码表”里重复出现但名称一致属于正常；名称冲突才提示。 */
+        private static boolean conflictingName(String left, String right) {
+            if (left == null || left.isBlank() || right == null || right.isBlank()) {
+                return false;
+            }
+            return !left.trim().equals(right.trim());
+        }
+
+        private GuideParseResult toResult() {
+            GuideContent content = toContent();
+            int parsedCount = content.nonPropositionTypes().size()
+                    + content.propositionTypes().size()
+                    + content.relationTypes().size();
+            List<String> warnings = new ArrayList<>();
+            List<String> errors = new ArrayList<>();
+            if (parsedCount == 0) {
+                errors.add("未从指南文件中解析到任何标签");
+            } else {
+                if (content.nonPropositionTypes().isEmpty()) {
+                    errors.add("指南缺少非命题要素");
+                }
+                if (content.propositionTypes().isEmpty()) {
+                    errors.add("指南缺少命题要素");
+                }
+                if (content.relationTypes().isEmpty()) {
+                    errors.add("指南缺少关系类型");
+                }
+                boolean missingName = java.util.stream.Stream.concat(
+                                content.nonPropositionTypes().stream(),
+                                content.propositionTypes().stream())
+                        .anyMatch(item -> item.name() == null || item.name().isBlank());
+                if (missingName) {
+                    warnings.add("部分标签缺少中文名，请核对后再保存");
+                }
+                if (content.diagramRules() == null || content.diagramRules().legend().isEmpty()) {
+                    warnings.add("未解析到图示规则说明，可在保存前手工补充");
+                }
+            }
+            if (!duplicateCodes.isEmpty()) {
+                errors.add("标签代码重复：" + String.join("、", duplicateCodes));
+            }
+            return new GuideParseResult(content, parsedCount, List.copyOf(warnings), List.copyOf(errors));
+        }
+
         private GuideContent toContent() {
-            List<GuideTypeItem> nonPropTypes = nonPropositions.isEmpty()
-                    ? GuideCatalog.nonPropositionTypes()
-                    : orderTypes(nonPropositions.values(), NON_PROPOSITION_ORDER);
-            List<GuideTypeItem> propTypes = propositions.isEmpty()
-                    ? GuideCatalog.propositionTypes()
-                    : orderTypes(propositions.values(), PROPOSITION_ORDER);
-            List<GuideRelationItem> relationTypes = relations.isEmpty()
-                    ? GuideCatalog.relationTypes()
-                    : orderRelations(relations.values());
+            List<GuideTypeItem> nonPropTypes = orderTypes(nonPropositions.values(), NON_PROPOSITION_ORDER);
+            List<GuideTypeItem> propTypes = orderTypes(propositions.values(), PROPOSITION_ORDER);
+            List<GuideRelationItem> relationTypes = orderRelations(relations.values());
 
             Map<String, GuideNodeRule> nodes = new LinkedHashMap<>();
             for (GuideTypeItem item : propTypes) {
@@ -583,11 +645,8 @@ public class DefaultGuideRule implements GuideRule {
                         : new GuideEdgeRule(relation.lineStyle(), relation.arrow(), relation.color(),
                                 known.nodeShape(), known.nodeFill(), relation.name()));
             }
-            List<String> legendValues = legend.isEmpty()
-                    ? GuideCatalog.diagramRules().legend()
-                    : List.copyOf(legend);
             GuideDiagramRules rules = new GuideDiagramRules(
-                    Map.copyOf(nodes), Map.copyOf(edges), legendValues);
+                    Map.copyOf(nodes), Map.copyOf(edges), List.copyOf(legend));
             return new GuideContent(nonPropTypes, propTypes, relationTypes, rules);
         }
     }

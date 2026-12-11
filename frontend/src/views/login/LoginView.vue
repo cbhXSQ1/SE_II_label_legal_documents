@@ -3,7 +3,7 @@ import { ref, reactive, computed, onMounted } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { useAuthStore } from '@/store/auth'
-import { authApi } from '@/api'
+import { authApi, guideApi } from '@/api'
 import { SYSTEMS, IDENTITIES, IDENTITY_SYSTEM } from '@/utils/dict'
 
 const auth = useAuthStore()
@@ -63,6 +63,29 @@ onMounted(() => {
   if (route.query.expired) {
     ElMessage.error('登录已失效，请重新登录')
   }
+  loadCurrentGuide()
+})
+
+// 当前指南版本：登录前即可读取；失败只提示“暂不可用”，不阻塞登录
+const guideVersion = ref('')
+const guideState = ref('loading')
+async function loadCurrentGuide() {
+  try {
+    const current = await guideApi.current()
+    if (current && current.version) {
+      guideVersion.value = current.version
+      guideState.value = 'ready'
+    } else {
+      guideState.value = 'unavailable'
+    }
+  } catch (e) {
+    guideState.value = 'unavailable'
+  }
+}
+const guideSubtitle = computed(() => {
+  if (guideState.value === 'ready') return `当前指南版本 ${guideVersion.value}`
+  if (guideState.value === 'loading') return '正在读取指南版本…'
+  return '指南版本信息暂不可用'
 })
 
 function openApply() {
@@ -142,7 +165,7 @@ async function onSubmitApply() {
   <div class="login-page">
     <el-card class="login-card">
       <div class="title">法律论证标注与教学支持系统</div>
-      <div class="subtitle">当前指南版本 v1.2</div>
+      <div class="subtitle">{{ guideSubtitle }}</div>
       <el-form label-position="top" @keyup.enter="onLogin">
         <el-form-item label="账号">
           <el-input v-model="form.account" placeholder="请输入账号" />

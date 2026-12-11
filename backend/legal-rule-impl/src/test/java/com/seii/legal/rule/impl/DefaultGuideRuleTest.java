@@ -57,21 +57,47 @@ class DefaultGuideRuleTest {
     }
 
     @Test
-    void readLabelsFallsBackToDefaultListsWhenEmpty() {
-        GuideRule.GuideContent content = rule.readLabels(new byte[0], "txt");
+    void parseLabelsReportsZeroLabelsWithoutDefaultContent() {
+        GuideRule.GuideParseResult result = rule.parseLabels(new byte[0], "txt");
 
-        assertTrue(codes(content.nonPropositionTypes()).contains("IS"));
-        assertTrue(codes(content.propositionTypes()).contains("SF"));
-        assertTrue(relationCodes(content.relationTypes()).contains("S"));
-        assertNotNull(content.diagramRules());
-        assertFalse(content.diagramRules().nodes().isEmpty());
-        assertFalse(content.diagramRules().edges().isEmpty());
+        assertEquals(0, result.parsedCount());
+        assertTrue(result.content().nonPropositionTypes().isEmpty());
+        assertTrue(result.content().propositionTypes().isEmpty());
+        assertTrue(result.content().relationTypes().isEmpty());
+        assertTrue(result.content().diagramRules().nodes().isEmpty());
+        assertTrue(result.content().diagramRules().edges().isEmpty());
+        assertTrue(result.content().diagramRules().legend().isEmpty());
+        assertTrue(result.errors().stream().anyMatch(error -> error.contains("未从指南文件中解析到任何标签")));
+        assertFalse(result.canSave());
+    }
+
+    @Test
+    void parseLabelsReportsMissingSectionsAndWarnings() {
+        String text = "命题要素：SF（个别事实判断）、GM-L（法律条文）\n"
+                + "关系类型：S（支持关系）\n";
+        GuideRule.GuideParseResult result = rule.parseLabels(text.getBytes(StandardCharsets.UTF_8), "txt");
+
+        assertEquals(3, result.parsedCount());
+        assertTrue(result.errors().contains("指南缺少非命题要素"));
+        assertTrue(result.warnings().stream().anyMatch(warning -> warning.contains("图示规则")));
+        assertFalse(result.canSave());
+    }
+
+    @Test
+    void parseLabelsRejectsConflictingDuplicateCodes() {
+        String text = "命题要素：SF（个别事实判断）、SF（另一个名字）\n"
+                + "关系类型：S（支持关系）\n";
+        GuideRule.GuideParseResult result = rule.parseLabels(text.getBytes(StandardCharsets.UTF_8), "txt");
+
+        assertTrue(result.errors().stream().anyMatch(error -> error.contains("标签代码重复")
+                && error.contains("SF")));
+        assertFalse(result.canSave());
     }
 
     @Test
     void readLabelsHandlesNullFileAndBom() {
         GuideRule.GuideContent nullContent = rule.readLabels(null, null);
-        assertTrue(codes(nullContent.nonPropositionTypes()).contains("Non-O"));
+        assertTrue(codes(nullContent.nonPropositionTypes()).isEmpty());
 
         String text = "\uFEFF关系类型：S、J\n";
         GuideRule.GuideContent content = rule.readLabels(text.getBytes(StandardCharsets.UTF_8), "txt");
@@ -169,12 +195,14 @@ class DefaultGuideRuleTest {
     }
 
     @Test
-    void readLabelsRejectsDocxWithoutLabels() throws IOException {
+    void parseLabelsReportsMissingLabelsForDocxWithoutThrowing() throws IOException {
         byte[] docx = docx("<w:document><w:body><w:p><w:r><w:t>这是一份没有标签的说明</w:t></w:r></w:p></w:body></w:document>");
 
-        BusinessException exception = assertThrows(BusinessException.class,
-                () -> rule.readLabels(docx, "docx"));
-        assertEquals("指南文件格式不正确或无法解析", exception.getMessage());
+        GuideRule.GuideParseResult result = rule.parseLabels(docx, "docx");
+
+        assertEquals(0, result.parsedCount());
+        assertEquals("未从指南文件中解析到任何标签", result.errors().get(0));
+        assertTrue(rule.readLabels(docx, "docx").propositionTypes().isEmpty());
     }
 
     @Test

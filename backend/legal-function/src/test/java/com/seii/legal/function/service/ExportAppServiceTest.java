@@ -1047,6 +1047,11 @@ class ExportAppServiceTest {
         }
 
         @Override
+        public List<GuideVersion> findAll() {
+            return versions;
+        }
+
+        @Override
         public String saveVersion(GuideVersion version) {
             throw new UnsupportedOperationException();
         }

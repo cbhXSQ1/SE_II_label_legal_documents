@@ -8,10 +8,12 @@ import { normalizeGuideContent, DEFAULT_PROP_TYPES, DEFAULT_RELATION_TYPES } fro
 const loading = ref(false)
 const versions = ref([])
 const latest = ref('')
+const currentVersion = ref('')
 
 const importVisible = ref(false)
 const form = reactive({ version: '', scope: '' })
 const parsed = ref(false)
+const parseResult = ref(null)
 const fileId = ref('')
 const fileName = ref('')
 const content = ref(blankContent())
@@ -27,10 +29,33 @@ function blankContent() {
   return JSON.parse(JSON.stringify(normalizeGuideContent(null)))
 }
 
+// 解析未通过时绝不回退到内置默认标签：按后端返回的原样展示（可能为空），并禁止保存
 function applyContent(raw) {
   content.value = normalizeGuideContent(raw)
   legendText.value = content.value.diagramRules.legend.join('\n')
 }
+
+function applyRawContent(raw) {
+  const source = raw && typeof raw === 'object' ? raw : {}
+  content.value = {
+    nonProps: Array.isArray(source.nonProps) ? source.nonProps : [],
+    props: Array.isArray(source.props) ? source.props : [],
+    relations: Array.isArray(source.relations) ? source.relations : [],
+    diagramRules: {
+      nodes: source.diagramRules?.nodes || {},
+      edges: source.diagramRules?.edges || {},
+      legend: Array.isArray(source.diagramRules?.legend) ? source.diagramRules.legend : []
+    }
+  }
+  legendText.value = content.value.diagramRules.legend.join('\n')
+}
+
+const saveBlocked = computed(() => {
+  if (!parseResult.value) return false
+  return parseResult.value.parsedCount <= 0
+    || (parseResult.value.errors || []).length > 0
+    || parseResult.value.canSave === false
+})
 
 const NODE_ORDER = DEFAULT_PROP_TYPES.map((item) => item.code)
 const EDGE_ORDER = DEFAULT_RELATION_TYPES.map((item) => item.code)
@@ -53,6 +78,7 @@ async function load() {
     const r = await adminApi.guide()
     versions.value = r.versions || []
     latest.value = r.latest || ''
+    currentVersion.value = r.currentVersion || r.latest || ''
   } catch (e) { /* ignore */ } finally { loading.value = false }
 }
 
@@ -61,6 +87,7 @@ function openImport() {
   fileId.value = ''
   fileName.value = ''
   parsed.value = false
+  parseResult.value = null
   applyContent(null)
   importVisible.value = true
 }
@@ -104,21 +131,37 @@ async function onParse() {
   parsing.value = true
   try {
     const r = await adminApi.parseGuide({ fileId: fileId.value })
-    applyContent(r.content || r)
+    const parsedCount = Number(r.parsedCount || 0)
+    const errors = Array.isArray(r.errors) ? r.errors : []
+    const warnings = Array.isArray(r.warnings) ? r.warnings : []
+    parseResult.value = {
+      parsedCount,
+      warnings,
+      errors,
+      canSave: r.canSave !== false && parsedCount > 0 && errors.length === 0
+    }
     parsed.value = true
-    if (!form.version) form.version = latest.value ? nextVersion(latest.value) : 'v1.3'
-    ElMessage.success('已从指南文件中读出标签和图示规则，请核对后保存')
+    if (parseResult.value.canSave) {
+      applyContent(r.content || r)
+      ElMessage.success(`已解析 ${parsedCount} 个标签，请核对后保存`)
+      if (warnings.length) ElMessage.warning(warnings.join('；'))
+    } else {
+      applyRawContent(r.content || r)
+      ElMessage.error(errors[0] || '指南解析未通过，不能保存')
+    }
+    if (!form.version) form.version = nextVersion(currentVersion.value || latest.value)
   } catch (e) { /* ignore */ } finally { parsing.value = false }
 }
 
 function nextVersion(version) {
   const match = String(version || '').match(/^(.*?)(\d+)$/)
-  if (!match) return 'v1.3'
+  if (!match) return ''
   return match[1] + (Number(match[2]) + 1)
 }
 
 async function onSave() {
   if (!form.version || !form.scope) { ElMessage.warning('请填写版本号和适用范围'); return }
+  if (saveBlocked.value) { ElMessage.error('解析结果未通过校验，请先修正后再保存'); return }
   saving.value = true
   try {
     const payload = JSON.parse(JSON.stringify(content.value))
@@ -159,15 +202,25 @@ onMounted(load)
 <template>
   <el-card shadow="never" v-loading="loading">
     <template #header>
-      <div class="head"><span class="title">标注指南</span><el-button type="primary" @click="openImport">导入指南</el-button></div>
+      <div class="head">
+        <span class="title">标注指南</span>
+        <div class="head-actions">
+          <span class="current-tip">当前生效：{{ currentVersion || '暂无' }}</span>
+          <el-button type="primary" @click="openImport">导入指南</el-button>
+        </div>
+      </div>
     </template>
     <el-table :data="versions" empty-text="暂无指南版本">
       <el-table-column prop="version" label="版本号" width="100" />
       <el-table-column prop="scope" label="适用范围" min-width="160" />
       <el-table-column prop="operator" label="操作人" width="100" />
       <el-table-column prop="importedAt" label="导入时间" width="170" />
-      <el-table-column label="状态" width="90">
-        <template #default="{ row }">{{ row.status === 'ACTIVE' ? '可用' : row.status }}</template>
+      <el-table-column label="状态" width="130">
+        <template #default="{ row }">
+          <el-tag v-if="row.current" type="success" size="small">当前生效</el-tag>
+          <el-tag v-else-if="row.status === 'ARCHIVED'" type="info" size="small">已归档</el-tag>
+          <el-tag v-else type="warning" size="small">可用（非当前）</el-tag>
+        </template>
       </el-table-column>
       <el-table-column label="操作" width="100">
         <template #default="{ row }"><el-button link type="primary" @click="viewDetail(row)">查看</el-button></template>
@@ -189,6 +242,18 @@ onMounted(load)
         <span class="tip">解析只负责读出标签与图示规则，保存前可以逐项修改；不解析也可以手工维护。</span>
       </el-form-item>
     </el-form>
+
+    <el-alert
+      v-if="parseResult"
+      :type="saveBlocked ? 'error' : (parseResult.warnings.length ? 'warning' : 'success')"
+      :closable="false"
+      show-icon
+      :title="saveBlocked ? '解析未通过，不能保存' : `解析通过：共 ${parseResult.parsedCount} 个标签`"
+      class="parse-result"
+    >
+      <div v-for="(error, i) in parseResult.errors" :key="'e' + i">{{ error }}</div>
+      <div v-for="(warning, i) in parseResult.warnings" :key="'w' + i">提示：{{ warning }}</div>
+    </el-alert>
 
     <el-divider content-position="left">指南内容（可修改）</el-divider>
     <el-tabs>
@@ -285,7 +350,7 @@ onMounted(load)
 
     <template #footer>
       <el-button @click="importVisible = false">取消</el-button>
-      <el-button type="primary" :loading="saving" @click="onSave">保存版本</el-button>
+      <el-button type="primary" :loading="saving" :disabled="saveBlocked" @click="onSave">保存版本</el-button>
     </template>
   </el-dialog>
 
@@ -294,7 +359,7 @@ onMounted(load)
       <template v-if="detail">
         <el-descriptions :column="2" border size="small">
           <el-descriptions-item label="版本号">{{ detail.version }}</el-descriptions-item>
-          <el-descriptions-item label="状态">{{ detail.status === 'ACTIVE' ? '可用' : detail.status }}</el-descriptions-item>
+          <el-descriptions-item label="状态">{{ detail.status === 'ARCHIVED' ? '已归档' : detail.status === 'ACTIVE' ? '当前可用' : (detail.status || '—') }}</el-descriptions-item>
           <el-descriptions-item label="适用范围">{{ detail.scope }}</el-descriptions-item>
           <el-descriptions-item label="导入时间">{{ detail.importedAt }}</el-descriptions-item>
           <el-descriptions-item label="操作人">{{ detail.operator }}</el-descriptions-item>
@@ -351,6 +416,9 @@ onMounted(load)
 <style scoped>
 .title { font-weight: 600; }
 .head { display: flex; justify-content: space-between; align-items: center; }
+.head-actions { display: flex; align-items: center; gap: 12px; }
+.current-tip { color: #67c23a; font-size: 13px; }
+.parse-result { margin-bottom: 8px; }
 .tip { margin-left: 12px; color: #909399; font-size: 12px; }
 .sub-title { font-weight: 600; margin: 12px 0 6px; }
 .legend-line { color: #606266; font-size: 13px; line-height: 1.8; }

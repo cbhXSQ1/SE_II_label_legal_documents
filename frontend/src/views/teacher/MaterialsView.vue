@@ -16,6 +16,7 @@ const dialogVisible = ref(false)
 // fileId 保存“已有附件”，编辑时未重新选择文件就原样回传，避免保存后附件丢失
 const form = reactive({ id: '', title: '', type: '指南讲解', guideVersion: '', pointIds: [], classId: '', content: '', fileId: '', fileName: '', publish: false })
 const guides = ref([])
+const currentGuideVersion = ref('')
 const points = ref([])
 const classes = ref([])
 const classOptions = ref([])
@@ -47,17 +48,27 @@ async function loadPoints() {
   } catch (e) { /* ignore */ }
 }
 
+async function loadCurrentGuide() {
+  try {
+    const current = await guideApi.current()
+    currentGuideVersion.value = current?.version || ''
+  } catch (e) {
+    currentGuideVersion.value = ''
+  }
+}
+
 async function openCreate() {
   const [g] = await Promise.all([
     guideApi.list().catch(() => ({ versions: [] })),
-    loadPoints()
+    loadPoints(),
+    loadCurrentGuide()
   ])
   guides.value = g.versions || []
   Object.assign(form, {
     id: '',
     title: '',
     type: '指南讲解',
-    guideVersion: guides.value[0]?.version || '',
+    guideVersion: currentGuideVersion.value,
     pointIds: [],
     classId: classOptions.value[0] || '',
     content: '',
@@ -273,7 +284,9 @@ onMounted(load)
       </el-form-item>
       <el-form-item label="指南版本">
         <el-select v-model="form.guideVersion" style="width: 100%;">
-          <el-option v-for="g in guides" :key="g.version" :label="g.version" :value="g.version" />
+          <el-option v-for="g in guides" :key="g.version"
+            :label="g.version + (g.current || g.version === currentGuideVersion ? '（当前生效）' : '')"
+            :value="g.version" />
         </el-select>
       </el-form-item>
       <el-form-item label="班级">

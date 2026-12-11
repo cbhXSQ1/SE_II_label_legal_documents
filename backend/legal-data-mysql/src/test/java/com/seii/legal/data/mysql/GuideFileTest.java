@@ -88,6 +88,20 @@ class GuideFileTest {
     }
 
     @Test
+    void findAllKeepsArchivedVersionsForHistoricalTasks() {
+        guides.saveVersion(guide("all-old", "AVAILABLE", TIME, null));
+        guides.saveVersion(guide("all-archived", "ARCHIVED", TIME.plusHours(3), null));
+        guides.saveVersion(guide("all-current", "ACTIVE", TIME.plusHours(2), null));
+
+        assertEquals(List.of("all-archived", "all-current", "all-old"),
+                guides.findAll().stream().map(GuideVersion::version)
+                        .filter(id -> id.startsWith("all-")).toList());
+        assertTrue(guides.findAvailable().stream()
+                .noneMatch(item -> "all-archived".equals(item.version())));
+        assertEquals("all-archived", guides.findVersion("all-archived").orElseThrow().version());
+    }
+
+    @Test
     void referencesAndReadingsAreScopedByTheirCompositeKeys() {
         guides.saveVersion(guide("ref-a", "ACTIVE", TIME, null));
         guides.saveVersion(guide("ref-b", "ACTIVE", TIME, null));
