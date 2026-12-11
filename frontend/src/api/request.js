@@ -1,20 +1,11 @@
 import axios from 'axios'
 import { ElMessage } from 'element-plus'
 import { getCredential, clearSession } from '@/utils/session'
-import { createMockAdapter } from '@/mock/adapter'
-import { getDb } from '@/mock/db'
-
-const USE_MOCK = import.meta.env.VITE_USE_MOCK !== 'false'
 
 const instance = axios.create({
   baseURL: '/app',
   timeout: 10000
 })
-
-// 内置 Mock：用一个自定义 adapter 拦截请求，返回统一 AppResult
-if (USE_MOCK) {
-  instance.defaults.adapter = createMockAdapter(getDb())
-}
 
 let lastAuthExpiredAt = 0
 function handleAuthExpired(message) {

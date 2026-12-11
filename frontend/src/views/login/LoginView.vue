@@ -9,7 +9,6 @@ import { SYSTEMS, IDENTITIES, IDENTITY_SYSTEM } from '@/utils/dict'
 const auth = useAuthStore()
 const router = useRouter()
 const route = useRoute()
-const mockMode = import.meta.env.VITE_USE_MOCK !== 'false'
 
 const form = reactive({ account: '', password: '' })
 const loading = ref(false)
@@ -144,14 +143,6 @@ async function onSubmitApply() {
     <el-card class="login-card">
       <div class="title">法律论证标注与教学支持系统</div>
       <div class="subtitle">当前指南版本 v1.2</div>
-      <el-alert
-        v-if="mockMode"
-        type="warning"
-        :closable="false"
-        show-icon
-        title="Mock 演示模式：数据来自前端内置样例，未连接真实后端"
-        class="mock-tip"
-      />
       <el-form label-position="top" @keyup.enter="onLogin">
         <el-form-item label="账号">
           <el-input v-model="form.account" placeholder="请输入账号" />
@@ -164,8 +155,7 @@ async function onSubmitApply() {
       <div class="foot">
         <el-link type="primary" underline="never" @click="openApply">申请账号</el-link>
         <el-link type="primary" underline="never" @click="queryVisible = true">查询申请结果</el-link>
-        <span v-if="mockMode" class="hint">演示账号：admin / liu / qian / wang 等，密码均为 123456</span>
-        <span v-else class="hint">请使用系统分配的账号登录</span>
+        <span class="hint">请使用系统分配的账号登录</span>
       </div>
     </el-card>
 
@@ -243,7 +233,6 @@ async function onSubmitApply() {
 .login-card { width: 400px; border-radius: 14px; padding: 20px 16px; box-shadow: 0 18px 44px rgba(0, 21, 41, .30); }
 .title { font-size: 20px; font-weight: 700; text-align: center; color: #1f2d3d; }
 .subtitle { text-align: center; color: #909399; font-size: 13px; margin: 8px 0 22px; }
-.mock-tip { margin-bottom: 16px; }
 .w-full { width: 100%; }
 .foot { margin-top: 14px; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px 12px; }
 .foot :deep(.el-link) { white-space: nowrap; }

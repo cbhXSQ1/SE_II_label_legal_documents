@@ -8,7 +8,6 @@ import NotificationBell from '@/components/NotificationBell.vue'
 const auth = useAuthStore()
 const router = useRouter()
 const route = useRoute()
-const mockMode = import.meta.env.VITE_USE_MOCK !== 'false'
 
 const nav = computed(() => navFor(auth.identity))
 const activePath = computed(() => (route.path === '/' ? '/' : route.path))
@@ -53,7 +52,6 @@ async function onLogout() {
         <div class="sys-name">
           <el-tag size="small" type="primary" effect="dark">{{ auth.systemName }}</el-tag>
           <span class="id-name">{{ auth.identityName }}</span>
-          <el-tag v-if="mockMode" size="small" type="warning" effect="plain">Mock 演示数据</el-tag>
         </div>
         <div class="header-actions">
           <NotificationBell />

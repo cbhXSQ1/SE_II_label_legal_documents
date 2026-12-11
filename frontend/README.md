@@ -1,6 +1,6 @@
 # 法律论证标注与教学支持系统 · 前端
 
-Vue 3 前端，与后端（Spring Boot）通过统一 `AppResult` 契约对接；内置 Mock 数据层，后端未就绪也能独立跑通整条流程。
+Vue 3 前端，与后端（Spring Boot）通过统一 `AppResult` 契约对接；通过启动/构建入口切换内置 Mock 数据层，后端未就绪也能独立跑通整条流程，业务代码无需感知当前数据来源。
 
 ## 技术栈
 
@@ -14,7 +14,8 @@ Vue 3 前端，与后端（Spring Boot）通过统一 `AppResult` 契约对接�
 src/
 ├─ api/          M（数据访问层）：request.js 统一解包 AppResult，index.js 按模块组织接口
 ├─ store/        M（状态层）：auth.js 当前账号/身份会话
-├─ mock/         Mock 层：adapter.js 拦截 axios、db.js 种子数据、handlers.js 路由表
+├─ bootstrap/    组合根：transport.js 真实传输层（空实现）
+├─ mock/         Mock 层：install.js 装配 adapter、adapter.js 拦截 axios、db.js 种子数据、handlers.js 路由表
 ├─ router/       C（控制层）：路由定义 + 登录/身份守卫
 ├─ layouts/      V（布局）
 ├─ views/        V（页面，按模块分目录：login/select/home/annotate/admin/teacher/student/…）
@@ -45,17 +46,18 @@ npm run dev          # http://localhost:5173
 | `sun` | 孙专家 | 领域专家 |
 | `zhao` | 赵老师 | 教师 |
 
-## Mock 开关
+## Mock：构建/启动入口选择
 
-默认连接真实后端：`.env` 为 `VITE_USE_MOCK=false`，`npm run dev` 的 `/app` 请求代理到 `http://localhost:8080`（见 `vite.config.js`）。
-
-离线演示/前端单测需要 Mock 时，显式运行：
+Mock 不是业务开关，而是入口选择：`src/main.js` 只调用一次 `installTransport()`，具体装配哪套传输层由 Vite 的 `@transport-install` 别名决定（见 `vite.config.js`）。页面、`api/request.js` 等业务代码里没有任何 Mock 分支，真实构建也不会打包 `src/mock` 下的代码。
 
 ```bash
-npm run dev:mock   # 加载 .env.mock，VITE_USE_MOCK=true
+npm run dev         # 真实后端：/app 代理到 http://localhost:8080
+npm run dev:mock    # 离线演示：安装内置 Mock adapter，数据来自前端样例
+npm run build       # 真实构建：@transport-install -> src/bootstrap/transport.js（空实现）
+npm run build:mock  # 演示构建：@transport-install -> src/mock/install.js（Mock 单独成 chunk）
 ```
 
-Mock 模式下登录页和顶栏会显示“Mock 演示数据”提示，避免把演示结论误当成真实联调结果。真实测试请使用 `npm run dev` + 真实 MySQL。
+真实联调/测试请使用 `npm run dev` + 真实 MySQL；只有离线演示时使用 `npm run dev:mock`。演示账号见上表。
 
 ## 与后端契约
 
