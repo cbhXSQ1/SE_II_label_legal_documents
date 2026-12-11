@@ -36,10 +36,13 @@ describe('mock 鉴权与新增契约', () => {
     expect(result.data.status).toBe('PENDING')
   })
 
-  it('申请结果查询按账号返回最新记录', () => {
+  it('申请结果查询按账号返回最新记录（姓名/账号脱敏）', () => {
     const result = call('get', '/auth/application', { query: { account: 'T002' } })
     expect(result.success).toBe(true)
-    expect(result.data.name).toBe('吴老师')
+    expect(result.data.name).toBe('吴**')
+    expect(result.data.account).toBe('T***2')
+    expect(result.data.unit).toBeUndefined()
+    expect(result.data.reason).toBeUndefined()
   })
 
   it('教师班级返回 classId 供发布选择', () => {
