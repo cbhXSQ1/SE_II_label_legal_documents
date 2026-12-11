@@ -1404,8 +1404,10 @@ class AdjudicationAppServiceTest {
         login("u-arb", IdentityType.ARBITER);
         task("t1", "u-arb", TaskStatus.STRUCTURED_PENDING, "d1");
         round("r1", "t1", "d1", RoundType.STRUCTURED);
-        annotations.unifiedCut = Optional.of(new CutVersion("c1", "t1", "d1", "u-arb",
-                RoundType.STRUCTURED, "r1", List.of(), List.of(), NOW));
+        annotations.submissions = List.of(
+                submission("s1", "t1", "d1", RoundType.STRUCTURED, "r1", "a1", "A"),
+                submission("s2", "t1", "d1", RoundType.STRUCTURED, "r1", "a2", "B"));
+        annotations.unifiedCutsByRound.put("r1", unifiedCut("c1", "d1", "r1"));
         annotations.latestElementVersion = Optional.of("e1");
         annotations.latestRelationVersion = Optional.of("rel1");
         annotations.diagramByRelationVersion = Optional.of(
@@ -1436,13 +1438,35 @@ class AdjudicationAppServiceTest {
         login("u-arb", IdentityType.ARBITER);
         task("t1", "u-arb", TaskStatus.STRUCTURED_PENDING, "d1");
         round("r1", "t1", "d1", RoundType.STRUCTURED);
-        rule.finalIssues = List.of("切分冲突未裁定", "图示未通过");
 
         AppResult<Void> result = service.finalConfirm("cred", new FinalConfirmCommand("t1", "d1"));
 
         assertFalse(result.success());
-        assertTrue(result.message().contains("切分冲突未裁定"));
+        assertTrue(result.message().startsWith("存在未完成项："));
+        assertTrue(result.message().contains("本轮没有提交"));
         assertNull(adjudications.lastFinalVersion);
+        assertNull(adjudications.confirmedTaskId);
+    }
+
+    @Test
+    void finalConfirmDoesNotBypassTaskGateWhenAnotherDocumentIsIncomplete() {
+        login("u-arb", IdentityType.ARBITER);
+        workflowTask("t1", "u-arb", TaskStatus.STRUCTURED_PENDING, List.of("d1", "d2"),
+                new TaskWorkflow("DIRECT_STRUCTURED", false, true, false, false));
+        round("r1", "t1", "d1", RoundType.STRUCTURED);
+        annotations.submissions = List.of(
+                submission("s1", "t1", "d1", RoundType.STRUCTURED, "r1", "a1", "A"),
+                submission("s2", "t1", "d1", RoundType.STRUCTURED, "r1", "a2", "B"));
+        adjudications.decisionsByRoundMap.put("r1", List.of());
+        rule.classify = List.of(diff("P1"));
+
+        AppResult<Void> result = service.finalConfirm("cred", new FinalConfirmCommand("t1", "d1"));
+
+        assertFalse(result.success());
+        assertTrue(result.message().startsWith("存在未完成项："));
+        assertTrue(result.message().contains("d2"));
+        assertTrue(adjudications.savedFinalVersions.isEmpty());
+        assertEquals(0, adjudications.confirmCalls);
         assertNull(adjudications.confirmedTaskId);
     }
 

@@ -282,7 +282,7 @@ class DocumentAppServiceTest {
     @Test
     void detailReturnsStoredReasonAndCaseInfoFilledByInsteadOfUploader() {
         documents.documents.put("doc-1", new Document("doc-1", "合同效力案", "(2026)京01民终1号",
-                "原始判决书", TEXT, "file-1", "uploader", NOW.minusDays(1), "全部", SystemType.ANNOTATION,
+                "原始判决书", TEXT, "file-1", "manager", NOW.minusDays(1), "全部", SystemType.ANNOTATION,
                 "人工修订后的理由", "3,12"));
         documents.caseInfos.put("doc-1", new CaseInfo("doc-1", "(2026)京01民终1号",
                 "北京市第一中级人民法院", "二审", "民事", "2026-01-01", "民事", "合同纠纷",
@@ -441,6 +441,151 @@ class DocumentAppServiceTest {
         assertEquals(SystemType.TEACHING, documents.lastSystem);
     }
 
+    @Test
+    void saveCaseInfoRejectsManagerOutsideOwnTask() {
+        documents.documents.put("doc-1", new Document("doc-1", "他人任务文书", "no-x", "原始判决书",
+                TEXT, "file-1", "manager-b", NOW, "全部", SystemType.ANNOTATION, REASON, RANGE));
+        documents.referencingTasks.put("doc-1", List.of(task("t-other", "manager-b", List.of(), null, "doc-1")));
+        CaseInfoView view = new CaseInfoView("(2026)京01民终1号", "北京市第一中级人民法院",
+                "二审", "民事", "2026-01-01", "民事", "合同纠纷", "判决", "民事案件", "合同效力案",
+                "2026-02-01", "存-1", "《民法典》第502条", "合同成立即生效", "驳回上诉");
+
+        AppResult<Void> result = service.saveCaseInfo("cred-1", "doc-1", new SaveCaseInfoCommand(view));
+
+        assertFalse(result.success());
+        assertEquals("只能修改自己任务引用的文书", result.message());
+        assertEquals(0, documents.caseInfoSaveCalls);
+    }
+
+    @Test
+    void saveCaseInfoAllowsManagerForOwnTaskDocument() {
+        documents.documents.put("doc-1", new Document("doc-1", "自己任务文书", "no-y", "原始判决书",
+                TEXT, "file-1", "manager-b", NOW, "全部", SystemType.ANNOTATION, REASON, RANGE));
+        documents.referencingTasks.put("doc-1", List.of(task("t-own", "manager", List.of(), null, "doc-1")));
+        CaseInfoView view = new CaseInfoView("(2026)京01民终1号", "北京市第一中级人民法院",
+                "二审", "民事", "2026-01-01", "民事", "合同纠纷", "判决", "民事案件", "合同效力案",
+                "2026-02-01", "存-1", "《民法典》第502条", "合同成立即生效", "驳回上诉");
+
+        AppResult<Void> result = service.saveCaseInfo("cred-1", "doc-1", new SaveCaseInfoCommand(view));
+
+        assertTrue(result.success());
+        assertEquals(1, documents.caseInfoSaveCalls);
+    }
+
+    @Test
+    void deleteRejectsManagerOutsideOwnTask() {
+        documents.documents.put("doc-1", new Document("doc-1", "他人任务文书", "no-z", "原始判决书",
+                TEXT, "file-1", "manager-b", NOW, "全部", SystemType.ANNOTATION, REASON, RANGE));
+        documents.referencingTasks.put("doc-1", List.of(task("t-other", "manager-b", List.of(), null, "doc-1")));
+
+        AppResult<Void> result = service.delete("cred-1", "doc-1", null);
+
+        assertFalse(result.success());
+        assertEquals("只能修改自己任务引用的文书", result.message());
+        assertFalse(documents.archived);
+        assertFalse(documents.deleted);
+    }
+
+    @Test
+    void teacherCannotModifyAnnotationDocument() {
+        session("cred-teacher", "teacher", IdentityType.TEACHER);
+        identities.roles.add(IdentityType.TEACHER);
+        documents.documents.put("doc-1", new Document("doc-1", "标注系统文书", "no-t", "原始判决书",
+                TEXT, "file-1", "manager", NOW, "全部", SystemType.ANNOTATION, REASON, RANGE));
+        CaseInfoView view = new CaseInfoView("(2026)京01民终1号", "北京市第一中级人民法院",
+                "二审", "民事", "2026-01-01", "民事", "合同纠纷", "判决", "民事案件", "合同效力案",
+                "2026-02-01", "存-1", "《民法典》第502条", "合同成立即生效", "驳回上诉");
+
+        AppResult<Void> result = service.saveCaseInfo("cred-teacher", "doc-1", new SaveCaseInfoCommand(view));
+
+        assertFalse(result.success());
+        assertEquals("只能修改自己上传或自己班级的教学文书", result.message());
+        assertEquals(0, documents.caseInfoSaveCalls);
+    }
+
+    @Test
+    void teacherCanModifyOwnUploadAndOwnClassTeachingDocument() {
+        session("cred-teacher", "teacher", IdentityType.TEACHER);
+        identities.roles.add(IdentityType.TEACHER);
+        documents.documents.put("doc-own", new Document("doc-own", "自己上传", "no-own", "判决",
+                TEXT, "file-1", "teacher", NOW, "全部", SystemType.ANNOTATION, REASON, RANGE));
+        documents.documents.put("doc-class", new Document("doc-class", "本班教学文书", "no-class", "判决",
+                TEXT, "file-2", "another-teacher", NOW, "全部", SystemType.TEACHING, REASON, RANGE));
+        documents.teachingOwners.put("doc-class", "teacher");
+        CaseInfoView view = new CaseInfoView("(2026)京01民终1号", "北京市第一中级人民法院",
+                "二审", "民事", "2026-01-01", "民事", "合同纠纷", "判决", "民事案件", "合同效力案",
+                "2026-02-01", "存-1", "《民法典》第502条", "合同成立即生效", "驳回上诉");
+
+        assertTrue(service.saveCaseInfo("cred-teacher", "doc-own", new SaveCaseInfoCommand(view)).success());
+        assertTrue(service.saveCaseInfo("cred-teacher", "doc-class", new SaveCaseInfoCommand(view)).success());
+        assertEquals(2, documents.caseInfoSaveCalls);
+    }
+
+    @Test
+    void teacherCannotModifyAnotherTeachersTeachingDocument() {
+        session("cred-teacher", "teacher", IdentityType.TEACHER);
+        identities.roles.add(IdentityType.TEACHER);
+        documents.documents.put("doc-class", new Document("doc-class", "他人教学文书", "no-other", "判决",
+                TEXT, "file-2", "another-teacher", NOW, "全部", SystemType.TEACHING, REASON, RANGE));
+        documents.teachingOwners.put("doc-class", "another-teacher");
+        CaseInfoView view = new CaseInfoView("(2026)京01民终1号", "北京市第一中级人民法院",
+                "二审", "民事", "2026-01-01", "民事", "合同纠纷", "判决", "民事案件", "合同效力案",
+                "2026-02-01", "存-1", "《民法典》第502条", "合同成立即生效", "驳回上诉");
+
+        AppResult<Void> result = service.saveCaseInfo("cred-teacher", "doc-class", new SaveCaseInfoCommand(view));
+
+        assertFalse(result.success());
+        assertEquals("只能修改自己上传或自己班级的教学文书", result.message());
+        assertEquals(0, documents.caseInfoSaveCalls);
+    }
+
+    @Test
+    void teacherCannotReadAnotherTeachersTeachingDocument() {
+        session("cred-teacher", "teacher", IdentityType.TEACHER);
+        identities.roles.add(IdentityType.TEACHER);
+        documents.documents.put("doc-class", new Document("doc-class", "他人教学文书", "no-class", "判决",
+                TEXT, "file-2", "another-teacher", NOW, "全部", SystemType.TEACHING, REASON, RANGE));
+        documents.teachingOwners.put("doc-class", "another-teacher");
+
+        AppResult<DocumentDetailView> result = service.detail("cred-teacher", "doc-class");
+
+        assertFalse(result.success());
+        assertEquals("无权查看该文书", result.message());
+    }
+
+    @Test
+    void annotatorCannotReadDocumentOutsideOwnTask() {
+        session("cred-annotator", "annotator", IdentityType.ANNOTATOR);
+        identities.roles.add(IdentityType.ANNOTATOR);
+        documents.documents.put("doc-1", new Document("doc-1", "他人任务文书", "no-a", "原始判决书",
+                TEXT, "file-1", "manager", NOW, "全部", SystemType.ANNOTATION, REASON, RANGE));
+        documents.referencingTasks.put("doc-1", List.of(task("t-other", "manager", List.of("other-annotator"),
+                "arbiter", "doc-1")));
+
+        AppResult<DocumentDetailView> denied = service.detail("cred-annotator", "doc-1");
+        assertFalse(denied.success());
+        assertEquals("无权查看该文书", denied.message());
+
+        documents.referencingTasks.put("doc-1", List.of(task("t-own", "manager", List.of("annotator"),
+                "arbiter", "doc-1")));
+        assertTrue(service.detail("cred-annotator", "doc-1").success());
+    }
+
+    private void session(String credential, String accountId, IdentityType identity) {
+        sessions.saved.put(credential, new LoginUser(accountId, SystemType.ANNOTATION,
+                identity, credential, LocalDateTime.now().plusHours(1)));
+        accounts.accounts.add(new Account(accountId, accountId, "secret", accountId, "课程组",
+                AccountStatus.ENABLED, List.of(new Role(identity.name(), identity.displayName(),
+                        identity.defaultSystem()))));
+    }
+
+    private static AnnotationTask task(String taskId, String publisherId, List<String> annotatorIds,
+                                       String arbiterId, String documentId) {
+        return new AnnotationTask(taskId, SystemType.ANNOTATION, taskId, null, null, "v1.2",
+                List.of(documentId), annotatorIds, arbiterId, TaskStatus.PUBLISHED, true,
+                publisherId, NOW, null);
+    }
+
     private static Document document(String id, String title, String caseNo, String type, String content) {
         return new Document(id, title, caseNo, type, content, "file-1", "manager", NOW,
                 "全部", SystemType.ANNOTATION, REASON, RANGE);
@@ -533,6 +678,8 @@ class DocumentAppServiceTest {
         private boolean archived;
         private boolean deleted;
         private String archivedReason;
+        private final Map<String, List<AnnotationTask>> referencingTasks = new HashMap<>();
+        private final Map<String, String> teachingOwners = new HashMap<>();
 
         @Override
         public String save(Document document) {
@@ -599,6 +746,16 @@ class DocumentAppServiceTest {
         public void delete(String documentId) {
             deleted = true;
             documents.remove(documentId);
+        }
+
+        @Override
+        public List<AnnotationTask> findReferencingTasks(String documentId) {
+            return referencingTasks.getOrDefault(documentId, List.of());
+        }
+
+        @Override
+        public boolean isTeachingDocumentOwnedBy(String documentId, String teacherId) {
+            return teacherId != null && teacherId.equals(teachingOwners.get(documentId));
         }
     }
 
@@ -698,7 +855,16 @@ class DocumentAppServiceTest {
 
         @Override
         public DataScope resolveScope(LoginUser user, String taskId, String classId) {
-            return DataScope.ALL_TASKS;
+            if (user == null || user.identity() == null) {
+                return null;
+            }
+            return switch (user.identity()) {
+                case ADMIN -> DataScope.ALL_TASKS;
+                case TEACHER, STUDENT -> DataScope.OWN_CLASS;
+                case ANNOTATOR, TASK_MANAGER -> DataScope.OWN_TASKS;
+                case ARBITER, EXPERT -> DataScope.TASK_SUBMISSIONS;
+                default -> null;
+            };
         }
 
         @Override

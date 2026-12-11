@@ -1331,7 +1331,19 @@ public class DefaultExportRule implements ExportRule {
     }
 
     private void appendRow(List<List<String>> rows, String type, String object, String value) {
-        rows.add(List.of(emptyIfNull(type), emptyIfNull(object), emptyIfNull(value)));
+        // 公式注入防护：单元格以 = + - @ 起首时前置单引号，TSV 与 XLSX 使用同一口径。
+        rows.add(List.of(safeCell(type), safeCell(object), safeCell(value)));
+    }
+
+    private String safeCell(String value) {
+        if (value == null || value.isEmpty()) {
+            return "";
+        }
+        char first = value.charAt(0);
+        if (first == '=' || first == '+' || first == '-' || first == '@') {
+            return "'" + value;
+        }
+        return value;
     }
 
     private String elementLabel(Element element) {

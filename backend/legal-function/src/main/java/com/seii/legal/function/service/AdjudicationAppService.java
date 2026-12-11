@@ -863,32 +863,16 @@ public class AdjudicationAppService {
         if (auth.error() != null) {
             return AppResult.fail(auth.error());
         }
+        if (command == null || isBlank(command.taskId())) {
+            return AppResult.fail("缺少任务编号");
+        }
         TaskAccess access = arbiterTask(command.taskId(), auth.actor().user().accountId());
         if (access.error() != null) {
             return AppResult.fail(access.error());
         }
-        AnnotationTask task = access.task();
-        if (task.status() == TaskStatus.CONFIRMED) {
-            return AppResult.fail("任务已确认");
-        }
-        TaskRound round = currentRound(task, command.documentId(), null);
-        if (round == null) {
-            return AppResult.fail("当前轮次不存在");
-        }
-        List<AdjudicationRecord> decisions = adjudicationRepository.findDecisionsByRound(round.roundId());
-        List<DiagramReview> reviews = adjudicationRepository.findDiagramReviews(
-                command.taskId(), command.documentId());
-        CutVersion unifiedCut = annotationRepository.findCutVersionByRound(round.roundId(), null).orElse(null);
-        List<String> issues = adjudicationRule.checkFinalVersion(decisions, reviews, unifiedCut);
-        if (issues != null && !issues.isEmpty()) {
-            return AppResult.fail("存在未完成项：" + String.join("；", issues));
-        }
-        LocalDateTime now = LocalDateTime.now();
-        saveFinalVersion(task, command.documentId(), round, unifiedCut,
-                auth.actor().user().accountId(), now);
-        adjudicationRepository.confirmTask(command.taskId(), auth.actor().user().accountId(), now);
-        return AppResult.ok(null,
-                ACTIONS.resolve(TaskStatus.CONFIRMED, IdentityType.ARBITER));
+        // SEC-07：单文书入口不能再直接把整个任务置为 CONFIRMED。
+        // 统一复用任务级确认，逐篇校验全部文书（结构化/裁定/图示/切口）后才落库。
+        return finalConfirmTask(credential, new FinalConfirmTaskCommand(command.taskId()));
     }
 
     @Transactional(readOnly = true)

@@ -268,7 +268,10 @@ public class TeacherAppService {
         }
         String classId = !blank(command.classId()) ? command.classId()
                 : existing != null ? existing.classId() : resolveClassId(auth.accountId(), null);
-        if (!blank(classId) && !ownsClass(auth.accountId(), classId)) {
+        if (blank(classId)) {
+            return AppResult.fail("请先选择自己负责的班级");
+        }
+        if (!ownsClass(auth.accountId(), classId)) {
             return AppResult.fail("只能操作自己班级的学习材料");
         }
         LocalDateTime now = LocalDateTime.now();
@@ -401,7 +404,10 @@ public class TeacherAppService {
         }
         String classId = !blank(command.classId()) ? command.classId()
                 : existing != null ? existing.classId() : resolveClassId(auth.accountId(), null);
-        if (!blank(classId) && !ownsClass(auth.accountId(), classId)) {
+        if (blank(classId)) {
+            return AppResult.fail("请先选择自己负责的班级");
+        }
+        if (!ownsClass(auth.accountId(), classId)) {
             return AppResult.fail("只能操作自己班级的题目");
         }
         String standardJson = serializeStandard(command.standard());
@@ -581,7 +587,10 @@ public class TeacherAppService {
         }
         String classId = !blank(command.classId()) ? command.classId()
                 : existing != null ? existing.classId() : resolveClassId(auth.accountId(), null);
-        if (!blank(classId) && !ownsClass(auth.accountId(), classId)) {
+        if (blank(classId)) {
+            return AppResult.fail("请先选择自己负责的班级");
+        }
+        if (!ownsClass(auth.accountId(), classId)) {
             return AppResult.fail("只能操作自己班级的练习任务");
         }
         // 已发布练习再次保存时若未显式要求发布，必须保持已发布状态与截止时间不变。
@@ -1022,8 +1031,13 @@ public class TeacherAppService {
             return AppResult.fail("作答记录不存在");
         }
         Exercise exercise = teachingRepository.findExercise(answer.exerciseId()).orElse(null);
-        if (exercise != null && !blank(exercise.classId())
-                && !ownsClass(auth.accountId(), exercise.classId())) {
+        if (exercise == null) {
+            return AppResult.fail("练习任务不存在，无法确认班级归属");
+        }
+        if (blank(exercise.classId())) {
+            return AppResult.fail("练习任务缺少班级归属，无法操作");
+        }
+        if (!ownsClass(auth.accountId(), exercise.classId())) {
             return AppResult.fail("只能评价自己班级的作答");
         }
         if (command.score() == null && answer.score() <= 0) {
@@ -1074,8 +1088,13 @@ public class TeacherAppService {
             return AppResult.fail("作答记录不存在");
         }
         Exercise exercise = teachingRepository.findExercise(answer.exerciseId()).orElse(null);
-        if (exercise != null && !blank(exercise.classId())
-                && !ownsClass(auth.accountId(), exercise.classId())) {
+        if (exercise == null) {
+            return AppResult.fail("练习任务不存在，无法确认班级归属");
+        }
+        if (blank(exercise.classId())) {
+            return AppResult.fail("练习任务缺少班级归属，无法操作");
+        }
+        if (!ownsClass(auth.accountId(), exercise.classId())) {
             return AppResult.fail("只能批改自己班级的作答");
         }
         Double aggregate = aggregateScore(command);
@@ -1097,8 +1116,13 @@ public class TeacherAppService {
             return AppResult.fail("作答记录不存在");
         }
         Exercise exercise = teachingRepository.findExercise(answer.exerciseId()).orElse(null);
-        if (exercise != null && !blank(exercise.classId())
-                && !ownsClass(auth.accountId(), exercise.classId())) {
+        if (exercise == null) {
+            return AppResult.fail("练习任务不存在，无法确认班级归属");
+        }
+        if (blank(exercise.classId())) {
+            return AppResult.fail("练习任务缺少班级归属，无法操作");
+        }
+        if (!ownsClass(auth.accountId(), exercise.classId())) {
             return AppResult.fail("只能查看自己班级的作答");
         }
         List<Question> questions = exercise == null ? List.of()
