@@ -52,12 +52,16 @@ function elementBound(value) {
   return { start, end }
 }
 
-// 标注段与行区间不一致时给出提示；关系行、等于行区间或旧数据不显示。
+// 标注段与行区间不一致时给出提示；跨行元素明确标“覆盖更大区间”。
 function elementHint(value, row) {
   if (!isCovered(value)) return ''
   if (isRelationRow(row)) return ''
   const bound = elementBound(value)
   if (!bound) return ''
+  const larger = value.crossRow === true
+    || bound.start < Number(row.start)
+    || bound.end > Number(row.end)
+  if (larger) return `覆盖更大区间 [${bound.start}, ${bound.end})`
   if (bound.start === Number(row.start) && bound.end === Number(row.end)) return ''
   return `标注段 [${bound.start}, ${bound.end})`
 }
@@ -223,8 +227,7 @@ function onExpert(row) {
           </div>
           <div v-if="elementHint(valueOf(row, annotator.id), row)" class="value-element">
             {{ elementHint(valueOf(row, annotator.id), row) }}
-          </div>
-          <div v-if="isCovered(valueOf(row, annotator.id)) && valueOf(row, annotator.id).detail" class="value-detail">
+          </div>          <div v-if="isCovered(valueOf(row, annotator.id)) && valueOf(row, annotator.id).detail" class="value-detail">
             {{ valueOf(row, annotator.id).detail }}
           </div>
         </template>

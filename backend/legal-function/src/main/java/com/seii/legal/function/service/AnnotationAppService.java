@@ -7,6 +7,7 @@ import com.seii.legal.common.enums.TaskStatus;
 import com.seii.legal.common.exception.AuthException;
 import com.seii.legal.common.result.AppResult;
 import com.seii.legal.data.entity.AnnotationTask;
+import com.seii.legal.data.entity.CutVersion;
 import com.seii.legal.data.entity.Diagram;
 import com.seii.legal.data.entity.Draft;
 import com.seii.legal.data.entity.Element;
@@ -24,8 +25,12 @@ import com.seii.legal.function.dto.annotation.SubmitView;
 import com.seii.legal.function.support.AllowedActionResolver;
 import com.seii.legal.function.support.AnnotationPayloadAdapter;
 import com.seii.legal.function.support.AnnotationPayloadAdapter.AnnotationContent;
+import com.seii.legal.function.support.AnnotationVersionChainBuilder;
+import com.seii.legal.function.support.AnnotationVersionChainBuilder.DiagramTemplate;
+import com.seii.legal.function.support.AnnotationVersionChainBuilder.Snapshot;
 import com.seii.legal.function.support.AuthActionTemplate;
 import com.seii.legal.function.support.AuthActionTemplate.AuthContext;
+import com.seii.legal.function.support.RoundPolicy;
 import com.seii.legal.rule.annotation.DiagramRule;
 import com.seii.legal.rule.annotation.ElementRule;
 import com.seii.legal.rule.annotation.RelationRule;
@@ -50,13 +55,12 @@ public class AnnotationAppService {
     private static final String ACCOUNT_MISSING = "账号不存在";
     private static final String ANNOTATOR_FORBIDDEN = "只有本任务标注员可以标注";
     private static final String TASK_NOT_PUBLISHED = "任务尚未发布";
-    private static final Set<String> PROPOSITION_TYPES = Set.of(
-            "SF", "GF", "SM", "GM", "SM-C", "GM-L", "GM-I", "GM-U", "GM-M", "GM-O");
     private static final AllowedActionResolver ACTIONS = new AllowedActionResolver();
 
     private final AuthActionTemplate authTemplate;
     private final TaskRepository taskRepository;
     private final AnnotationRepository annotationRepository;
+    private final RoundPolicy roundPolicy;
     private final TaskRule taskRule;
     private final SegmentationRule segmentationRule;
     private final ElementRule elementRule;
@@ -68,6 +72,7 @@ public class AnnotationAppService {
             AuthActionTemplate authTemplate,
             TaskRepository taskRepository,
             AnnotationRepository annotationRepository,
+            RoundPolicy roundPolicy,
             TaskRule taskRule,
             SegmentationRule segmentationRule,
             ElementRule elementRule,
@@ -77,6 +82,7 @@ public class AnnotationAppService {
         this.authTemplate = authTemplate;
         this.taskRepository = taskRepository;
         this.annotationRepository = annotationRepository;
+        this.roundPolicy = roundPolicy;
         this.taskRule = taskRule;
         this.segmentationRule = segmentationRule;
         this.elementRule = elementRule;
@@ -110,7 +116,8 @@ public class AnnotationAppService {
                     if (task.status() == TaskStatus.DRAFT) {
                         return AppResult.fail(TASK_NOT_PUBLISHED);
                     }
-                    Optional<TaskRound> round = currentRound(task, documentId, null);
+                    Optional<TaskRound> round = roundPolicy.currentRound(
+                            taskRepository, task, documentId);
                     Optional<Draft> draft = annotator
                             ? annotationRepository.findDraft(taskId, documentId, accountId)
                             : Optional.empty();
@@ -133,8 +140,14 @@ public class AnnotationAppService {
                                 .orElseGet(payloadAdapter::empty);
                     }
                     String roundName = round.map(value -> value.type().name()).orElse(null);
+                    String diagramAnnotatorId = submission != null
+                            ? submission.annotatorId() : (annotator ? accountId : null);
+                    String diagramId = round.map(value -> annotationRepository.findDiagramByRound(
+                                    value.roundId(), diagramAnnotatorId)
+                            .map(Diagram::diagramId).orElse(null))
+                            .orElse(null);
                     return AppResult.ok(new LoadAnnotationView(
-                            content, submission != null, roundName),
+                            content, submission != null, roundName, diagramId),
                             submission != null ? java.util.List.of()
                                     : ACTIONS.resolve(task.status(), ctx.user().identity()));
                 });
@@ -162,8 +175,8 @@ public class AnnotationAppService {
                     if (task.status() == TaskStatus.DRAFT) {
                         return AppResult.fail(TASK_NOT_PUBLISHED);
                     }
-                    Optional<TaskRound> round = currentRound(
-                            task, command.documentId(), null);
+                    Optional<TaskRound> round = roundPolicy.currentRound(
+                            taskRepository, task, command.documentId());
                     if (round.isEmpty()) {
                         return AppResult.fail("当前轮次不存在");
                     }
@@ -224,9 +237,10 @@ public class AnnotationAppService {
                         return AppResult.fail("缺少请求标识");
                     }
                     Optional<TaskRound> round = command.round() != null
-                            ? taskRepository.findCurrentRound(command.taskId(),
+                            ? roundPolicy.openRound(taskRepository, command.taskId(),
                                     command.documentId(), command.round())
-                            : currentRound(task, command.documentId(), null);
+                            : roundPolicy.currentRound(
+                                    taskRepository, task, command.documentId());
                     if (round.isEmpty()) {
                         return AppResult.fail("当前轮次不存在");
                     }
@@ -242,7 +256,11 @@ public class AnnotationAppService {
                             command.content(),
                             new AnnotationContent(command.pieces(), command.segments(),
                                     command.relations(), command.diagram()));
-                    List<String> unfinished = unfinished(current, content);
+                    Snapshot snapshot = AnnotationVersionChainBuilder.build(content, payloadAdapter);
+                    if (current.type() != RoundType.CUTTING && snapshot.diagramEmpty()) {
+                        return AppResult.fail("图示内容为空，请重新生成");
+                    }
+                    List<String> unfinished = unfinished(current, content, snapshot);
                     if (!unfinished.isEmpty()) {
                         return AppResult.fail("未完成项：" + String.join("；", unfinished));
                     }
@@ -265,9 +283,32 @@ public class AnnotationAppService {
                     } catch (DataConflictException e) {
                         return AppResult.fail(e.getMessage());
                     }
+                    String cutVersionId;
+                    String elementVersionId = null;
+                    String relationVersionId = null;
+                    String diagramId = null;
+                    try {
+                        cutVersionId = annotationRepository.saveCutVersion(new CutVersion(
+                                null, command.taskId(), command.documentId(), accountId,
+                                current.type(), current.roundId(),
+                                snapshot.cutPoints(), snapshot.paragraphIds(), now));
+                        if (current.type() != RoundType.CUTTING) {
+                            elementVersionId = annotationRepository.saveElements(
+                                    cutVersionId, snapshot.elements());
+                            relationVersionId = annotationRepository.saveRelations(
+                                    elementVersionId, snapshot.relations());
+                            DiagramTemplate template = snapshot.diagram();
+                            diagramId = annotationRepository.saveDiagram(new Diagram(
+                                    null, relationVersionId, template.nodes(), template.edges(),
+                                    template.layout(), 1, null, accountId, now));
+                        }
+                    } catch (DataConflictException e) {
+                        return AppResult.fail(e.getMessage());
+                    }
                     annotationRepository.deleteDraftByRound(current.roundId(), accountId);
                     advanceIfAllSubmitted(task, current, accountId, now);
-                    return AppResult.ok(new SubmitView(submissionId, format(now)));
+                    return AppResult.ok(new SubmitView(submissionId, format(now), cutVersionId,
+                            elementVersionId, relationVersionId, diagramId));
                 });
     }
 
@@ -289,8 +330,8 @@ public class AnnotationAppService {
             if (documentId == null || documentId.isBlank()) {
                 return;
             }
-            Optional<TaskRound> round = taskRepository.findCurrentRound(
-                    task.taskId(), documentId, current.type());
+            Optional<TaskRound> round = roundPolicy.openRound(
+                    taskRepository, task.taskId(), documentId, current.type());
             if (round.isEmpty()) {
                 return;
             }
@@ -298,9 +339,8 @@ public class AnnotationAppService {
                 if (annotatorId == null || annotatorId.isBlank()) {
                     return;
                 }
-                List<Submission> submissions = annotationRepository.findSubmissionsByRound(
-                        round.get().roundId(), annotatorId);
-                if (submissions.isEmpty()) {
+                if (!roundPolicy.hasActiveSubmission(
+                        annotationRepository, round.get().roundId(), annotatorId)) {
                     return;
                 }
             }
@@ -336,31 +376,7 @@ public class AnnotationAppService {
         }
     }
 
-    private Optional<TaskRound> currentRound(AnnotationTask task, String documentId, RoundType requested) {
-        if (requested != null) {
-            return taskRepository.findCurrentRound(task.taskId(), documentId, requested);
-        }
-        for (RoundType type : roundOrder(task.status())) {
-            Optional<TaskRound> round = taskRepository.findCurrentRound(task.taskId(), documentId, type);
-            if (round.isPresent()) {
-                return round;
-            }
-        }
-        return Optional.empty();
-    }
-
-    private static List<RoundType> roundOrder(TaskStatus status) {
-        if (status == null) {
-            return List.of(RoundType.CUTTING, RoundType.STRUCTURED);
-        }
-        return switch (status) {
-            case CUTTING_CONFIRMED, STRUCTURED_PENDING, CONFIRMED ->
-                    List.of(RoundType.STRUCTURED, RoundType.CUTTING);
-            default -> List.of(RoundType.CUTTING, RoundType.STRUCTURED);
-        };
-    }
-
-    private List<String> unfinished(TaskRound round, AnnotationContent content) {
+    private List<String> unfinished(TaskRound round, AnnotationContent content, Snapshot snapshot) {
         List<String> problems = new ArrayList<>();
         List<String> blankSegments = new ArrayList<>();
         for (Map<String, Object> segment : content.segments()) {
@@ -384,12 +400,12 @@ public class AnnotationAppService {
             }
             return problems;
         }
-        List<Element> elements = elementsOf(content);
+        List<Element> elements = snapshot.elements();
         List<String> unassigned = elementRule.findUnassigned(elements);
         if (unassigned != null && !unassigned.isEmpty()) {
             problems.add("存在未分配要素：" + String.join(",", unassigned));
         }
-        List<Relation> relations = relationsOf(content);
+        List<Relation> relations = snapshot.relations();
         for (Relation relation : relations) {
             List<String> members = relation.elementIds();
             String type = relation.type() == null ? "" : relation.type().trim();
@@ -407,7 +423,10 @@ public class AnnotationAppService {
         if (isolated != null && !isolated.isEmpty()) {
             problems.add("存在孤立命题：" + String.join(",", isolated));
         }
-        List<String> diagramErrors = diagramRule.checkConsistency(diagramOf(content), relations);
+        DiagramTemplate template = snapshot.diagram();
+        Diagram diagram = new Diagram(null, null, template.nodes(), template.edges(),
+                template.layout(), 1, null, null, null);
+        List<String> diagramErrors = diagramRule.checkConsistency(diagram, relations);
         if (diagramErrors != null && !diagramErrors.isEmpty()) {
             problems.add("图示不一致：" + String.join("；", diagramErrors));
         }
@@ -435,86 +454,6 @@ public class AnnotationAppService {
             points.add(offset);
         }
         return points;
-    }
-
-    private static List<Element> elementsOf(AnnotationContent content) {
-        List<Element> elements = new ArrayList<>();
-        int offset = 0;
-        for (int index = 0; index < content.segments().size(); index++) {
-            Map<String, Object> segment = content.segments().get(index);
-            String text = stringOf(segment.get("text"));
-            String type = stringOf(segment.get("type"));
-            String id = stringOf(segment.get("id"));
-            elements.add(new Element(
-                    id.isBlank() ? "P" + (index + 1) : id,
-                    null,
-                    null,
-                    text,
-                    type,
-                    null,
-                    index + 1,
-                    offset,
-                    offset + text.length(),
-                    PROPOSITION_TYPES.contains(type),
-                    null,
-                    text));
-            offset += text.length();
-        }
-        return elements;
-    }
-
-    private static List<Relation> relationsOf(AnnotationContent content) {
-        List<Relation> relations = new ArrayList<>();
-        for (int index = 0; index < content.relations().size(); index++) {
-            Map<String, Object> relation = content.relations().get(index);
-            String id = stringOf(relation.get("id"));
-            List<String> members = new ArrayList<>();
-            if (relation.get("members") instanceof List<?> values) {
-                for (Object value : values) {
-                    if (value != null) {
-                        members.add(value.toString());
-                    }
-                }
-            }
-            relations.add(new Relation(
-                    id.isBlank() ? "R" + (index + 1) : id,
-                    null,
-                    id.isBlank() ? "R" + (index + 1) : id,
-                    stringOf(relation.get("type")),
-                    members,
-                    null,
-                    stringOf(relation.get("formal")),
-                    0));
-        }
-        return relations;
-    }
-
-    private Diagram diagramOf(AnnotationContent content) {
-        List<String> nodes = new ArrayList<>();
-        List<String> edges = new ArrayList<>();
-        for (Map<String, Object> entry : content.diagram()) {
-            appendIds(entry.get("nodes"), nodes);
-            appendIds(entry.get("relNodes"), nodes);
-            if (entry.get("edges") instanceof List<?> values) {
-                for (Object value : values) {
-                    if (value instanceof Map<?, ?> edge) {
-                        edges.add(stringOf(edge.get("from")) + "->" + stringOf(edge.get("to")));
-                    }
-                }
-            }
-        }
-        return new Diagram(null, null, nodes, edges,
-                payloadAdapter.listToJson(content.diagram()), 1, null, null, null);
-    }
-
-    private static void appendIds(Object source, List<String> target) {
-        if (source instanceof List<?> values) {
-            for (Object value : values) {
-                if (value instanceof Map<?, ?> node && node.get("id") != null) {
-                    target.add(node.get("id").toString());
-                }
-            }
-        }
     }
 
     private static String stringOf(Object value) {

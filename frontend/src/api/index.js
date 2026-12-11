@@ -81,6 +81,7 @@ export const adjudicationApi = {
   }),
   expertReply: (payload) => request.post('/adjudication/expert-reply', payload),
   diagramReview: (payload) => request.post('/adjudication/diagram-review', payload),
+  diagramReviews: (params, config) => request.get('/adjudication/diagram-reviews', { params, ...(config || {}) }),
   finalReadiness: (params, config) => request.get('/adjudication/final-readiness', { params, ...(config || {}) }),
   unifiedCut: (payload) => request.post('/adjudication/unified-cut', payload),
   final: (params, config) => request.get('/adjudication/final', { params, ...(config || {}) }),

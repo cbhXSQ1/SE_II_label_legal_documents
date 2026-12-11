@@ -329,6 +329,25 @@ public class JdbcAnnotationRepository implements AnnotationRepository {
     }
 
     @Override
+    public Optional<Diagram> findDiagramByRound(String roundId, String annotatorId) {
+        return jdbc.query("""
+                SELECT d.* FROM annotation_diagram d
+                JOIN relation_version rv ON rv.version_id = d.relation_version_id
+                JOIN element_version ev ON ev.version_id = rv.element_version_id
+                JOIN cut_version cv ON cv.version_id = ev.cut_version_id
+                WHERE cv.round_id = ? AND (? IS NULL OR cv.annotator_id <=> ?)
+                ORDER BY d.version DESC, d.created_at DESC, d.diagram_id DESC LIMIT 1
+                """, DIAGRAM, roundId, annotatorId, annotatorId).stream().findFirst();
+    }
+
+    @Override
+    public Optional<String> findElementVersionByRelationVersion(String relationVersionId) {
+        return jdbc.queryForList("""
+                SELECT element_version_id FROM relation_version WHERE version_id = ?
+                """, String.class, relationVersionId).stream().findFirst();
+    }
+
+    @Override
     @Transactional
     public void saveDraft(Draft draft) {
         var open = jdbc.queryForList("""

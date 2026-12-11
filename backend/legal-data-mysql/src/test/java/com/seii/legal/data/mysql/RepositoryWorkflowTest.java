@@ -188,6 +188,7 @@ class RepositoryWorkflowTest {
         assertEquals(question, judge.findExpertQuestionsByTask(task, QuestionStatus.PENDING).get(0).questionId());
         assertEquals(question, judge.findPendingExpertQuestion(task, "c").orElseThrow().questionId());
         String reply = judge.saveExpertReply(new ExpertReply(null, question, "expert", "答复", NOW));
+        assertEquals(reply, judge.findExpertReply(reply).orElseThrow().replyId());
         assertEquals(NOW, judge.findExpertQuestion(question).orElseThrow().repliedAt());
         assertTrue(judge.findPendingExpertQuestion(task, "c").isEmpty());
         judge.updateQuestionStatus(question, QuestionStatus.NEED_MORE);
@@ -210,6 +211,7 @@ class RepositoryWorkflowTest {
         String diagram = annotations.saveDiagram(new Diagram(null, rel, List.of(), List.of(), "{}", 1, "OPEN", "one", NOW));
         judge.saveDiagramReview(new DiagramReview(null, task, "adoc", diagram, "arb2", NOW, "通过", List.of()));
         assertEquals(diagram, judge.findDiagramReviews(task, "adoc").get(0).diagramId());
+        assertEquals(diagram, annotations.findDiagramByRound(round, null).orElseThrow().diagramId());
         var version = new FinalVersion(null, task, "adoc", round, VersionType.FINAL, cut, elem, rel, diagram, "g", "arb2", NOW, "CONFIRMED");
         String finalId = judge.saveFinalVersion(version);
         assertThrows(DataConflictException.class, () -> judge.saveFinalVersion(version));

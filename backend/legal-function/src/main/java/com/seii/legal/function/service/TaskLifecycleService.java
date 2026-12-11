@@ -1,6 +1,7 @@
 package com.seii.legal.function.service;
 
 import com.seii.legal.common.enums.RoundType;
+import com.seii.legal.common.enums.TaskStatus;
 import com.seii.legal.data.entity.AnnotationTask;
 import com.seii.legal.data.entity.TaskRound;
 import com.seii.legal.data.entity.TaskWorkflow;
@@ -122,6 +123,31 @@ public class TaskLifecycleService {
             taskRepository.saveRound(roundPolicy.openRound(
                     null, task.taskId(), target, type, sequence, now));
         }
+    }
+
+    /**
+     * 阶段裁定完成后的统一推进：关闭每篇文书当前 open 轮，按下一阶段类型开启新轮，
+     * 并同步任务状态。返回 文档编号 -> 新轮次编号，供调用方复制统一切分等阶段产物。
+     */
+    @Transactional
+    public java.util.Map<String, String> advanceStage(
+            AnnotationTask task, RoundType nextType, TaskStatus nextStatus,
+            String operatorId, LocalDateTime now) {
+        java.util.Map<String, String> opened = new java.util.LinkedHashMap<>();
+        if (task == null || nextType == null) {
+            return opened;
+        }
+        for (String documentId : roundPolicy.documents(task)) {
+            closeOpenRounds(task.taskId(), documentId, now);
+            int sequence = roundPolicy.nextSequence(taskRepository, task.taskId(), documentId, nextType);
+            String roundId = taskRepository.saveRound(roundPolicy.openRound(
+                    null, task.taskId(), documentId, nextType, sequence, now));
+            opened.put(documentId, roundId);
+        }
+        if (nextStatus != null && !opened.isEmpty()) {
+            taskRepository.updateStatus(task.taskId(), nextStatus, operatorId, now);
+        }
+        return opened;
     }
 
     /**

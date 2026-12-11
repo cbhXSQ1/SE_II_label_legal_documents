@@ -27,15 +27,17 @@ const errorVisible = ref(false)
 const errors = ref('')
 const submitting = ref(false)
 const selectedDiagramId = ref('')
+const persistedDiagramId = ref('')
 const reviews = ref([])
 
-// 优先使用选中图示；未选择时退回第一张图示编号
-const diagramId = computed(() => {
-  if (selectedDiagramId.value) return selectedDiagramId.value
-  const first = diagram.value?.[0]
-  if (!first) return ''
-  return first.id || first.diagramId || ''
-})
+// 审查只认后端持久化图示编号；提交内容里的 id 可能只是临时编号。
+const diagramId = computed(() => persistedDiagramId.value || '')
+const hasDiagramContent = computed(() => diagram.value.some((item) => {
+  const nodes = Array.isArray(item?.nodes) ? item.nodes : []
+  const relNodes = Array.isArray(item?.relNodes) ? item.relNodes : []
+  const edges = Array.isArray(item?.edges) ? item.edges : []
+  return nodes.length > 0 || relNodes.length > 0 || edges.length > 0
+}))
 const multiDiagram = computed(() => diagram.value.length > 1)
 const diagramOptions = computed(() => diagram.value.map((item, index) => ({
   id: item.id || item.diagramId || `dg${index + 1}`,
@@ -70,7 +72,7 @@ const reviewPassed = computed(() => {
 })
 const reviewReason = computed(() => reviewReasonOf(latestReview.value))
 const readOnly = computed(() => taskInfo.value?.status === 'CONFIRMED')
-const canReview = computed(() => !!diagramId.value && !readOnly.value && !loadError.value)
+const canReview = computed(() => !!diagramId.value && hasDiagramContent.value && !readOnly.value && !loadError.value)
 
 function reviewReasonOf(review) {
   if (!review) return ''
@@ -84,9 +86,12 @@ function reviewReasonOf(review) {
 }
 function normalizeReview(raw, fallbackDiagramId = '') {
   const item = raw && typeof raw === 'object' ? raw : {}
+  const resultText = String(item.result ?? item.status ?? '').toUpperCase()
+  const rejected = resultText.includes('不通过') || resultText.includes('未通过')
   const passed = item.passed != null
     ? !!item.passed
-    : (item.status ? ['PASSED', 'APPROVED', '通过', '已通过'].includes(String(item.status).toUpperCase()) : false)
+    : (rejected ? false : (resultText.includes('通过')
+      || ['PASSED', 'APPROVED'].includes(resultText)))
   return {
     ...item,
     diagramId: item.diagramId || item.diagram || fallbackDiagramId || '',
@@ -125,6 +130,7 @@ function invalid(message) {
   diagram.value = []
   reviews.value = []
   selectedDiagramId.value = ''
+  persistedDiagramId.value = ''
 }
 
 // 负载接口未返回审查记录时，尝试从任务级 readiness 的文书检查项补最新结论
@@ -156,6 +162,19 @@ async function loadReviewFallback() {
     reviews.value = collected.filter(Boolean).map((item) => normalizeReview(item))
   } catch (e) {
     // 审查记录不是必需数据，失败时保持空状态
+  }
+}
+
+// 持久化审查记录按文书读取，避免把提交内容里的临时图示 id 当成审查目标。
+async function loadPersistedReviews() {
+  if (!taskId.value || !documentId.value) return
+  try {
+    const res = await adjudicationApi.diagramReviews(
+      { taskId: taskId.value, documentId: documentId.value }, { silent: true })
+    const list = Array.isArray(res) ? res : (res?.records || [])
+    if (list.length) reviews.value = list.filter(Boolean).map((item) => normalizeReview(item))
+  } catch (e) {
+    // 审查记录不是必需数据，失败时保留负载里的历史形态
   }
 }
 
@@ -207,6 +226,7 @@ async function load() {
       edges: item.edges || []
     }))
     reviews.value = extractReviews(ann, content)
+    persistedDiagramId.value = ann?.diagramId || ''
     selectedDiagramId.value = diagram.value.length
       ? (diagram.value[0].id || diagram.value[0].diagramId || '')
       : ''
@@ -215,6 +235,7 @@ async function load() {
   } finally {
     loading.value = false
   }
+  await loadPersistedReviews()
   await loadReviewFallback()
 }
 
@@ -329,11 +350,11 @@ watch([taskId, documentId], load)
         class="mb"
       />
       <el-alert
-        v-else-if="!diagramId"
+        v-else-if="!diagramId || !hasDiagramContent"
         type="warning"
         :closable="false"
         show-icon
-        title="该文书尚未生成可审查的图示，通过/退回操作已禁用"
+        title="尚未生成可审查图示，通过/退回操作已禁用"
         class="mb"
       />
       <p class="hint">对照关系区检查命题节点、关系节点、箭头方向、符号与嵌套层级是否一致。</p>
