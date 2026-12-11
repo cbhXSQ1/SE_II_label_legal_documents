@@ -39,15 +39,15 @@ class PublicQueryAppServiceTest {
     private final FakeSessionRepository sessions = new FakeSessionRepository();
     private final FakeAccountRepository accounts = new FakeAccountRepository();
     private final FakeGuideRepository guides = new FakeGuideRepository();
-    private final FakeIdentityRule identities = new FakeIdentityRule(true, Set.of(IdentityType.ANNOTATOR));
+    private final FakeIdentityRule identities = new FakeIdentityRule(true, Set.of(IdentityType.TASK_MANAGER));
     private final PublicQueryAppService service = new PublicQueryAppService(
             sessions, accounts, new GuideVersionRegistry(guides), identities);
 
     PublicQueryAppServiceTest() {
         sessions.saved.put("cred-1", new LoginUser("manager", SystemType.ANNOTATION,
-                IdentityType.ANNOTATOR, "cred-1", LocalDateTime.now().plusHours(1)));
+                IdentityType.TASK_MANAGER, "cred-1", LocalDateTime.now().plusHours(1)));
         accounts.accounts.add(account("manager", "manager", "Manager", AccountStatus.ENABLED,
-                new Role("ANNOTATOR", "标注员", SystemType.ANNOTATION)));
+                new Role("TASK_MANAGER", "任务管理者", SystemType.ANNOTATION)));
         accounts.accounts.add(account("u1", "alice", "Alice", AccountStatus.ENABLED,
                 new Role("ANNOTATOR", "标注员", SystemType.ANNOTATION)));
         accounts.accounts.add(account("u2", "bob", "Bob", AccountStatus.DISABLED,
@@ -71,14 +71,28 @@ class PublicQueryAppServiceTest {
     }
 
     @Test
-    void listUsersWithoutIdentityUsesUnfilteredSearch() {
+    void listUsersWithoutIdentityRequiresExplicitIdentity() {
         AppResult<UserListResult> result = service.listUsers("cred-1", null, null, 1, 10);
 
+        assertFalse(result.success());
+        assertEquals("请选择要查询的人员身份", result.message());
+    }
+
+    @Test
+    void listUsersRejectsIdentityOutsideCallerScope() {
+        AppResult<UserListResult> result = service.listUsers("cred-1", null, IdentityType.STUDENT, 1, 10);
+
+        assertFalse(result.success());
+        assertEquals("当前身份不能查询学生", result.message());
+    }
+
+    @Test
+    void listUsersClampsOversizedPageSize() {
+        AppResult<UserListResult> result = service.listUsers("cred-1", null, IdentityType.ANNOTATOR, 1, 5000);
+
         assertTrue(result.success());
-        assertEquals(2, result.data().users().size());
-        assertNull(accounts.lastIdentity);
-        assertEquals(1, accounts.lastPage);
-        assertEquals(10, accounts.lastSize);
+        assertEquals(100, accounts.lastSize);
+        assertEquals(100, result.data().size());
     }
 
     @Test

@@ -23,6 +23,7 @@ import com.seii.legal.function.dto.document.DocumentUploadResult;
 import com.seii.legal.function.dto.document.SaveCaseInfoCommand;
 import com.seii.legal.function.dto.document.UploadDocumentCommand;
 import com.seii.legal.function.support.FileUploadValidator;
+import com.seii.legal.function.support.FunctionHelpers;
 import com.seii.legal.rule.identity.IdentityRule;
 import com.seii.legal.rule.task.TaskRule;
 import java.nio.charset.StandardCharsets;
@@ -271,8 +272,8 @@ public class DocumentAppService {
         if (auth.failure() != null) {
             return AppResult.fail(auth.failure());
         }
-        int safePage = page <= 0 ? 1 : page;
-        int safeSize = size <= 0 ? 20 : size;
+        int safePage = FunctionHelpers.normalizePage(page);
+        int safeSize = FunctionHelpers.normalizeSize(size);
         // 教师只管理教学系统文书，避免把标注系统文书混入教师端列表
         SystemType scope = auth.user().identity() == IdentityType.TEACHER
                 ? SystemType.TEACHING

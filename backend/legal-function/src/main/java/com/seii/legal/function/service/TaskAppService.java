@@ -34,6 +34,7 @@ import com.seii.legal.function.dto.task.UpdateTaskCommand;
 import com.seii.legal.function.dto.task.WithdrawTaskCommand;
 import com.seii.legal.function.support.AllowedActionResolver;
 import com.seii.legal.function.support.AuthActionTemplate;
+import com.seii.legal.function.support.FunctionHelpers;
 import com.seii.legal.function.support.RoundPolicy;
 import com.seii.legal.function.support.TaskDocumentAdapter;
 import com.seii.legal.function.support.TaskQueryDispatcher;
@@ -723,11 +724,11 @@ public class TaskAppService {
     }
 
     private static int normalizePage(int page) {
-        return page > 0 ? page : 1;
+        return FunctionHelpers.normalizePage(page);
     }
 
     private static int normalizeSize(int size) {
-        return size > 0 ? size : 20;
+        return FunctionHelpers.normalizeSize(size);
     }
 
     private record MySubmission(String status, LocalDateTime submittedAt) {

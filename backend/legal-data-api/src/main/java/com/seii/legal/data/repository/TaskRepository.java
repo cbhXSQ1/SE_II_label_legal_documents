@@ -68,5 +68,10 @@ public interface TaskRepository {
 
     TaskProgress findProgress(String taskId);
 
+    /** 账号是否为包含该文书的任务参与者（发布者/标注员/仲裁员）；默认实现兼容测试替身。 */
+    default boolean isDocumentParticipant(String accountId, String documentId) {
+        return false;
+    }
+
     void saveChangeLog(TaskChangeLog log);
 }

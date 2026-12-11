@@ -58,6 +58,7 @@ import com.seii.legal.function.dto.teacher.TeacherMaterialView;
 import com.seii.legal.function.dto.teacher.ThresholdCommand;
 import com.seii.legal.function.dto.teacher.WeakPointView;
 import com.seii.legal.function.support.FileUploadValidator;
+import com.seii.legal.function.support.FunctionHelpers;
 import com.seii.legal.function.support.TeachingStatus;
 import com.seii.legal.rule.identity.IdentityRule;
 import com.seii.legal.rule.notification.NotificationService;
@@ -1369,11 +1370,11 @@ public class TeacherAppService {
     }
 
     private static int normalizePage(int page) {
-        return page <= 0 ? DEFAULT_PAGE : page;
+        return FunctionHelpers.normalizePage(page);
     }
 
     private static int normalizeSize(int size) {
-        return size <= 0 ? DEFAULT_SIZE : size;
+        return FunctionHelpers.normalizeSize(size);
     }
 
     private static double round1(double value) {

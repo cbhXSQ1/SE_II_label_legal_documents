@@ -15,15 +15,26 @@ import com.seii.legal.function.dto.publicquery.GuideListResult;
 import com.seii.legal.function.dto.publicquery.GuideVersionView;
 import com.seii.legal.function.dto.publicquery.UserListResult;
 import com.seii.legal.function.dto.publicquery.UserView;
+import com.seii.legal.function.support.FunctionHelpers;
 import com.seii.legal.function.support.GuideVersionRegistry;
 import com.seii.legal.rule.identity.IdentityRule;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class PublicQueryAppService {
+
+    /** 可在人员名单中出现的业务身份：管理类身份不作为被选人。 */
+    private static final Set<IdentityType> ALL_PEOPLE = EnumSet.complementOf(
+            EnumSet.of(IdentityType.ADMIN, IdentityType.TEACHING_ADMIN, IdentityType.TASK_MANAGER));
+    private static final Set<IdentityType> ANNOTATION_PEOPLE =
+            Set.of(IdentityType.ANNOTATOR, IdentityType.ARBITER, IdentityType.EXPERT);
+    private static final Set<IdentityType> TEACHING_PEOPLE =
+            Set.of(IdentityType.TEACHER, IdentityType.STUDENT);
 
     private final SessionRepository sessionRepository;
     private final AccountRepository accountRepository;
@@ -52,8 +63,22 @@ public class PublicQueryAppService {
         if (auth.failure() != null) {
             return AppResult.fail(auth.failure());
         }
-        int safePage = page <= 0 ? 1 : page;
-        int safeSize = size <= 0 ? 20 : size;
+        if (auth.user().identity() == null
+                || !identityRule.hasRole(auth.account(), auth.user().identity())) {
+            return AppResult.fail("当前身份不能查询人员名单");
+        }
+        Set<IdentityType> queryable = queryableIdentities(auth.user().identity());
+        if (queryable.isEmpty()) {
+            return AppResult.fail("当前身份不能查询人员名单");
+        }
+        if (identity == null && !queryable.equals(ALL_PEOPLE)) {
+            return AppResult.fail("请选择要查询的人员身份");
+        }
+        if (identity != null && !queryable.contains(identity)) {
+            return AppResult.fail("当前身份不能查询" + identity.displayName());
+        }
+        int safePage = FunctionHelpers.normalizePage(page);
+        int safeSize = FunctionHelpers.normalizeSize(size);
         PageResult<Account> found = identity == null
                 ? accountRepository.search(keyword, safePage, safeSize)
                 : accountRepository.search(keyword, identity, safePage, safeSize);
@@ -106,6 +131,20 @@ public class PublicQueryAppService {
                         true))
                 .orElse(null);
         return AppResult.ok(view);
+    }
+
+    private static Set<IdentityType> queryableIdentities(IdentityType callerIdentity) {
+        if (callerIdentity == null) {
+            return Set.of();
+        }
+        return switch (callerIdentity) {
+            case ADMIN -> ALL_PEOPLE;
+            case TEACHING_ADMIN -> TEACHING_PEOPLE;
+            case TASK_MANAGER -> ANNOTATION_PEOPLE;
+            // 仲裁员只用于选择领域专家，避免借该接口枚举其他人员。
+            case ARBITER -> Set.of(IdentityType.EXPERT);
+            default -> Set.of();
+        };
     }
 
     private Auth authenticate(String credential) {

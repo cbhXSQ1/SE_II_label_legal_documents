@@ -12,6 +12,8 @@ const current = ref(null)
 const action = ref('APPROVE')
 const note = ref('')
 const submitting = ref(false)
+const provisioned = ref(null)
+const credentialVisible = ref(false)
 
 const STATUS_OPTIONS = [
   { value: 'PENDING', label: '待审批' },
@@ -49,13 +51,19 @@ async function onReview() {
   }
   submitting.value = true
   try {
-    await adminApi.review({
+    const result = await adminApi.review({
       applicationId: current.value.id,
       action: action.value,
       note: note.value.trim()
     })
-    ElMessage.success('已处理')
     reviewVisible.value = false
+    if (action.value === 'APPROVE' && result?.temporaryPassword) {
+      // 临时密码只在审批响应里返回一次，不进入申请查询或账号列表。
+      provisioned.value = result
+      credentialVisible.value = true
+    } else {
+      ElMessage.success('已处理')
+    }
     await load()
   } catch (e) {
     // 错误已由拦截器提示，保留弹窗方便修改后重试
@@ -125,6 +133,19 @@ onMounted(load)
       </div>
     </template>
   </el-dialog>
+
+  <el-dialog v-model="credentialVisible" title="账号已创建" width="min(480px, 94vw)">
+    <template v-if="provisioned">
+      <el-alert type="warning" :closable="false" show-icon
+        title="临时密码仅显示这一次，请立即转交申请人，并提醒首次登录后修改密码。" />
+      <p><b>登录账号：</b>{{ provisioned.account }}</p>
+      <p><b>临时密码：</b><code>{{ provisioned.temporaryPassword }}</code></p>
+      <p v-if="provisioned.mustChangePassword" class="hint-line">首次登录后请立即修改密码。</p>
+    </template>
+    <template #footer>
+      <el-button type="primary" @click="credentialVisible = false">我已记录</el-button>
+    </template>
+  </el-dialog>
 </template>
 
 <style scoped>
@@ -135,6 +156,7 @@ onMounted(load)
 .op-btns .el-button { margin-left: 0; }
 .op-btns .el-button + .el-button { margin-left: 8px; }
 .done { color: #909399; font-size: 13px; }
+.hint-line { color: #909399; font-size: 12px; }
 .dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .dialog-actions :deep(.el-button + .el-button) { margin-left: 0; }
 </style>

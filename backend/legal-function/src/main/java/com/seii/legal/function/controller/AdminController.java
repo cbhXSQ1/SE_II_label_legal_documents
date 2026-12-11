@@ -4,6 +4,7 @@ import com.seii.legal.common.enums.SystemType;
 import com.seii.legal.common.page.PageResult;
 import com.seii.legal.common.result.AppResult;
 import com.seii.legal.function.dto.AdminDtos;
+import com.seii.legal.function.dto.teachingadmin.ProvisionedAccountResult;
 import com.seii.legal.function.service.AdminAppService;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -37,7 +38,7 @@ public class AdminController {
     }
 
     @PostMapping("/applications/review")
-    public AppResult<Void> reviewApplication(
+    public AppResult<ProvisionedAccountResult> reviewApplication(
             @RequestHeader("Authorization") String credential,
             @RequestBody AdminDtos.ReviewApplicationRequest request) {
         return adminAppService.reviewApplication(credential, request);

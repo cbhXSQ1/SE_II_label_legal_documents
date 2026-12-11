@@ -31,6 +31,11 @@ public interface TeachingRepository {
 
     Optional<LearningMaterial> findMaterial(String materialId);
 
+    /** 按附件文件反查学习材料；默认实现兼容测试替身。 */
+    default List<LearningMaterial> findMaterialsByFileId(String fileId) {
+        return List.of();
+    }
+
     void updateMaterialStatus(String materialId, String status, String operatorId, LocalDateTime time);
 
     PageResult<LearningMaterial> findMaterials(String classId, String status, int page, int size);

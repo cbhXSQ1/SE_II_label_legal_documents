@@ -426,6 +426,19 @@ class DocumentAppServiceTest {
     }
 
     @Test
+    void listClampsOversizedPageSize() {
+        documents.searchResult = new PageResult<>(List.of(), 0, 1, 100);
+
+        AppResult<PageResult<DocumentListItemView>> result =
+                service.list("cred-1", null, SystemType.ANNOTATION, 1, 99999);
+
+        assertTrue(result.success());
+        // 单页最多 100 条，避免一次请求拉全表。
+        assertEquals(100, documents.lastSize);
+        assertEquals(100, result.data().size());
+    }
+
+    @Test
     void listRestrictsTeacherToTeachingSystemDocuments() {
         sessions.saved.put("cred-teacher", new LoginUser("teacher", SystemType.TEACHING,
                 IdentityType.TEACHER, "cred-teacher", LocalDateTime.now().plusHours(1)));
@@ -529,6 +542,8 @@ class DocumentAppServiceTest {
         private PageResult<Document> searchResult = new PageResult<>(List.of(), 0, 1, 20);
         private String lastKeyword;
         private SystemType lastSystem;
+        private int lastPage;
+        private int lastSize;
         private boolean referenced;
         private boolean archived;
         private boolean deleted;
@@ -559,6 +574,8 @@ class DocumentAppServiceTest {
         public PageResult<Document> search(String keyword, SystemType system, int page, int size) {
             lastKeyword = keyword;
             lastSystem = system;
+            lastPage = page;
+            lastSize = size;
             return searchResult;
         }
 

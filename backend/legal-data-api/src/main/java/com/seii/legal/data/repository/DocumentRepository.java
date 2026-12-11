@@ -14,6 +14,11 @@ public interface DocumentRepository {
 
     Optional<Document> findByCaseNo(String caseNo);
 
+    /** 按上传文件反查文书；默认实现兼容测试替身。 */
+    default Optional<Document> findByFileId(String fileId) {
+        return Optional.empty();
+    }
+
     PageResult<Document> search(String keyword, SystemType system, int page, int size);
 
     void saveCaseInfo(String documentId, CaseInfo caseInfo, boolean autoParsed, boolean manualEdited, String operatorId, LocalDateTime time);

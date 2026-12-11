@@ -38,6 +38,7 @@ import com.seii.legal.function.dto.teachingadmin.ImportResultView;
 import com.seii.legal.function.dto.teachingadmin.ReviewCommand;
 import com.seii.legal.function.dto.teachingadmin.ResetPasswordCommand;
 import com.seii.legal.function.dto.teachingadmin.ResetPasswordResult;
+import com.seii.legal.function.dto.teachingadmin.ProvisionedAccountResult;
 import com.seii.legal.common.xlsx.XlsxSheetWriter;
 import com.seii.legal.rule.identity.AccountRule;
 import com.seii.legal.rule.identity.IdentityRule;
@@ -543,12 +544,17 @@ class TeachingAdminAppServiceTest {
         applications.applications.put("a1", application);
         accounts.generatedId = "new-1";
 
-        AppResult<Void> result = service.reviewApplication("cred",
+        AppResult<ProvisionedAccountResult> result = service.reviewApplication("cred",
                 new ReviewCommand("a1", "APPROVE", IdentityType.TEACHER, "通过"));
 
         assertTrue(result.success());
         assertEquals("new-1", accounts.savedAccount.accountId());
         assertEquals("new-1", accounts.savedRolesAccountId);
+        assertFalse("123456".equals(accounts.savedAccount.password()));
+        assertNotNull(result.data());
+        assertEquals(accounts.savedAccount.password(), result.data().temporaryPassword());
+        assertEquals(12, result.data().temporaryPassword().length());
+        assertTrue(result.data().mustChangePassword());
         assertEquals(1, accounts.savedRoles.size());
         assertEquals("TEACHER", accounts.savedRoles.get(0).code());
         assertEquals(SystemType.TEACHING, accounts.savedRoles.get(0).system());
@@ -564,7 +570,7 @@ class TeachingAdminAppServiceTest {
         applications.applications.put("a1",
                 application("a1", SystemType.ADMIN, IdentityType.TEACHER, ApplicationStatus.PENDING));
 
-        AppResult<Void> result = service.reviewApplication("cred",
+        AppResult<ProvisionedAccountResult> result = service.reviewApplication("cred",
                 new ReviewCommand("a1", "APPROVE", IdentityType.TEACHER, "通过"));
 
         assertFalse(result.success());
@@ -578,7 +584,7 @@ class TeachingAdminAppServiceTest {
         applications.applications.put("a1",
                 application("a1", SystemType.TEACHING, IdentityType.TEACHER, ApplicationStatus.PENDING));
 
-        AppResult<Void> result = service.reviewApplication("cred",
+        AppResult<ProvisionedAccountResult> result = service.reviewApplication("cred",
                 new ReviewCommand("a1", "APPROVE", IdentityType.TEACHING_ADMIN, "通过"));
 
         assertFalse(result.success());
@@ -591,10 +597,11 @@ class TeachingAdminAppServiceTest {
         applications.applications.put("a1",
                 application("a1", SystemType.TEACHING, IdentityType.STUDENT, ApplicationStatus.PENDING));
 
-        AppResult<Void> result = service.reviewApplication("cred",
+        AppResult<ProvisionedAccountResult> result = service.reviewApplication("cred",
                 new ReviewCommand("a1", "RETURN", null, "补充学号"));
 
         assertTrue(result.success());
+        assertNull(result.data());
         assertEquals(ApplicationStatus.RETURNED, applications.lastStatus);
         assertNull(accounts.savedAccount);
         assertNotNull(applications.savedApproval);
@@ -606,7 +613,7 @@ class TeachingAdminAppServiceTest {
         applications.applications.put("a1",
                 application("a1", SystemType.TEACHING, IdentityType.STUDENT, ApplicationStatus.PENDING));
 
-        AppResult<Void> result = service.reviewApplication("cred",
+        AppResult<ProvisionedAccountResult> result = service.reviewApplication("cred",
                 new ReviewCommand("a1", "RETURN", null, "  "));
 
         assertFalse(result.success());
@@ -655,7 +662,7 @@ class TeachingAdminAppServiceTest {
 
     @Test
     void reviewFailsWhenApplicationMissing() {
-        AppResult<Void> result = service.reviewApplication("cred",
+        AppResult<ProvisionedAccountResult> result = service.reviewApplication("cred",
                 new ReviewCommand("missing", "APPROVE", IdentityType.TEACHER, "通过"));
 
         assertFalse(result.success());

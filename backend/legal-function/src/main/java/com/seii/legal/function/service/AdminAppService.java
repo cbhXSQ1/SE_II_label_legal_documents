@@ -9,6 +9,7 @@ import com.seii.legal.common.enums.SystemType;
 import com.seii.legal.common.exception.BusinessException;
 import com.seii.legal.common.page.PageResult;
 import com.seii.legal.common.result.AppResult;
+import com.seii.legal.common.security.AccountPasswords;
 import com.seii.legal.data.entity.Account;
 import com.seii.legal.data.entity.AccountApplication;
 import com.seii.legal.data.entity.AccountChangeLog;
@@ -33,6 +34,7 @@ import com.seii.legal.data.repository.GuideRepository;
 import com.seii.legal.data.repository.TaskRepository;
 import com.seii.legal.data.repository.TeachingAdminRepository;
 import com.seii.legal.function.dto.AdminDtos;
+import com.seii.legal.function.dto.teachingadmin.ProvisionedAccountResult;
 import com.seii.legal.function.event.DomainNotificationEvent;
 import com.seii.legal.function.support.AuthActionTemplate;
 import com.seii.legal.function.support.FunctionHelpers;
@@ -130,7 +132,8 @@ public class AdminAppService {
     }
 
     @Transactional
-    public AppResult<Void> reviewApplication(String credential, AdminDtos.ReviewApplicationRequest request) {
+    public AppResult<ProvisionedAccountResult> reviewApplication(
+            String credential, AdminDtos.ReviewApplicationRequest request) {
         return authTemplate.execute(credential, ADMIN_ONLY, null, null, "仅管理员可审批账号申请", ctx -> {
             if (request == null || request.applicationId() == null || request.applicationId().isBlank()) {
                 return AppResult.fail("申请标识不能为空");
@@ -153,6 +156,7 @@ public class AdminAppService {
                 return AppResult.fail("请填写退回补充原因");
             }
             String receiverId = null;
+            ProvisionedAccountResult provisioned = null;
 
             if (nextStatus == ApplicationStatus.APPROVED) {
                 List<IdentityType> granted = (request.roles() != null && !request.roles().isEmpty())
@@ -181,10 +185,13 @@ public class AdminAppService {
                 List<Role> roleEntities = granted.stream()
                         .map(r -> new Role(r.name(), FunctionHelpers.identityName(r), FunctionHelpers.defaultSystem(r)))
                         .toList();
+                String temporaryPassword = AccountPasswords.temporaryPassword();
                 String newAccountId = accountRepository.save(new Account(
-                        null, loginCode, "123456", app.name(), app.unit(), AccountStatus.ENABLED, roleEntities));
+                        null, loginCode, temporaryPassword, app.name(), app.unit(), AccountStatus.ENABLED, roleEntities));
                 accountRepository.saveRoles(newAccountId, roleEntities, ctx.user().accountId(), now);
                 receiverId = newAccountId;
+                provisioned = new ProvisionedAccountResult(
+                        newAccountId, loginCode, temporaryPassword, true);
             } else {
                 receiverId = accountRepository.findByAccount(app.account())
                         .map(Account::accountId)
@@ -205,7 +212,7 @@ public class AdminAppService {
                         true
                 ));
             }
-            return AppResult.ok(null, List.of("查看待审批申请"));
+            return AppResult.ok(provisioned, List.of("查看待审批申请"));
         });
     }
 

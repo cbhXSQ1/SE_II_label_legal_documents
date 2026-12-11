@@ -22,6 +22,11 @@ public final class AccountPasswords {
         return PREFIX + base64.encodeToString(salt) + "$" + base64.encodeToString(derive(password, salt));
     }
 
+    /** 生成 12 位一次性临时密码，供审批建号与重置密码使用。 */
+    public static String temporaryPassword() {
+        return java.util.UUID.randomUUID().toString().replace("-", "").substring(0, 12);
+    }
+
     public static boolean isEncoded(String value) {
         return value != null && value.startsWith(PREFIX);
     }

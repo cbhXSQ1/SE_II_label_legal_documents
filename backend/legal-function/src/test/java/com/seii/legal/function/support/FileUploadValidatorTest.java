@@ -90,7 +90,8 @@ class FileUploadValidatorTest {
                 "MATERIAL", "讲义.zip", "application/zip", ZIP));
         assertNull(FileUploadValidator.validateUpload(
                 "MATERIAL", "插图.png", "image/png", PNG));
-        assertNull(FileUploadValidator.validateUpload(
+        // SVG 可携带脚本，必须从通用上传白名单移除。
+        assertEquals(FileUploadValidator.FILE_UNSUPPORTED, FileUploadValidator.validateUpload(
                 "MATERIAL", "插图.svg", "image/svg+xml",
                 "<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>".getBytes(StandardCharsets.UTF_8)));
     }
