@@ -294,7 +294,7 @@ async function load() {
     // 多文书任务只带 taskId 时，自动补上任务下第一篇文书
     loading.value = true
     try {
-      const taskRes = await taskApi.detail(taskId.value, { silentError: true }).catch(() => null)
+      const taskRes = await taskApi.detail(taskId.value, { silent: true }).catch(() => null)
       if (taskRes) {
         taskInfo.value = taskRes
         const first = documentOptions.value[0]?.id
@@ -313,7 +313,7 @@ async function load() {
     // 先校验任务/文书，再加载标注内容；所有校验请求静默失败，只提示一次。
     let taskRes = null
     try {
-      taskRes = await taskApi.detail(taskId.value, { silentError: true })
+      taskRes = await taskApi.detail(taskId.value, { silent: true })
     } catch (e) {
       taskRes = null
     }
@@ -327,7 +327,7 @@ async function load() {
 
     let docRes = null
     try {
-      docRes = await documentApi.detail(documentId.value, { silentError: true })
+      docRes = await documentApi.detail(documentId.value, { silent: true })
     } catch (e) {
       docRes = null
     }
@@ -340,7 +340,7 @@ async function load() {
 
     let annRes = null
     try {
-      annRes = await annotationApi.load(taskId.value, documentId.value, { silentError: true })
+      annRes = await annotationApi.load(taskId.value, documentId.value, { silent: true })
     } catch (e) {
       resetWorkbenchContent()
       failLoad(e?.message || '标注数据加载失败，请重新选择')
@@ -357,7 +357,7 @@ async function load() {
     }
 
     const guideRes = await annotationApi
-      .guide(taskId.value, { silentError: true })
+      .guide(taskId.value, { silent: true })
       .catch(() => null)
 
     const sourceText = docRes.reasonText || docRes.content
@@ -390,7 +390,7 @@ async function load() {
     const needCheckFinal = taskRes.status === 'CONFIRMED'
     if (needCheckFinal && documentId.value) {
       finalInfo.value = await adjudicationApi
-        .final({ taskId: taskId.value, documentId: documentId.value }, { silentError: true })
+        .final({ taskId: taskId.value, documentId: documentId.value }, { silent: true })
         .catch(() => null)
     } else {
       finalInfo.value = null

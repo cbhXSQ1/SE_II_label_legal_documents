@@ -87,6 +87,10 @@ public class AnnotationGuideAppService {
                     }
                     String version = guideRepository.findReference(TASK_REFERENCE, command.taskId())
                             .orElse(task.guideVersion());
+                    if (version == null || guideRepository.findVersion(version).isEmpty()) {
+                        return AppResult.fail("指南版本 " + version
+                                + " 已不存在，请联系管理员补充或调整任务绑定版本");
+                    }
                     LocalDateTime now = TimeFormats.now();
                     guideRepository.saveReadingRecord(new ReadingRecord(
                             ctx.user().accountId(), version, now,

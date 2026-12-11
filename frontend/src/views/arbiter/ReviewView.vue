@@ -191,7 +191,7 @@ async function load() {
   }
   taskInfo.value = task
   const guideRes = await annotationApi
-    .guide(taskId.value, { silentError: true })
+    .guide(taskId.value, { silent: true })
     .catch(() => null)
   if (guideRes) guideContent.value = normalizeGuideContent(guideRes)
   try {

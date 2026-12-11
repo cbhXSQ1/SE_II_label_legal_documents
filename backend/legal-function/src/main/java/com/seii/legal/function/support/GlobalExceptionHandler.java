@@ -4,6 +4,10 @@ import com.seii.legal.common.exception.AuthException;
 import com.seii.legal.common.exception.BusinessException;
 import com.seii.legal.common.result.AppResult;
 import com.seii.legal.data.repository.DataConflictException;
+import jakarta.servlet.http.HttpServletRequest;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
@@ -18,6 +22,8 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
  */
 @RestControllerAdvice
 public class GlobalExceptionHandler {
+
+    private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
 
     @ExceptionHandler(AuthException.class)
     @ResponseStatus(HttpStatus.UNAUTHORIZED)
@@ -64,8 +70,16 @@ public class GlobalExceptionHandler {
         return AppResult.fail("请求体格式错误");
     }
 
+    @ExceptionHandler(DataIntegrityViolationException.class)
+    public AppResult<Void> handleDataIntegrity(
+            DataIntegrityViolationException ex, HttpServletRequest request) {
+        log.error("数据约束失败 {} {}", request.getMethod(), request.getRequestURI(), ex);
+        return AppResult.fail("数据保存失败：关联数据不存在或违反唯一约束，请刷新后重试");
+    }
+
     @ExceptionHandler(Exception.class)
-    public AppResult<Void> handleUnexpected(Exception ex) {
+    public AppResult<Void> handleUnexpected(Exception ex, HttpServletRequest request) {
+        log.error("未处理异常 {} {}", request.getMethod(), request.getRequestURI(), ex);
         return AppResult.fail("系统繁忙，请稍后重试");
     }
 }
