@@ -1,6 +1,6 @@
 <script setup>
 import { ref, reactive, computed, onMounted, onUnmounted, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { useRoute, useRouter, onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { documentApi, annotationApi, taskApi, adjudicationApi } from '@/api'
 import { useAuthStore } from '@/store/auth'
@@ -78,6 +78,21 @@ const diagramRules = computed(() => guideContent.value.diagramRules)
 const nonPropText = computed(() => guideContent.value.nonProps.map((t) => `${t.code} ${t.name}`).join('、'))
 const propText = computed(() => guideContent.value.props.map((t) => `${t.code} ${t.name}`).join('、'))
 const relationText = computed(() => guideContent.value.relations.map((t) => `${t.code} ${t.name}`).join('、'))
+
+// 未保存修改提醒：切分/要素/关系/图示任一变化都算脏数据。
+const cleanSnapshot = ref('')
+function currentSnapshot() {
+  return JSON.stringify({
+    pieces: pieces.value,
+    segments: segments.value,
+    relations: relations.value,
+    diagram: diagram.value
+  })
+}
+function markClean() {
+  cleanSnapshot.value = currentSnapshot()
+}
+const isDirty = computed(() => !!cleanSnapshot.value && currentSnapshot() !== cleanSnapshot.value)
 
 // —— 流程 / 截止时间 ——
 const workflow = computed(() => normalizeWorkflow(taskInfo.value?.workflow))
@@ -426,6 +441,7 @@ async function load() {
     } else {
       finalInfo.value = null
     }
+    markClean()
   } catch (e) {
     if (!loadError.value) failLoad(e?.message || '标注数据加载失败，请重新选择')
   } finally {
@@ -433,13 +449,44 @@ async function load() {
   }
 }
 
+function onBeforeUnload(event) {
+  if (!isDirty.value || readOnly.value || !canEdit.value) return
+  event.preventDefault()
+  event.returnValue = ''
+  return ''
+}
+
+function onKeydown(event) {
+  if ((event.ctrlKey || event.metaKey) && String(event.key).toLowerCase() === 's') {
+    event.preventDefault()
+    if (!readOnly.value && canEdit.value && canSaveDraft.value) saveDraft()
+  }
+}
+
+// 站内离开提醒：未保存的标注先确认，避免用户重开任务后才发现草稿没保存。
+function confirmLeave(next) {
+  if (!isDirty.value || readOnly.value || !canEdit.value) return next()
+  ElMessageBox.confirm(
+    '当前标注还有未保存的修改，离开将丢失。建议先留在本页保存草稿。',
+    '离开标注页',
+    { type: 'warning', confirmButtonText: '仍然离开', cancelButtonText: '留在本页' }
+  ).then(() => next()).catch(() => next(false))
+}
+onBeforeRouteLeave((to, from, next) => confirmLeave(next))
+// 同一路由切换文书（query 变化）也会重新加载，必须同样拦住。
+onBeforeRouteUpdate((to, from, next) => confirmLeave(next))
+
 onMounted(() => {
   clock = setInterval(() => { now.value = Date.now() }, 30000)
+  window.addEventListener('beforeunload', onBeforeUnload)
+  window.addEventListener('keydown', onKeydown)
   load()
 })
 onUnmounted(() => {
   if (clock) clearInterval(clock)
   clock = null
+  window.removeEventListener('beforeunload', onBeforeUnload)
+  window.removeEventListener('keydown', onKeydown)
 })
 watch([taskId, documentId], load)
 watch(effectiveRound, (r) => { activeTab.value = r === 'CUTTING' ? 'cut' : 'elements' })
@@ -806,6 +853,7 @@ async function saveDraft() {
   savingDraft.value = true
   try {
     await annotationApi.saveDraft({ taskId: taskId.value, documentId: documentId.value, round: effectiveRound.value, pieces: pieces.value, segments: segments.value, relations: relations.value, diagram: diagram.value })
+    markClean()
     ElMessage.success('草稿已保存')
   } catch (e) {
     // 拦截器已提示错误，保留当前页面可编辑状态
@@ -972,6 +1020,7 @@ async function onConfirmGuide() {
         <el-tag v-else size="small" type="warning">未设置截止时间</el-tag>
       </div>
       <div class="actions">
+        <el-tag v-if="isDirty" size="small" type="warning" effect="plain">未保存</el-tag>
         <el-button @click="openGuide">指南 {{ guideInfo.version }}{{ guideInfo.confirmed ? '（已确认）' : '' }}</el-button>
         <el-button :disabled="!canSaveDraft || savingDraft" :loading="savingDraft" @click="saveDraft">保存草稿</el-button>
         <el-button type="primary" :disabled="readOnly || !canSubmit || submitting" :loading="submitting" @click="submit()">{{ submitButtonText }}</el-button>
