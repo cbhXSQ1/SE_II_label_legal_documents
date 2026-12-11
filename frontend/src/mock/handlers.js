@@ -630,20 +630,41 @@ function myTasks(ctx) {
   const start = (pageNum - 1) * sizeNum
   const records = list.slice(start, start + sizeNum)
   return ok({
-    tasks: records.map((t) => ({
-      id: t.id,
-      name: t.name,
-      guide: t.guide,
-      due: t.due,
-      status: t.status,
-      teaching: t.teaching,
-      annotators: t.annotators,
-      annotatorIds: t.annotatorIds,
-      arbiter: t.arbiter,
-      arbiterId: t.arbiterId,
-      documentId: t.documentId,
-      workflow: t.workflow
-    })),
+    tasks: records.map((t) => {
+      const docs = taskDocumentsOf(ctx.db, t)
+      const doc = docs[0] || { id: t.documentId }
+      const annotation = doc && t.id
+        ? (ctx.db.annotations || {})[`${s.accountId}:${t.id}:${doc.id}`]
+        : null
+      const mySubmissionStatus = s.identity !== 'ANNOTATOR'
+        ? null
+        : annotation && annotation.submitted
+          ? 'SUBMITTED'
+          : (['PUBLISHED', 'CUTTING_CONFIRMED', 'REOPENED'].includes(t.status)
+            ? 'NOT_SUBMITTED' : 'NO_ROUND')
+      return {
+        id: t.id,
+        name: t.name,
+        guide: t.guide,
+        due: t.due,
+        deadline: t.due,
+        status: t.status,
+        teaching: t.teaching,
+        annotators: t.annotators,
+        annotatorIds: t.annotatorIds,
+        arbiter: t.arbiter,
+        arbiterId: t.arbiterId,
+        documentId: t.documentId,
+        documents: docs.map((item) => ({
+          id: item.id,
+          title: item.title || item.id,
+          caseNo: item.caseNo || ''
+        })),
+        mySubmissionStatus,
+        mySubmissionAt: annotation && annotation.submittedAt ? annotation.submittedAt : '',
+        workflow: t.workflow
+      }
+    }),
     total,
     page: pageNum,
     size: sizeNum
@@ -1075,6 +1096,20 @@ function userList(ctx) {
   return ok({ users })
 }
 
+function guideCurrent(ctx) {
+  const versions = guideVersionsOf(ctx.db)
+  const current = versions.find((item) => item.status === 'ACTIVE') || versions[0] || null
+  if (!current) return ok(null)
+  return ok({
+    version: current.version,
+    name: '指南 ' + current.version,
+    importedAt: current.importedAt,
+    scope: current.scope,
+    status: current.status,
+    current: true
+  })
+}
+
 function guideList(ctx) {
   const r = requireSession(ctx)
   if (r.fail) return fail(r.message)
@@ -1186,6 +1221,7 @@ function taskDetail(ctx, path) {
   if (r.fail) return fail(r.message)
   const t = ctx.db.tasks.find((x) => x.id === path.id)
   if (!t) return fail('任务不存在')
+  const docs = taskDocumentsOf(ctx.db, t)
   return ok({
     id: t.id,
     name: t.name,
@@ -1193,6 +1229,12 @@ function taskDetail(ctx, path) {
     deadline: t.due || '',
     guideVersion: t.guide || '',
     documentId: t.documentId || '',
+    documentIds: docs.map((item) => item.id),
+    documents: docs.map((item) => ({
+      id: item.id,
+      title: item.title || item.id,
+      caseNo: item.caseNo || ''
+    })),
     annotatorIds: (t.annotatorIds || []).slice(),
     annotators: (t.annotators || []).slice(),
     arbiter: t.arbiter || '',
@@ -3565,6 +3607,7 @@ const routes = [
   ['get', '/auth/application', applicationStatusLookup],
   ['get', '/user/list', userList],
   ['get', '/guide/list', guideList],
+  ['get', '/guide/current', guideCurrent],
   ['get', '/task/my', myTasks],
   ['get', '/task/:id/progress', taskProgress],
   ['get', '/task/:id', taskDetail],
