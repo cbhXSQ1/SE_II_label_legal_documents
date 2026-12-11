@@ -327,6 +327,42 @@ class DefaultExportRuleTest {
     }
 
     @Test
+    void malformedManifestIsReported() throws Exception {
+        ExportRule.ImportPreview preview = rule.parseImport(
+                zipWith("manifest.json", "{ 这不是 JSON"), "v1.2");
+
+        assertTrue(preview.errors().contains("manifest.json 格式错误"));
+    }
+
+    @Test
+    void foreignZipIsReportedAsNotOurPackage() throws Exception {
+        ExportRule.ImportPreview preview = rule.parseImport(
+                zipWith("manifest.json", "{\"name\":\"其他系统的导出包\"}"), "v1.2");
+
+        assertTrue(preview.errors().contains("不是本系统的导出包，请上传由本系统导出的 ZIP 文件"));
+    }
+
+    @Test
+    void manifestWithForeignFormatIsRejected() throws Exception {
+        ExportRule.ImportPreview preview = rule.parseImport(
+                zipWith("manifest.json",
+                        "{\"format\":\"other-system-zip\",\"taskId\":\"t1\",\"guideVersion\":\"v1.2\"}"),
+                "v1.2");
+
+        assertTrue(preview.errors().stream().anyMatch(error -> error.contains("不是本系统的导出包")));
+    }
+
+    private byte[] zipWith(String entryName, String content) throws Exception {
+        java.io.ByteArrayOutputStream output = new java.io.ByteArrayOutputStream();
+        try (java.util.zip.ZipOutputStream zip = new java.util.zip.ZipOutputStream(output)) {
+            zip.putNextEntry(new ZipEntry(entryName));
+            zip.write(content.getBytes(StandardCharsets.UTF_8));
+            zip.closeEntry();
+        }
+        return output.toByteArray();
+    }
+
+    @Test
     void fileNameExistsIgnoresCaseAndBlanks() {
         assertTrue(rule.fileNameExists("Report.json", List.of("report.json")));
         assertFalse(rule.fileNameExists("other.json", List.of("report.json")));

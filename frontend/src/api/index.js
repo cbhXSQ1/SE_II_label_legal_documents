@@ -109,6 +109,12 @@ export const teacherApi = {
   saveQuestion: (payload) => request.post('/teacher/questions', payload),
   // 删除题目：{ id } / { questionId }，与知识点删除保持同一风格
   deleteQuestion: (payload) => request.post('/teacher/questions/delete', payload, { silent: true }),
+  // 题目被练习任务引用情况：{ questionId }，修改/删除前提示“已被 N 个任务使用”
+  questionUsage: (questionId, config) => request.get('/teacher/questions/usage', {
+    params: { questionId },
+    silent: true,
+    ...(config || {})
+  }),
   exercises: (params) => request.get('/teacher/exercises', { params }),
   saveExercise: (payload) => request.post('/teacher/exercises', payload),
   // 撤回/下架、重新发布：{ id（或 exerciseId）, status }，与材料状态接口保持同一风格

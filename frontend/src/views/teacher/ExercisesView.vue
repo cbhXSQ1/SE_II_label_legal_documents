@@ -49,6 +49,8 @@ const exerciseForm = reactive({
 })
 
 const questionVisible = ref(false)
+const questionUsage = ref(null)
+const questionUsageLoading = ref(false)
 const questionForm = reactive({
   id: '', type: '单选', stem: '', guideVersion: '', difficulty: '中', pointIds: [], options: ['', ''],
   answer: '', standardCut: '', standardElement: '', standardRelation: '', standardDiagram: ''
@@ -287,15 +289,45 @@ async function toggleAnswers(row) {
   } catch (e) { /* 拦截器已提示 */ }
 }
 
+// 题目引用统计：优先用后端 usage 接口，失败时按已加载的练习任务本地兜底。
+function localUsage(id) {
+  const used = exercises.value.filter((item) => (item.questionIds || []).includes(id))
+  return {
+    questionId: id,
+    usageCount: used.length,
+    exerciseNames: used.map((item) => item.name),
+    message: used.length
+      ? `该题目已被 ${used.length} 个练习任务使用（${used.slice(0, 3).map((item) => item.name).join('、')}${used.length > 3 ? ' 等' : ''}）`
+      : '该题目暂未被任何练习任务使用'
+  }
+}
+
+async function loadQuestionUsage(id) {
+  if (!id) return null
+  try {
+    return await teacherApi.questionUsage(id)
+  } catch (e) {
+    return localUsage(id)
+  }
+}
+
 async function openQuestion(row = null) {
   if (!row || typeof row !== 'object' || row instanceof Event) row = null
   if (!guideVersions.value.length) await loadGuides()
+  const id = row ? (row.questionId || row.id) : ''
+  questionUsage.value = id ? localUsage(id) : null
+  if (id) {
+    questionUsageLoading.value = true
+    loadQuestionUsage(id).then((usage) => {
+      questionUsage.value = usage || localUsage(id)
+    }).finally(() => { questionUsageLoading.value = false })
+  }
   const standard = parseStandard(row)
   const pointIds = row ? (row.pointIds || row.points || []).slice() : []
   const rawOptions = row ? (row.options || []).slice(0, 6) : ['', '']
   const options = rawOptions.length >= 2 ? rawOptions : rawOptions.concat(['', '']).slice(0, 2)
   Object.assign(questionForm, {
-    id: row ? (row.questionId || row.id) : '',
+    id,
     type: row?.type || '单选',
     stem: row?.stem || '',
     guideVersion: row?.guideVersion || currentGuideVersion.value,
@@ -314,6 +346,16 @@ async function openQuestion(row = null) {
 async function onSaveQuestion() {
   if (!questionForm.stem || !questionForm.stem.trim()) { ElMessage.warning('请填写题干'); return }
   if (!questionForm.pointIds || questionForm.pointIds.length === 0) { ElMessage.warning('请至少关联一个知识点'); return }
+  // 修改已被练习任务使用的题目时先确认：修改会生成新版本，影响已发布任务的作答判定。
+  if (questionForm.id && (questionUsage.value?.usageCount || 0) > 0) {
+    try {
+      await ElMessageBox.confirm(
+        `${questionUsage.value.message}。修改后会生成新版本，已发布任务继续使用原版本标准答案，新作答按新版本判定。是否继续保存？`,
+        '修改题目',
+        { type: 'warning', confirmButtonText: '继续保存', cancelButtonText: '取消' }
+      )
+    } catch (e) { return }
+  }
   const answer = (questionForm.answer || '').trim()
   if (OBJECTIVE_TYPES.includes(questionForm.type)) {
     if (!answer) { ElMessage.warning('请填写正确答案'); return }
@@ -357,9 +399,9 @@ async function onSaveQuestion() {
 async function onDeleteQuestion(row) {
   const id = questionKey(row)
   if (!id) return
-  const used = exercises.value.filter((item) => (item.questionIds || []).includes(id))
-  const usedText = used.length
-    ? `该题目已被 ${used.length} 个练习任务使用（${used.slice(0, 3).map((item) => item.name).join('、')}${used.length > 3 ? ' 等' : ''}），删除后这些任务中将不再包含此题。`
+  const usage = await loadQuestionUsage(id).catch(() => null)
+  const usedText = usage?.usageCount
+    ? `${usage.message}，删除后这些任务中将不再包含此题。`
     : ''
   try {
     await ElMessageBox.confirm(
@@ -369,8 +411,8 @@ async function onDeleteQuestion(row) {
     )
   } catch (e) { return }
   try {
-    await teacherApi.deleteQuestion({ id })
-    ElMessage.success('题目已删除')
+    const result = await teacherApi.deleteQuestion({ id })
+    ElMessage.success(result?.usageCount ? `题目已删除（原被 ${result.usageCount} 个任务使用）` : '题目已删除')
     await load()
   } catch (e) {
     const message = String(e?.message || '')
@@ -500,6 +542,17 @@ onMounted(load)
   </el-dialog>
 
   <el-dialog v-model="questionVisible" :title="questionForm.id ? '修改题目' : '新建题目'" width="560px">
+    <el-alert
+      v-if="questionForm.id"
+      class="impact-tip"
+      :type="(questionUsage?.usageCount || 0) > 0 ? 'warning' : 'info'"
+      show-icon
+      :closable="false"
+      :title="questionUsageLoading ? '正在统计题目引用…' : (questionUsage?.message || '该题目暂未被任何练习任务使用')"
+      :description="(questionUsage?.usageCount || 0) > 0
+        ? '保存会生成新版本：已发布任务继续使用原版本标准答案，新作答按新版本判定。'
+        : '修改会生成新版本，历史作答仍可追溯原标准答案。'"
+    />
     <el-form label-width="90px">
       <el-form-item label="题型">
         <el-select v-model="questionForm.type" style="width: 100%;">

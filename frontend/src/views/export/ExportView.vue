@@ -41,6 +41,27 @@ async function load() {
 }
 
 const importWarnings = computed(() => importResult.value?.preview?.warnings || [])
+// 实际创建的任务名默认带“（导入）”后缀；后端返回 taskName 时优先使用，Mock/旧后端本地兜底。
+const importTaskName = computed(() => {
+  const r = importResult.value
+  if (!r) return '—'
+  if (r.taskName) return r.taskName
+  const source = r.preview?.taskName
+  if (!source) return '—'
+  return String(source).endsWith('（导入）') ? source : `${source}（导入）`
+})
+// 后端按“不是 ZIP / 缺 manifest / manifest 格式错误 / 不是本系统导出包”分级返回原因，
+// 这里补一句可操作提示，帮助用户判断该换文件还是换工具。
+const importErrorHint = computed(() => {
+  const message = String(importError.value || '')
+  if (!message) return ''
+  if (message.includes('仅支持 ZIP')) return '请上传本系统导出的 .zip 文件，不要上传 Excel、JSON 或已解压的目录。'
+  if (message.includes('缺少 manifest.json')) return '该 ZIP 内没有 manifest.json，可能不是导出包或已被改动。'
+  if (message.includes('manifest.json 格式错误')) return 'manifest.json 无法解析，可能文件损坏，请重新导出后再试。'
+  if (message.includes('不是本系统的导出包')) return '该 ZIP 来自其他系统或不是本系统的导出格式，请使用本系统导出的 ZIP。'
+  if (message.includes('已经导入过')) return '同一导出包只能导入一次，如需再次导入请重新导出。'
+  return ''
+})
 const importFailedRows = computed(() => {
   const r = importResult.value
   const rows = r?.failedRows || r?.preview?.failedRows || []
@@ -303,7 +324,9 @@ onMounted(load)
         <div class="el-upload__text">将 ZIP 文件拖到此处，或<em>点击上传</em></div>
         <template #tip><div class="el-upload__tip">仅支持 .zip 导出文件</div></template>
       </el-upload>
-      <el-alert v-if="importError" type="error" :closable="false" show-icon :title="importError" class="mt" />
+      <el-alert v-if="importError" type="error" :closable="false" show-icon :title="importError" class="mt">
+        <div v-if="importErrorHint">{{ importErrorHint }}</div>
+      </el-alert>
     </template>
 
     <template v-else>
@@ -315,7 +338,10 @@ onMounted(load)
         class="mb"
       />
       <el-descriptions :column="2" border>
-        <el-descriptions-item label="任务名称" :span="2">{{ importResult.preview?.taskName || '—' }}</el-descriptions-item>
+        <el-descriptions-item label="任务名称" :span="2">{{ importTaskName }}</el-descriptions-item>
+        <el-descriptions-item v-if="importResult.preview?.taskName && importResult.preview.taskName !== importTaskName" label="源任务名称" :span="2">
+          {{ importResult.preview.taskName }}
+        </el-descriptions-item>
         <el-descriptions-item label="草稿任务 ID">{{ importResult.taskId || '—' }}</el-descriptions-item>
         <el-descriptions-item label="指南版本校验">
           <el-tag :type="importResult.preview?.guideVersionMatch ? 'success' : 'warning'" size="small">

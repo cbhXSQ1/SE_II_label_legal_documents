@@ -378,6 +378,7 @@ class ExportAppServiceTest {
         assertTrue(result.success());
         assertNotNull(result.data().taskId());
         assertEquals("导入任务", result.data().preview().taskName());
+        assertEquals("导入任务（导入）", result.data().taskName());
         AnnotationTask draft = tasks.lastSaved;
         assertNotNull(draft);
         assertEquals("导入任务（导入）", draft.name());

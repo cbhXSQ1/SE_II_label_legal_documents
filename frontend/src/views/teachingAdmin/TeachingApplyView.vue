@@ -11,11 +11,37 @@ const reviewVisible = ref(false)
 const current = ref(null)
 const action = ref('APPROVE')
 const note = ref('')
+// 待审批 / 全部 / 已处理：默认只看待审批，处理后可切换到历史继续查看
+const filter = ref('PENDING')
+
+const STATUS_TEXT = {
+  PENDING: '待审批',
+  APPROVED: '已通过',
+  REJECTED: '已拒绝',
+  RETURNED: '已退回补充'
+}
+const STATUS_TAG = {
+  PENDING: 'warning',
+  APPROVED: 'success',
+  REJECTED: 'danger',
+  RETURNED: 'info'
+}
+
+function statusText(row) {
+  return STATUS_TEXT[row?.status] || row?.status || '—'
+}
+function statusTag(row) {
+  return STATUS_TAG[row?.status] || 'info'
+}
+function isPending(row) {
+  return !row?.status || row.status === 'PENDING'
+}
 
 async function load() {
   loading.value = true
   try {
-    list.value = (await teachingAdminApi.applications()).records || []
+    const result = await teachingAdminApi.applications({ status: filter.value, page: 1, size: 200 })
+    list.value = result.records || []
   } catch (e) {
     /* 错误提示已由请求层统一处理 */
   } finally {
@@ -23,8 +49,12 @@ async function load() {
   }
 }
 
+function onFilterChange() {
+  load()
+}
+
 function openReview(row, act) {
-  if (submitting.value) return
+  if (submitting.value || !isPending(row)) return
   current.value = row
   action.value = act
   note.value = ''
@@ -46,7 +76,7 @@ async function onReview() {
       note: note.value.trim()
     })
     reviewVisible.value = false
-    ElMessage.success('已处理')
+    ElMessage.success('已处理，可在“已处理”中查看历史')
     await load()
   } catch (e) {
     /* 错误提示已由请求层统一处理 */
@@ -64,22 +94,44 @@ onMounted(load)
 
 <template>
   <el-card shadow="never" v-loading="loading">
-    <template #header><span class="title">教学系统账号申请</span></template>
-    <el-table :data="list" empty-text="暂无待审批申请">
-      <el-table-column prop="name" label="姓名" width="120" show-overflow-tooltip />
-      <el-table-column prop="unit" label="单位" width="140" show-overflow-tooltip />
-      <el-table-column label="申请身份" min-width="200">
-        <template #default="{ row }">{{ IDENTITIES[row.identity] }}</template>
+    <template #header>
+      <div class="head">
+        <span class="title">教学系统账号申请</span>
+        <el-radio-group v-model="filter" size="small" @change="onFilterChange">
+          <el-radio-button value="PENDING">待审批</el-radio-button>
+          <el-radio-button value="ALL">全部</el-radio-button>
+          <el-radio-button value="PROCESSED">已处理</el-radio-button>
+        </el-radio-group>
+      </div>
+    </template>
+    <el-table :data="list" :empty-text="filter === 'PENDING' ? '暂无待审批申请' : '暂无申请记录'">
+      <el-table-column prop="name" label="姓名" width="110" show-overflow-tooltip />
+      <el-table-column prop="account" label="申请账号" width="140" show-overflow-tooltip>
+        <template #default="{ row }">{{ row.account || '—' }}</template>
       </el-table-column>
-      <el-table-column label="申请时间" width="180" show-overflow-tooltip>
-        <template #default="{ row }">{{ applyTime(row) || '-' }}</template>
+      <el-table-column prop="unit" label="单位" width="130" show-overflow-tooltip />
+      <el-table-column label="申请身份" width="130">
+        <template #default="{ row }">{{ row.identityName || IDENTITIES[row.identity] || row.identity || '—' }}</template>
       </el-table-column>
-      <el-table-column prop="reason" label="说明" min-width="180" show-overflow-tooltip />
+      <el-table-column label="状态" width="110">
+        <template #default="{ row }">
+          <el-tag :type="statusTag(row)" size="small">{{ statusText(row) }}</el-tag>
+        </template>
+      </el-table-column>
+      <el-table-column label="申请时间" width="170" show-overflow-tooltip>
+        <template #default="{ row }">{{ applyTime(row) || '—' }}</template>
+      </el-table-column>
+      <el-table-column prop="reason" label="说明/审批说明" min-width="160" show-overflow-tooltip>
+        <template #default="{ row }">{{ row.reason || '—' }}</template>
+      </el-table-column>
       <el-table-column label="操作" width="220">
         <template #default="{ row }">
-          <el-button type="success" size="small" :disabled="submitting" @click="openReview(row, 'APPROVE')">批准</el-button>
-          <el-button type="warning" size="small" :disabled="submitting" @click="openReview(row, 'RETURN')">退回</el-button>
-          <el-button type="danger" size="small" :disabled="submitting" @click="openReview(row, 'REJECT')">拒绝</el-button>
+          <template v-if="isPending(row)">
+            <el-button type="success" size="small" :disabled="submitting" @click="openReview(row, 'APPROVE')">批准</el-button>
+            <el-button type="warning" size="small" :disabled="submitting" @click="openReview(row, 'RETURN')">退回</el-button>
+            <el-button type="danger" size="small" :disabled="submitting" @click="openReview(row, 'REJECT')">拒绝</el-button>
+          </template>
+          <span v-else class="done">已处理</span>
         </template>
       </el-table-column>
     </el-table>
@@ -87,7 +139,8 @@ onMounted(load)
 
   <el-dialog v-model="reviewVisible" :title="action === 'APPROVE' ? '批准申请' : action === 'REJECT' ? '拒绝申请' : '退回补充'" width="440px">
     <template v-if="current">
-      <p>确认处理 <b>{{ current.name }}</b> 的 {{ IDENTITIES[current.identity] }} 申请？</p>
+      <p>确认处理 <b>{{ current.name }}</b>（{{ current.account || '未填账号' }}）的
+        {{ current.identityName || IDENTITIES[current.identity] || current.identity }} 申请？</p>
       <el-input v-model="note" type="textarea" maxlength="500" show-word-limit :rows="3" placeholder="审批说明（退回补充时必填）" />
     </template>
     <template #footer>
@@ -97,4 +150,8 @@ onMounted(load)
   </el-dialog>
 </template>
 
-<style scoped>.title { font-weight: 600; }</style>
+<style scoped>
+.title { font-weight: 600; }
+.head { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; }
+.done { color: #909399; font-size: 12px; }
+</style>

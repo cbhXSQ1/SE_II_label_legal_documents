@@ -273,16 +273,34 @@ public class TeachingAdminAppService {
         }
         List<ClassMembersView.Member> members = teachingAdminRepository.findClassMembers(classId)
                 .stream()
-                .map(member -> new ClassMembersView.Member(
-                        member.studentId(),
-                        member.studentNo(),
-                        accountRepository.findById(member.studentId())
-                                .map(Account::name).orElse(member.studentId()),
-                        member.status(),
-                        member.joinedAt()))
+                .map(member -> {
+                    Account account = accountRepository.findById(member.studentId()).orElse(null);
+                    return new ClassMembersView.Member(
+                            member.studentId(),
+                            account == null ? member.studentNo() : account.account(),
+                            member.studentNo(),
+                            account == null ? member.studentId() : account.name(),
+                            member.status(),
+                            memberStatusLabel(member.status()),
+                            TimeFormats.format(member.joinedAt()));
+                })
                 .toList();
         return AppResult.ok(new ClassMembersView(members, members.size()),
                 List.of("查看班级账号"));
+    }
+
+    /** 班级成员状态：后端统一给出中文，页面不再按英文码猜。 */
+    private String memberStatusLabel(String status) {
+        if (status == null || status.isBlank()) {
+            return "未知";
+        }
+        String normalized = status.trim().toUpperCase(Locale.ROOT);
+        return switch (normalized) {
+            case "ACTIVE", "ENABLED", "在班" -> "在班";
+            case "LEFT", "REMOVED", "QUIT", "退班" -> "已退班";
+            case "DISABLED", "停用" -> "停用";
+            default -> status.trim();
+        };
     }
 
     @Transactional(readOnly = true)
@@ -335,26 +353,61 @@ public class TeachingAdminAppService {
     }
 
     @Transactional(readOnly = true)
-    public AppResult<PageResult<ApplicationView>> listApplications(String credential, ApplicationQuery query) {        AuthOutcome auth = authorize(credential, REVIEW_FORBIDDEN, null);
+    public AppResult<PageResult<ApplicationView>> listApplications(String credential, ApplicationQuery query) {
+        AuthOutcome auth = authorize(credential, REVIEW_FORBIDDEN, null);
         if (!auth.ok()) {
             return AppResult.fail(auth.message());
         }
         int page = page(query == null ? null : query.page());
         int size = size(query == null ? null : query.size());
-        PageResult<AccountApplication> result = applicationRepository.findPending(
-                IdentityType.TEACHING_ADMIN, SystemType.TEACHING, page, size);
+        String rawStatus = query == null ? null : query.status();
+        // 支持“待审批 / 全部 / 已处理”以及具体状态；不再固定只查待审批，便于查看审批历史。
+        PageResult<AccountApplication> result = isProcessedFilter(rawStatus)
+                ? applicationRepository.findProcessed(IdentityType.TEACHING_ADMIN, SystemType.TEACHING, page, size)
+                : applicationRepository.findApplications(IdentityType.TEACHING_ADMIN, SystemType.TEACHING,
+                        parseApplicationStatus(rawStatus), page, size);
         List<ApplicationView> views = result.records().stream()
-                .map(this::toApplicationView)
+                .map(ApplicationView::of)
                 .toList();
         return AppResult.ok(new PageResult<>(views, result.total(), result.page(), result.size()),
                 List.of("审批账号申请"));
     }
 
-    private ApplicationView toApplicationView(AccountApplication application) {
-        String time = TimeFormats.format(application.appliedAt());
-        return new ApplicationView(application.applicationId(), application.applicationId(),
-                application.name(), application.unit(), application.system(), application.identity(),
-                application.status(), application.note(), time, time);
+    /** “已处理”不是 ApplicationStatus 枚举值，用独立分支读取非待审批记录。 */
+    private boolean isProcessedFilter(String status) {
+        if (status == null || status.isBlank()) {
+            return false;
+        }
+        String normalized = status.trim().toUpperCase(Locale.ROOT);
+        return normalized.equals("PROCESSED") || normalized.equals("HANDLED")
+                || status.contains("已处理");
+    }
+
+    private ApplicationStatus parseApplicationStatus(String status) {
+        if (status == null || status.isBlank()) {
+            return null;
+        }
+        String normalized = status.trim().toUpperCase(Locale.ROOT);
+        if (normalized.equals("ALL") || status.contains("全部")) {
+            return null;
+        }
+        if (status.contains("待审批") || status.contains("待处理")) {
+            return ApplicationStatus.PENDING;
+        }
+        if (status.contains("已通过") || status.contains("通过")) {
+            return ApplicationStatus.APPROVED;
+        }
+        if (status.contains("已拒绝") || status.contains("拒绝")) {
+            return ApplicationStatus.REJECTED;
+        }
+        if (status.contains("退回")) {
+            return ApplicationStatus.RETURNED;
+        }
+        try {
+            return ApplicationStatus.valueOf(normalized);
+        } catch (IllegalArgumentException exception) {
+            return null;
+        }
     }
 
     @Transactional

@@ -19,7 +19,6 @@ import com.seii.legal.function.dto.OptionsView;
 import com.seii.legal.function.dto.SelectCommand;
 import com.seii.legal.function.dto.SessionView;
 import com.seii.legal.function.dto.teachingadmin.ApplicationView;
-import com.seii.legal.function.support.TimeFormats;
 import com.seii.legal.rule.identity.IdentityRule;
 import java.time.LocalDateTime;
 import java.util.Arrays;
@@ -150,10 +149,7 @@ public class AuthAppService {
         if (app == null) {
             return AppResult.fail("申请记录不存在，请检查申请编号或登录账号");
         }
-        return AppResult.ok(new ApplicationView(
-                app.applicationId(), app.applicationId(), app.name(), app.unit(),
-                app.system(), app.identity(), app.status(), app.note(),
-                TimeFormats.format(app.appliedAt()), TimeFormats.format(app.appliedAt())));
+        return AppResult.ok(ApplicationView.of(app));
     }
 
     @Transactional

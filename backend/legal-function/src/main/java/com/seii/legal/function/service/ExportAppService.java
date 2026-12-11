@@ -289,7 +289,7 @@ public class ExportAppService {
         // 导入的草稿同样进入统一轮次模型，发布后可直接标注。
         taskLifecycle.ensureRounds(taskId, documentIds, draft.workflow());
         exportRepository.bindImportFingerprint(fingerprint, taskId);
-        return AppResult.ok(new ImportResult(taskId, preview), List.of("修改任务", "发布任务"));
+        return AppResult.ok(new ImportResult(taskId, draft.name(), preview), List.of("修改任务", "发布任务"));
     }
 
     /** 导入任务默认加“（导入）”后缀，避免与源任务同名难以区分。 */

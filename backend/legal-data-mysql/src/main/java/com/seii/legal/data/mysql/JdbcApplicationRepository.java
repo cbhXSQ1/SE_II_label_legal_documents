@@ -80,6 +80,21 @@ public class JdbcApplicationRepository implements ApplicationRepository {
     }
 
     @Override
+    public PageResult<AccountApplication> findProcessed(IdentityType approverIdentity, SystemType system,
+                                                        int page, int size) {
+        if (approverIdentity != IdentityType.ADMIN && approverIdentity != IdentityType.TEACHING_ADMIN) {
+            return new PageResult<>(List.of(), 0, page, size);
+        }
+        String systemFilter = system == null ? null : system.name();
+        return JdbcRows.page(jdbc, applicationRow(false), """
+                account_application WHERE status<>'PENDING'
+                AND (? IS NULL OR system_type=?)
+                AND (?='ADMIN' OR system_type='TEACHING')
+                """, "applied_at, application_id", page, size,
+                systemFilter, systemFilter, approverIdentity.name());
+    }
+
+    @Override
     public Optional<AccountApplication> findPendingByAccount(String account) {
         if (account == null || account.isBlank()) {
             return Optional.empty();

@@ -38,11 +38,55 @@ const emptyApplyForm = () => ({ name: '', unit: '', account: '', system: '', ide
 const applyForm = reactive(emptyApplyForm())
 const availableIdentities = computed(() => Object.keys(IDENTITY_SYSTEM).filter((id) => !applyForm.system || IDENTITY_SYSTEM[id] === applyForm.system))
 const applying = ref(false)
+const appliedApplicationId = ref('')
+const appliedVisible = ref(false)
 const queryVisible = ref(false)
 const queryLoading = ref(false)
 const queryForm = reactive({ applicationId: '', account: '' })
 const queryResult = ref(null)
 const STATUS_TEXT = { PENDING: '待审批', APPROVED: '已通过', REJECTED: '已拒绝', RETURNED: '已退回补充' }
+
+function statusText(status) {
+  return STATUS_TEXT[status] || status || '—'
+}
+
+// 登录方式：审批通过后用申请账号从登录页进入；后端未返回时兜底提示。
+function loginWay(result) {
+  if (!result) return '—'
+  const url = result.loginUrl || '/login'
+  if (result.status === 'APPROVED') {
+    return `使用账号 ${result.account || '（见申请）'} 在本系统登录页登录（${url}）`
+  }
+  return `审批通过后使用账号 ${result.account || '（见申请）'} 在登录页登录（${url}）`
+}
+
+function systemIdentityText(result) {
+  if (!result) return '—'
+  const systemName = result.systemName || SYSTEMS[result.system] || result.system || '—'
+  const identityName = result.identityName || IDENTITIES[result.identity] || result.identity || '—'
+  return `${systemName} · ${identityName}`
+}
+
+async function copyText(text) {
+  const value = String(text || '')
+  if (!value) return
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(value)
+    } else {
+      const input = document.createElement('textarea')
+      input.value = value
+      document.body.appendChild(input)
+      input.select()
+      document.execCommand('copy')
+      input.remove()
+    }
+    ElMessage.success('申请编号已复制')
+  } catch (e) {
+    ElMessage.warning('复制失败，请手动复制：' + value)
+  }
+}
+
 async function onQueryApplication() {
   if (!queryForm.applicationId.trim() && !queryForm.account.trim()) {
     ElMessage.warning('请输入申请编号或登录账号')
@@ -149,10 +193,14 @@ async function onSubmitApply() {
       teacherNo: (applyForm.teacherNo || '').trim(),
       note: (applyForm.note || '').trim()
     })
-    await authApi.apply({ ...applyForm })
+    const created = await authApi.apply({ ...applyForm })
     ElMessage.success('申请已提交，等待审批')
     applyVisible.value = false
     Object.assign(applyForm, emptyApplyForm())
+    if (created?.applicationId) {
+      appliedApplicationId.value = created.applicationId
+      appliedVisible.value = true
+    }
   } catch (e) {
     // 拦截器已提示，保留弹窗便于修改后重新提交
   } finally {
@@ -217,6 +265,24 @@ async function onSubmitApply() {
       </template>
     </el-dialog>
 
+    <el-dialog v-model="appliedVisible" title="申请已提交" width="min(460px, 94vw)">
+      <el-alert type="success" :closable="false" show-icon title="请保存申请编号，用于查询审批结果" />
+      <div class="apply-id">
+        <span class="apply-id-label">申请编号</span>
+        <el-input :model-value="appliedApplicationId" readonly />
+        <el-button type="primary" plain @click="copyText(appliedApplicationId)">复制</el-button>
+      </div>
+      <div class="hint-line">审批进度可在登录页“查询申请结果”中用申请编号或登录账号查询。</div>
+      <template #footer>
+        <div class="dialog-actions">
+          <el-button @click="appliedVisible = false">关闭</el-button>
+          <el-button type="primary" @click="queryForm.applicationId = appliedApplicationId; queryForm.account = ''; appliedVisible = false; queryVisible = true">
+            去查询
+          </el-button>
+        </div>
+      </template>
+    </el-dialog>
+
     <el-dialog v-model="queryVisible" title="查询申请结果" width="min(460px, 94vw)">
       <el-form label-width="90px">
         <el-form-item label="申请编号">
@@ -231,12 +297,15 @@ async function onSubmitApply() {
         type="success"
         :closable="false"
         show-icon
-        :title="'申请状态：' + (STATUS_TEXT[queryResult.status] || queryResult.status)"
+        :title="'申请状态：' + statusText(queryResult.status)"
       >
-        <div>申请人：{{ queryResult.name }}</div>
-        <div>申请身份：{{ queryResult.system }} · {{ queryResult.identity }}</div>
-        <div>申请时间：{{ queryResult.submittedAt || queryResult.appliedAt }}</div>
-        <div v-if="queryResult.reason">审批说明：{{ queryResult.reason }}</div>
+        <div class="result-line">申请编号：{{ queryResult.applicationId || queryResult.id || '—' }}</div>
+        <div class="result-line">申请账号：{{ queryResult.account || '—' }}</div>
+        <div class="result-line">申请人：{{ queryResult.name || '—' }}</div>
+        <div class="result-line">申请系统与身份：{{ systemIdentityText(queryResult) }}</div>
+        <div class="result-line">申请时间：{{ queryResult.submittedAt || queryResult.appliedAt || '—' }}</div>
+        <div class="result-line">审批说明：{{ queryResult.reason || '暂无审批说明' }}</div>
+        <div class="result-line">登录方式：{{ loginWay(queryResult) }}</div>
       </el-alert>
       <template #footer>
         <div class="dialog-actions">
@@ -262,4 +331,8 @@ async function onSubmitApply() {
 .hint { flex: 1 1 100%; font-size: 12px; color: #c0c4cc; }
 .dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .dialog-actions :deep(.el-button + .el-button) { margin-left: 0; }
+.apply-id { display: flex; align-items: center; gap: 8px; margin-top: 14px; }
+.apply-id-label { flex: none; color: #606266; font-size: 13px; }
+.hint-line { margin-top: 8px; color: #909399; font-size: 12px; }
+.result-line { line-height: 1.9; word-break: break-all; }
 </style>
