@@ -1,6 +1,6 @@
 # 法律论证标注与教学支持系统 · 前端
 
-Vue 3 前端，与后端（Spring Boot）通过统一 `AppResult` 契约对接；通过启动/构建入口切换内置 Mock 数据层，后端未就绪也能独立跑通整条流程，业务代码无需感知当前数据来源。
+Vue 3 前端，与后端（Spring Boot）通过统一 `AppResult` 契约对接；默认连接真实后端。内置 Mock 仅用于前端单元测试与离线调试，**不作为交付验收入口**。
 
 ## 技术栈
 
@@ -33,7 +33,7 @@ npm install          # 国内建议：npm install --registry=https://registry.np
 npm run dev          # http://localhost:5173
 ```
 
-## 演示账号（密码均为 123456）
+## Mock 测试账号（仅单测/离线调试，不是交付验收）
 
 | 账号 | 姓名 | 身份 |
 | --- | --- | --- |
@@ -46,7 +46,7 @@ npm run dev          # http://localhost:5173
 | `sun` | 孙专家 | 领域专家 |
 | `zhao` | 赵老师 | 教师 |
 
-## Mock：构建/启动入口选择
+## Mock：仅用于单元测试/离线调试
 
 Mock 不是业务开关，而是入口选择：`src/main.js` 只调用一次 `installTransport()`，具体装配哪套传输层由 Vite 的 `@transport-install` 别名决定（见 `vite.config.js`）。页面、`api/request.js` 等业务代码里没有任何 Mock 分支，真实构建也不会打包 `src/mock` 下的代码。
 
@@ -57,7 +57,7 @@ npm run build       # 真实构建：@transport-install -> src/bootstrap/transpo
 npm run build:mock  # 演示构建：@transport-install -> src/mock/install.js（Mock 单独成 chunk）
 ```
 
-真实联调/测试请使用 `npm run dev` + 真实 MySQL；只有离线演示时使用 `npm run dev:mock`。演示账号见上表。
+真实联调/交付验收必须使用 `npm run dev` + 真实 MySQL；`dev:mock` 只用于单测/离线调试，**不得作为验收依据**，也不要用演示数据证明功能完成。完整真实流程见 `e2e/clean-full-flow.mjs`。
 
 ## 与后端契约
 
