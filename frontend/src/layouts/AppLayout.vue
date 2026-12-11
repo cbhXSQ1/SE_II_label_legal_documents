@@ -77,7 +77,7 @@ async function copyLink() {
     <el-aside :width="collapsed ? '76px' : '248px'" class="aside" :class="{ collapsed }">
       <div class="aside-inner">
         <div class="brand">
-          <button class="brand-mark" type="button" :title="collapsed ? '展开侧栏' : '收起侧栏'" @click="toggleSidebar">法</button>
+          <button class="brand-mark" type="button" :title="collapsed ? '展开侧栏' : '收起侧栏'" :aria-label="collapsed ? '展开侧栏' : '收起侧栏'" @click="toggleSidebar">法</button>
           <div v-if="!collapsed" class="brand-text">
             <div class="brand-title">法律论证</div>
             <div class="brand-sub">标注与教学支持系统</div>
