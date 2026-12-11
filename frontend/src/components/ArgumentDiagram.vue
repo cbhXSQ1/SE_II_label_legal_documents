@@ -306,6 +306,17 @@ function onUp() {
           </g>
         </svg>
       </div>
+
+      <details v-if="dg.nodes.length" class="node-index">
+        <summary>命题索引（{{ dg.nodes.length }}）</summary>
+        <div class="node-index-grid">
+          <div v-for="n in dg.nodes" :key="'idx-' + n.id" class="node-index-item">
+            <span class="idx-id">{{ n.id }}</span>
+            <span class="idx-type">{{ n.type || '命题' }}</span>
+            <span class="idx-text">{{ segmentText(n.id) || '未填写命题内容' }}</span>
+          </div>
+        </div>
+      </details>
     </div>
   </div>
 </template>
@@ -329,4 +340,12 @@ function onUp() {
 .empty :deep(.el-empty) { padding: 10px 0; }
 .empty :deep(.el-empty__image) { width: 56px; height: 56px; }
 .empty :deep(.el-empty__description) { margin-top: 4px; }
+.node-index { margin-top: 10px; border-top: 1px dashed var(--line); padding-top: 8px; }
+.node-index summary { cursor: pointer; font-size: 12px; color: var(--muted); outline: none; }
+.node-index summary:hover { color: var(--ink); }
+.node-index-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 6px 18px; margin-top: 8px; }
+.node-index-item { display: flex; gap: 8px; font-size: 12px; line-height: 1.55; }
+.idx-id { color: var(--accent); font-weight: 600; flex: none; }
+.idx-type { color: var(--faint); flex: none; }
+.idx-text { color: var(--ink-2); word-break: break-all; }
 </style>
