@@ -119,20 +119,20 @@ function hasBlocker(doc, keyword) {
   return blockerList(doc).some((item) => item.includes(keyword))
 }
 
-// —— 结构化标注 ——
+// —— 标注 ——
 function structuredReady(doc) {
   if (confirmed.value) return true
   if (doc?.structuredReady != null) return !!doc.structuredReady
   if (doc?.structureReady != null) return !!doc.structureReady
   if (doc?.structuredCompleted != null) return !!doc.structuredCompleted
-  return !hasBlocker(doc, '结构化')
+  return !hasBlocker(doc, '标注尚未完成')
 }
 function structuredBlockers(doc) {
   const list = Array.isArray(doc?.structuredBlockers) ? doc.structuredBlockers.filter(Boolean) : []
   if (list.length) return list.map(String)
   const grouped = blockerGroup(doc, ['structured', 'structuredBlockers', 'structure'])
   if (grouped.length) return grouped
-  return blockerList(doc).filter((item) => item.includes('结构化'))
+  return blockerList(doc).filter((item) => item.includes('标注尚未完成'))
 }
 
 // —— 专家问题 ——
@@ -578,7 +578,7 @@ watch(taskId, load)
           </div>
 
           <div v-if="workflow.structuredRequired" class="check-row">
-            <div class="check-name">结构化标注</div>
+            <div class="check-name">标注</div>
             <div class="check-state">
               <el-tag size="small" :type="confirmed || structuredReady(doc) ? 'success' : 'warning'">
                 {{ confirmed ? '确认时已完成' : (structuredReady(doc) ? '已完成' : '未完成') }}
@@ -590,7 +590,7 @@ watch(taskId, load)
             <div class="check-action">
               <span v-if="confirmed" class="muted">任务已确认</span>
               <span v-else-if="structuredReady(doc)" class="muted">已完成</span>
-              <span v-else class="muted">结构化标注尚未完成</span>
+              <span v-else class="muted">标注尚未完成</span>
             </div>
           </div>
 

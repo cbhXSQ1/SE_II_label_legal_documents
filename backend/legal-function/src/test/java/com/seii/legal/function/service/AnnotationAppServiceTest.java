@@ -412,7 +412,7 @@ class AnnotationAppServiceTest {
                         relationPayload(), diagramPayload(), "req-changed-cut"));
 
         assertFalse(result.success());
-        assertEquals("结构化标注必须使用统一切分，不能修改切分", result.message());
+        assertEquals("标注必须使用统一切分，不能修改切分", result.message());
         assertNull(annotations.savedSubmission);
     }
 

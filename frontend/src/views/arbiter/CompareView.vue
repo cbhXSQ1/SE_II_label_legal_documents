@@ -230,7 +230,7 @@ watch([taskId, documentId], load)
       <div class="controls">
         <el-radio-group v-model="round" size="small" @change="onRoundChange">
           <el-radio-button value="CUTTING" :disabled="!availableRounds.includes('CUTTING')">切分轮</el-radio-button>
-          <el-radio-button value="STRUCTURED" :disabled="!availableRounds.includes('STRUCTURED')">结构化轮</el-radio-button>
+          <el-radio-button value="STRUCTURED" :disabled="!availableRounds.includes('STRUCTURED')">标注轮</el-radio-button>
         </el-radio-group>
         <el-select
           v-model="selectedAnnotators"

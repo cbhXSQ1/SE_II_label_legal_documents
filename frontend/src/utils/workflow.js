@@ -5,15 +5,15 @@ export const WORKFLOW_TEMPLATES = [
   {
     value: 'FULL',
     label: '完整',
-    description: '切分 → 结构化标注 → 图示审查 → 最终确认',
+    description: '切分 → 标注和图示 → 图示审查 → 最终确认',
     cuttingRequired: true,
     structuredRequired: true,
     diagramReviewRequired: true
   },
   {
     value: 'DIRECT_STRUCTURED',
-    label: '直接结构化',
-    description: '结构化标注 → 图示审查 → 最终确认（跳过统一切分）',
+    label: '直接标注',
+    description: '标注和图示 → 图示审查 → 最终确认（跳过统一切分）',
     cuttingRequired: false,
     structuredRequired: true,
     diagramReviewRequired: true
@@ -21,7 +21,7 @@ export const WORKFLOW_TEMPLATES = [
   {
     value: 'LIGHT',
     label: '轻量',
-    description: '切分 → 结构化标注 → 最终确认（不做图示审查）',
+    description: '切分 → 标注和图示 → 最终确认（不做图示审查）',
     cuttingRequired: true,
     structuredRequired: true,
     diagramReviewRequired: false

@@ -282,7 +282,7 @@ public class AnnotationAppService {
                             return AppResult.fail("统一切分尚未生成，请等待仲裁完成");
                         }
                         if (!unified.cutPoints().equals(snapshot.cutPoints())) {
-                            return AppResult.fail("结构化标注必须使用统一切分，不能修改切分");
+                            return AppResult.fail("标注必须使用统一切分，不能修改切分");
                         }
                     }
                     List<String> unfinished = unfinished(current, content, snapshot);

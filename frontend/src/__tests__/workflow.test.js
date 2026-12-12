@@ -46,6 +46,6 @@ describe('workflow utils', () => {
   })
 
   it('流程标签可读', () => {
-    expect(workflowLabel(buildWorkflow('DIRECT_STRUCTURED', true))).toBe('直接结构化')
+    expect(workflowLabel(buildWorkflow('DIRECT_STRUCTURED', true))).toBe('直接标注')
   })
 })

@@ -114,7 +114,7 @@ export const TASK_STATUS = {
   PUBLISHED: '已发布',
   CUTTING_PENDING: '切分待裁定',
   CUTTING_CONFIRMED: '切分已确认',
-  STRUCTURED_PENDING: '结构化待裁定',
+  STRUCTURED_PENDING: '标注待裁定',
   CONFIRMED: '已确认',
   WITHDRAWN: '已撤回',
   REOPENED: '重开中'

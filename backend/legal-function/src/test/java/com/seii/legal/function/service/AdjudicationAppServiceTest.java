@@ -1405,7 +1405,7 @@ class AdjudicationAppServiceTest {
         DocumentReadinessView doc = result.data().documents().get(0);
         assertEquals("STRUCTURED", doc.stage());
         assertFalse(doc.structuredReady());
-        assertTrue(doc.blockers().contains("结构化标注尚未完成"));
+        assertTrue(doc.blockers().contains("标注尚未完成"));
         assertFalse(result.data().ready());
     }
 

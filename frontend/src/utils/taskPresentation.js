@@ -7,7 +7,7 @@ import { normalizeWorkflow } from './workflow'
 
 export const ROUND_LABELS = {
   CUTTING: '切分',
-  STRUCTURED: '结构化'
+  STRUCTURED: '标注'
 }
 
 // 与后端 TaskAppService 的 mySubmissionStatus 保持一致
@@ -186,9 +186,9 @@ export function documentsOf(task) {
 function statusLabelOf(task, workflow) {
   const status = task?.status
   const base = TASK_STATUS[status] || status || '—'
-  // 直接结构化任务没有切分轮，CUTTING_CONFIRMED 不应显示成“切分已确认”
+  // 直接标注任务没有切分轮，CUTTING_CONFIRMED 不应显示成“切分已确认”
   if (!workflow.cuttingRequired && (status === 'CUTTING_CONFIRMED' || status === 'CUTTING_PENDING')) {
-    return '结构化标注中'
+    return '标注中'
   }
   return base
 }
@@ -204,10 +204,10 @@ function statusTagOf(task, workflow) {
 function stageLabelOf(status, workflow) {
   switch (status) {
     case 'DRAFT': return '准备发布'
-    case 'PUBLISHED': return workflow.cuttingRequired ? '切分阶段' : '结构化阶段'
+    case 'PUBLISHED': return workflow.cuttingRequired ? '切分阶段' : '标注阶段'
     case 'CUTTING_PENDING': return '切分待裁定'
-    case 'CUTTING_CONFIRMED': return workflow.cuttingRequired ? '结构化阶段' : '结构化标注中'
-    case 'STRUCTURED_PENDING': return '结构化待裁定'
+    case 'CUTTING_CONFIRMED': return workflow.cuttingRequired ? '标注阶段' : '标注中'
+    case 'STRUCTURED_PENDING': return '标注待裁定'
     case 'REOPENED': return '新一轮进行中'
     case 'WITHDRAWN': return '已撤回（历史只读）'
     case 'CONFIRMED': return '已完成'
@@ -321,7 +321,7 @@ export function nextStepOf(task, identity = '') {
   const documentId = documents[0]?.id || task.documentId || ''
   const query = { taskId: task.id, ...(documentId ? { documentId } : {}) }
   const roundType = resolveRoundType(task)
-  const roundName = roundType === 'STRUCTURED' ? '结构化' : '切分'
+  const roundName = roundType === 'STRUCTURED' ? '标注' : '切分'
   const submission = normalizeSubmissionStatus(task.mySubmissionStatus)
   const progress = { text: '', actionLabel: ACTION_LABELS.progress, path: '/task/progress', query: { taskId: task.id } }
 
@@ -337,7 +337,7 @@ export function nextStepOf(task, identity = '') {
     if (['PUBLISHED', 'CUTTING_CONFIRMED'].includes(status) && submission !== MY_SUBMISSION.SUBMITTED) {
       return {
         text: status === 'CUTTING_CONFIRMED' && workflow.cuttingRequired
-          ? '切分已统一，请按统一切分提交结构化标注'
+          ? '切分已统一，请按统一切分提交标注和图示'
           : `${roundName}轮待你提交，请完成标注后提交`,
         actionLabel: ACTION_LABELS.annotate,
         path: '/annotate',
@@ -364,7 +364,7 @@ export function nextStepOf(task, identity = '') {
       return { text: `${roundName}轮存在待处理冲突，请逐条裁定`, actionLabel: ACTION_LABELS.decide, path: '/arbiter/decide', query }
     }
     if (status === 'CUTTING_CONFIRMED') {
-      return { text: '切分已统一，等待标注员提交结构化标注', ...progress }
+      return { text: '切分已统一，等待标注员提交标注和图示', ...progress }
     }
     if (status === 'CONFIRMED') {
       return { text: '任务已确认，可查看最终版本与审查记录', actionLabel: ACTION_LABELS.final, path: '/arbiter/final', query }
@@ -383,10 +383,10 @@ export function nextStepOf(task, identity = '') {
       return { text: '标注员已提交切分，等待仲裁员裁定冲突', ...progress }
     }
     if (status === 'CUTTING_CONFIRMED') {
-      return { text: '切分已统一，等待标注员提交结构化标注', ...progress }
+      return { text: '切分已统一，等待标注员提交标注和图示', ...progress }
     }
     if (status === 'STRUCTURED_PENDING') {
-      return { text: '结构化已提交，等待仲裁员审查图示并最终确认', ...progress }
+      return { text: '标注和图示已提交，等待仲裁员审查并最终确认', ...progress }
     }
     if (status === 'CONFIRMED') {
       return { text: '任务已确认，可以导出标注结果', actionLabel: ACTION_LABELS.export, path: '/export', query: {} }

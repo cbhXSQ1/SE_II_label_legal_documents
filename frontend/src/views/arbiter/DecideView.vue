@@ -487,7 +487,7 @@ async function onDecide() {
     // 避免继续用已关闭轮次请求导致“当前轮次不存在”。
     await load()
     if (decidedRound === 'CUTTING' && taskInfo.value?.status !== 'CUTTING_PENDING') {
-      phaseNotice.value = '切分阶段已完成，已进入结构化标注阶段'
+      phaseNotice.value = '切分阶段已完成，已进入标注阶段'
     } else if (decidedRound === 'STRUCTURED' && taskInfo.value?.status === 'STRUCTURED_PENDING') {
       phaseNotice.value = ''
     }
@@ -635,7 +635,7 @@ watch([taskId, documentId], load)
             裁定冲突
             <el-radio-group v-model="round" size="small" class="round-group" :disabled="!stageReady" @change="onRoundChange">
               <el-radio-button value="CUTTING" :disabled="!availableRounds.includes('CUTTING')">切分轮</el-radio-button>
-              <el-radio-button value="STRUCTURED" :disabled="!availableRounds.includes('STRUCTURED')">结构化轮</el-radio-button>
+              <el-radio-button value="STRUCTURED" :disabled="!availableRounds.includes('STRUCTURED')">标注轮</el-radio-button>
             </el-radio-group>
           </span>
           <el-select

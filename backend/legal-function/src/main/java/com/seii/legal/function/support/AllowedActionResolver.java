@@ -31,7 +31,7 @@ public class AllowedActionResolver {
             };
             case CUTTING_CONFIRMED -> switch (identity) {
                 case TASK_MANAGER -> List.of("查看进度", "重开本轮");
-                case ANNOTATOR -> List.of("保存草稿", "提交结构化标注");
+                case ANNOTATOR -> List.of("保存草稿", "提交标注和图示");
                 case ARBITER -> List.of("查看统一切分");
                 default -> List.of();
             };

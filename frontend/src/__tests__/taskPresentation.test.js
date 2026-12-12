@@ -38,7 +38,7 @@ describe('taskPresentation', () => {
     }, { identity: 'ANNOTATOR' })
 
     expect(view.currentRoundType).toBe('STRUCTURED')
-    expect(view.currentRoundLabel).toBe('结构化第 2 轮')
+    expect(view.currentRoundLabel).toBe('标注第 2 轮')
     expect(view.documents).toHaveLength(2)
     expect(view.documentText).toBe('借款合同判决书、买卖合同判决书')
   })

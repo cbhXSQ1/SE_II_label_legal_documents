@@ -94,7 +94,7 @@ const ANNOTATOR_ACTIONS = {
   DRAFT: [],
   PUBLISHED: ['阅读指南', '保存草稿', '提交切分'],
   CUTTING_PENDING: ['查看已提交切分'],
-  CUTTING_CONFIRMED: ['保存草稿', '提交结构化标注'],
+  CUTTING_CONFIRMED: ['保存草稿', '提交标注和图示'],
   STRUCTURED_PENDING: ['查看已提交标注'],
   REOPENED: ['继续修改并重新提交'],
   CONFIRMED: ['查看最终版本'],
@@ -563,7 +563,7 @@ function readinessDocOf(db, task, doc, wf) {
   if (!confirmed) {
     if (cuttingRequired && !unifiedCutReady) blockers.push('统一切分尚未确认')
     if (wf.structuredRequired && !['STRUCTURED_PENDING', 'CONFIRMED'].includes(task.status)) {
-      blockers.push('结构化标注尚未完成')
+      blockers.push('标注尚未完成')
     }
     if (arbitrationRequired && !arbitrationReady) blockers.push('存在未裁定冲突')
     if (diagramReviewRequired && !diagramReviewPassed) blockers.push('图示尚未审查')
@@ -2520,7 +2520,7 @@ function finalConfirmTask(ctx) {
   if (task.status === 'CONFIRMED') return fail('任务已确认')
   const wf = workflowOf(task)
   if (wf.structuredRequired && task.status !== 'STRUCTURED_PENDING') {
-    return fail('请先完成结构化标注并处理结构化冲突')
+    return fail('请先完成标注并处理标注冲突')
   }
   const readiness = readinessOf(ctx.db, task)
   if (!readiness.ready) {

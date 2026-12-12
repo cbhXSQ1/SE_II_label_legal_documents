@@ -97,7 +97,7 @@ const isDirty = computed(() => !!cleanSnapshot.value && currentSnapshot() !== cl
 // —— 流程 / 截止时间 ——
 const workflow = computed(() => normalizeWorkflow(taskInfo.value?.workflow))
 const cuttingRequired = computed(() => workflow.value.cuttingRequired)
-// 无切分流程（DIRECT_STRUCTURED）始终按结构化轮展示，避免误显示切分步骤
+// 无切分流程（DIRECT_STRUCTURED）始终按标注轮展示，避免误显示切分步骤
 const effectiveRound = computed(() => (cuttingRequired.value ? round.value : 'STRUCTURED'))
 const deadlineValue = computed(() => taskInfo.value?.deadline || taskInfo.value?.due || '')
 const deadlineAt = computed(() => parseTime(deadlineValue.value))
@@ -146,7 +146,7 @@ const readOnlyReason = computed(() => {
   if (submitted.value) {
     return effectiveRound.value === 'CUTTING'
       ? '切分已提交，当前为只读状态'
-      : '结构化标注已提交，当前为只读状态'
+      : '标注和图示已提交，当前为只读状态'
   }
   if (finalInfo.value) {
     const at = finalInfo.value.confirmedAt ? `（${finalInfo.value.confirmedAt}）` : ''
@@ -166,13 +166,13 @@ function allows(action) {
   // 兼容旧后端未返回 allowedActions 的情况，仅按明确可写的任务状态兜底
   const status = taskInfo.value?.status
   if (status === 'PUBLISHED') return ['保存草稿', '提交切分'].includes(action)
-  if (status === 'CUTTING_CONFIRMED') return ['保存草稿', '提交结构化标注'].includes(action)
+  if (status === 'CUTTING_CONFIRMED') return ['保存草稿', '提交标注和图示'].includes(action)
   if (status === 'REOPENED') return action === reopenAction
   return false
 }
 const roundSubmitLabel = computed(() => {
   if (isReopened.value) return reopenAction
-  return effectiveRound.value === 'CUTTING' ? '提交切分' : '提交结构化标注'
+  return effectiveRound.value === 'CUTTING' ? '提交切分' : '提交标注和图示'
 })
 // REOPENED 只有“继续修改并重新提交”一个写动作，草稿保存沿用该动作
 const canSaveDraft = computed(() => !readOnly.value
@@ -187,7 +187,7 @@ function canSubmitRound(value) {
   if (readOnly.value) return false
   if (isReopened.value && value === effectiveRound.value) return true
   if (actionsKnown.value) {
-    const label = value === 'CUTTING' ? '提交切分' : '提交结构化标注'
+    const label = value === 'CUTTING' ? '提交切分' : '提交标注和图示'
     return allowedActions.value.includes(label)
   }
   const status = taskInfo.value?.status
@@ -204,7 +204,7 @@ const canEdit = computed(() => {
     return status === 'PUBLISHED' || status === 'CUTTING_CONFIRMED'
   }
   return allowedActions.value.some((action) =>
-    ['保存草稿', '提交切分', '提交结构化标注', reopenAction].includes(action)
+    ['保存草稿', '提交切分', '提交标注和图示', reopenAction].includes(action)
   )
 })
 const actionBlockedReason = computed(() => {
@@ -863,19 +863,19 @@ async function saveDraft() {
 }
 async function submit() {
   if (submitting.value) return
-  // 轮次以 load 返回为准；DIRECT_STRUCTURED 固定按结构化轮提交
+  // 轮次以 load 返回为准；DIRECT_STRUCTURED 固定按标注轮提交
   const target = effectiveRound.value
   if (readOnly.value) { ElMessage.warning('当前为只读状态，不能重复提交'); return }
   if (!guideInfo.value.confirmed) { guideBlocked(); return }
   if (!canSubmitRound(target)) {
-    ElMessage.warning(target === 'CUTTING' ? '当前任务状态不能提交切分' : '当前任务状态不能提交结构化标注')
+    ElMessage.warning(target === 'CUTTING' ? '当前任务状态不能提交切分' : '当前任务状态不能提交标注和图示')
     return
   }
   const problems = collectProblems(target)
   if (problems.length) { await showProblems(problems); return }
   const title = isReopened.value
     ? reopenAction
-    : (target === 'CUTTING' ? '提交切分' : '提交结构化标注')
+    : (target === 'CUTTING' ? '提交切分' : '提交标注和图示')
   const tips = []
   if (target !== 'CUTTING') tips.push('本页结构、关系与图示将一并提交')
   tips.push(isReopened.value ? '提交后重新进入待裁定流程' : '提交后保持只读')
@@ -895,7 +895,7 @@ async function submit() {
       diagram: diagram.value
     })
     submitted.value = true
-    ElMessage.success(target === 'CUTTING' ? '切分已提交，当前为只读状态' : '结构化标注已提交，当前为只读状态')
+    ElMessage.success(target === 'CUTTING' ? '切分已提交，当前为只读状态' : '标注和图示已提交，当前为只读状态')
     // 重新拉取提交后的权威内容与 allowedActions
     await load()
   } catch (e) {
@@ -1001,7 +1001,7 @@ async function onConfirmGuide() {
   <div v-else class="workbench" v-loading="loading">
     <div class="topbar">
       <div class="doc-title">
-        <el-tag size="small" type="info">{{ effectiveRound === 'CUTTING' ? '切分轮' : (cuttingRequired ? '结构化轮' : '结构化轮（免切分）') }}</el-tag>
+        <el-tag size="small" type="info">{{ effectiveRound === 'CUTTING' ? '切分轮' : (cuttingRequired ? '标注轮' : '标注轮（免切分）') }}</el-tag>
         <el-select
           v-if="multiDocument"
           :model-value="documentId"

@@ -478,7 +478,7 @@ onMounted(load)
           type="info"
           :closable="false"
           show-icon
-          title="发布后直接从结构化标注开始"
+          title="发布后直接从标注开始"
           class="form-alert"
         />
       </el-form-item>

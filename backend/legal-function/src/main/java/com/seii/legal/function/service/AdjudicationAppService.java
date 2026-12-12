@@ -1319,7 +1319,7 @@ public class AdjudicationAppService {
             return AppResult.fail("任务已确认");
         }
         if (task.status() != TaskStatus.STRUCTURED_PENDING) {
-            return AppResult.fail("请先完成结构化标注并处理结构化冲突");
+            return AppResult.fail("请先完成标注并处理标注冲突");
         }
         List<String> documentIds = taskDocumentIds(task);
         if (documentIds.isEmpty()) {
@@ -1404,7 +1404,7 @@ public class AdjudicationAppService {
                         && round.type() == RoundType.STRUCTURED
                         && !submissions.isEmpty();
                 if (!structuredReady) {
-                    blockers.add("结构化标注尚未完成");
+                    blockers.add("标注尚未完成");
                 }
             }
             if (cuttingRequired) {

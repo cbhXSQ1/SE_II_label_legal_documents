@@ -35,7 +35,7 @@ const readyFinalRows = computed(() => decideRows.value.filter((row) => {
 const stats = computed(() => [
   { key: 'decide', label: '待裁定', value: pendingConflictRows.value.length, hint: '待裁定冲突或生成统一切分', tone: 'warning', to: '/arbiter/decide' },
   { key: 'final', label: '待最终确认', value: readyFinalRows.value.length, hint: '冲突已处理，可审查确认', tone: 'primary', to: '/arbiter/final' },
-  { key: 'waiting', label: '等待标注', value: waitingRows.value.length, hint: '等待标注员提交结构化', tone: 'default', to: '/' },
+  { key: 'waiting', label: '等待标注', value: waitingRows.value.length, hint: '等待标注员提交标注和图示', tone: 'default', to: '/' },
   { key: 'done', label: '已确认', value: rows.value.filter((row) => row.status === 'CONFIRMED').length, hint: '历史最终版本', tone: 'success', to: '/arbiter/final' }
 ])
 
@@ -125,7 +125,7 @@ onMounted(load)
           title="等待标注员提交"
           :loading="loading"
           :empty="waitingRows.length === 0"
-          empty-text="没有等待结构化提交的任务"
+          empty-text="没有等待标注提交的任务"
         >
           <WorkItemList
             :items="waitingRows.slice(0, 6).map((row) => ({
