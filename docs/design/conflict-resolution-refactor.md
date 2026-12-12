@@ -57,7 +57,8 @@
 - `GET /adjudication/resolved-diagram`：仲裁员按当前裁定结果实时取得图示；
 - `annotation_diagram` 增加 `round_id / author_role / authoritative`；
 - 标注员图示 `author_role=ANNOTATOR, authoritative=0`；
-- 仲裁员提交专家或最终确认时保存 `ARBITER, authoritative=1`；
+- 仲裁员可在裁定页拖动节点后点击“保存裁定图示”，保存 `ARBITER, authoritative=1`；
+- 提交专家或最终确认时也会保存当前仲裁员图示；裁定结果变化后旧权威图示自动失效；
 - 专家回复可附带图示，保存 `EXPERT, authoritative=1`；
 - 最终版本取本轮最新的权威图示（专家提交过则优先专家）。
 

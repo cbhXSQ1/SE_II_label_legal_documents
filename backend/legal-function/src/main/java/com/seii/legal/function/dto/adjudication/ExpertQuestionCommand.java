@@ -18,7 +18,8 @@ public record ExpertQuestionCommand(
         RoundType round,
         Integer conflictStart,
         Integer conflictEnd,
-        String conflictText
+        String conflictText,
+        java.util.List<java.util.Map<String, Object>> diagram
 ) {
     /** 兼容未携带文书/区间上下文的旧调用。 */
     public ExpertQuestionCommand(
@@ -30,6 +31,24 @@ public record ExpertQuestionCommand(
             String expertId,
             String note) {
         this(taskId, conflictId, guideClause, conflictLabel, annotatorResults, expertId, note,
-                null, null, null, null, null);
+                null, null, null, null, null, java.util.List.of());
+    }
+
+    /** 兼容未携带图示的上下文调用。 */
+    public ExpertQuestionCommand(
+            String taskId,
+            String conflictId,
+            String guideClause,
+            String conflictLabel,
+            String annotatorResults,
+            String expertId,
+            String note,
+            String documentId,
+            RoundType round,
+            Integer conflictStart,
+            Integer conflictEnd,
+            String conflictText) {
+        this(taskId, conflictId, guideClause, conflictLabel, annotatorResults, expertId, note,
+                documentId, round, conflictStart, conflictEnd, conflictText, java.util.List.of());
     }
 }

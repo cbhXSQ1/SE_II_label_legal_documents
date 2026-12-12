@@ -890,6 +890,10 @@ class ExportAppServiceTest {
         }
 
         @Override
+        public void invalidateAuthoritativeDiagrams(String roundId) {
+        }
+
+        @Override
         public Optional<String> findElementVersionByRelationVersion(String relationVersionId) {
             return Optional.empty();
         }

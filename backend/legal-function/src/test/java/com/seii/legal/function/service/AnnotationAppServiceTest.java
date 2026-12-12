@@ -866,6 +866,10 @@ class AnnotationAppServiceTest {
         }
 
         @Override
+        public void invalidateAuthoritativeDiagrams(String roundId) {
+        }
+
+        @Override
         public Optional<String> findElementVersionByRelationVersion(String relationVersionId) {
             return savedElements.keySet().stream().findFirst();
         }

@@ -74,6 +74,13 @@ public class AdjudicationController {
                 new IntervalConflictQuery(taskId, documentId, round, splitIds(annotatorIds)));
     }
 
+    @PostMapping("/arbiter-diagram")
+    public AppResult<String> saveArbiterDiagram(
+            @RequestHeader("Authorization") String credential,
+            @RequestBody com.seii.legal.function.dto.adjudication.SaveArbiterDiagramCommand command) {
+        return adjudicationAppService.saveArbiterDiagram(credential, command);
+    }
+
     @GetMapping("/submission-diagrams")
     public AppResult<java.util.List<com.seii.legal.function.dto.adjudication.SubmissionDiagramView>>
             submissionDiagrams(

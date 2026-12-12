@@ -63,6 +63,7 @@ import com.seii.legal.function.dto.adjudication.IntervalConflictQuery;
 import com.seii.legal.function.dto.adjudication.PairAgreement;
 import com.seii.legal.function.dto.adjudication.ResolvedDiagramView;
 import com.seii.legal.function.dto.adjudication.SubmissionDiagramView;
+import com.seii.legal.function.dto.adjudication.SaveArbiterDiagramCommand;
 import com.seii.legal.function.event.DomainNotificationEvent;
 import com.seii.legal.function.dto.adjudication.IntervalValue;
 import com.seii.legal.function.dto.adjudication.SegmentView;
@@ -520,6 +521,13 @@ public class AdjudicationAppService implements ConflictStatsProvider {
                 decided++;
             }
         }
+        List<Map<String, Object>> diagram = composed.diagram();
+        Diagram authoritative = annotationRepository.findAuthoritativeDiagram(round.roundId())
+                .orElse(null);
+        if (authoritative != null && authoritative.layout() != null
+                && !authoritative.layout().isBlank()) {
+            diagram = payloadAdapter.listFromJson(authoritative.layout());
+        }
         List<Map<String, Object>> segments = composed.snapshot().elements().stream()
                 .map(element -> {
                     Map<String, Object> row = new LinkedHashMap<>();
@@ -532,7 +540,7 @@ public class AdjudicationAppService implements ConflictStatsProvider {
         return AppResult.ok(new ResolvedDiagramView(
                 round.roundId(), composed.baseAnnotatorId(), composed.relationAnnotatorId(),
                 composed.snapshot().elements().size(), composed.snapshot().relations().size(),
-                decided, Math.max(0, conflicts.size() - decided), composed.diagram(), segments));
+                decided, Math.max(0, conflicts.size() - decided), diagram, segments));
     }
 
     @Transactional(readOnly = true)
@@ -573,32 +581,66 @@ public class AdjudicationAppService implements ConflictStatsProvider {
         return AppResult.ok(views);
     }
 
-    private void persistArbiterDiagram(
+    private String persistArbiterDiagram(
             AnnotationTask task, String documentId, TaskRound round, String authorId,
-            LocalDateTime now) {
+            LocalDateTime now, List<Map<String, Object>> diagramOverride) {
         if (task == null || round == null) {
-            return;
+            return null;
         }
         CutVersion cut = unifiedCutFor(task, round, documentId);
         if (cut == null) {
-            return;
+            return null;
         }
         List<Submission> submissions = validSubmissions(
                 annotationRepository.findSubmissionsByRound(round.roundId(), null));
         FinalAnnotationComposer.Result composed = finalAnnotationComposer.compose(
                 cut, documentText(documentId), submissions,
                 new ArrayList<>(decisionsOf(round.roundId()).values()));
-        if (composed == null || composed.snapshot().diagram() == null) {
-            return;
+        if (composed == null) {
+            return null;
+        }
+        AnnotationVersionChainBuilder.DiagramTemplate template = composed.snapshot().diagram();
+        if (diagramOverride != null && !diagramOverride.isEmpty()) {
+            template = AnnotationVersionChainBuilder.diagramOf(
+                    new AnnotationContent(List.of(), List.of(), List.of(), diagramOverride),
+                    payloadAdapter);
+        }
+        if (template == null) {
+            return null;
         }
         String elementVersionId = annotationRepository.saveElements(
                 cut.versionId(), composed.snapshot().elements());
         String relationVersionId = annotationRepository.saveRelations(
                 elementVersionId, composed.snapshot().relations());
-        annotationRepository.saveDiagram(new Diagram(
-                null, relationVersionId, composed.snapshot().diagram().nodes(),
-                composed.snapshot().diagram().edges(), composed.snapshot().diagram().layout(),
+        return annotationRepository.saveDiagram(new Diagram(
+                null, relationVersionId, template.nodes(), template.edges(), template.layout(),
                 1, null, authorId, now, round.roundId(), "ARBITER", true));
+    }
+
+    @Transactional
+    public AppResult<String> saveArbiterDiagram(
+            String credential, SaveArbiterDiagramCommand command) {
+        AuthAttempt auth = authenticate(credential, IdentityType.ARBITER, ARBITER_FORBIDDEN);
+        if (auth.error() != null) {
+            return AppResult.fail(auth.error());
+        }
+        if (command == null || isBlank(command.taskId())) {
+            return AppResult.fail("缺少任务编号");
+        }
+        TaskAccess access = arbiterTask(command.taskId(), auth.actor().user().accountId());
+        if (access.error() != null) {
+            return AppResult.fail(access.error());
+        }
+        TaskRound round = currentRound(access.task(), command.documentId(), command.round());
+        if (round == null) {
+            return AppResult.fail("当前轮次不存在");
+        }
+        String diagramId = persistArbiterDiagram(access.task(), command.documentId(), round,
+                auth.actor().user().accountId(), LocalDateTime.now(), command.diagram());
+        if (diagramId == null) {
+            return AppResult.fail("暂无可保存的裁定图示");
+        }
+        return AppResult.ok(diagramId);
     }
 
     @Transactional
@@ -681,6 +723,7 @@ public class AdjudicationAppService implements ConflictStatsProvider {
         } catch (DataConflictException conflict) {
             return AppResult.fail(conflict.getMessage());
         }
+        annotationRepository.invalidateAuthoritativeDiagrams(round.roundId());
         tryAdvanceToStructured(access.task(), auth.actor().user().accountId(),
                 LocalDateTime.now(), false);
         return AppResult.ok(null, List.of("继续裁定", "查看未裁定项"));
@@ -733,7 +776,7 @@ public class AdjudicationAppService implements ConflictStatsProvider {
         }
         // 交给专家前保存仲裁员当前图示，专家看到/接手的是这份权威图示。
         persistArbiterDiagram(task, documentId, round, auth.actor().user().accountId(),
-                LocalDateTime.now());
+                LocalDateTime.now(), command.diagram());
         ExpertQuestion question = expertQuestionDraftFactory.build(task, documentId, round, command);
         String questionId;
         try {
@@ -1733,7 +1776,7 @@ public class AdjudicationAppService implements ConflictStatsProvider {
         for (DocumentReadiness item : readiness.documents()) {
             CutVersion unifiedCut = unifiedCutFor(task, item.round(), item.view().documentId());
             saveFinalVersion(task, item.view().documentId(), item.round(), unifiedCut,
-                    confirmerId, now);
+                    confirmerId, now, command.diagram());
         }
         adjudicationRepository.confirmTask(command.taskId(), confirmerId, now);
         // FR-ADJ-13：确认最终版本后通知任务管理者和标注员。
@@ -2042,12 +2085,14 @@ public class AdjudicationAppService implements ConflictStatsProvider {
      */
     private void saveFinalVersion(
             AnnotationTask task, String documentId, TaskRound round, CutVersion unifiedCut,
-            String confirmerId, LocalDateTime now) {
+            String confirmerId, LocalDateTime now, List<Map<String, Object>> diagramOverride) {
         if (round != null && unifiedCut != null) {
             // 专家提交过图示时，最终版本采用专家图示；否则由仲裁员当前裁定结果生成并保存。
             Diagram authoritative = annotationRepository.findAuthoritativeDiagram(round.roundId())
                     .orElse(null);
-            if (authoritative != null && "EXPERT".equalsIgnoreCase(authoritative.authorRole())
+            boolean hasOverride = diagramOverride != null && !diagramOverride.isEmpty();
+            if (!hasOverride && authoritative != null
+                    && "EXPERT".equalsIgnoreCase(authoritative.authorRole())
                     && authoritative.relationVersionId() != null) {
                 String elementVersionId = annotationRepository
                         .findElementVersionByRelationVersion(authoritative.relationVersionId())
@@ -2072,10 +2117,16 @@ public class AdjudicationAppService implements ConflictStatsProvider {
                         unifiedCut.versionId(), snapshot.elements());
                 String relationVersionId = annotationRepository.saveRelations(
                         elementVersionId, snapshot.relations());
-                String diagramId = snapshot.diagram() == null ? null
+                AnnotationVersionChainBuilder.DiagramTemplate template = snapshot.diagram();
+                if (hasOverride) {
+                    template = AnnotationVersionChainBuilder.diagramOf(
+                            new AnnotationContent(List.of(), List.of(), List.of(), diagramOverride),
+                            payloadAdapter);
+                }
+                String diagramId = template == null ? null
                         : annotationRepository.saveDiagram(new Diagram(
-                                null, relationVersionId, snapshot.diagram().nodes(),
-                                snapshot.diagram().edges(), snapshot.diagram().layout(), 1,
+                                null, relationVersionId, template.nodes(),
+                                template.edges(), template.layout(), 1,
                                 null, confirmerId, now, round.roundId(), "ARBITER", true));
                 adjudicationRepository.saveFinalVersion(new FinalVersion(
                         null, task.taskId(), documentId, round.roundId(), VersionType.FINAL,

@@ -51,6 +51,9 @@ public interface AnnotationRepository {
     /** 本轮仲裁员/专家最后提交的权威图示。 */
     Optional<Diagram> findAuthoritativeDiagram(String roundId);
 
+    /** 裁定变化后旧权威图示失效，直到仲裁员/专家再次保存。 */
+    void invalidateAuthoritativeDiagrams(String roundId);
+
     /** 关系版本所属的要素版本，用于从图示反查版本链。 */
     Optional<String> findElementVersionByRelationVersion(String relationVersionId);
 

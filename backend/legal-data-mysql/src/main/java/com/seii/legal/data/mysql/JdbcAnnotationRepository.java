@@ -379,6 +379,14 @@ public class JdbcAnnotationRepository implements AnnotationRepository {
     }
 
     @Override
+    public void invalidateAuthoritativeDiagrams(String roundId) {
+        if (roundId == null || roundId.isBlank()) {
+            return;
+        }
+        jdbc.update("UPDATE annotation_diagram SET authoritative=0 WHERE round_id=?", roundId);
+    }
+
+    @Override
     public Optional<String> findElementVersionByRelationVersion(String relationVersionId) {
         return jdbc.queryForList("""
                 SELECT element_version_id FROM relation_version WHERE version_id = ?

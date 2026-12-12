@@ -77,6 +77,7 @@ const resolvedDiagram = ref([])
 const resolvedSegments = ref([])
 const submissionDiagrams = ref([])
 const activeSubmissionDiagram = ref('')
+const savingResolvedDiagram = ref(false)
 const resolvedLoading = ref(false)
 const resolvedMeta = ref({ elementCount: 0, relationCount: 0, decidedConflicts: 0, pendingConflicts: 0 })
 const activeSubmissionDiagramData = computed(() =>
@@ -435,6 +436,24 @@ async function loadResolvedDiagram(epoch = taskEpoch) {
   }
 }
 
+async function saveResolvedDiagram() {
+  if (savingResolvedDiagram.value || !resolvedDiagram.value.length) return
+  savingResolvedDiagram.value = true
+  try {
+    await adjudicationApi.saveArbiterDiagram({
+      taskId: taskId.value,
+      documentId: documentId.value,
+      round: round.value,
+      diagram: resolvedDiagram.value
+    })
+    ElMessage.success('裁定图示已保存，最终确认将使用这份图示')
+  } catch (e) {
+    // 拦截器已提示
+  } finally {
+    savingResolvedDiagram.value = false
+  }
+}
+
 async function loadConflicts(epoch = taskEpoch) {
   if (!hasParams.value) return
   const seq = ++conflictSeq
@@ -634,6 +653,7 @@ async function onAskExpert() {
       annotatorResults: expertForm.annotatorResults,
       expertId: expertForm.expertId,
       note: noteWithReason,
+      diagram: resolvedDiagram.value,
       // 裁定理由仍必填，随问题一并留档
       reason: reason.value.trim()
     })
@@ -833,6 +853,9 @@ watch([taskId, documentId], load)
             要素 {{ resolvedMeta.elementCount }} · 关系 {{ resolvedMeta.relationCount }} ·
             已裁定 {{ resolvedMeta.decidedConflicts }} / 未裁定 {{ resolvedMeta.pendingConflicts }}
           </span>
+          <el-button size="small" type="primary" plain :loading="savingResolvedDiagram" @click="saveResolvedDiagram">
+            保存裁定图示
+          </el-button>
         </div>
       </template>
       <ArgumentDiagram
@@ -840,7 +863,6 @@ watch([taskId, documentId], load)
         :diagrams="resolvedDiagram"
         :segments="resolvedSegments"
         :rules="{}"
-        readonly
       />
       <el-empty v-else description="当前没有可生成的裁定图示" :image-size="70" />
     </el-card>
