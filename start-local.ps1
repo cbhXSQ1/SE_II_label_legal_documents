@@ -6,8 +6,8 @@ param(
     [string]$Db = "legal_test",
     [int]$BackendPort = 8080,
     [int]$FrontendPort = 5173,
-    [string]$DbUser = "root",
-    [string]$DbPassword = "JM350234cc"
+    [string]$DbUser = $(if ($env:LEGAL_DB_USER) { $env:LEGAL_DB_USER } else { "root" }),
+    [string]$DbPassword = $(if ($env:LEGAL_DB_PASSWORD) { $env:LEGAL_DB_PASSWORD } else { "root" })
 )
 
 $ErrorActionPreference = "Stop"

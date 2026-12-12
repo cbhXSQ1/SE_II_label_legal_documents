@@ -924,11 +924,15 @@ function loadAnnotation(ctx) {
   if (!task) return fail('任务不存在')
   if (task.status === 'DRAFT') return fail('任务尚未发布')
   const accountId = r.session.accountId
+  const identity = r.session.identity
   const annotator = isTaskAnnotator(task, accountId)
-  if (r.session.identity === 'ARBITER') {
+  const manager = identity === 'TASK_MANAGER'
+    && (!task.managerId || task.managerId === accountId || task.publisherId === accountId)
+  const admin = identity === 'ADMIN'
+  if (identity === 'ARBITER') {
     if (!isTaskArbiter(task, accountId)) return fail('只有本任务仲裁员可以查看标注')
-  } else if (!annotator) {
-    return fail('只有本任务标注员可以标注')
+  } else if (!annotator && !manager && !admin) {
+    return fail(identity === 'ANNOTATOR' ? '只有本任务标注员可以标注' : '无权查看该任务的标注数据')
   }
   const ownKey = annotationKey(r.session, taskId, documentId)
   const legacyKey = taskId + ':' + documentId
@@ -2474,6 +2478,26 @@ function diagramReview(ctx) {
   return ok(null)
 }
 
+function diagramReviews(ctx) {
+  const r = requireSession(ctx)
+  if (r.fail) return fail(r.message)
+  const { taskId, documentId } = { ...(ctx.query || {}), ...(ctx.params || {}) }
+  const task = ctx.db.tasks.find((t) => t.id === taskId)
+  if (!task) return fail('任务不存在')
+  const accountId = r.session.accountId
+  const identity = r.session.identity
+  const allowed = (identity === 'ARBITER' && isTaskArbiter(task, accountId))
+    || (identity === 'ANNOTATOR' && isTaskAnnotator(task, accountId))
+    || (identity === 'TASK_MANAGER' && (!task.managerId || task.managerId === accountId || task.publisherId === accountId))
+    || identity === 'ADMIN'
+  if (!allowed) return fail('无权查看该任务的图示审查')
+  const docId = documentId || task.documentId || ''
+  const key = taskId + ':' + docId
+  const raw = (ctx.db.diagramReviews || {})[key]
+  const records = Array.isArray(raw) ? raw : (raw ? [raw] : [])
+  return ok({ records })
+}
+
 // —— 任务级最终确认 ——
 function finalReadiness(ctx) {
   const r = requireSession(ctx)
@@ -3384,8 +3408,9 @@ function studentMaterials(ctx) {
         type: m.type,
         content: m.content || '',
         guideVersion: m.guideVersion,
-        // 与 MaterialView 一致：points 为知识点标识列表，页面再按知识点字典展示名称。
+        // 与 MaterialView 一致：points 为知识点标识列表，pointNames 返回对应知识点名称。
         points: pointIds,
+        pointNames: pointIds.map((id) => ((ctx.db.knowledgePoints || []).find((kp) => kp.id === id)?.name) || id),
         pointIds,
         fileId: m.fileId || '',
         fileName: m.fileName || info.fileName || null,
@@ -4362,6 +4387,7 @@ const routes = [
   ['get', '/adjudication/task-expert-questions', taskExpertQuestions],
   ['post', '/adjudication/expert-reply', expertReply],
   ['post', '/adjudication/diagram-review', diagramReview],
+  ['get', '/adjudication/diagram-reviews', diagramReviews],
   ['get', '/adjudication/final-readiness', finalReadiness],
   ['post', '/adjudication/unified-cut', unifiedCut],
   ['post', '/adjudication/final-confirm-task', finalConfirmTask],
@@ -4464,13 +4490,14 @@ const ROLE_MAP = {
   '/document/:id/case-info': ['TASK_MANAGER', 'TEACHER', 'ADMIN'],
   '/document/:id/delete': ['TASK_MANAGER', 'TEACHER'],
   // 标注
-  '/annotation/guide': ['ANNOTATOR', 'TASK_MANAGER', 'ARBITER'], '/annotation/confirm-guide': ['ANNOTATOR'],
-  '/annotation/load': ['ANNOTATOR', 'ARBITER'], '/annotation/draft': ['ANNOTATOR'], '/annotation/submit': ['ANNOTATOR'],
+  '/annotation/guide': ['ANNOTATOR', 'TASK_MANAGER', 'ARBITER', 'ADMIN'], '/annotation/confirm-guide': ['ANNOTATOR'],
+  '/annotation/load': ['ANNOTATOR', 'ARBITER', 'TASK_MANAGER', 'ADMIN'], '/annotation/draft': ['ANNOTATOR'], '/annotation/submit': ['ANNOTATOR'],
   // 裁定
   '/adjudication/compare': ['ARBITER'], '/adjudication/conflicts': ['ARBITER'], '/adjudication/interval-conflicts': ['ARBITER'], '/adjudication/decide': ['ARBITER'],
   '/adjudication/expert-question': ['ARBITER'], '/adjudication/expert-questions': ['EXPERT'], '/adjudication/expert-reply': ['EXPERT'],
   '/adjudication/task-expert-questions': ['ARBITER'],
-  '/adjudication/diagram-review': ['ARBITER'], '/adjudication/final': ['ARBITER', 'TASK_MANAGER', 'ANNOTATOR'], '/adjudication/final-confirm': ['ARBITER'],
+  '/adjudication/diagram-review': ['ARBITER'], '/adjudication/diagram-reviews': ['ARBITER', 'TASK_MANAGER', 'ANNOTATOR', 'ADMIN'],
+  '/adjudication/final': ['ARBITER', 'TASK_MANAGER', 'ANNOTATOR', 'ADMIN'], '/adjudication/final-confirm': ['ARBITER'],
   '/adjudication/final-readiness': ['ARBITER', 'TASK_MANAGER'], '/adjudication/unified-cut': ['ARBITER', 'TASK_MANAGER'],
   '/adjudication/final-confirm-task': ['ARBITER', 'TASK_MANAGER'],
   // 导出

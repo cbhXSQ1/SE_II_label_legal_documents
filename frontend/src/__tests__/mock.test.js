@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { resolveNotificationTarget } from '@/utils/notification'
 
 let db
 let handlers
@@ -95,5 +96,49 @@ describe('mock 鉴权与新增契约', () => {
       query: { page: 1, size: 50 }
     })
     expect(after.data.records.some((doc) => doc.id === target.id)).toBe(false)
+  })
+
+  it('任务管理者与系统管理员可只读查看图示审查所需标注与审查记录', () => {
+    const manager = { accountId: 'u8', identity: 'TASK_MANAGER', name: '钱任务' }
+    const admin = { accountId: 'u1', identity: 'ADMIN', name: '李管理' }
+    for (const session of [manager, admin]) {
+      const loaded = call('get', '/annotation/load', {
+        session,
+        params: { taskId: 'T2', documentId: 'D4' },
+        query: { taskId: 'T2', documentId: 'D4' }
+      })
+      expect(loaded.success).toBe(true)
+      expect(loaded.data.diagramId).toBeTruthy()
+
+      const reviews = call('get', '/adjudication/diagram-reviews', {
+        session,
+        query: { taskId: 'T2', documentId: 'D4' }
+      })
+      expect(reviews.success).toBe(true)
+      expect(Array.isArray(reviews.data.records)).toBe(true)
+    }
+  })
+
+  it('学生学习材料同时返回知识点名称，避免只展示原始 ID', () => {
+    const student = { accountId: 'u5', identity: 'STUDENT', name: '张三' }
+    const res = call('get', '/student/materials', { session: student })
+    expect(res.success).toBe(true)
+    expect(res.data.materials[0].points).toEqual(['kp1'])
+    expect(res.data.materials[0].pointNames).toEqual(['命题要素'])
+  })
+
+  it('通知直达映射覆盖审批与任务通知类型', () => {
+    expect(resolveNotificationTarget({ type: '审批', content: '等待审批' }, 'ADMIN')).toEqual({
+      path: '/admin/apply',
+      label: '去审批'
+    })
+    expect(resolveNotificationTarget({ type: 'APPLICATION_PENDING', content: '等待审批' }, 'TEACHING_ADMIN')).toEqual({
+      path: '/teaching-admin/apply',
+      label: '去审批'
+    })
+    expect(resolveNotificationTarget({ type: 'TASK_PUBLISHED', content: '新任务已发布' }, 'ANNOTATOR')).toEqual({
+      path: '/annotate',
+      label: '去标注'
+    })
   })
 })

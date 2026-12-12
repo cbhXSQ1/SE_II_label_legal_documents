@@ -119,8 +119,9 @@ public class StudentAppService {
         return withClassStudent(credential, context -> {
             PageResult<LearningMaterial> page = teachingRepository.findMaterials(
                     context.classId(), PUBLISHED, 1, PAGE_SIZE);
+            Map<String, String> pointNames = loadPointNames(context);
             List<MaterialView> materials = records(page).stream()
-                    .map(material -> toMaterialView(context, material))
+                    .map(material -> toMaterialView(context, material, pointNames))
                     .toList();
             return AppResult.ok(new StudentMaterialsView(materials));
         });
@@ -485,6 +486,7 @@ public class StudentAppService {
             LocalDateTime from,
             LocalDateTime to) {
         return withAnswerStudent(credential, context -> {
+            Map<String, String> pointNames = loadPointNames(context);
             List<MaterialView> materials = new ArrayList<>();
             if (context.classId() != null) {
                 PageResult<LearningMaterial> page = teachingRepository.findMaterials(
@@ -494,7 +496,7 @@ public class StudentAppService {
                             || !material.pointIds().contains(pointId))) {
                         continue;
                     }
-                    MaterialView view = toMaterialView(context, material);
+                    MaterialView view = toMaterialView(context, material, pointNames);
                     // 学习材料记录同样受时间区间筛选约束（按最后学习时间）
                     if (!withinRange(view.readAt(), from, to)) {
                         continue;
@@ -540,14 +542,6 @@ public class StudentAppService {
             }
             List<LearningStat> stats = stat == null ? List.of() : List.of(stat);
 
-            Map<String, String> pointNames = new HashMap<>();
-            if (context.classId() != null && context.teachingClass() != null) {
-                PageResult<KnowledgePoint> pointPage = teachingRepository.findKnowledgePoints(
-                        context.teachingClass().teacherId(), null, 1, PAGE_SIZE);
-                for (KnowledgePoint point : records(pointPage)) {
-                    pointNames.put(point.pointId(), point.name());
-                }
-            }
             Map<String, List<PointScoreRow>> rowsByPoint = new LinkedHashMap<>();
             for (PointScoreRow row : teachingRepository.findPointScoreRows(
                     context.user().accountId(), context.classId(), exerciseId, from, to)) {
@@ -695,20 +689,38 @@ public class StudentAppService {
         return questions;
     }
 
-    private MaterialView toMaterialView(StudentContext context, LearningMaterial material) {
+    private Map<String, String> loadPointNames(StudentContext context) {
+        Map<String, String> pointNames = new HashMap<>();
+        if (context != null && context.classId() != null && context.teachingClass() != null) {
+            PageResult<KnowledgePoint> pointPage = teachingRepository.findKnowledgePoints(
+                    context.teachingClass().teacherId(), null, 1, PAGE_SIZE);
+            for (KnowledgePoint point : records(pointPage)) {
+                pointNames.put(point.pointId(), point.name());
+            }
+        }
+        return pointNames;
+    }
+
+    private MaterialView toMaterialView(
+            StudentContext context, LearningMaterial material, Map<String, String> pointNameMap) {
         LearningRecord record = teachingRepository
                 .findLearningRecord(context.user().accountId(), material.materialId())
                 .orElse(null);
         StoredFile file = isBlank(material.fileId()) ? null
                 : fileRepository.find(material.fileId()).orElse(null);
         boolean studied = record != null;
+        List<String> pointIds = material.pointIds() == null ? List.of() : material.pointIds();
+        List<String> pointNames = pointIds.stream()
+                .map(id -> pointNameMap == null ? id : pointNameMap.getOrDefault(id, id))
+                .toList();
         return new MaterialView(
                 material.materialId(),
                 material.title(),
                 material.type(),
                 material.content(),
                 material.guideVersion(),
-                material.pointIds() == null ? List.of() : material.pointIds(),
+                pointIds,
+                pointNames,
                 material.fileId(),
                 file == null ? null : file.fileName(),
                 file == null ? null : file.format(),

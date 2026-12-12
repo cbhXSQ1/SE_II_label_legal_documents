@@ -223,8 +223,23 @@ async function loadPersistedReviews() {
   }
 }
 
+const backButtonLabel = computed(() => {
+  if (isArbiter.value) return '返回待审查列表'
+  if (auth.identity === 'TASK_MANAGER') return '返回任务列表'
+  if (auth.identity === 'ANNOTATOR') return '返回标注任务'
+  return '返回工作台'
+})
+
 function goPicker() {
-  router.push({ path: '/arbiter/review' })
+  if (isArbiter.value) {
+    router.push({ path: '/arbiter/review' })
+  } else if (auth.identity === 'TASK_MANAGER') {
+    router.push({ path: '/task/list' })
+  } else if (auth.identity === 'ANNOTATOR') {
+    router.push({ path: '/annotate' })
+  } else {
+    router.push({ path: '/' })
+  }
 }
 
 async function load() {
@@ -421,7 +436,7 @@ watch([taskId, documentId], load)
   <el-card v-else-if="loadError" shadow="never">
     <el-result icon="warning" title="无法打开图示审查" :sub-title="loadError">
       <template #extra>
-        <el-button type="primary" @click="goPicker">返回任务列表</el-button>
+        <el-button type="primary" @click="goPicker">{{ backButtonLabel }}</el-button>
       </template>
     </el-result>
   </el-card>

@@ -3,17 +3,21 @@ import { ref, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { notificationApi } from '@/api'
+import { useAuthStore } from '@/store/auth'
 import {
+  NOTIFICATION_LINK_PATTERN,
   normalizeNotificationPage,
   notificationTypeMeta,
+  resolveNotificationTarget,
   fetchUnreadCount,
   markAllNotificationsRead
 } from '@/utils/notification'
 
 const PAGE_SIZE = 10
 const router = useRouter()
+const auth = useAuthStore()
 // 后端通知表没有深链列，专家回复会在文案末尾附带一条可定位的裁定页链接。
-const LINK_PATTERN = /定位：(\/[^\s]+)/
+const LINK_PATTERN = NOTIFICATION_LINK_PATTERN
 
 const filter = ref('all') // all | unread
 const page = ref(1)
@@ -41,14 +45,10 @@ function openNotificationLink(content) {
   if (link) router.push(link)
 }
 
-// 旧版通知没有“定位：”链接时，按类型给一个最相关的入口。
-const TYPE_FALLBACK = {
-  EXPERT_REPLY: { path: '/arbiter/decide', label: '去裁定' },
-  TEACHER_FEEDBACK: { path: '/student/records', label: '查看反馈' },
-  AUTO_COMPARE_FAILED: { path: '/teacher/feedback', label: '去批改' }
-}
+// 旧版通知没有“定位：”链接时，按类型与当前身份给一个最相关的入口。
 function notificationFallback(item) {
-  return TYPE_FALLBACK[item?.type] || null
+  const target = resolveNotificationTarget(item, auth.identity)
+  return target && !target.inline ? target : null
 }
 async function openFallback(item) {
   const fallback = notificationFallback(item)

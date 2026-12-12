@@ -282,13 +282,25 @@ public class AnnotationAppService {
                     if (current.type() != RoundType.CUTTING && snapshot.diagramEmpty()) {
                         return AppResult.fail("图示内容为空，请重新生成");
                     }
+                    boolean cuttingRequired = task.workflow() == null
+                            || task.workflow().cuttingRequired();
                     if (current.type() == RoundType.STRUCTURED) {
                         // 重开后的结构化轮沿用上一轮统一切分（FR-TASK-10：重开标注轮不影响统一切分）。
                         CutVersion unified = findSeedCut(task, current, command.documentId());
-                        if (unified == null || unified.cutPoints() == null || unified.cutPoints().isEmpty()) {
-                            return AppResult.fail("统一切分尚未生成，请等待仲裁完成");
-                        }
-                        if (!unified.cutPoints().equals(snapshot.cutPoints())) {
+                        if (cuttingRequired) {
+                            boolean hasUnifiedSegments = unified != null
+                                    && unified.cutPoints() != null
+                                    && (!unified.cutPoints().isEmpty()
+                                    || (unified.paragraphIds() != null
+                                    && !unified.paragraphIds().isEmpty()));
+                            if (!hasUnifiedSegments) {
+                                return AppResult.fail("统一切分尚未生成，请等待仲裁完成");
+                            }
+                            if (!unified.cutPoints().equals(snapshot.cutPoints())) {
+                                return AppResult.fail("标注必须使用统一切分，不能修改切分");
+                            }
+                        } else if (unified != null && unified.cutPoints() != null
+                                && !unified.cutPoints().equals(snapshot.cutPoints())) {
                             return AppResult.fail("标注必须使用统一切分，不能修改切分");
                         }
                     }
@@ -437,14 +449,78 @@ public class AnnotationAppService {
             return null;
         }
         CutVersion cut = findSeedCut(task, current, documentId);
-        if (cut == null) {
-            return null;
+        if (cut != null) {
+            List<Map<String, Object>> segments = segmentsFromCut(cut, documentId);
+            if (!segments.isEmpty()) {
+                return new AnnotationContent(List.of(), segments, List.of(), List.of());
+            }
         }
-        List<Map<String, Object>> segments = segmentsFromCut(cut, documentId);
-        if (segments.isEmpty()) {
-            return null;
+        if (task.workflow() != null && !task.workflow().cuttingRequired()) {
+            List<Map<String, Object>> direct = defaultStructuredSegments(documentText(documentId));
+            if (!direct.isEmpty()) {
+                return new AnnotationContent(List.of(), direct, List.of(), List.of());
+            }
         }
-        return new AnnotationContent(List.of(), segments, List.of(), List.of());
+        return null;
+    }
+
+    /**
+     * 免切分流程（DIRECT_STRUCTURED）没有切分轮与仲裁统一切分时，按句末标点或换行合成确定性初始段落。
+     */
+    private static List<Map<String, Object>> defaultStructuredSegments(String rawText) {
+        if (isBlank(rawText)) {
+            return List.of();
+        }
+        String text = rawText.replace("\r\n", "\n").replace('\r', '\n');
+        Set<Character> sentenceEnds = Set.of('。', '！', '？', '；', '!', '?', ';', '…');
+        Set<Character> closers = Set.of('”', '’', '」', '』', '）', ')', '】', '》', '"', '\'');
+        List<Map<String, Object>> segments = new ArrayList<>();
+        int segStart = 0;
+        for (int i = 0; i < text.length(); i++) {
+            char ch = text.charAt(i);
+            if (ch == '\n') {
+                appendSeedSegment(segments, text, segStart, i);
+                segStart = i + 1;
+                continue;
+            }
+            if (!sentenceEnds.contains(ch)) {
+                continue;
+            }
+            while (i + 1 < text.length() && sentenceEnds.contains(text.charAt(i + 1))) {
+                i++;
+            }
+            while (i + 1 < text.length() && closers.contains(text.charAt(i + 1))) {
+                i++;
+            }
+            appendSeedSegment(segments, text, segStart, i + 1);
+            segStart = i + 1;
+        }
+        if (segStart < text.length()) {
+            appendSeedSegment(segments, text, segStart, text.length());
+        }
+        return segments;
+    }
+
+    private static void appendSeedSegment(
+            List<Map<String, Object>> target, String source, int from, int to) {
+        int start = from;
+        int end = to;
+        while (start < end && Character.isWhitespace(source.charAt(start))) {
+            start++;
+        }
+        while (end > start && Character.isWhitespace(source.charAt(end - 1))) {
+            end--;
+        }
+        if (end <= start) {
+            return;
+        }
+        String id = "P" + (target.size() + 1);
+        target.add(Map.of(
+                "id", id,
+                "text", source.substring(start, end),
+                "start", start,
+                "end", end,
+                "type", ""));
     }
 
     private CutVersion findSeedCut(AnnotationTask task, TaskRound current, String documentId) {
@@ -546,11 +622,11 @@ public class AnnotationAppService {
             problems.add("存在空段落：" + String.join(",", blankSegments));
             return problems;
         }
+        if (content.segments().isEmpty()) {
+            problems.add(round.type() == RoundType.CUTTING ? "尚未切分" : "尚未生成标注段落");
+            return problems;
+        }
         if (round.type() == RoundType.CUTTING) {
-            if (content.segments().isEmpty()) {
-                problems.add("尚未切分");
-                return problems;
-            }
             List<Integer> uncut = segmentationRule.findUncut(cutPoints(content), textOf(content));
             if (uncut != null && !uncut.isEmpty()) {
                 problems.add("存在未切分位置");

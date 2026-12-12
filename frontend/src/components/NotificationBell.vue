@@ -3,9 +3,12 @@ import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { notificationApi } from '@/api'
+import { useAuthStore } from '@/store/auth'
 import {
+  NOTIFICATION_LINK_PATTERN,
   normalizeNotificationPage,
   notificationTypeMeta,
+  resolveNotificationTarget,
   fetchUnreadCount,
   markAllNotificationsRead
 } from '@/utils/notification'
@@ -21,14 +24,13 @@ const countLoading = ref(false)
 const markingAll = ref(false)
 const loadFailed = ref(false)
 const router = useRouter()
-const LINK_PATTERN = /定位：(\/[^\s]+)/
-const TYPE_FALLBACK = {
-  EXPERT_REPLY: '/arbiter/decide',
-  TEACHER_FEEDBACK: '/student/records',
-  AUTO_COMPARE_FAILED: '/teacher/feedback'
-}
+const auth = useAuthStore()
 
 let timer = null
+
+function hasTarget(item) {
+  return !!resolveNotificationTarget(item, auth.identity)
+}
 
 const hasUnread = computed(() => unreadCount.value > 0)
 
@@ -83,22 +85,16 @@ async function onMarkOne(item) {
 }
 
 function notificationText(content) {
-  return String(content || '').replace(LINK_PATTERN, '').trim()
+  return String(content || '').replace(NOTIFICATION_LINK_PATTERN, '').trim()
 }
 
-// 专家回复优先跳到冲突定位；其余类型退回到最相关的页面。
+// 专家回复优先跳到冲突定位；其余类型退回到当前身份最相关的页面。
 async function onOpen(item) {
   await onMarkOne(item)
-  const matched = LINK_PATTERN.exec(String(item?.content || ''))
-  if (matched) {
+  const target = resolveNotificationTarget(item, auth.identity)
+  if (target?.path) {
     visible.value = false
-    router.push(matched[1])
-    return
-  }
-  const fallback = TYPE_FALLBACK[item?.type]
-  if (fallback) {
-    visible.value = false
-    router.push(fallback)
+    router.push(target.path)
   }
 }
 
@@ -177,7 +173,7 @@ onBeforeUnmount(() => {
           v-for="item in items"
           :key="item.id"
           class="noti-item"
-          :class="{ unread: !item.read }"
+          :class="{ unread: !item.read, clickable: !item.read || hasTarget(item) }"
           role="button"
           tabindex="0"
           @click="onOpen(item)"
@@ -218,8 +214,8 @@ onBeforeUnmount(() => {
 .noti-count { margin-left: 8px; font-weight: 400; font-size: 12px; color: var(--faint); }
 .noti-body { max-height: 360px; overflow-y: auto; margin: 0 -4px; padding: 4px; }
 .noti-item { padding: 9px 10px; border-radius: 8px; cursor: default; transition: background var(--dur) ease, transform var(--dur) var(--ease-out); }
-.noti-item.unread { cursor: pointer; }
-.noti-item.unread:hover { background: #f7f3ec; transform: translateX(2px); }
+.noti-item.clickable { cursor: pointer; }
+.noti-item.clickable:hover { background: #f7f3ec; transform: translateX(2px); }
 .noti-item + .noti-item { border-top: 1px solid #f2eee6; }
 .noti-content { font-size: 13px; line-height: 1.55; color: var(--ink-2); word-break: break-word; white-space: pre-wrap; }
 .noti-item.unread .noti-content { font-weight: 600; }

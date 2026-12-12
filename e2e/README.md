@@ -23,7 +23,8 @@
 ### 1. 建干净库
 
 ```powershell
-cd E:\course_study\软工II\label_legal_document
+# 在项目根目录执行（通过环境变量或 -DbPassword 传入本机 MySQL 密码）
+$env:LEGAL_DB_PASSWORD='<你的本机MySQL密码>'
 powershell -ExecutionPolicy Bypass -File .\e2e\setup-clean-db.ps1
 ```
 
@@ -35,7 +36,7 @@ powershell -ExecutionPolicy Bypass -File .\e2e\setup-clean-db.ps1
 $env:SERVER_PORT='18082'
 $env:LEGAL_JDBC_URL='jdbc:mysql://127.0.0.1:3306/legal_e2e?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&useSSL=false'
 $env:LEGAL_DB_USER='root'
-$env:LEGAL_DB_PASSWORD='JM350234cc'
+$env:LEGAL_DB_PASSWORD='<你的本机MySQL密码>'
 java -jar backend\legal-app\target\legal-app-0.1.0-SNAPSHOT.jar
 ```
 

@@ -411,6 +411,16 @@ async function load() {
       || asArray(content.pieces).map((p) => textValue(p?.text)).join('')
     pieces.value = normalizeTextRows(content.pieces, sourceText, 's')
     segments.value = normalizeTextRows(content.segments, sourceText, 'P')
+    // 免切分流程（DIRECT_STRUCTURED）不展示切分页：若后端/Mock 未预置段落，按句自动生成初始段落
+    if (!normalizeWorkflow(taskRes?.workflow).cuttingRequired && segments.value.length === 0 && sourceText.trim()) {
+      const parts = splitSentences(sourceText)
+      if (parts.length > 0) {
+        segments.value = parts.map((text, index) => ({ id: 'P' + (index + 1), text, type: '' }))
+        if (pieces.value.length === 0) {
+          pieces.value = parts.map((text, index) => ({ id: 's' + (index + 1), text }))
+        }
+      }
+    }
     relations.value = asArray(content.relations)
     diagram.value = normalizeDiagramList(content.diagram)
     origDiagram.value = JSON.parse(JSON.stringify(diagram.value))
@@ -1090,7 +1100,7 @@ async function onConfirmGuide() {
 
           <!-- 要素 -->
           <el-tab-pane v-if="effectiveRound === 'STRUCTURED'" label="要素" name="elements">
-            <div class="tab-tip">{{ effectiveRound === 'STRUCTURED' ? '统一切分已由仲裁固定，本页只标注要素、关系与图示；如需重新切分，请联系任务管理者重开切分轮。' : '' }}先标非命题要素或「命题」，标为命题的段落再选择命题类型与子类型。</div>
+            <div class="tab-tip">{{ cuttingRequired ? '统一切分已由仲裁固定，本页只标注要素、关系与图示；如需重新切分，请联系任务管理者重开切分轮。' : '免切分流程已按句生成段落，本页直接标注要素、关系与图示。' }}先标非命题要素或「命题」，标为命题的段落再选择命题类型与子类型。</div>
             <div class="seg-list scroll" style="max-height: 62vh;">
               <div v-for="s in segments" :key="s.id" class="elem-row">
                 <div class="elem-main">

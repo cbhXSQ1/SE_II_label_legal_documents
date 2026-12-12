@@ -1,6 +1,6 @@
 <script setup>
 import { ref, reactive, onMounted } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { documentApi, fileApi } from '@/api'
 import { useLoadState } from '@/composables/useLoadState'
 import LoadError from '@/components/LoadError.vue'
@@ -23,6 +23,7 @@ const uploadForm = reactive({ title: '', caseNo: '', type: '原始判决书' })
 const uploadFileList = ref([])
 const uploadFile = ref(null)
 const uploading = ref(false)
+const removingId = ref('')
 
 // 加载失败时保留旧列表并置页面内错误/警告，不把失败当“暂无文书”
 function load() {
@@ -81,6 +82,26 @@ async function onUpload() {
     await load()
   } catch (e) { /* 拦截器已提示 */ } finally { uploading.value = false }
 }
+async function onRemoveDocument(row) {
+  if (removingId.value) return
+  try {
+    await ElMessageBox.confirm(
+      row.taskId
+        ? `文书「${row.title}」已被引用，删除后将保留历史记录并从列表隐藏。确认继续？`
+        : `确认删除文书「${row.title}」？删除后不可恢复。`,
+      '删除文书',
+      { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' }
+    )
+  } catch (e) { return }
+  removingId.value = row.id
+  try {
+    await documentApi.remove(row.id, { reason: '教师删除文书' })
+    ElMessage.success('文书已删除')
+    await load()
+  } catch (e) { /* 拦截器已提示 */ } finally {
+    removingId.value = ''
+  }
+}
 onMounted(load)
 </script>
 
@@ -94,8 +115,8 @@ onMounted(load)
       type="info"
       :closable="false"
       show-icon
-      title="本页只用于文书存档与引用"
-      description="这里的文书供新建标注任务时引用，不会直接进入批注流程；任务分发、标注与裁定请到“任务管理”操作。"
+      title="本页只用于文书存档与教学题目引用"
+      description="这里的文书供新建教学题目与练习时引用，不会直接进入学生练习列表；出题与发布练习请到“练习题目”操作。"
     />
     <LoadError
       v-if="loadError"
@@ -115,15 +136,9 @@ onMounted(load)
       <el-table-column prop="title" label="文书标题" min-width="220" />
       <el-table-column prop="caseNo" label="案号 / 名称" min-width="160" />
       <el-table-column prop="type" label="文书类型" width="120" />
-      <el-table-column label="操作" width="170">
-        <template #default>
-          <!-- 后端尚未提供文书删除/作废接口：先禁用并说明，避免给出无效入口 -->
-          <el-tooltip content="后端暂未提供文书删除/作废接口，暂不支持" placement="top">
-            <span class="disabled-action"><el-button link type="danger" disabled>删除</el-button></span>
-          </el-tooltip>
-          <el-tooltip content="后端暂未提供文书删除/作废接口，暂不支持" placement="top">
-            <span class="disabled-action"><el-button link type="warning" disabled>作废</el-button></span>
-          </el-tooltip>
+      <el-table-column label="操作" width="120">
+        <template #default="{ row }">
+          <el-button link type="danger" :loading="removingId === row.id" @click="onRemoveDocument(row)">删除</el-button>
         </template>
       </el-table-column>
     </el-table>
