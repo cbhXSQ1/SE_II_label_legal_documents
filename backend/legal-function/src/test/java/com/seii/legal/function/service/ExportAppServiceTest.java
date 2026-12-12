@@ -885,6 +885,11 @@ class ExportAppServiceTest {
         }
 
         @Override
+        public Optional<Diagram> findAuthoritativeDiagram(String roundId) {
+            return Optional.empty();
+        }
+
+        @Override
         public Optional<String> findElementVersionByRelationVersion(String relationVersionId) {
             return Optional.empty();
         }

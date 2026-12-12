@@ -35,7 +35,8 @@ public final class FinalAnnotationComposer {
     }
 
     public record Result(AnnotationVersionChainBuilder.Snapshot snapshot,
-                         String baseAnnotatorId, String relationAnnotatorId) {
+                         String baseAnnotatorId, String relationAnnotatorId,
+                         List<Map<String, Object>> diagram) {
     }
 
     public Result compose(
@@ -101,7 +102,8 @@ public final class FinalAnnotationComposer {
         return new Result(
                 AnnotationVersionChainBuilder.build(composed, adapter),
                 baseAnnotatorId,
-                relationAnnotatorId);
+                relationAnnotatorId,
+                diagram);
     }
 
     private Map<String, Object> elementDecisionLabel(

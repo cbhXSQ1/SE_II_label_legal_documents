@@ -12,6 +12,22 @@ public record Diagram(
         int version,
         String reviewStatus,
         String createdBy,
-        LocalDateTime createdAt
+        LocalDateTime createdAt,
+        String roundId,
+        String authorRole,
+        boolean authoritative
 ) {
+    public Diagram(
+            String diagramId,
+            String relationVersionId,
+            List<String> nodes,
+            List<String> edges,
+            String layout,
+            int version,
+            String reviewStatus,
+            String createdBy,
+            LocalDateTime createdAt) {
+        this(diagramId, relationVersionId, nodes, edges, layout, version, reviewStatus,
+                createdBy, createdAt, null, "ANNOTATOR", false);
+    }
 }

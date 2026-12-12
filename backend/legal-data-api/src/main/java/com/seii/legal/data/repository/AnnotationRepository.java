@@ -48,6 +48,9 @@ public interface AnnotationRepository {
     /** 指定轮次内的持久化图示；用于校验审查目标图示的归属，跨轮次/跨文书返回空。 */
     Optional<Diagram> findDiagramInRound(String diagramId, String roundId);
 
+    /** 本轮仲裁员/专家最后提交的权威图示。 */
+    Optional<Diagram> findAuthoritativeDiagram(String roundId);
+
     /** 关系版本所属的要素版本，用于从图示反查版本链。 */
     Optional<String> findElementVersionByRelationVersion(String relationVersionId);
 

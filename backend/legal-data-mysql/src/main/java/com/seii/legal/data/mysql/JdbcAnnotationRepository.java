@@ -54,7 +54,8 @@ public class JdbcAnnotationRepository implements AnnotationRepository {
             JsonLists.decode(rs.getString("nodes"), JsonLists.STRINGS),
             JsonLists.decode(rs.getString("edges"), JsonLists.STRINGS), rs.getString("layout"),
             rs.getInt("version"), rs.getString("review_status"), rs.getString("created_by"),
-            rs.getObject("created_at", LocalDateTime.class));
+            rs.getObject("created_at", LocalDateTime.class), rs.getString("round_id"),
+            rs.getString("author_role"), rs.getBoolean("authoritative"));
 
     private static final RowMapper<Draft> DRAFT = (rs, index) -> new Draft(
             rs.getString("task_id"), rs.getString("document_id"), rs.getString("annotator_id"),
@@ -305,25 +306,32 @@ public class JdbcAnnotationRepository implements AnnotationRepository {
     public String saveDiagram(Diagram diagram) {
         String id = JdbcRows.id(diagram.diagramId());
         jdbc.update("""
-            INSERT INTO annotation_diagram (diagram_id, relation_version_id, nodes, edges, layout, version, review_status, created_by, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO annotation_diagram (diagram_id, relation_version_id, round_id, nodes, edges, layout,
+                                             version, review_status, created_by, author_role, authoritative, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON DUPLICATE KEY UPDATE relation_version_id = VALUES(relation_version_id),
+                                    round_id = VALUES(round_id),
                                     nodes = VALUES(nodes),
                                     edges = VALUES(edges),
                                     layout = VALUES(layout),
                                     version = VALUES(version),
                                     review_status = VALUES(review_status),
                                     created_by = VALUES(created_by),
+                                    author_role = VALUES(author_role),
+                                    authoritative = VALUES(authoritative),
                                     created_at = VALUES(created_at)
             """,
                 id,
                 diagram.relationVersionId(),
+                diagram.roundId(),
                 JsonLists.encode(diagram.nodes()),
                 JsonLists.encode(diagram.edges()),
                 diagram.layout(),
                 diagram.version(),
                 diagram.reviewStatus(),
                 diagram.createdBy(),
+                diagram.authorRole(),
+                diagram.authoritative(),
                 diagram.createdAt());
         return id;
     }
@@ -359,6 +367,15 @@ public class JdbcAnnotationRepository implements AnnotationRepository {
                 JOIN cut_version cv ON cv.version_id = ev.cut_version_id
                 WHERE d.diagram_id = ? AND cv.round_id = ?
                 """, DIAGRAM, diagramId, roundId).stream().findFirst();
+    }
+
+    @Override
+    public Optional<Diagram> findAuthoritativeDiagram(String roundId) {
+        return jdbc.query("""
+                SELECT * FROM annotation_diagram
+                WHERE round_id=? AND authoritative=1
+                ORDER BY version DESC, created_at DESC, diagram_id DESC LIMIT 1
+                """, DIAGRAM, roundId).stream().findFirst();
     }
 
     @Override

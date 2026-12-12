@@ -92,7 +92,7 @@
 
 | 编号 | 原问题 | 重构结果 |
 |---|---|---|
-| GAP-01 | 裁定结果只按“整位标注员版本链 + 切分合并”落地，混合采纳会丢值 | 新增结构化裁定字段（`conflict_kind/target_start/target_end/selected_annotator_id/selected_payload`）与 `FinalAnnotationComposer`：统一切分做骨架，要素按裁定逐段选择标注员结果，关系按关系裁定选中的标注员整体采用；图示由 `DiagramComposer` 从最终要素/关系生成，不再复制标注员图示。关系阶段的混合逐条采纳仍需继续细化 |
+| GAP-01 | 裁定结果只按“整位标注员版本链 + 切分合并”落地，混合采纳会丢值 | 新增结构化裁定字段（`conflict_kind/target_start/target_end/selected_annotator_id/selected_payload`）与 `FinalAnnotationComposer`：统一切分做骨架，要素按裁定逐段选择标注员结果，关系按关系裁定选中的标注员整体采用。图示改为分角色提交：标注员提交参考图示，仲裁员按已裁定要素/关系实时生成并提交裁定图示，专家在仲裁员图示基础上提交专家图示；最终版本采用最后一份权威图示。关系阶段的混合逐条采纳仍需继续细化 |
 | GAP-02 | 逐对一致度、最大值/平均值、80% 线未实现 | `interval-conflicts` 返回 `pairAgreements/maxAgreement/averageAgreement/allPairsAboveEighty`；切分轮任意一对 >80% 时允许直接确认统一切分，否则逐条裁定；裁定页展示逐对一致度 |
 | GAP-03 | `d1..d4` 与 `i-start-end` 两套冲突编号导致统计矛盾 | 裁定、就绪、进度统一使用区间/关系冲突键；新增 `ConflictStatsProvider`，任务进度不再用旧的“内容不同轮次数”估算；系统未上线，不保留旧 `d*` 兼容层 |
 | GAP-04 | 增员/减员、单标注员降级确认记录、审批历史、指南标签数统计 | 仍未补齐，保留待办 |

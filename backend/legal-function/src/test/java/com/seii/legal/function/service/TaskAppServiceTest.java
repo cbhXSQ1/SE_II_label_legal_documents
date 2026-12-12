@@ -1512,6 +1512,11 @@ class TaskAppServiceTest {
         }
 
         @Override
+        public Optional<Diagram> findAuthoritativeDiagram(String roundId) {
+            return Optional.empty();
+        }
+
+        @Override
         public Optional<String> findElementVersionByRelationVersion(String relationVersionId) {
             throw new UnsupportedOperationException();
         }

@@ -61,6 +61,7 @@ import com.seii.legal.function.dto.adjudication.IntervalConflict;
 import com.seii.legal.function.dto.adjudication.IntervalConflictList;
 import com.seii.legal.function.dto.adjudication.IntervalConflictQuery;
 import com.seii.legal.function.dto.adjudication.PairAgreement;
+import com.seii.legal.function.dto.adjudication.ResolvedDiagramView;
 import com.seii.legal.function.event.DomainNotificationEvent;
 import com.seii.legal.function.dto.adjudication.IntervalValue;
 import com.seii.legal.function.dto.adjudication.SegmentView;
@@ -479,6 +480,88 @@ public class AdjudicationAppService implements ConflictStatsProvider {
         return pairs;
     }
 
+    @Transactional(readOnly = true)
+    public AppResult<ResolvedDiagramView> resolvedDiagram(
+            String credential, String taskId, String documentId, RoundType roundType) {
+        AuthAttempt auth = authenticate(credential, IdentityType.ARBITER, ARBITER_FORBIDDEN);
+        if (auth.error() != null) {
+            return AppResult.fail(auth.error());
+        }
+        TaskAccess access = arbiterTask(taskId, auth.actor().user().accountId());
+        if (access.error() != null) {
+            return AppResult.fail(access.error());
+        }
+        TaskRound round = currentRound(access.task(), documentId, roundType);
+        if (round == null) {
+            return AppResult.fail("当前轮次不存在");
+        }
+        CutVersion cut = unifiedCutFor(access.task(), round, documentId);
+        if (cut == null) {
+            return AppResult.fail("统一切分尚未生成");
+        }
+        List<Submission> submissions = validSubmissions(
+                annotationRepository.findSubmissionsByRound(round.roundId(), null));
+        Map<String, AdjudicationRecord> decisions = decisionsOf(round.roundId());
+        FinalAnnotationComposer.Result composed = finalAnnotationComposer.compose(
+                cut, documentText(documentId), submissions, new ArrayList<>(decisions.values()));
+        if (composed == null) {
+            return AppResult.fail("暂无可用于生成图示的提交");
+        }
+        Set<String> conflicts;
+        try {
+            conflicts = currentConflictIds(round, documentId);
+        } catch (RuntimeException ignored) {
+            conflicts = Set.of();
+        }
+        int decided = 0;
+        for (String conflictId : conflicts) {
+            if (effectiveDecision(decisions.get(conflictId))) {
+                decided++;
+            }
+        }
+        List<Map<String, Object>> segments = composed.snapshot().elements().stream()
+                .map(element -> {
+                    Map<String, Object> row = new LinkedHashMap<>();
+                    row.put("id", element.elementId());
+                    row.put("text", element.content());
+                    row.put("type", element.typeCode());
+                    return row;
+                })
+                .toList();
+        return AppResult.ok(new ResolvedDiagramView(
+                round.roundId(), composed.baseAnnotatorId(), composed.relationAnnotatorId(),
+                composed.snapshot().elements().size(), composed.snapshot().relations().size(),
+                decided, Math.max(0, conflicts.size() - decided), composed.diagram(), segments));
+    }
+
+    private void persistArbiterDiagram(
+            AnnotationTask task, String documentId, TaskRound round, String authorId,
+            LocalDateTime now) {
+        if (task == null || round == null) {
+            return;
+        }
+        CutVersion cut = unifiedCutFor(task, round, documentId);
+        if (cut == null) {
+            return;
+        }
+        List<Submission> submissions = validSubmissions(
+                annotationRepository.findSubmissionsByRound(round.roundId(), null));
+        FinalAnnotationComposer.Result composed = finalAnnotationComposer.compose(
+                cut, documentText(documentId), submissions,
+                new ArrayList<>(decisionsOf(round.roundId()).values()));
+        if (composed == null || composed.snapshot().diagram() == null) {
+            return;
+        }
+        String elementVersionId = annotationRepository.saveElements(
+                cut.versionId(), composed.snapshot().elements());
+        String relationVersionId = annotationRepository.saveRelations(
+                elementVersionId, composed.snapshot().relations());
+        annotationRepository.saveDiagram(new Diagram(
+                null, relationVersionId, composed.snapshot().diagram().nodes(),
+                composed.snapshot().diagram().edges(), composed.snapshot().diagram().layout(),
+                1, null, authorId, now, round.roundId(), "ARBITER", true));
+    }
+
     @Transactional
     public AppResult<Void> decide(String credential, DecideCommand command) {
         AuthAttempt auth = authenticate(credential, IdentityType.ARBITER, ARBITER_FORBIDDEN);
@@ -609,6 +692,9 @@ public class AdjudicationAppService implements ConflictStatsProvider {
             return new AppResult<>(true, "该冲突已有待回复的专家问题",
                     new ExpertQuestionCreated(pending.questionId()), List.of("查看待回复问题"));
         }
+        // 交给专家前保存仲裁员当前图示，专家看到/接手的是这份权威图示。
+        persistArbiterDiagram(task, documentId, round, auth.actor().user().accountId(),
+                LocalDateTime.now());
         ExpertQuestion question = expertQuestionDraftFactory.build(task, documentId, round, command);
         String questionId;
         try {
@@ -748,6 +834,7 @@ public class AdjudicationAppService implements ConflictStatsProvider {
         } catch (DataConflictException conflict) {
             return AppResult.fail(conflict.getMessage());
         }
+        saveExpertDiagram(question, command, auth.actor().user().accountId());
         notifyExpertReply(question, reply, replyId);
         return AppResult.ok(replyId, List.of("查看待回复问题"));
     }
@@ -757,6 +844,25 @@ public class AdjudicationAppService implements ConflictStatsProvider {
      * 通知表暂不支持深链字段，因此把任务名、文书标题、区间与冲突编号写进文案，
      * 并附一条裁定页定位串，供通知界面解析成“去处理”入口。
      */
+    private void saveExpertDiagram(ExpertQuestion question, ExpertReplyCommand command, String expertId) {
+        if (question == null || command == null || command.diagram() == null
+                || command.diagram().isEmpty()) {
+            return;
+        }
+        Diagram base = annotationRepository.findAuthoritativeDiagram(question.roundId()).orElse(null);
+        if (base == null || base.relationVersionId() == null) {
+            return;
+        }
+        AnnotationVersionChainBuilder.DiagramTemplate template =
+                AnnotationVersionChainBuilder.diagramOf(
+                        new AnnotationContent(List.of(), List.of(), List.of(), command.diagram()),
+                        payloadAdapter);
+        annotationRepository.saveDiagram(new Diagram(
+                null, base.relationVersionId(), template.nodes(), template.edges(),
+                template.layout(), 1, null, expertId, LocalDateTime.now(),
+                question.roundId(), "EXPERT", true));
+    }
+
     private void notifyExpertReply(ExpertQuestion question, ExpertReply reply, String replyId) {
         if (notificationService == null || question == null) {
             return;
@@ -1899,6 +2005,23 @@ public class AdjudicationAppService implements ConflictStatsProvider {
             AnnotationTask task, String documentId, TaskRound round, CutVersion unifiedCut,
             String confirmerId, LocalDateTime now) {
         if (round != null && unifiedCut != null) {
+            // 专家提交过图示时，最终版本采用专家图示；否则由仲裁员当前裁定结果生成并保存。
+            Diagram authoritative = annotationRepository.findAuthoritativeDiagram(round.roundId())
+                    .orElse(null);
+            if (authoritative != null && "EXPERT".equalsIgnoreCase(authoritative.authorRole())
+                    && authoritative.relationVersionId() != null) {
+                String elementVersionId = annotationRepository
+                        .findElementVersionByRelationVersion(authoritative.relationVersionId())
+                        .orElse(null);
+                if (elementVersionId != null) {
+                    adjudicationRepository.saveFinalVersion(new FinalVersion(
+                            null, task.taskId(), documentId, round.roundId(), VersionType.FINAL,
+                            unifiedCut.versionId(), elementVersionId,
+                            authoritative.relationVersionId(), authoritative.diagramId(),
+                            task.guideVersion(), confirmerId, now, "CONFIRMED"));
+                    return;
+                }
+            }
             List<Submission> submissions = validSubmissions(
                     annotationRepository.findSubmissionsByRound(round.roundId(), null));
             FinalAnnotationComposer.Result composed = finalAnnotationComposer.compose(
@@ -1914,7 +2037,7 @@ public class AdjudicationAppService implements ConflictStatsProvider {
                         : annotationRepository.saveDiagram(new Diagram(
                                 null, relationVersionId, snapshot.diagram().nodes(),
                                 snapshot.diagram().edges(), snapshot.diagram().layout(), 1,
-                                null, confirmerId, now));
+                                null, confirmerId, now, round.roundId(), "ARBITER", true));
                 adjudicationRepository.saveFinalVersion(new FinalVersion(
                         null, task.taskId(), documentId, round.roundId(), VersionType.FINAL,
                         unifiedCut.versionId(), elementVersionId, relationVersionId, diagramId,

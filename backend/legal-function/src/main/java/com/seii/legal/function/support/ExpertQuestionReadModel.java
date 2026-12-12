@@ -5,6 +5,7 @@ import com.seii.legal.common.enums.QuestionStatus;
 import com.seii.legal.data.entity.ExpertQuestion;
 import com.seii.legal.data.entity.ExpertReply;
 import com.seii.legal.data.repository.AdjudicationRepository;
+import com.seii.legal.data.repository.AnnotationRepository;
 import com.seii.legal.data.repository.DocumentRepository;
 import com.seii.legal.data.repository.TaskRepository;
 import com.seii.legal.function.dto.adjudication.ExpertQuestionView;
@@ -29,14 +30,17 @@ public class ExpertQuestionReadModel {
     private final AdjudicationRepository adjudicationRepository;
     private final TaskRepository taskRepository;
     private final DocumentRepository documentRepository;
+    private final AnnotationRepository annotationRepository;
 
     public ExpertQuestionReadModel(
             AdjudicationRepository adjudicationRepository,
             TaskRepository taskRepository,
-            DocumentRepository documentRepository) {
+            DocumentRepository documentRepository,
+            AnnotationRepository annotationRepository) {
         this.adjudicationRepository = adjudicationRepository;
         this.taskRepository = taskRepository;
         this.documentRepository = documentRepository;
+        this.annotationRepository = annotationRepository;
     }
 
     public ExpertQuestionView toView(ExpertQuestion question) {
@@ -72,7 +76,8 @@ public class ExpertQuestionReadModel {
                 range == null ? null : range[0],
                 range == null ? null : range[1],
                 conflictText,
-                statusLabel(question.status()));
+                statusLabel(question.status()),
+                diagramJson(question));
     }
 
     /** 每个冲突只保留最新一条问题（按 askedAt，其次 questionId），用于冲突表与裁定弹窗。 */
@@ -139,6 +144,15 @@ public class ExpertQuestionReadModel {
         } catch (NumberFormatException ignored) {
             return null;
         }
+    }
+
+    private String diagramJson(ExpertQuestion question) {
+        if (question == null || question.roundId() == null || annotationRepository == null) {
+            return null;
+        }
+        return annotationRepository.findAuthoritativeDiagram(question.roundId())
+                .map(diagram -> diagram.layout())
+                .orElse(null);
     }
 
     private String taskName(ExpertQuestion question) {

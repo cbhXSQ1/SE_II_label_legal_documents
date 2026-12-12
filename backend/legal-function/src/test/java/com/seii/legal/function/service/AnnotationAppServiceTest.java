@@ -432,22 +432,25 @@ class AnnotationAppServiceTest {
         assertNotNull(result.data().diagramId());
         assertEquals(2, annotations.savedElements.get(result.data().elementVersionId()).size());
         assertEquals(1, annotations.savedRelations.get(result.data().relationVersionId()).size());
-        // 图示节点 = 命题节点 + 关系节点，由最终要素/关系生成。
-        assertEquals(3, annotations.savedDiagrams.get(result.data().diagramId()).nodes().size());
+        // 标注员提交的图示原样保存，作为裁定员的参考结构。
+        assertEquals(2, annotations.savedDiagrams.get(result.data().diagramId()).nodes().size());
     }
 
     @Test
-    void submitStructuredRoundDerivesDiagramFromRelationsWhenLayoutIsEmpty() {
+    void submitStructuredRoundRejectsEmptyDiagramBeforePersisting() {
         useStructuredRound();
         SubmitCommand command = new SubmitCommand("t1", "d1", null, null, pieces(), segments(),
                 relationPayload(), List.of(Map.of("id", "dg-empty")), "req-1");
 
         AppResult<SubmitView> result = service.submit("cred-1", command);
 
-        assertTrue(result.success(), result.message());
-        assertNotNull(result.data().diagramId());
-        assertFalse(annotations.savedDiagrams.get(result.data().diagramId()).nodes().isEmpty());
-        assertFalse(annotations.savedDiagrams.get(result.data().diagramId()).edges().isEmpty());
+        assertFalse(result.success());
+        assertEquals("图示内容为空，请重新生成", result.message());
+        assertNull(annotations.savedSubmission);
+        assertTrue(annotations.savedCuts.isEmpty());
+        assertTrue(annotations.savedElements.isEmpty());
+        assertTrue(annotations.savedRelations.isEmpty());
+        assertTrue(annotations.savedDiagrams.isEmpty());
     }
 
     @Test
@@ -855,6 +858,11 @@ class AnnotationAppServiceTest {
         @Override
         public Optional<Diagram> findDiagramInRound(String diagramId, String roundId) {
             throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public Optional<Diagram> findAuthoritativeDiagram(String roundId) {
+            return Optional.empty();
         }
 
         @Override

@@ -12,6 +12,7 @@ import {
 import { presentTasks } from '@/utils/taskPresentation'
 import { percent, fmtDateTime } from '@/utils/format'
 import IntervalDiffTable from '@/components/IntervalDiffTable.vue'
+import ArgumentDiagram from '@/components/ArgumentDiagram.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -72,6 +73,10 @@ function emptyData() {
   }
 }
 const data = ref(emptyData())
+const resolvedDiagram = ref([])
+const resolvedSegments = ref([])
+const resolvedLoading = ref(false)
+const resolvedMeta = ref({ elementCount: 0, relationCount: 0, decidedConflicts: 0, pendingConflicts: 0 })
 
 const decideVisible = ref(false)
 const current = ref(null)
@@ -356,12 +361,45 @@ async function load() {
     }
     data.value = emptyData()
     loading.value = false
-    await Promise.all([loadConflicts(epoch), loadExpertQuestions()])
+    await Promise.all([loadConflicts(epoch), loadExpertQuestions(), loadResolvedDiagram(epoch)])
   } catch (e) {
     if (epoch !== taskEpoch) return
     invalid('任务或文书不存在，请重新选择')
   } finally {
     if (epoch === taskEpoch) loading.value = false
+  }
+}
+
+async function loadResolvedDiagram(epoch = taskEpoch) {
+  if (!hasParams.value || round.value !== 'STRUCTURED') {
+    resolvedDiagram.value = []
+    resolvedSegments.value = []
+    return
+  }
+  resolvedLoading.value = true
+  try {
+    const res = await adjudicationApi.resolvedDiagram({
+      taskId: taskId.value,
+      documentId: documentId.value,
+      round: round.value
+    }, { silent: true })
+    if (epoch !== taskEpoch) return
+    const payload = res?.diagram || res?.data?.diagram || []
+    resolvedDiagram.value = Array.isArray(payload) ? payload : []
+    resolvedSegments.value = Array.isArray(res?.segments) ? res.segments : []
+    resolvedMeta.value = {
+      elementCount: res?.elementCount ?? 0,
+      relationCount: res?.relationCount ?? 0,
+      decidedConflicts: res?.decidedConflicts ?? 0,
+      pendingConflicts: res?.pendingConflicts ?? 0
+    }
+  } catch (e) {
+    if (epoch === taskEpoch) {
+      resolvedDiagram.value = []
+      resolvedSegments.value = []
+    }
+  } finally {
+    if (epoch === taskEpoch) resolvedLoading.value = false
   }
 }
 
@@ -733,6 +771,26 @@ watch([taskId, documentId], load)
       </div>
     </el-card>
 
+    <el-card shadow="never" v-loading="resolvedLoading" class="mb">
+      <template #header>
+        <div class="head">
+          <span class="title">裁定图示（按已裁定要素 / 关系实时生成）</span>
+          <span class="table-hint">
+            要素 {{ resolvedMeta.elementCount }} · 关系 {{ resolvedMeta.relationCount }} ·
+            已裁定 {{ resolvedMeta.decidedConflicts }} / 未裁定 {{ resolvedMeta.pendingConflicts }}
+          </span>
+        </div>
+      </template>
+      <ArgumentDiagram
+        v-if="resolvedDiagram.length"
+        :diagrams="resolvedDiagram"
+        :segments="resolvedSegments"
+        :rules="{}"
+        readonly
+      />
+      <el-empty v-else description="当前没有可生成的裁定图示" :image-size="70" />
+    </el-card>
+
     <el-card shadow="never">
       <template #header>
         <div class="head">
@@ -913,6 +971,7 @@ watch([taskId, documentId], load)
 .table-hint { color: var(--faint); font-size: 12px; }
 .pair-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
 .pair-summary { color: var(--faint); font-size: 12px; }
+.mb { margin-bottom: 14px; }
 .round-group { margin-left: 12px; }
 .stat { color: var(--muted); }
 .stat b { font-size: 16px; }

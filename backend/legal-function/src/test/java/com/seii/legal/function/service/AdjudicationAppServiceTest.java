@@ -105,7 +105,7 @@ class AdjudicationAppServiceTest {
     private final FakeNotificationService notifications = new FakeNotificationService();
     private final RoundPolicy roundPolicy = new RoundPolicy();
     private final ExpertQuestionReadModel expertQuestionReadModel =
-            new ExpertQuestionReadModel(adjudications, tasks, documents);
+            new ExpertQuestionReadModel(adjudications, tasks, documents, annotations);
     private final AdjudicationAppService service = new AdjudicationAppService(
             sessions, accounts, tasks, annotations, adjudications, documents, identities, rule, diagramRule,
             new AnnotationPayloadAdapter(new ObjectMapper()),
@@ -2430,6 +2430,11 @@ class AdjudicationAppServiceTest {
             }
             return roundId.equals(diagramRounds.get(diagramId))
                     ? Optional.of(diagram) : Optional.empty();
+        }
+
+        @Override
+        public Optional<Diagram> findAuthoritativeDiagram(String roundId) {
+            return Optional.empty();
         }
 
         @Override

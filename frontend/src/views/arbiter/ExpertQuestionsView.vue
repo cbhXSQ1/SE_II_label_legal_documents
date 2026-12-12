@@ -3,6 +3,7 @@ import { ref, computed, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import { adjudicationApi } from '@/api'
 import { fmtDateTime } from '@/utils/format'
+import ArgumentDiagram from '@/components/ArgumentDiagram.vue'
 
 const loading = ref(false)
 const replying = ref(false)
@@ -16,6 +17,7 @@ const loadError = ref('')
 const replyVisible = ref(false)
 const current = ref(null)
 const replyForm = ref({ conclusion: '', reason: '', kind: '结论' })
+const replyDiagram = ref([])
 
 const STATUS_LABEL = {
   PENDING: '待回复',
@@ -100,6 +102,11 @@ function openReply(row) {
   }
   current.value = row
   replyForm.value = { conclusion: '', reason: '', kind: '结论' }
+  try {
+    replyDiagram.value = row?.diagramJson ? JSON.parse(row.diagramJson) : []
+  } catch (e) {
+    replyDiagram.value = []
+  }
   replyVisible.value = true
 }
 
@@ -126,7 +133,8 @@ async function onReply() {
       conclusion: trimmedConclusion,
       reason: trimmedReason,
       needMore: kind === '补充',
-      unanswerable: kind === '无法判断'
+      unanswerable: kind === '无法判断',
+      diagram: replyDiagram.value
     })
     replyVisible.value = false
     ElMessage.success('已回复')
@@ -237,6 +245,11 @@ onMounted(load)
       <p><b>文书：</b>{{ documentText(current) }}</p>
       <p><b>区间：</b>{{ rangeText(current) }}　<b>冲突：</b>{{ current.conflictLabel || current.conflictId || '-' }}</p>
       <p><b>原文：</b>{{ current.conflictText || '-' }}</p>
+      <div v-if="replyDiagram.length" class="diagram-block">
+        <div class="diagram-title">仲裁员提交的裁定图示</div>
+        <ArgumentDiagram :diagrams="replyDiagram" :segments="[]" :rules="{}" />
+      </div>
+      <el-empty v-else description="该问题没有附图" :image-size="50" />
       <p><b>指南条款：</b>{{ current.guideClause || '-' }}</p>
       <p><b>各标注员结果：</b>{{ current.annotatorResults || current.content || '-' }}</p>
       <el-form label-width="90px">
@@ -263,6 +276,8 @@ onMounted(load)
 </template>
 
 <style scoped>
+.diagram-block { margin: 10px 0 14px; padding: 10px; background: #faf8f3; border: 1px solid var(--line); border-radius: 8px; }
+.diagram-title { font-weight: 600; margin-bottom: 8px; color: var(--ink-2); }
 .title { font-weight: 600; }
 .head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
 .head-actions { display: flex; align-items: center; gap: 8px; }

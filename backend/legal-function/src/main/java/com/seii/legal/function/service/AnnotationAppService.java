@@ -28,7 +28,6 @@ import com.seii.legal.function.support.AllowedActionResolver;
 import com.seii.legal.function.support.AnnotationPayloadAdapter;
 import com.seii.legal.function.support.AnnotationPayloadAdapter.AnnotationContent;
 import com.seii.legal.function.support.AnnotationVersionChainBuilder;
-import com.seii.legal.function.support.DiagramComposer;
 import com.seii.legal.function.support.AnnotationVersionChainBuilder.DiagramTemplate;
 import com.seii.legal.function.support.AnnotationVersionChainBuilder.Snapshot;
 import com.seii.legal.function.support.AuthActionTemplate;
@@ -272,16 +271,6 @@ public class AnnotationAppService {
                             command.content(),
                             new AnnotationContent(command.pieces(), command.segments(),
                                     command.relations(), command.diagram()));
-                    if (current.type() != RoundType.CUTTING) {
-                        // 图示是要素/关系的可视化：结构由后端按最终关系生成，
-                        // 提交内容里的图示只保留节点坐标作为布局提示。
-                        content = new AnnotationContent(
-                                content.pieces(),
-                                content.segments(),
-                                content.relations(),
-                                DiagramComposer.compose(
-                                        content.segments(), content.relations(), content.diagram()));
-                    }
                     Snapshot snapshot = AnnotationVersionChainBuilder.build(content, payloadAdapter);
                     if (current.type() == RoundType.CUTTING) {
                         boolean annotated = snapshot.elements().stream()
@@ -363,7 +352,8 @@ public class AnnotationAppService {
                             DiagramTemplate template = snapshot.diagram();
                             diagramId = annotationRepository.saveDiagram(new Diagram(
                                     null, relationVersionId, template.nodes(), template.edges(),
-                                    template.layout(), 1, null, accountId, now));
+                                    template.layout(), 1, null, accountId, now,
+                                    current.roundId(), "ANNOTATOR", false));
                         }
                     } catch (DataConflictException e) {
                         return AppResult.fail(e.getMessage());

@@ -29,8 +29,12 @@
    - 有裁定：取被选中标注员在该段/区间的标签；
    - 无裁定：取基础标注员标签。
 3. `RELATION` 裁定按票数选出关系阶段的标注员，整体采用其关系。
-4. **图示不是独立标注数据**：`DiagramComposer` 根据最终要素和关系生成节点、关系节点和边；
-   标注员提交的图示只提供节点坐标作为布局提示。
+4. **图示是分角色提交的可视化产物**：
+   - 标注员提交自己的图示，作为裁定参考；
+   - 仲裁员裁定过程中，`DiagramComposer` 按已裁定/无冲突的要素和关系实时生成“裁定图示”；
+   - 提交专家或最终确认时，保存仲裁员图示（`author_role=ARBITER`，`authoritative=1`）；
+   - 专家收到仲裁员图示，可在回复时提交自己的图示（`author_role=EXPERT`，`authoritative=1`）；
+   - 最终版本采用本轮最后一份权威图示，专家提交过则用专家图示。
 5. 生成新的 `element_version → relation_version → diagram`，三者都挂在统一切分版本下。
 
 限制：同一轮关系逐条混合采纳尚未实现；当前是“关系阶段整体采用一位标注员”，避免关系节点错链。
@@ -47,6 +51,15 @@
 
 - 任意一对一致度都 >80%：允许直接确认统一切分，不要求逐条裁定；
 - 只要有一对 ≤80%：必须逐条裁定切分冲突。
+
+## 图示交接
+
+- `GET /adjudication/resolved-diagram`：仲裁员按当前裁定结果实时取得图示；
+- `annotation_diagram` 增加 `round_id / author_role / authoritative`；
+- 标注员图示 `author_role=ANNOTATOR, authoritative=0`；
+- 仲裁员提交专家或最终确认时保存 `ARBITER, authoritative=1`；
+- 专家回复可附带图示，保存 `EXPERT, authoritative=1`；
+- 最终版本取本轮最新的权威图示（专家提交过则优先专家）。
 
 ## 统一冲突统计
 
