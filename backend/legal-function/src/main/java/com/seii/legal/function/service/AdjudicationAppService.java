@@ -18,6 +18,7 @@ import com.seii.legal.data.entity.Diagram;
 import com.seii.legal.data.entity.DiagramReview;
 import com.seii.legal.data.entity.DiffItem;
 import com.seii.legal.data.entity.Document;
+import com.seii.legal.data.entity.Draft;
 import com.seii.legal.data.entity.ExpertQuestion;
 import com.seii.legal.data.entity.ExpertReply;
 import com.seii.legal.data.entity.FinalVersion;
@@ -1148,16 +1149,91 @@ public class AdjudicationAppService {
         }
         for (Map.Entry<String, String> entry : opened.entrySet()) {
             CutVersion unified = unifiedCuts.get(entry.getKey());
-            if (unified == null
-                    || annotationRepository.findCutVersionByRound(entry.getValue(), null).isPresent()) {
+            if (unified == null) {
                 continue;
             }
-            annotationRepository.saveCutVersion(new CutVersion(
-                    null, task.taskId(), entry.getKey(), null,
-                    RoundType.STRUCTURED, entry.getValue(),
-                    copyList(unified.cutPoints()),
-                    copyList(unified.paragraphIds()),
-                    now));
+            if (!annotationRepository.findCutVersionByRound(entry.getValue(), null).isPresent()) {
+                annotationRepository.saveCutVersion(new CutVersion(
+                        null, task.taskId(), entry.getKey(), null,
+                        RoundType.STRUCTURED, entry.getValue(),
+                        copyList(unified.cutPoints()),
+                        copyList(unified.paragraphIds()),
+                        now));
+            }
+            seedStructuredDrafts(task, entry.getKey(), entry.getValue(), unified, now);
+        }
+    }
+
+    /**
+     * 结构化轮开始前，用统一切分为每位标注员铺一份草稿，保证他们只标要素/关系/图示，
+     * 而不是在结构化轮重新切分。切分本身仍由裁定链路锁定。
+     */
+    private void seedStructuredDrafts(AnnotationTask task, String documentId, String roundId,
+                                      CutVersion unified, LocalDateTime now) {
+        List<Map<String, Object>> segments = segmentsFromUnifiedCut(unified, documentId);
+        if (segments.isEmpty() || task.annotatorIds() == null) {
+            return;
+        }
+        String segmentsJson = payloadAdapter.listToJson(segments);
+        for (String annotatorId : taskAnnotatorIds(task)) {
+            try {
+                annotationRepository.saveDraft(new Draft(
+                        task.taskId(), documentId, annotatorId, roundId,
+                        "[]", segmentsJson, "[]", "[]", now));
+            } catch (DataConflictException ignored) {
+                // 结构化轮已关闭等极端并发场景：不影响裁定主流程。
+            }
+        }
+    }
+
+    private List<Map<String, Object>> segmentsFromUnifiedCut(CutVersion unified, String documentId) {
+        if (unified == null || unified.cutPoints() == null || unified.cutPoints().isEmpty()) {
+            return List.of();
+        }
+        String text = documentText(documentId);
+        if (isBlank(text)) {
+            return List.of();
+        }
+        List<String> points = unified.cutPoints();
+        List<String> ids = unified.paragraphIds() == null ? List.of() : unified.paragraphIds();
+        List<Map<String, Object>> segments = new ArrayList<>();
+        int start = 0;
+        for (int i = 0; i < points.size(); i++) {
+            int end = cutOffset(points.get(i), text.length());
+            if (end <= start) {
+                continue;
+            }
+            String id = i < ids.size() && !isBlank(ids.get(i)) ? ids.get(i) : "P" + (segments.size() + 1);
+            segments.add(Map.of(
+                    "id", id,
+                    "text", text.substring(start, end),
+                    "start", start,
+                    "end", end,
+                    "type", ""));
+            start = end;
+        }
+        if (start < text.length()) {
+            String id = ids.size() > segments.size() && !isBlank(ids.get(segments.size()))
+                    ? ids.get(segments.size()) : "P" + (segments.size() + 1);
+            segments.add(Map.of(
+                    "id", id,
+                    "text", text.substring(start),
+                    "start", start,
+                    "end", text.length(),
+                    "type", ""));
+        }
+        return segments;
+    }
+
+    private static int cutOffset(String value, int max) {
+        if (isBlank(value)) {
+            return max;
+        }
+        String raw = value.contains(":") ? value.substring(value.indexOf(':') + 1) : value;
+        try {
+            return Math.max(0, Math.min(max, Integer.parseInt(raw.trim())));
+        } catch (NumberFormatException ignored) {
+            return max;
         }
     }
 

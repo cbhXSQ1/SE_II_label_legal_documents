@@ -1065,7 +1065,7 @@ async function onConfirmGuide() {
       <div class="col mid">
         <el-tabs v-model="activeTab">
           <!-- 切分：无切分流程（DIRECT_STRUCTURED）不显示该步骤 -->
-          <el-tab-pane v-if="cuttingRequired" label="切分" name="cut">
+          <el-tab-pane v-if="cuttingRequired && effectiveRound === 'CUTTING'" label="切分" name="cut">
             <div class="tab-tip">每句句号/分号后必须有切分点。选中段落可「自由拆分」：把光标放到任意位置、按所有标点或按换行拆成多段；也可「按句号/分号补齐」。</div>
             <div v-if="!segments.length" class="empty-cut">
               <div>当前文书还没有段落。可先生成初稿，再继续自由拆分或合并。</div>
@@ -1089,7 +1089,7 @@ async function onConfirmGuide() {
 
           <!-- 要素 -->
           <el-tab-pane v-if="effectiveRound === 'STRUCTURED'" label="要素" name="elements">
-            <div class="tab-tip">先标非命题要素或「命题」，标为命题的段落再选择命题类型与子类型。</div>
+            <div class="tab-tip">{{ effectiveRound === 'STRUCTURED' ? '统一切分已由仲裁固定，本页只标注要素、关系与图示。' : '' }}先标非命题要素或「命题」，标为命题的段落再选择命题类型与子类型。</div>
             <div class="seg-list scroll" style="max-height: 62vh;">
               <div v-for="s in segments" :key="s.id" class="elem-row">
                 <div class="elem-main">

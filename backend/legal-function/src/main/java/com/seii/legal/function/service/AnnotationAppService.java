@@ -266,6 +266,16 @@ public class AnnotationAppService {
                     if (current.type() != RoundType.CUTTING && snapshot.diagramEmpty()) {
                         return AppResult.fail("图示内容为空，请重新生成");
                     }
+                    if (current.type() == RoundType.STRUCTURED) {
+                        CutVersion unified = annotationRepository
+                                .findCutVersionByRound(current.roundId(), null).orElse(null);
+                        if (unified == null || unified.cutPoints() == null || unified.cutPoints().isEmpty()) {
+                            return AppResult.fail("统一切分尚未生成，请等待仲裁完成");
+                        }
+                        if (!unified.cutPoints().equals(snapshot.cutPoints())) {
+                            return AppResult.fail("结构化标注必须使用统一切分，不能修改切分");
+                        }
+                    }
                     List<String> unfinished = unfinished(current, content, snapshot);
                     if (!unfinished.isEmpty()) {
                         return AppResult.fail("未完成项：" + String.join("；", unfinished));

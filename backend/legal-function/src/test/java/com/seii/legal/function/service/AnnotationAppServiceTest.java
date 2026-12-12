@@ -401,6 +401,22 @@ class AnnotationAppServiceTest {
     }
 
     @Test
+    void submitStructuredRoundRejectsChangedCut() {
+        useStructuredRound();
+        List<Map<String, Object>> changedSegments = List.of(
+                Map.of("id", "P1", "text", "依法成立", "type", "SM"),
+                Map.of("id", "P2", "text", "的合同，自成立时生效。", "type", "GF"));
+
+        AppResult<SubmitView> result = service.submit("cred-1",
+                new SubmitCommand("t1", "d1", null, null, pieces(), changedSegments,
+                        relationPayload(), diagramPayload(), "req-changed-cut"));
+
+        assertFalse(result.success());
+        assertEquals("结构化标注必须使用统一切分，不能修改切分", result.message());
+        assertNull(annotations.savedSubmission);
+    }
+
+    @Test
     void submitStructuredRoundSucceedsWhenComplete() {
         useStructuredRound();
         taskRuleFake.nextStatus = TaskStatus.STRUCTURED_PENDING;
@@ -738,12 +754,22 @@ class AnnotationAppServiceTest {
 
         @Override
         public Optional<CutVersion> findCutVersionByRound(String roundId, String annotatorId) {
-            return savedCuts.stream()
+            Optional<CutVersion> existing = savedCuts.stream()
                     .filter(cut -> cut.roundId().equals(roundId)
                             && (annotatorId == null
                             ? cut.annotatorId() == null
                             : annotatorId.equals(cut.annotatorId())))
                     .reduce((first, second) -> second);
+            if (existing.isPresent()) {
+                return existing;
+            }
+            // 结构化轮测试的统一初始切分：两段文本的统一切分点为 8。
+            if (annotatorId == null && "r-str".equals(roundId)) {
+                return Optional.of(new CutVersion("seed-cut", "t1", "d1", null,
+                        RoundType.STRUCTURED, "r-str", List.of("8"), List.of("P1", "P2"),
+                        LocalDateTime.now()));
+            }
+            return Optional.empty();
         }
 
         @Override

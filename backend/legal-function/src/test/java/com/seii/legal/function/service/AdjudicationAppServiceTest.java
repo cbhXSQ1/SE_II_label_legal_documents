@@ -2431,17 +2431,17 @@ class AdjudicationAppServiceTest {
 
         @Override
         public void saveDraft(com.seii.legal.data.entity.Draft draft) {
-            throw new UnsupportedOperationException();
+            // 结构化轮种子草稿在裁定测试中不影响断言，按 no-op 处理。
         }
 
         @Override
         public Optional<com.seii.legal.data.entity.Draft> findDraft(String taskId, String documentId, String annotatorId) {
-            throw new UnsupportedOperationException();
+            return Optional.empty();
         }
 
         @Override
         public Optional<com.seii.legal.data.entity.Draft> findDraftByRound(String roundId, String annotatorId) {
-            throw new UnsupportedOperationException();
+            return Optional.empty();
         }
 
         @Override
