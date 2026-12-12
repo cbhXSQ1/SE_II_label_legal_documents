@@ -17,6 +17,7 @@ import com.seii.legal.data.entity.Agreement;
 import com.seii.legal.data.entity.AnnotationTask;
 import com.seii.legal.data.entity.CutVersion;
 import com.seii.legal.data.entity.Diagram;
+import com.seii.legal.data.entity.Document;
 import com.seii.legal.data.entity.Draft;
 import com.seii.legal.data.entity.Element;
 import com.seii.legal.data.entity.Proposition;
@@ -27,9 +28,11 @@ import com.seii.legal.data.entity.TaskAssignment;
 import com.seii.legal.data.entity.TaskChangeLog;
 import com.seii.legal.data.entity.TaskProgress;
 import com.seii.legal.data.entity.TaskRound;
+import com.seii.legal.data.entity.TaskWorkflow;
 import com.seii.legal.data.repository.AccountRepository;
 import com.seii.legal.data.repository.AnnotationRepository;
 import com.seii.legal.data.repository.DataConflictException;
+import com.seii.legal.data.repository.DocumentRepository;
 import com.seii.legal.data.repository.SessionRepository;
 import com.seii.legal.data.repository.TaskRepository;
 import com.seii.legal.function.dto.annotation.LoadAnnotationView;
@@ -505,6 +508,59 @@ class AnnotationAppServiceTest {
         assertFalse(result.success());
         assertEquals("只有本任务标注员可以标注", result.message());
         assertNull(annotations.savedSubmission);
+    }
+
+    @Test
+    void loadAndSubmitDirectStructuredRoundSucceedWithoutUnifiedCut() {
+        TaskWorkflow direct = TaskWorkflow.preset(TaskWorkflow.DIRECT_STRUCTURED, false);
+        tasks.tasks.put("t1", new AnnotationTask("t1", SystemType.ANNOTATION, "免切分任务", "说明",
+                LocalDateTime.now().plusDays(1), "v1", List.of("d1"), List.of("u1"), "arb",
+                TaskStatus.CUTTING_CONFIRMED, true, "mgr", LocalDateTime.now(), null, direct));
+        tasks.rounds.clear();
+        tasks.rounds.add(new TaskRound("r-direct", "t1", "d1", RoundType.STRUCTURED, 1,
+                "OPEN", LocalDateTime.now(), null));
+        taskRuleFake.nextStatus = TaskStatus.STRUCTURED_PENDING;
+
+        DocumentRepository docRepo = (DocumentRepository) java.lang.reflect.Proxy.newProxyInstance(
+                DocumentRepository.class.getClassLoader(),
+                new Class<?>[]{DocumentRepository.class},
+                (proxy, method, args) -> {
+                    if ("findById".equals(method.getName()) && "d1".equals(args[0])) {
+                        return Optional.of(new Document("d1", "测试文书", "案号1", "原始判决书",
+                                "全文", "f1", "mgr", LocalDateTime.now(), "ALL",
+                                SystemType.ANNOTATION, "依法成立的合同受法律保护。被告违约应承担责任。", "本院认为"));
+                    }
+                    return Optional.empty();
+                });
+        AnnotationAppService directService = new AnnotationAppService(
+                authTemplate, tasks, annotations, docRepo, roundPolicy, taskRuleFake,
+                segmentationRuleFake, elementRuleFake, relationRuleFake, diagramRuleFake, adapter);
+
+        AppResult<LoadAnnotationView> loaded = directService.load("cred-1", "t1", "d1");
+        assertTrue(loaded.success());
+        assertEquals("STRUCTURED", loaded.data().round());
+        assertEquals(2, loaded.data().content().segments().size());
+
+        AppResult<SubmitView> submitted = directService.submit("cred-1", structuredSubmitCommand("req-direct"));
+        assertTrue(submitted.success());
+        assertEquals("r-direct", annotations.savedSubmission.roundId());
+    }
+
+    @Test
+    void submitReopenedStructuredRoundFallsBackToHistoricalUnifiedCut() {
+        tasks.tasks.put("t1", task(TaskStatus.REOPENED, List.of("u1")));
+        tasks.rounds.clear();
+        tasks.rounds.add(new TaskRound("r-str", "t1", "d1", RoundType.STRUCTURED, 1,
+                "CLOSED", LocalDateTime.now().minusHours(1), LocalDateTime.now().minusMinutes(30)));
+        tasks.rounds.add(new TaskRound("r-str-2", "t1", "d1", RoundType.STRUCTURED, 2,
+                "OPEN", LocalDateTime.now().minusMinutes(10), null));
+        taskRuleFake.nextStatus = TaskStatus.STRUCTURED_PENDING;
+
+        AppResult<SubmitView> result = service.submit("cred-1", structuredSubmitCommand("req-reopened"));
+
+        assertTrue(result.success());
+        assertEquals("r-str-2", annotations.savedSubmission.roundId());
+        assertEquals(RoundType.STRUCTURED, annotations.savedSubmission.round());
     }
 
     private void useStructuredRound() {

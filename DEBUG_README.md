@@ -159,3 +159,25 @@
 - 安全接口冒烟：未登录文件下载 401；学生调 `/app/user/list` 拒绝；申请查询已掩码；SVG 上传拒绝；单文书 `final-confirm` 被任务级门禁拦截。
 - 迁移：V015（文书归档）、V016（专家问题生命周期）已应用到 `legal_test`；新环境必须按 V001–V016 顺序应用。
 - 仍保留：v1.1 指南源文件在仓库/课件目录中未找到（只有 v1.2 修订版），需提供文件或产品决策；安全 Low/Info（登录限速、验证码、HSTS、默认 root 配置）未做；Mock 不持久化版本链、compare 明细为简化数据。
+
+---
+
+## 八、主干 `035a75b` 全量原型检测与缺陷修复（`debug/mote-ink`，2026-12-12）
+
+拉取远端最新 `main`（`035a75b`，含暖纸风 UI、8 角色待办工作台、多文书切换与统一切分改造）后，对全部 7 个账号 / 8 类身份进行浏览器端到端交互巡检与源码对照复核，定位并修复以下 6 项问题：
+
+### 1. 已修复缺陷清单
+
+| 编号 | 级别 | 模块与位置 | 问题现象与根因 | 修复内容 |
+| --- | :---: | --- | --- | --- |
+| **F8-1** | **P0** | `AnnotationAppService.java`<br>`AnnotateView.vue` | `0df4649` 在 `submit()` 中对所有 `STRUCTURED` 轮强制查询当前 `roundId` 的统一切分：① **免切分直标（`DIRECT_STRUCTURED`）** 无切分轮且前端隐藏了切分 Tab，导致初始无段落且提交必报“统一切分尚未生成”；② **重开后的标注轮（`REOPENED`）** 新建了无 `cut_version` 的新 `roundId`，`submit()` 未像 `load()` 一样调用 `findSeedCut()` 回退查找历史统一切分，导致重开后无法提交。 | `submit()` 按 `workflow.cuttingRequired()` 区分校验，并改用 `findSeedCut()` 回退读取历史轮次统一切分；`structuredSeed()` 与 `AnnotateView.vue` 对免切分任务自动按句生成确定性初始段落，修正免切分提示文案。 |
+| **F8-2** | **P0（原型）** | `frontend/src/mock/handlers.js` | `e8fffe1` 在真实后端放开了 `TASK_MANAGER` 与 `ADMIN` 只读查看图示审查，但 Mock `ROLE_MAP`、`loadAnnotation` 未放行且缺失 `GET /adjudication/diagram-reviews` 路由，导致 `qian` / `admin` 点击「查看图示审查」报 `当前身份无权访问该接口`。 | 在 Mock `ROLE_MAP` 与 `loadAnnotation` 同步放行 `TASK_MANAGER`（本任务管理者）与 `ADMIN` 只读访问，补齐 `GET /adjudication/diagram-reviews` 处理函数。 |
+| **F8-3** | **P1** | `frontend/src/views/arbiter/ReviewView.vue` | 非仲裁员通过分享链接或任务进度进入 `/arbiter/review` 加载异常时，点击「返回任务列表」硬编码跳转 `/arbiter/review`（仲裁待审列表）。 | 按当前登录身份动态展示返回文案并分流跳转（仲裁员 `/arbiter/review`、任务管理者 `/task/list`、标注员 `/annotate`、管理员 `/`）。 |
+| **F8-4** | **P1** | `utils/notification.js`<br>`NotificationBell.vue`<br>`NotificationsView.vue` | 通知点击直达仅覆盖了专家回复、教师反馈、待批改 3 类，管理员点击待审批通知（`审批` / `APPLICATION_PENDING`）或标注员点击任务通知无跳转反应。 | 抽离统一的 `resolveNotificationTarget(item, identity)`，补齐系统/教学审批直达（`/admin/apply`、`/teaching-admin/apply`）及任务发布/退回直达（`/annotate`、`/task/list`）。 |
+| **F8-5** | **P2** | `MaterialView.java`<br>`StudentAppService.java`<br>`StudentMaterialsView.vue`<br>`TeacherDocumentsView.vue`<br>`RecordsView.vue` / `AnswerView.vue` | ① 学生打开学习材料详情弹窗显示原始 ID `知识点：kp1` 而非名称 `命题要素`；② 教师文书页仍提示“去任务管理操作”并写死禁用按钮“后端暂未提供删除接口”；③ 学生作答页与记录页标准答案提示语（“发布后显示” vs “截止后显示”）不一致。 | ① 后端 `MaterialView` 与 Mock `studentMaterials` 新增 `pointNames` 名称映射并在前端优先展示；② `TeacherDocumentsView.vue` 修正教学端说明文案并接入 `documentApi.remove` 删除/归档；③ 标准答案提示统一为 `截止或发布答案后显示`（对齐后端 `showStandard` 规则）。 |
+| **F8-6** | **安全/配置** | `start-local.ps1`<br>`e2e/setup-clean-db.ps1`<br>`e2e/README.md` | 本地启动脚本与 E2E 脚本默认参数硬编码了提交者个人明文数据库密码及本地绝对路径，存在凭据泄露与跨机器启动失败风险。 | 改为优先读取环境变量 `$env:LEGAL_DB_USER` / `$env:LEGAL_DB_PASSWORD` 并回退默认值 `root`，清理文档中的硬编码明文密码与个人盘符路径。 |
+
+### 2. 回归测试与验证结果
+- **后端单测**：`AnnotationAppServiceTest`（新增免切分直标加载/提交与重开标注轮回退统一切分用例）、`StudentAppServiceTest`（新增学习材料 `pointNames` 映射断言）及 `legal-function` / `legal-rule-impl` 全量单元测试通过。
+- **前端单测与双模式构建**：`npm --prefix frontend run test:run`（6 个文件 62 项用例全部通过）、`npm --prefix frontend run build` 与 `npm --prefix frontend run build:mock` 均 0 错误通过。
+- **浏览器端到端复测**：在 `http://localhost:5173/`（`npm run dev:mock`）逐项复测 `qian` / `admin` 只读图示审查、`admin` 待审批通知点击直达 `/admin/apply`、`zhao` 教师文书管理、`zhangsan` 学习材料知识点名称与标准答案文案，全部验证通过且 0 报错。

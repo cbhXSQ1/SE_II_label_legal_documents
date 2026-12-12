@@ -104,6 +104,8 @@ class StudentAppServiceTest {
 
     @Test
     void materialsListPublishedClassMaterialsWithLearningProgress() {
+        teaching.pointPool = List.of(new KnowledgePoint("kp1", "命题要素", "说明", null,
+                "命题要素", "t1", now.minusDays(2), "中"));
         teaching.materials = List.of(material("m1", "c1"), material("m2", "c1"));
         teaching.learningRecords.put("m1", new LearningRecord("u1", "m1", now.minusHours(1), 120));
 
@@ -117,6 +119,8 @@ class StudentAppServiceTest {
         assertEquals("m1", first.id());
         assertEquals("讲义", first.type());
         assertEquals("v1.2", first.guideVersion());
+        assertEquals(List.of("kp1"), first.points());
+        assertEquals(List.of("命题要素"), first.pointNames());
         assertEquals(now.minusHours(2), first.publishedAt());
         assertTrue(first.studied());
         assertEquals(120L, first.materialDurationSeconds());

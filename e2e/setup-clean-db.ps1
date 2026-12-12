@@ -2,8 +2,8 @@
     [string]$Db = "legal_e2e",
     [string]$SourceDb = "legal_test",
     [string]$Mysql = "C:\Program Files\MySQL\MySQL Server 8.0\bin\mysql.exe",
-    [string]$DbUser = "root",
-    [string]$DbPassword = "JM350234cc"
+    [string]$DbUser = $(if ($env:LEGAL_DB_USER) { $env:LEGAL_DB_USER } else { "root" }),
+    [string]$DbPassword = $(if ($env:LEGAL_DB_PASSWORD) { $env:LEGAL_DB_PASSWORD } else { "root" })
 )
 
 $ErrorActionPreference = "Stop"

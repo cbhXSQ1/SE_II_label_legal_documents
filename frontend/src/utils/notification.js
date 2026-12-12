@@ -5,11 +5,34 @@ export const NOTIFICATION_TYPES = {
   APPROVAL_RESULT: { label: '审批结果', tag: 'success' },
   APPLICATION_APPROVED: { label: '申请通过', tag: 'success' },
   APPLICATION_REJECTED: { label: '申请未通过', tag: 'danger' },
+  APPLICATION_PENDING: { label: '待审批', tag: 'warning' },
+  审批: { label: '待审批', tag: 'warning' },
   AUTO_COMPARE_FAILED: { label: '待批改', tag: 'warning' },
   TASK_PUBLISHED: { label: '任务发布', tag: 'primary' },
   TASK_RETURNED: { label: '退回修改', tag: 'warning' },
   TEACHER_FEEDBACK: { label: '教师反馈', tag: 'primary' },
   EXPERT_REPLY: { label: '专家回复', tag: 'info' }
+}
+
+export const NOTIFICATION_LINK_PATTERN = /定位：(\/[^\s]+)/
+
+export function resolveNotificationTarget(item, identity = '') {
+  const matched = NOTIFICATION_LINK_PATTERN.exec(String(item?.content || ''))
+  if (matched) return { path: matched[1], label: '去处理', inline: true }
+  const type = item?.type || ''
+  if (type === 'EXPERT_REPLY') return { path: '/arbiter/decide', label: '去裁定' }
+  if (type === 'TEACHER_FEEDBACK') return { path: '/student/records', label: '查看反馈' }
+  if (type === 'AUTO_COMPARE_FAILED') return { path: '/teacher/feedback', label: '去批改' }
+  if (type === 'TASK_PUBLISHED' || type === 'TASK_RETURNED') {
+    return identity === 'TASK_MANAGER'
+      ? { path: '/task/list', label: '查看任务' }
+      : { path: '/annotate', label: '去标注' }
+  }
+  if (type === 'APPLICATION_PENDING' || type === '审批') {
+    if (identity === 'TEACHING_ADMIN') return { path: '/teaching-admin/apply', label: '去审批' }
+    if (identity === 'ADMIN') return { path: '/admin/apply', label: '去审批' }
+  }
+  return null
 }
 
 export function notificationTypeMeta(type) {

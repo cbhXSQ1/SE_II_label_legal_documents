@@ -147,7 +147,9 @@ onMounted(load)
       <p><b>指南版本：</b>{{ current.guideVersion }}</p>
       <p><b>发布时间：</b>{{ formatTime(current.publishedAt) }}</p>
       <p v-if="current.content"><b>正文：</b>{{ current.content }}</p>
-      <p v-if="current.points?.length"><b>知识点：</b>{{ current.points.join('、') }}</p>
+      <p v-if="(current.pointNames && current.pointNames.length) || (current.points && current.points.length)">
+        <b>知识点：</b>{{ ((current.pointNames && current.pointNames.length) ? current.pointNames : current.points).join('、') }}
+      </p>
       <div v-if="attachmentFileId" class="attachment">
         <span><b>附件：</b>{{ attachmentName || '已上传附件' }}</span>
         <div class="attachment-actions">
