@@ -83,7 +83,7 @@ class AnnotationAppServiceTest {
             new AuthActionTemplate(sessions, accounts, identities);
     private final RoundPolicy roundPolicy = new RoundPolicy();
     private final AnnotationAppService service = new AnnotationAppService(
-            authTemplate, tasks, annotations, roundPolicy, taskRuleFake,
+            authTemplate, tasks, annotations, null, roundPolicy, taskRuleFake,
             segmentationRuleFake, elementRuleFake, relationRuleFake, diagramRuleFake, adapter);
 
     @BeforeEach

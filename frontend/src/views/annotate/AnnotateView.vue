@@ -1089,7 +1089,7 @@ async function onConfirmGuide() {
 
           <!-- 要素 -->
           <el-tab-pane v-if="effectiveRound === 'STRUCTURED'" label="要素" name="elements">
-            <div class="tab-tip">{{ effectiveRound === 'STRUCTURED' ? '统一切分已由仲裁固定，本页只标注要素、关系与图示。' : '' }}先标非命题要素或「命题」，标为命题的段落再选择命题类型与子类型。</div>
+            <div class="tab-tip">{{ effectiveRound === 'STRUCTURED' ? '统一切分已由仲裁固定，本页只标注要素、关系与图示；如需重新切分，请联系任务管理者重开切分轮。' : '' }}先标非命题要素或「命题」，标为命题的段落再选择命题类型与子类型。</div>
             <div class="seg-list scroll" style="max-height: 62vh;">
               <div v-for="s in segments" :key="s.id" class="elem-row">
                 <div class="elem-main">

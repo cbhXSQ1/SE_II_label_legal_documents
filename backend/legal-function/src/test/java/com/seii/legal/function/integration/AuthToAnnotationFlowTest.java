@@ -94,6 +94,7 @@ class AuthToAnnotationFlowTest {
                 template,
                 tasks,
                 annotations,
+                null,
                 new RoundPolicy(),
                 mock(TaskRule.class),
                 mock(SegmentationRule.class),

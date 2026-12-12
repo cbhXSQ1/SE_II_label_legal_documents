@@ -9,6 +9,7 @@ import com.seii.legal.common.result.AppResult;
 import com.seii.legal.data.entity.AnnotationTask;
 import com.seii.legal.data.entity.CutVersion;
 import com.seii.legal.data.entity.Diagram;
+import com.seii.legal.data.entity.Document;
 import com.seii.legal.data.entity.Draft;
 import com.seii.legal.data.entity.Element;
 import com.seii.legal.data.entity.Relation;
@@ -16,6 +17,7 @@ import com.seii.legal.data.entity.Submission;
 import com.seii.legal.data.entity.TaskRound;
 import com.seii.legal.data.repository.AnnotationRepository;
 import com.seii.legal.data.repository.DataConflictException;
+import com.seii.legal.data.repository.DocumentRepository;
 import com.seii.legal.data.repository.TaskRepository;
 import com.seii.legal.function.dto.annotation.LoadAnnotationView;
 import com.seii.legal.function.dto.annotation.SaveDraftCommand;
@@ -60,6 +62,7 @@ public class AnnotationAppService {
     private final AuthActionTemplate authTemplate;
     private final TaskRepository taskRepository;
     private final AnnotationRepository annotationRepository;
+    private final DocumentRepository documentRepository;
     private final RoundPolicy roundPolicy;
     private final TaskRule taskRule;
     private final SegmentationRule segmentationRule;
@@ -72,6 +75,7 @@ public class AnnotationAppService {
             AuthActionTemplate authTemplate,
             TaskRepository taskRepository,
             AnnotationRepository annotationRepository,
+            DocumentRepository documentRepository,
             RoundPolicy roundPolicy,
             TaskRule taskRule,
             SegmentationRule segmentationRule,
@@ -82,6 +86,7 @@ public class AnnotationAppService {
         this.authTemplate = authTemplate;
         this.taskRepository = taskRepository;
         this.annotationRepository = annotationRepository;
+        this.documentRepository = documentRepository;
         this.roundPolicy = roundPolicy;
         this.taskRule = taskRule;
         this.segmentationRule = segmentationRule;
@@ -139,11 +144,15 @@ public class AnnotationAppService {
                     if (submission != null) {
                         content = payloadAdapter.fromStorageJson(submission.content());
                     } else {
-                        content = draft
+                        AnnotationContent fromDraft = draft
                                 .map(value -> payloadAdapter.fromDraftJson(value.cutJson(),
                                         value.elementsJson(), value.relationsJson(),
                                         value.diagramJson()))
-                                .orElseGet(payloadAdapter::empty);
+                                .orElse(null);
+                        AnnotationContent seeded = fromDraft == null
+                                ? structuredSeed(task, round.orElse(null), documentId) : null;
+                        content = fromDraft != null ? fromDraft
+                                : (seeded != null ? seeded : payloadAdapter.empty());
                     }
                     String roundName = round.map(value -> value.type().name()).orElse(null);
                     String diagramAnnotatorId = submission != null
@@ -392,8 +401,113 @@ public class AnnotationAppService {
         }
     }
 
-    private List<String> unfinished(TaskRound round, AnnotationContent content, Snapshot snapshot) {
-        List<String> problems = new ArrayList<>();
+    /**
+     * 结构化轮没有提交/草稿时，用统一切分合成一份只读起点：
+     * 标注员只填要素、关系、图示，不再重新切分。
+     */
+    private AnnotationContent structuredSeed(AnnotationTask task, TaskRound current, String documentId) {
+        if (task == null || current == null || current.type() != RoundType.STRUCTURED) {
+            return null;
+        }
+        CutVersion cut = findSeedCut(task, current, documentId);
+        if (cut == null) {
+            return null;
+        }
+        List<Map<String, Object>> segments = segmentsFromCut(cut, documentId);
+        if (segments.isEmpty()) {
+            return null;
+        }
+        return new AnnotationContent(List.of(), segments, List.of(), List.of());
+    }
+
+    private CutVersion findSeedCut(AnnotationTask task, TaskRound current, String documentId) {
+        Optional<CutVersion> direct = annotationRepository.findCutVersionByRound(current.roundId(), null);
+        if (direct.isPresent()) {
+            return direct.get();
+        }
+        // 重开后的新结构化轮没有自己的 cut_version，回退到最近一次结构化轮或切分轮。
+        for (RoundType type : List.of(RoundType.STRUCTURED, RoundType.CUTTING)) {
+            List<TaskRound> rounds = new ArrayList<>(taskRepository.findRounds(task.taskId(), documentId));
+            rounds.sort((left, right) -> Integer.compare(right.sequence(), left.sequence()));
+            for (TaskRound round : rounds) {
+                if (round.type() != type || round.roundId().equals(current.roundId())) {
+                    continue;
+                }
+                Optional<CutVersion> cut = annotationRepository.findCutVersionByRound(round.roundId(), null);
+                if (cut.isPresent()) {
+                    return cut.get();
+                }
+            }
+        }
+        return null;
+    }
+
+    private List<Map<String, Object>> segmentsFromCut(CutVersion cut, String documentId) {
+        String text = documentText(documentId);
+        if (cut == null || cut.cutPoints() == null || cut.cutPoints().isEmpty() || text.isBlank()) {
+            return List.of();
+        }
+        List<String> points = cut.cutPoints();
+        List<String> ids = cut.paragraphIds() == null ? List.of() : cut.paragraphIds();
+        List<Map<String, Object>> segments = new ArrayList<>();
+        int start = 0;
+        for (int i = 0; i < points.size(); i++) {
+            int end = cutOffset(points.get(i), text.length());
+            if (end <= start) {
+                continue;
+            }
+            String id = i < ids.size() && !isBlank(ids.get(i)) ? ids.get(i) : "P" + (segments.size() + 1);
+            segments.add(Map.of(
+                    "id", id,
+                    "text", text.substring(start, end),
+                    "start", start,
+                    "end", end,
+                    "type", ""));
+            start = end;
+        }
+        if (start < text.length()) {
+            String id = ids.size() > segments.size() && !isBlank(ids.get(segments.size()))
+                    ? ids.get(segments.size()) : "P" + (segments.size() + 1);
+            segments.add(Map.of(
+                    "id", id,
+                    "text", text.substring(start),
+                    "start", start,
+                    "end", text.length(),
+                    "type", ""));
+        }
+        return segments;
+    }
+
+    private String documentText(String documentId) {
+        if (documentRepository == null || isBlank(documentId)) {
+            return "";
+        }
+        return documentRepository.findById(documentId)
+                .map(document -> firstNonBlank(document.reasonText(), document.content()))
+                .orElse("");
+    }
+
+    private static String firstNonBlank(String first, String second) {
+        return !isBlank(first) ? first : (second == null ? "" : second);
+    }
+
+    private static boolean isBlank(String value) {
+        return value == null || value.isBlank();
+    }
+
+    private static int cutOffset(String value, int max) {
+        if (isBlank(value)) {
+            return max;
+        }
+        String raw = value.contains(":") ? value.substring(value.indexOf(':') + 1) : value;
+        try {
+            return Math.max(0, Math.min(max, Integer.parseInt(raw.trim())));
+        } catch (NumberFormatException ignored) {
+            return max;
+        }
+    }
+
+    private List<String> unfinished(TaskRound round, AnnotationContent content, Snapshot snapshot) {        List<String> problems = new ArrayList<>();
         List<String> blankSegments = new ArrayList<>();
         for (Map<String, Object> segment : content.segments()) {
             if (stringOf(segment.get("text")).isBlank()) {
