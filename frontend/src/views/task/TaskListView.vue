@@ -1,11 +1,11 @@
 <script setup>
-import { ref, reactive, computed, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { taskApi, documentApi, userApi, guideApi } from '@/api'
 import { useLoadState } from '@/composables/useLoadState'
 import LoadError from '@/components/LoadError.vue'
-import { presentTasks } from '@/utils/taskPresentation'
+import { presentTask, presentTasks } from '@/utils/taskPresentation'
 import {
   WORKFLOW_TEMPLATES,
   DEFAULT_WORKFLOW_TEMPLATE,
@@ -18,6 +18,10 @@ import {
 } from '@/utils/workflow'
 
 const router = useRouter()
+const narrow = ref(window.innerWidth <= 760)
+function syncNarrow() { narrow.value = window.innerWidth <= 760 }
+onMounted(() => window.addEventListener('resize', syncNarrow))
+onUnmounted(() => window.removeEventListener('resize', syncNarrow))
 const {
   loading,
   data,
@@ -392,6 +396,10 @@ onMounted(load)
         <template #default="{ row }">
           <div class="task-name">{{ row.name }}</div>
           <div class="task-sub">{{ row.stageLabel }} · 指南 {{ row.guide || '—' }}</div>
+          <div v-if="narrow" class="mobile-status">
+            <el-tag :type="row.statusTag" size="small">{{ row.statusLabel }}</el-tag>
+            <span>{{ row.currentRoundLabel }}</span>
+          </div>
           <div class="config-tags">
             <el-tag size="small" effect="plain">{{ row.workflow ? workflowLabel(row.workflow) : '—' }}</el-tag>
             <el-tag size="small" :type="row.workflow?.arbitrationRequired ? 'warning' : 'info'" effect="plain">
@@ -408,20 +416,24 @@ onMounted(load)
           <span v-else>{{ row.documentText }}</span>
         </template>
       </el-table-column>
-      <el-table-column prop="deadline" label="截止时间" width="140" class-name="col-deadline" label-class-name="col-deadline" />
+      <el-table-column prop="deadline" label="截止时间" width="170" class-name="col-deadline" label-class-name="col-deadline">
+        <template #default="{ row }">
+          <span class="deadline-text" :title="row.deadline || ''">{{ row.deadline || '—' }}</span>
+        </template>
+      </el-table-column>
       <el-table-column label="人员" min-width="120" class-name="col-people" label-class-name="col-people">
         <template #default="{ row }">
           <div class="people-line"><span>标注</span>{{ (row.raw.annotators || []).join('、') || '—' }}</div>
           <div class="people-line"><span>仲裁</span>{{ row.raw.arbiter || '—' }}</div>
         </template>
       </el-table-column>
-      <el-table-column label="状态" width="120">
+      <el-table-column v-if="!narrow" label="状态" width="120">
         <template #default="{ row }">
           <el-tag :type="row.statusTag" size="small">{{ row.statusLabel }}</el-tag>
           <div class="status-sub">{{ row.currentRoundLabel }}</div>
         </template>
       </el-table-column>
-      <el-table-column label="操作" width="170">
+      <el-table-column label="操作" width="170" :fixed="narrow ? 'right' : false">
         <template #default="{ row }">
           <div class="row-actions">
             <el-button v-if="row.hasAction('publish')" type="primary" size="small" @click="onPublish(row)">发布</el-button>
@@ -691,6 +703,10 @@ onMounted(load)
   .toolbar { flex-wrap: wrap; }
   .pager { justify-content: center; }
 }
+@media (max-width: 760px) {
+  .config-tags { display: none; }
+}
+.mobile-status { display: flex; align-items: center; gap: 6px; margin: 4px 0; color: var(--faint); font-size: 12px; }
 @media (max-width: 1400px) {
   :deep(.col-people) { display: none; }
 }

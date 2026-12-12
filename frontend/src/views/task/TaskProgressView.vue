@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { taskApi } from '@/api'
 import { useAuthStore } from '@/store/auth'
 import { presentProgress, presentTasks, nextStepOf } from '@/utils/taskPresentation'
+import { fetchAllMyTasks } from '@/utils/tasks'
 
 const route = useRoute()
 const router = useRouter()
@@ -46,7 +47,7 @@ async function load() {
   arbitrateDocumentId.value = ''
   if (!taskId.value) {
     loading.value = true
-    try { tasks.value = (await taskApi.myTasks()).tasks || [] } catch (e) { /* 拦截器已提示 */ } finally { loading.value = false }
+    try { tasks.value = (await fetchAllMyTasks()).tasks || [] } catch (e) { /* 拦截器已提示 */ } finally { loading.value = false }
     return
   }
   loading.value = true

@@ -317,6 +317,10 @@ public class StudentAppService {
             if (!isPublished(exercise.status())) {
                 return AppResult.fail("练习任务尚未发布");
             }
+            // FR-EX-12 / FR-ANS-04：教师发布答案后关闭提交入口，已提交记录保留。
+            if (exercise.answersPublished()) {
+                return AppResult.fail("答案已发布，不能继续提交");
+            }
             LocalDateTime submittedAt = LocalDateTime.now();
             if (!taskRule.canSubmit(exercise.deadline(), submittedAt)) {
                 return AppResult.fail("练习任务已截止");

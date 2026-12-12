@@ -928,6 +928,11 @@ class ExportAppServiceTest {
         }
 
         @Override
+        public Optional<Submission> findSubmissionByRequest(String annotatorId, String requestId) {
+            return Optional.empty();
+        }
+
+        @Override
         public void updateSubmissionStatus(
                 String submissionId, SubmissionStatus status, String returnReason, String auditNote) {
             throw new UnsupportedOperationException();

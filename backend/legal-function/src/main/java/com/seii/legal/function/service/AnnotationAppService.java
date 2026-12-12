@@ -272,18 +272,45 @@ public class AnnotationAppService {
                             new AnnotationContent(command.pieces(), command.segments(),
                                     command.relations(), command.diagram()));
                     Snapshot snapshot = AnnotationVersionChainBuilder.build(content, payloadAdapter);
+                    if (current.type() == RoundType.CUTTING) {
+                        boolean annotated = snapshot.elements().stream()
+                                .anyMatch(element -> element != null && !isBlank(element.typeCode()));
+                        if (annotated || !snapshot.relations().isEmpty() || !snapshot.diagramEmpty()) {
+                            return AppResult.fail("切分轮只能提交切分线和段落，不能提交要素/关系/图示");
+                        }
+                    }
                     if (current.type() != RoundType.CUTTING && snapshot.diagramEmpty()) {
                         return AppResult.fail("图示内容为空，请重新生成");
                     }
                     if (current.type() == RoundType.STRUCTURED) {
-                        CutVersion unified = annotationRepository
-                                .findCutVersionByRound(current.roundId(), null).orElse(null);
+                        // 重开后的结构化轮沿用上一轮统一切分（FR-TASK-10：重开标注轮不影响统一切分）。
+                        CutVersion unified = findSeedCut(task, current, command.documentId());
                         if (unified == null || unified.cutPoints() == null || unified.cutPoints().isEmpty()) {
                             return AppResult.fail("统一切分尚未生成，请等待仲裁完成");
                         }
                         if (!unified.cutPoints().equals(snapshot.cutPoints())) {
                             return AppResult.fail("标注必须使用统一切分，不能修改切分");
                         }
+                    }
+                    // 幂等重放：同一 requestId 不再重复生成 cut/element/relation/diagram 版本。
+                    Optional<Submission> replay = annotationRepository
+                            .findSubmissionByRequest(accountId, command.requestId());
+                    if (replay.isPresent()) {
+                        Submission previous = replay.get();
+                        String storage = payloadAdapter.toStorageJson(content, null);
+                        if (!current.roundId().equals(previous.roundId())
+                                || !storage.equals(previous.content())
+                                || !java.util.Objects.equals(task.guideVersion(), previous.guideVersion())) {
+                            return AppResult.fail("提交标识重复但内容不一致，请刷新后重试");
+                        }
+                        return AppResult.ok(new SubmitView(
+                                previous.submissionId(), format(previous.submittedAt()),
+                                null, null, null, null), List.of("查看已提交"));
+                    }
+                    List<String> textProblems = segmentTextProblems(
+                            content, documentText(command.documentId()));
+                    if (!textProblems.isEmpty()) {
+                        return AppResult.fail(String.join("；", textProblems));
                     }
                     List<String> unfinished = unfinished(current, content, snapshot);
                     if (!unfinished.isEmpty()) {
@@ -545,6 +572,7 @@ public class AnnotationAppService {
                 problems.add("关系不能引用同一个段落：" + relation.relationId());
             }
         }
+        relationStructureProblems(relations, problems);
         List<String> propositionIds = elements.stream()
                 .filter(Element::proposition)
                 .map(Element::elementId)
@@ -563,6 +591,77 @@ public class AnnotationAppService {
         return problems;
     }
 
+    /**
+     * FR-REL-01/08/09：关系操作数个数、嵌套类型和括号层级必须与指南一致。
+     * 表达式存在时按表达式校验；结构化关系同时按成员关系校验，避免前端绕过表达式。
+     */
+    private void relationStructureProblems(List<Relation> relations, List<String> problems) {
+        if (relations == null || relations.isEmpty()) {
+            return;
+        }
+        Map<String, Relation> byId = new java.util.LinkedHashMap<>();
+        for (Relation relation : relations) {
+            if (relation != null && relation.relationId() != null && !relation.relationId().isBlank()) {
+                byId.put(relation.relationId(), relation);
+            }
+        }
+        Set<String> allowedTypes = Set.of("S", "J", "M", "I", "A");
+        for (Relation relation : relations) {
+            if (relation == null) {
+                continue;
+            }
+            String id = relation.relationId() == null || relation.relationId().isBlank()
+                    ? "未编号关系" : relation.relationId();
+            String type = relation.type() == null ? "" : relation.type().trim().toUpperCase();
+            List<String> members = relation.elementIds() == null ? List.of() : relation.elementIds();
+            if (!allowedTypes.contains(type)) {
+                addProblem(problems, "未知关系类型：" + (type.isEmpty() ? "空" : type) + "（" + id + "）");
+                continue;
+            }
+            int size = members.size();
+            if (("S".equals(type) || "M".equals(type) || "A".equals(type)) && size != 2) {
+                addProblem(problems, "关系 " + type + " 需要 2 个操作数：" + id);
+            }
+            if (("J".equals(type) || "I".equals(type)) && size < 2) {
+                addProblem(problems, "关系 " + type + " 至少需要 2 个操作数：" + id);
+            }
+            for (int index = 0; index < members.size(); index++) {
+                String member = members.get(index);
+                Relation child = member == null || member.equals(relation.relationId())
+                        ? null : byId.get(member);
+                if (child == null) {
+                    continue;
+                }
+                String childType = child.type() == null ? "" : child.type().trim().toUpperCase();
+                boolean nestedAllowed = switch (type) {
+                    case "S" -> List.of("J", "M").contains(childType);
+                    case "M" -> "J".equals(childType);
+                    case "J" -> "M".equals(childType);
+                    case "I" -> false;
+                    case "A" -> index == 1 && "S".equals(childType);
+                    default -> false;
+                };
+                if (!nestedAllowed) {
+                    addProblem(problems, "关系 " + type + " 不能嵌套 "
+                            + (childType.isEmpty() ? "未知类型" : childType) + "：" + id);
+                }
+                if ("A".equals(type) && index == 0) {
+                    addProblem(problems, "关系 A 的第一个操作数必须是命题：" + id);
+                }
+            }
+            String formal = relation.formalExpression();
+            if (formal != null && !formal.isBlank() && !relationRule.isValidNesting(formal)) {
+                addProblem(problems, "括号层级与逻辑层级不一致：" + formal);
+            }
+        }
+    }
+
+    private static void addProblem(List<String> problems, String problem) {
+        if (!problems.contains(problem)) {
+            problems.add(problem);
+        }
+    }
+
     private static String textOf(AnnotationContent content) {
         StringBuilder text = new StringBuilder();
         for (Map<String, Object> piece : content.pieces()) {
@@ -574,6 +673,38 @@ public class AnnotationAppService {
             }
         }
         return text.toString();
+    }
+
+    /** 段落正文必须与原文区间一致，防止前端篡改段落文字后提交。 */
+    private static List<String> segmentTextProblems(AnnotationContent content, String documentText) {
+        List<String> problems = new ArrayList<>();
+        if (content == null || isBlank(documentText)) {
+            return problems;
+        }
+        for (Map<String, Object> segment : content.segments()) {
+            String id = stringOf(segment.get("id"));
+            String text = stringOf(segment.get("text"));
+            int start = intOf(segment.get("start"), -1);
+            int end = intOf(segment.get("end"), -1);
+            if (start < 0 || end <= start || end > documentText.length()) {
+                continue;
+            }
+            if (!documentText.substring(start, end).equals(text)) {
+                problems.add("段落文本与原文不一致：" + (id.isBlank() ? "未编号段落" : id));
+            }
+        }
+        return problems;
+    }
+
+    private static int intOf(Object value, int fallback) {
+        if (value instanceof Number number) {
+            return number.intValue();
+        }
+        try {
+            return value == null ? fallback : Integer.parseInt(String.valueOf(value).trim());
+        } catch (NumberFormatException ignored) {
+            return fallback;
+        }
     }
 
     private static List<Integer> cutPoints(AnnotationContent content) {

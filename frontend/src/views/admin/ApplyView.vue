@@ -7,6 +7,9 @@ import { IDENTITIES, SYSTEMS, APPLICATION_STATUS, APPLICATION_STATUS_TAG } from 
 const loading = ref(false)
 const list = ref([])
 const statusFilter = ref('PENDING')
+const page = ref(1)
+const total = ref(0)
+const PAGE_SIZE = 20
 const reviewVisible = ref(false)
 const current = ref(null)
 const action = ref('APPROVE')
@@ -26,13 +29,20 @@ const STATUS_OPTIONS = [
 async function load() {
   loading.value = true
   try {
-    const data = await adminApi.applications({ status: statusFilter.value, page: 1, size: 50 })
+    const data = await adminApi.applications({ status: statusFilter.value, page: page.value, size: PAGE_SIZE })
     list.value = data.records || []
+    total.value = Number(data.total || 0)
   } catch (e) {
     list.value = []
+    total.value = 0
   } finally {
     loading.value = false
   }
+}
+
+function onFilterChange() {
+  page.value = 1
+  load()
 }
 
 function openReview(row, act) {
@@ -81,7 +91,7 @@ onMounted(load)
       <div class="header">
         <span class="title">账号申请</span>
         <div class="tools">
-          <el-select v-model="statusFilter" size="small" style="width: 120px;" @change="load">
+          <el-select v-model="statusFilter" size="small" style="width: 120px;" @change="onFilterChange">
             <el-option v-for="item in STATUS_OPTIONS" :key="item.value" :label="item.label" :value="item.value" />
           </el-select>
           <el-button size="small" @click="load">刷新</el-button>
@@ -104,7 +114,7 @@ onMounted(load)
         </template>
       </el-table-column>
       <el-table-column prop="note" label="说明 / 审批原因" min-width="160" show-overflow-tooltip />
-      <el-table-column label="操作" width="260">
+      <el-table-column label="操作" width="250" fixed="right">
         <template #default="{ row }">
           <div class="op-btns">
             <template v-if="row.status === 'PENDING'">
@@ -117,6 +127,15 @@ onMounted(load)
         </template>
       </el-table-column>
     </el-table>
+    <el-pagination
+      v-if="total > PAGE_SIZE"
+      class="pager"
+      layout="prev, pager, next, total"
+      :total="total"
+      :page-size="PAGE_SIZE"
+      :current-page="page"
+      @current-change="(value) => { page = value; load() }"
+    />
   </el-card>
 
   <el-dialog v-model="reviewVisible" :title="action === 'APPROVE' ? '批准申请' : action === 'REJECT' ? '拒绝申请' : '退回补充'" width="min(460px, 94vw)" :close-on-click-modal="!submitting">
@@ -155,6 +174,7 @@ onMounted(load)
 .op-btns { display: flex; flex-wrap: nowrap; }
 .op-btns .el-button { margin-left: 0; }
 .op-btns .el-button + .el-button { margin-left: 8px; }
+.pager { margin-top: 14px; justify-content: flex-end; }
 .done { color: var(--faint); font-size: 13px; }
 .hint-line { color: var(--faint); font-size: 12px; }
 .dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }

@@ -5,10 +5,8 @@ import com.seii.legal.data.entity.DiffItem;
 import com.seii.legal.data.entity.Proposition;
 import com.seii.legal.data.entity.Relation;
 import com.seii.legal.rule.annotation.RelationRule;
-import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.Deque;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -144,18 +142,103 @@ public class DefaultRelationRule implements RelationRule {
         if (expression == null || expression.isBlank()) {
             return true;
         }
-        Deque<Character> stack = new ArrayDeque<>();
-        for (int i = 0; i < expression.length(); i++) {
-            char c = expression.charAt(i);
-            if (c == '(' || c == '（' || c == '[' || c == '【' || c == '{') {
-                stack.push(c);
-            } else if (c == ')' || c == '）' || c == ']' || c == '】' || c == '}') {
-                if (stack.isEmpty() || !matches(stack.pop(), c)) {
-                    return false;
-                }
+        String normalized = expression
+                .replace('（', '(')
+                .replace('）', ')')
+                .replace('，', ',')
+                .replace('[', '(')
+                .replace('【', '(')
+                .replace('{', '(')
+                .replace(']', ')')
+                .replace('】', ')')
+                .replace('}', ')')
+                .replaceAll("\\s+", "");
+        int[] index = {0};
+        NestingNode root = parseNesting(normalized, index);
+        return root != null && index[0] == normalized.length() && validNesting(root);
+    }
+
+    private NestingNode parseNesting(String expression, int[] index) {
+        int start = index[0];
+        while (index[0] < expression.length()) {
+            char c = expression.charAt(index[0]);
+            if (c == '(' || c == ')' || c == ',') {
+                break;
+            }
+            index[0]++;
+        }
+        String token = expression.substring(start, index[0]);
+        if (token.isEmpty()) {
+            return null;
+        }
+        if (index[0] >= expression.length() || expression.charAt(index[0]) != '(') {
+            return new NestingNode(token, List.of());
+        }
+        index[0]++;
+        List<NestingNode> children = new ArrayList<>();
+        while (true) {
+            NestingNode child = parseNesting(expression, index);
+            if (child == null) {
+                return null;
+            }
+            children.add(child);
+            if (index[0] >= expression.length()) {
+                return null;
+            }
+            char next = expression.charAt(index[0]);
+            if (next == ',') {
+                index[0]++;
+                continue;
+            }
+            if (next == ')') {
+                index[0]++;
+                return new NestingNode(token, children);
+            }
+            return null;
+        }
+    }
+
+    /**
+     * FR-REL-01/08/09：按外层关系校验操作数个数和内层关系类型。
+     * S/M 两个操作数；J/I 两个及以上；A 第一个必须是命题、第二个是命题或 S；
+     * S 可嵌 J/M，M 可嵌 J，J 可嵌 M，I 不参与嵌套。
+     */
+    private boolean validNesting(NestingNode node) {
+        if (node.children().isEmpty()) {
+            return true;
+        }
+        String type = node.type().toUpperCase();
+        List<NestingNode> children = node.children();
+        int size = children.size();
+        return switch (type) {
+            case "S" -> size == 2 && children.stream()
+                    .allMatch(child -> child.children().isEmpty() || isNestedType(child, "J", "M"));
+            case "M" -> size == 2 && children.stream()
+                    .allMatch(child -> child.children().isEmpty() || isNestedType(child, "J"));
+            case "J" -> size >= 2 && children.stream()
+                    .allMatch(child -> child.children().isEmpty() || isNestedType(child, "M"));
+            case "I" -> size >= 2 && children.stream().allMatch(child -> child.children().isEmpty());
+            case "A" -> size == 2
+                    && children.get(0).children().isEmpty()
+                    && (children.get(1).children().isEmpty() || isNestedType(children.get(1), "S"));
+            default -> false;
+        };
+    }
+
+    private boolean isNestedType(NestingNode node, String... allowed) {
+        if (!validNesting(node)) {
+            return false;
+        }
+        String type = node.type().toUpperCase();
+        for (String candidate : allowed) {
+            if (candidate.equals(type)) {
+                return true;
             }
         }
-        return stack.isEmpty();
+        return false;
+    }
+
+    private record NestingNode(String type, List<NestingNode> children) {
     }
 
     @Override
@@ -327,14 +410,6 @@ public class DefaultRelationRule implements RelationRule {
             }
         }
         return false;
-    }
-
-    private boolean matches(char open, char close) {
-        return (open == '(' && close == ')')
-                || (open == '（' && close == '）')
-                || (open == '[' && close == ']')
-                || (open == '【' && close == '】')
-                || (open == '{' && close == '}');
     }
 
     private String propositionId(Proposition proposition, String fallback) {

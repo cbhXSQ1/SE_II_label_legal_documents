@@ -2,7 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { taskApi, adjudicationApi } from '@/api'
 import { useLoadState } from '@/composables/useLoadState'
-import { defaultRound } from '@/utils/tasks'
+import { defaultRound, fetchAllMyTasks } from '@/utils/tasks'
 import LoadError from '@/components/LoadError.vue'
 import WorkbenchStats from '@/components/workbench/WorkbenchStats.vue'
 import WorkbenchPanel from '@/components/workbench/WorkbenchPanel.vue'
@@ -50,7 +50,7 @@ const todos = computed(() => {
       meta: `${row.currentRoundLabel} · ${row.documentText}${isCutReady ? ' · 冲突已处理，可生成统一切分' : (typeof count === 'number' ? ` · ${count} 条待裁定` : '')}`,
       tag: { text: isCutReady ? '待统一' : '待裁定', type: 'warning' },
       actionLabel: isCutReady ? '去统一切分' : '去裁定',
-      to: '/arbiter/decide',
+      to: isCutReady ? '/arbiter/final' : '/arbiter/decide',
       query: { taskId: row.id, documentId: row.documents?.[0]?.id },
       tone: 'primary'
     })
@@ -93,7 +93,7 @@ async function loadConflictCounts() {
 
 async function load() {
   await run(async ({ silent }) => {
-    const result = await taskApi.myTasks(undefined, { silent })
+    const result = await fetchAllMyTasks({ silent })
     return { tasks: result?.tasks || [] }
   })
   await loadConflictCounts()

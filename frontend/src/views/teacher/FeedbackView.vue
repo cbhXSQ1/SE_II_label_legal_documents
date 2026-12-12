@@ -223,7 +223,7 @@ onMounted(() => {
       <el-table-column label="提交时间" width="170">
         <template #default="{ row }">{{ formatTime(row.submittedAt) }}</template>
       </el-table-column>
-      <el-table-column prop="score" label="得分" width="80">
+      <el-table-column prop="score" label="当前得分" width="90">
         <template #default="{ row }">{{ scoreText(row.score) }}</template>
       </el-table-column>
       <el-table-column label="状态" width="120">
@@ -261,6 +261,13 @@ onMounted(() => {
   >
     <div v-loading="detailLoading">
       <template v-if="detail">
+        <el-alert
+          type="info"
+          :closable="false"
+          show-icon
+          class="mb"
+          title="逐题分数是自动比对结果，仅作参考；最终得分以教师评分为准。"
+        />
         <p><b>系统反馈：</b>{{ detail.systemFeedback || '—' }}</p>
         <p v-if="detail.teacherFeedback"><b>教师反馈：</b>{{ detail.teacherFeedback.content || detail.teacherFeedback.text || '—' }}</p>
         <p v-if="detail.timing"><b>作答用时：</b>{{ durationText(detail.answerDurationSeconds ?? detail.timing.durationSeconds) }}</p>
@@ -275,7 +282,7 @@ onMounted(() => {
           <el-table-column label="作答" width="140">
             <template #default="{ row }">{{ formatAnswer(row.answer) }}</template>
           </el-table-column>
-          <el-table-column label="得分" width="70">
+          <el-table-column label="自动比对分" width="100">
             <template #default="{ row }">{{ scoreText(row.score) }}</template>
           </el-table-column>
           <el-table-column label="差异" min-width="240">
@@ -303,7 +310,7 @@ onMounted(() => {
     </div>
     <div class="feedback-form">
       <div class="score-row">
-        <span class="label">得分</span>
+        <span class="label">教师评分</span>
         <el-input-number
           v-model="score"
           :min="0"

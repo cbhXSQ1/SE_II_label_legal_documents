@@ -21,7 +21,7 @@ const countLoading = ref(false)
 const markingAll = ref(false)
 const loadFailed = ref(false)
 const router = useRouter()
-const LINK_PATTERN = /定位：(\/arbiter\/decide\?[^\s]+)/
+const LINK_PATTERN = /定位：(\/[^\s]+)/
 const TYPE_FALLBACK = {
   EXPERT_REPLY: '/arbiter/decide',
   TEACHER_FEEDBACK: '/student/records',
@@ -80,6 +80,10 @@ async function onMarkOne(item) {
   } catch (e) {
     /* 错误提示已由请求层统一处理 */
   }
+}
+
+function notificationText(content) {
+  return String(content || '').replace(LINK_PATTERN, '').trim()
 }
 
 // 专家回复优先跳到冲突定位；其余类型退回到最相关的页面。
@@ -179,7 +183,7 @@ onBeforeUnmount(() => {
           @click="onOpen(item)"
           @keyup.enter="onOpen(item)"
         >
-          <div class="noti-content">{{ item.content }}</div>
+          <div class="noti-content">{{ notificationText(item.content) }}</div>
           <div class="noti-meta">
             <el-tag size="small" effect="light" :type="notificationTypeMeta(item.type).tag">
               {{ notificationTypeMeta(item.type).label }}

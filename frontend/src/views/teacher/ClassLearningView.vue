@@ -150,11 +150,11 @@ onMounted(async () => {
       />
       <el-table v-if="!loadError" :data="students" empty-text="暂无学生">
         <el-table-column prop="name" label="姓名" width="100" />
-        <el-table-column label="材料完成" width="100">
-          <template #default="{ row }">{{ row.materialsCompleted }} / {{ row.materialsTotal }}</template>
-        </el-table-column>
-        <el-table-column label="练习完成" width="100">
-          <template #default="{ row }">{{ row.exercisesCompleted }} / {{ row.exercisesTotal }}</template>
+        <el-table-column label="完成（材料 / 练习）" width="130">
+          <template #default="{ row }">
+            <div class="stack-line">{{ row.materialsCompleted }} / {{ row.materialsTotal }} 材料</div>
+            <div class="stack-line">{{ row.exercisesCompleted }} / {{ row.exercisesTotal }} 练习</div>
+          </template>
         </el-table-column>
         <el-table-column prop="practiceCount" label="练习次数" width="90" />
         <el-table-column label="提交数" width="80">
@@ -169,14 +169,12 @@ onMounted(async () => {
         <el-table-column label="平均分" width="90">
           <template #default="{ row }">{{ scoreText(row.averageScore) }}</template>
         </el-table-column>
-        <el-table-column label="作答用时" width="110">
-          <template #default="{ row }">{{ durationText(row.answerDurationSeconds) }}</template>
-        </el-table-column>
-        <el-table-column label="材料用时" width="110">
-          <template #default="{ row }">{{ durationText(row.materialDurationSeconds) }}</template>
-        </el-table-column>
-        <el-table-column label="总用时" width="110">
-          <template #default="{ row }">{{ durationText(row.totalLearningSeconds) }}</template>
+        <el-table-column label="用时（作答 / 材料 / 总）" width="150">
+          <template #default="{ row }">
+            <div class="stack-line">作答 {{ durationText(row.answerDurationSeconds) }}</div>
+            <div class="stack-line">材料 {{ durationText(row.materialDurationSeconds) }}</div>
+            <div class="stack-line">总计 {{ durationText(row.totalLearningSeconds) }}</div>
+          </template>
         </el-table-column>
         <el-table-column label="完成状态（含截止）" width="140">
           <template #default="{ row }">
@@ -214,6 +212,7 @@ onMounted(async () => {
 .mb { margin-bottom: 14px; }
 .bar { display: flex; align-items: center; gap: 12px; }
 .mr { margin-right: 6px; }
+.stack-line { color: var(--ink-2); font-size: 12px; line-height: 1.65; white-space: nowrap; }
 .closed-tip { margin-top: 12px; }
 .metric-note { margin-top: 12px; color: var(--faint); font-size: 12px; line-height: 1.8; }
 </style>

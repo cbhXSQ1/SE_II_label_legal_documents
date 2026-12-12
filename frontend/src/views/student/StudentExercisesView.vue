@@ -32,7 +32,10 @@ function load() {
   })
 }
 function enter(row) {
-  router.push({ path: '/student/answer', query: { exerciseId: row.id } })
+  const query = { exerciseId: row.id }
+  // “重做”按钮直接进入作答区，而不是先落在上次结果页。
+  if (actionLabel(row) === '重做') query.redo = '1'
+  router.push({ path: '/student/answer', query })
 }
 // 按钮语义按“能不能继续做”区分，避免已批改/已截止还显示“进入作答”。
 function actionLabel(row) {

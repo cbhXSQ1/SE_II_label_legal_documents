@@ -214,7 +214,7 @@ class StudentAppServiceTest {
 
     @Test
     void submitScoresEachQuestionAveragesAndSavesDifferences() {
-        teaching.exercise = exercise("e1", "c1", now.plusDays(1), "已发布", true);
+        teaching.exercise = exercise("e1", "c1", now.plusDays(1), "已发布", false);
         teaching.questionPool = List.of(question("q1"), question("q2"));
         teachingRule.scores.put("80", new TeachingRule.Score(80,
                 List.of(new DifferenceItem("标签选择", "P1", "SF", "GF", "注意"))));
@@ -228,13 +228,14 @@ class StudentAppServiceTest {
                         List.of(new AnswerDraftItem("q1", "80"), new AnswerDraftItem("q2", "60")),
                         "req-1"));
 
-        assertTrue(result.success());
+        assertTrue(result.success(), result.message());
         assertEquals("a1", result.data().answerId());
         assertEquals(70.0, result.data().score());
         assertEquals("SUBMITTED", result.data().statusCode());
         assertEquals("已提交", result.data().statusLabel());
-        assertEquals(2, result.data().differences().size());
-        assertTrue(result.data().systemFeedback().contains("差异"));
+        // FR-ANS-09：答案未发布时标准值和差异明细不返回给学生，但服务端仍保存供教师批改。
+        assertEquals(0, result.data().differences().size());
+        assertTrue(result.data().systemFeedback().contains("发布后"));
         assertEquals(2, result.data().items().size());
         assertEquals("q1", result.data().items().get(0).questionId());
         assertEquals("req-1", teaching.lastRequestId);
@@ -396,7 +397,7 @@ class StudentAppServiceTest {
         teaching.learningStat = new LearningStat(1, 88, 88, "已提交");
         teaching.pointPool = List.of(new KnowledgePoint("kp1", "支持关系", "说明", null,
                 "关系", "t1", now, "中"));
-        teaching.pointScoreRows = List.of(new PointScoreRow("kp1", 88, "已提交", now));
+        teaching.pointScoreRows = List.of(new PointScoreRow("kp1", "u1", 88, "已提交", now));
 
         AppResult<LearningView> result = service.learning("cred", "kp1", "e1", null, null);
 
@@ -481,6 +482,18 @@ class StudentAppServiceTest {
 
         assertFalse(result.success());
         assertEquals("练习任务尚未发布", result.message());
+        assertNull(teaching.savedAnswer);
+    }
+
+    @Test
+    void submitRejectsAfterAnswersPublished() {
+        teaching.exercise = exercise("e1", "c1", now.plusDays(1), "已发布", true);
+
+        AppResult<SubmitAnswerResult> result = service.submit("cred",
+                new AnswerSubmitCommand("e1", List.of(), "req-published"));
+
+        assertFalse(result.success());
+        assertEquals("答案已发布，不能继续提交", result.message());
         assertNull(teaching.savedAnswer);
     }
 
@@ -949,6 +962,7 @@ class StudentAppServiceTest {
         private String saveAnswerId = "a1";
         private String lastRequestId;
         private double updatedScore;
+        private final Map<String, Double> updatedItemScores = new HashMap<>();
         private List<DifferenceItem> savedDifferences = List.of();
         private List<AnswerItem> savedAnswerItems = List.of();
         private final Map<String, List<AnswerItem>> answerItems = new HashMap<>();
@@ -1152,6 +1166,11 @@ class StudentAppServiceTest {
         @Override
         public void updateAnswerScore(String answerId, double score) {
             updatedScore = score;
+        }
+
+        @Override
+        public void updateAnswerItemScore(String answerId, String questionId, double score) {
+            updatedItemScores.put(questionId, score);
         }
 
         @Override

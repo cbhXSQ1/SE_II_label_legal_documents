@@ -65,11 +65,13 @@ const routes = [
       { path: 'teaching-admin/apply', name: 'teaching-admin-apply', component: () => import('@/views/teachingAdmin/TeachingApplyView.vue'), meta: { title: '账号申请' } },
       { path: 'teaching-admin/import', name: 'teaching-admin-import', component: () => import('@/views/teachingAdmin/ImportView.vue'), meta: { title: '导入班级和学生名单' } },
       { path: 'teaching-admin/classes', name: 'teaching-admin-classes', component: () => import('@/views/teachingAdmin/ClassesView.vue'), meta: { title: '班级管理' } },
-      { path: 'teaching-admin/accounts', name: 'teaching-admin-accounts', component: () => import('@/views/teachingAdmin/TeachingAccountsView.vue'), meta: { title: '账号管理' } }
+      { path: 'teaching-admin/accounts', name: 'teaching-admin-accounts', component: () => import('@/views/teachingAdmin/TeachingAccountsView.vue'), meta: { title: '账号管理' } },
+
+      // 未匹配路由给出明确 404，而不是静默回首页。
+      { path: ':pathMatch(.*)*', name: 'not-found', component: () => import('@/views/NotFoundView.vue'), meta: { title: '页面不存在' } }
     ]
   },
-  { path: '/apply', redirect: '/login' },
-  { path: '/:pathMatch(.*)*', redirect: '/' }
+  { path: '/apply', redirect: '/login' }
 ]
 
 const router = createRouter({
@@ -88,7 +90,8 @@ router.beforeEach(async (to) => {
     return { name: 'select', query: to.fullPath !== '/' ? { redirect: to.fullPath } : {} }
   }
   // 角色鉴权：路径必须在当前身份可访问的模块内（公开页、选择系统/身份页、通知页除外）
-  if (auth.identity && !to.meta.public && to.name !== 'select' && to.name !== 'notifications' && to.path !== '/') {
+  if (auth.identity && !to.meta.public && to.name !== 'select'
+      && to.name !== 'notifications' && to.name !== 'not-found' && to.path !== '/') {
     const allowed = modulePrefixes(auth.identity).some((p) => to.path.startsWith(p))
     if (!allowed) {
       const deepLink = to.query.taskId || to.query.documentId || to.query.exerciseId

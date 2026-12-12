@@ -355,7 +355,7 @@ class AnnotationAppServiceTest {
     void submitCuttingRoundRejectsEmptySegments() {
         AppResult<SubmitView> result = service.submit("cred-1",
                 new SubmitCommand("t1", "d1", null, null, pieces(), List.of(),
-                        relationPayload(), diagramPayload(), "req-1"));
+                        List.of(), List.of(), "req-1"));
 
         assertFalse(result.success());
         assertEquals("未完成项：尚未切分", result.message());
@@ -367,7 +367,7 @@ class AnnotationAppServiceTest {
         useStructuredRound();
         elementRuleFake.unassigned = List.of("P2");
 
-        AppResult<SubmitView> result = service.submit("cred-1", submitCommand("req-1"));
+        AppResult<SubmitView> result = service.submit("cred-1", structuredSubmitCommand("req-1"));
 
         assertFalse(result.success());
         assertEquals("未完成项：存在未分配要素：P2", result.message());
@@ -379,7 +379,7 @@ class AnnotationAppServiceTest {
         useStructuredRound();
         relationRuleFake.isolated = List.of("P3");
 
-        AppResult<SubmitView> result = service.submit("cred-1", submitCommand("req-1"));
+        AppResult<SubmitView> result = service.submit("cred-1", structuredSubmitCommand("req-1"));
 
         assertFalse(result.success());
         assertEquals("未完成项：存在孤立命题：P3", result.message());
@@ -392,7 +392,7 @@ class AnnotationAppServiceTest {
         useStructuredRound();
         diagramRuleFake.errors = List.of("缺少边");
 
-        AppResult<SubmitView> result = service.submit("cred-1", submitCommand("req-1"));
+        AppResult<SubmitView> result = service.submit("cred-1", structuredSubmitCommand("req-1"));
 
         assertFalse(result.success());
         assertEquals("未完成项：图示不一致：缺少边", result.message());
@@ -421,7 +421,7 @@ class AnnotationAppServiceTest {
         useStructuredRound();
         taskRuleFake.nextStatus = TaskStatus.STRUCTURED_PENDING;
 
-        AppResult<SubmitView> result = service.submit("cred-1", submitCommand("req-1"));
+        AppResult<SubmitView> result = service.submit("cred-1", structuredSubmitCommand("req-1"));
 
         assertTrue(result.success());
         assertEquals(RoundType.STRUCTURED, annotations.savedSubmission.round());
@@ -456,7 +456,7 @@ class AnnotationAppServiceTest {
     void loadReturnsPersistedDiagramIdForReview() {
         useStructuredRound();
         taskRuleFake.nextStatus = TaskStatus.STRUCTURED_PENDING;
-        service.submit("cred-1", submitCommand("req-1"));
+        service.submit("cred-1", structuredSubmitCommand("req-1"));
 
         AppResult<LoadAnnotationView> result = service.load("cred-1", "t1", "d1");
 
@@ -514,8 +514,20 @@ class AnnotationAppServiceTest {
     }
 
     private SubmitCommand submitCommand(String requestId) {
+        // FR-SUBMIT-02：切分轮只允许切分线和段落，不携带要素类型/关系/图示。
+        return new SubmitCommand("t1", "d1", null, null, pieces(), cuttingSegments(),
+                List.of(), List.of(), requestId);
+    }
+
+    private SubmitCommand structuredSubmitCommand(String requestId) {
         return new SubmitCommand("t1", "d1", null, null, pieces(), segments(),
                 relationPayload(), diagramPayload(), requestId);
+    }
+
+    private static List<Map<String, Object>> cuttingSegments() {
+        return List.of(
+                Map.of("id", "P1", "text", "原告与被告的合同"),
+                Map.of("id", "P2", "text", "自成立时生效"));
     }
 
     private AnnotationTask task(TaskStatus status, List<String> annotatorIds) {
@@ -907,6 +919,11 @@ class AnnotationAppServiceTest {
         }
 
         @Override
+        public Optional<Submission> findSubmissionByRequest(String annotatorId, String requestId) {
+            return Optional.empty();
+        }
+
+        @Override
         public List<Submission> findSubmissionsByRound(String roundId, String annotatorId) {
             lastSubmissionRoundId = roundId;
             return submissions.stream()
@@ -1105,7 +1122,7 @@ class AnnotationAppServiceTest {
 
         @Override
         public boolean isValidNesting(String expression) {
-            throw new UnsupportedOperationException();
+            return true;
         }
 
         @Override

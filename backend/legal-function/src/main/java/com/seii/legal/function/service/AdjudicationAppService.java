@@ -60,6 +60,7 @@ import com.seii.legal.function.dto.adjudication.AnnotatorSummary;
 import com.seii.legal.function.dto.adjudication.IntervalConflict;
 import com.seii.legal.function.dto.adjudication.IntervalConflictList;
 import com.seii.legal.function.dto.adjudication.IntervalConflictQuery;
+import com.seii.legal.function.event.DomainNotificationEvent;
 import com.seii.legal.function.dto.adjudication.IntervalValue;
 import com.seii.legal.function.dto.adjudication.SegmentView;
 import com.seii.legal.function.support.AllowedActionResolver;
@@ -97,6 +98,7 @@ import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -130,6 +132,7 @@ public class AdjudicationAppService {
     private final TaskLifecycleService taskLifecycleService;
     private final ExpertQuestionReadModel expertQuestionReadModel;
     private final ExpertQuestionDraftFactory expertQuestionDraftFactory;
+    private final ApplicationEventPublisher eventPublisher;
 
     public AdjudicationAppService(
             SessionRepository sessionRepository,
@@ -147,7 +150,8 @@ public class AdjudicationAppService {
             RoundPolicy roundPolicy,
             TaskLifecycleService taskLifecycleService,
             ExpertQuestionReadModel expertQuestionReadModel,
-            ExpertQuestionDraftFactory expertQuestionDraftFactory) {
+            ExpertQuestionDraftFactory expertQuestionDraftFactory,
+            ApplicationEventPublisher eventPublisher) {
         this.sessionRepository = sessionRepository;
         this.accountRepository = accountRepository;
         this.taskRepository = taskRepository;
@@ -164,6 +168,7 @@ public class AdjudicationAppService {
         this.taskLifecycleService = taskLifecycleService;
         this.expertQuestionReadModel = expertQuestionReadModel;
         this.expertQuestionDraftFactory = expertQuestionDraftFactory;
+        this.eventPublisher = eventPublisher;
     }
 
     @Transactional(readOnly = true)
@@ -175,6 +180,9 @@ public class AdjudicationAppService {
         TaskAccess access = arbiterTask(command.taskId(), auth.actor().user().accountId());
         if (access.error() != null) {
             return AppResult.fail(access.error());
+        }
+        if (!inArbitrationStage(access.task().status())) {
+            return AppResult.fail("任务尚未进入裁定阶段");
         }
         if (isBlank(command.annotatorA()) || isBlank(command.annotatorB())) {
             return AppResult.fail("请选择两个标注员");
@@ -306,6 +314,9 @@ public class AdjudicationAppService {
         if (round == null) {
             return AppResult.fail("当前轮次不存在");
         }
+        if (!inArbitrationStage(access.task().status())) {
+            return AppResult.fail("任务尚未进入裁定阶段");
+        }
         List<Submission> submissions = selectSubmissions(
                 annotationRepository.findSubmissionsByRound(round.roundId(), null),
                 query.annotatorIds());
@@ -436,6 +447,9 @@ public class AdjudicationAppService {
         if (access.task().status() == TaskStatus.CONFIRMED) {
             return AppResult.fail(CONFIRMED_READONLY + "，不能继续裁定冲突");
         }
+        if (!inArbitrationStage(access.task().status())) {
+            return AppResult.fail("任务尚未进入裁定阶段");
+        }
         if (isBlank(command.conflictId())) {
             return AppResult.fail("缺少冲突编号");
         }
@@ -517,6 +531,9 @@ public class AdjudicationAppService {
         }
         if (access.task().status() == TaskStatus.CONFIRMED) {
             return AppResult.fail(CONFIRMED_READONLY + "，不能提交领域专家");
+        }
+        if (!inArbitrationStage(access.task().status())) {
+            return AppResult.fail("任务尚未进入裁定阶段");
         }
         if (isBlank(command.expertId())) {
             return AppResult.fail("请选择领域专家");
@@ -751,6 +768,9 @@ public class AdjudicationAppService {
         if (access.task().status() == TaskStatus.CONFIRMED) {
             return AppResult.fail(CONFIRMED_READONLY + "，不能继续审查图示");
         }
+        if (!inArbitrationStage(access.task().status())) {
+            return AppResult.fail("任务尚未进入图示审查阶段");
+        }
         if (isBlank(command.diagramId())) {
             return AppResult.fail(DIAGRAM_NOT_READY);
         }
@@ -805,6 +825,14 @@ public class AdjudicationAppService {
                 Boolean.TRUE.equals(command.passed()) ? "通过" : "不通过",
                 errors);
         adjudicationRepository.saveDiagramReview(review);
+        if (!Boolean.TRUE.equals(command.passed())) {
+            // FR-DIAG-11：图示错误项通知标注员修改。
+            String detail = errors.isEmpty() ? "" : "：" + String.join("；", errors);
+            notifyAnnotators(access.task(), "DIAGRAM_RETURNED", "图示审查未通过",
+                    "任务《" + taskName(access.task()) + "》的图示审查未通过" + detail
+                            + "定位：/annotate?taskId=" + command.taskId()
+                            + "&documentId=" + command.documentId());
+        }
         return AppResult.ok(null, List.of("确认最终版本"));
     }
 
@@ -943,6 +971,9 @@ public class AdjudicationAppService {
         if (task.status() == TaskStatus.CONFIRMED) {
             return AppResult.fail(CONFIRMED_READONLY + "，不能重新生成统一切分");
         }
+        if (!inArbitrationStage(task.status())) {
+            return AppResult.fail("任务尚未进入裁定阶段");
+        }
         if (!taskDocumentIds(task).contains(command.documentId())) {
             return AppResult.fail("该文书不属于当前任务");
         }
@@ -971,6 +1002,18 @@ public class AdjudicationAppService {
                             existing.versionId()),
                     List.of("继续确认最终版本"));
         }
+        if (round.type() == RoundType.STRUCTURED) {
+            CutVersion inherited = unifiedCutFor(task, round, command.documentId());
+            if (inherited != null) {
+                SourceCut matched = matchingSource(task, round, inherited);
+                return new AppResult<>(true, "统一切分已存在",
+                        new UnifiedCutView(
+                                matched == null ? null : matched.annotatorId(),
+                                matched == null ? null : accountName(matched.annotatorId()),
+                                inherited.versionId()),
+                        List.of("继续确认最终版本"));
+            }
+        }
         List<Submission> submissions = validSubmissions(
                 annotationRepository.findSubmissionsByRound(round.roundId(), null));
         List<SourceCut> sources = availableCutSources(task, round, submissions);
@@ -994,6 +1037,28 @@ public class AdjudicationAppService {
             }
         }
         CutVersion sourceVersion = source.version();
+        Map<String, AdjudicationRecord> decisions = decisionsOf(round.roundId());
+        if (round.type() == RoundType.CUTTING && workflow.arbitrationRequired()) {
+            Set<String> conflictIds;
+            try {
+                conflictIds = currentConflictIds(round, command.documentId());
+            } catch (RuntimeException ignored) {
+                conflictIds = Set.of();
+            }
+            // FR-ADJ-06：统一切分必须在切分冲突裁定完成后生成，避免先落版本再改裁定。
+            for (String conflictId : conflictIds) {
+                if (!effectiveDecision(decisions.get(conflictId))) {
+                    return AppResult.fail("还有未裁定的切分冲突，请先完成裁定");
+                }
+            }
+        }
+        List<String> mergedPoints = mergedCutPoints(
+                sourceVersion.cutPoints(), round, decisions, command.documentId());
+        boolean cutChanged = !mergedPoints.equals(copyList(sourceVersion.cutPoints()));
+        List<String> paragraphIds = cutChanged
+                ? java.util.stream.IntStream.rangeClosed(1, mergedPoints.size() + 1)
+                        .mapToObj(index -> "P" + index).toList()
+                : copyList(sourceVersion.paragraphIds());
         CutVersion unified = new CutVersion(
                 null,
                 command.taskId(),
@@ -1001,8 +1066,8 @@ public class AdjudicationAppService {
                 null,
                 round.type(),
                 round.roundId(),
-                copyList(sourceVersion.cutPoints()),
-                copyList(sourceVersion.paragraphIds()),
+                mergedPoints,
+                paragraphIds,
                 LocalDateTime.now());
         String unifiedId;
         try {
@@ -1023,6 +1088,78 @@ public class AdjudicationAppService {
         return AppResult.ok(new UnifiedCutView(
                 source.annotatorId(), accountName(source.annotatorId()), unifiedId),
                 List.of("继续确认最终版本"));
+    }
+
+    /**
+     * 按切分轮的有效裁定结果合成统一切分：以选中来源为底稿，
+     * 采纳某段的裁定补上该段边界，采纳更大区间的裁定移除区间内多余边界。
+     */
+    private List<String> mergedCutPoints(List<String> sourcePoints, TaskRound round,
+                                         Map<String, AdjudicationRecord> decisions,
+                                         String documentId) {
+        List<String> source = copyList(sourcePoints);
+        if (round == null || round.type() != RoundType.CUTTING || source.isEmpty() || decisions.isEmpty()) {
+            return source;
+        }
+        java.util.TreeMap<Integer, String> points = new java.util.TreeMap<>();
+        for (String value : source) {
+            int offset = cutOffset(value, Integer.MAX_VALUE);
+            points.put(offset, String.valueOf(offset));
+        }
+        String text = documentText(documentId);
+        int max = text == null ? Integer.MAX_VALUE : text.length();
+        java.util.regex.Pattern range = java.util.regex.Pattern.compile("\\[(\\d+),(\\d+)\\)");
+        boolean changed = false;
+        for (AdjudicationRecord decision : decisions.values()) {
+            if (!effectiveDecision(decision) || decision.conflictId() == null
+                    || !decision.conflictId().startsWith("i-")) {
+                continue;
+            }
+            String[] parts = decision.conflictId().split("-");
+            if (parts.length < 4) {
+                continue;
+            }
+            int blockStart;
+            int blockEnd;
+            try {
+                blockStart = Integer.parseInt(parts[1]);
+                blockEnd = Integer.parseInt(parts[2]);
+            } catch (NumberFormatException ignored) {
+                continue;
+            }
+            java.util.regex.Matcher matcher = range.matcher(
+                    decision.result() == null ? "" : decision.result());
+            if (!matcher.find()) {
+                continue;
+            }
+            int chosenStart;
+            int chosenEnd;
+            try {
+                chosenStart = Integer.parseInt(matcher.group(1));
+                chosenEnd = Integer.parseInt(matcher.group(2));
+            } catch (NumberFormatException ignored) {
+                continue;
+            }
+            if (chosenStart < 0 || chosenEnd <= chosenStart || chosenEnd > max) {
+                continue;
+            }
+            boolean coversBlock = chosenStart <= blockStart && chosenEnd >= blockEnd;
+            if (coversBlock) {
+                points.subMap(blockStart, false, blockEnd, false).clear();
+                changed = true;
+                continue;
+            }
+            if (chosenStart > blockStart) {
+                points.put(chosenStart, String.valueOf(chosenStart));
+                changed = true;
+            }
+            if (chosenEnd < blockEnd) {
+                points.put(chosenEnd, String.valueOf(chosenEnd));
+                changed = true;
+            }
+            points.subMap(chosenStart, false, chosenEnd, false).clear();
+        }
+        return changed ? new ArrayList<>(points.values()) : source;
     }
 
     /** 统一切分的可选来源：有有效提交或已有切分版本，且能解析出切分点。 */
@@ -1081,6 +1218,34 @@ public class AdjudicationAppService {
                 .map(source -> accountName(source.annotatorId()))
                 .distinct()
                 .collect(Collectors.joining("、"));
+    }
+
+    /**
+     * 取当前轮可直接使用的统一切分；重开后的结构化轮没有自己的 cut_version，
+     * 按 FR-TASK-10 回退到最近一次切分轮/结构化轮的统一版本。
+     */
+    private CutVersion unifiedCutFor(AnnotationTask task, TaskRound round, String documentId) {
+        if (round == null) {
+            return null;
+        }
+        CutVersion direct = annotationRepository.findCutVersionByRound(round.roundId(), null)
+                .orElse(null);
+        if (direct != null || round.type() != RoundType.STRUCTURED) {
+            return direct;
+        }
+        List<TaskRound> rounds = new ArrayList<>(taskRepository.findRounds(task.taskId(), documentId));
+        rounds.sort((left, right) -> Integer.compare(right.sequence(), left.sequence()));
+        for (TaskRound candidate : rounds) {
+            if (candidate.roundId().equals(round.roundId())) {
+                continue;
+            }
+            CutVersion cut = annotationRepository.findCutVersionByRound(candidate.roundId(), null)
+                    .orElse(null);
+            if (cut != null && cut.cutPoints() != null && !cut.cutPoints().isEmpty()) {
+                return cut;
+            }
+        }
+        return null;
     }
 
     private static List<String> taskAnnotatorIds(AnnotationTask task) {
@@ -1341,12 +1506,20 @@ public class AdjudicationAppService {
         LocalDateTime now = LocalDateTime.now();
         String confirmerId = auth.actor().user().accountId();
         for (DocumentReadiness item : readiness.documents()) {
-            CutVersion unifiedCut = annotationRepository.findCutVersionByRound(
-                    item.round().roundId(), null).orElse(null);
+            CutVersion unifiedCut = unifiedCutFor(task, item.round(), item.view().documentId());
             saveFinalVersion(task, item.view().documentId(), item.round(), unifiedCut,
                     confirmerId, now);
         }
         adjudicationRepository.confirmTask(command.taskId(), confirmerId, now);
+        // FR-ADJ-13：确认最终版本后通知任务管理者和标注员。
+        List<String> receivers = new ArrayList<>(safeIds(task.annotatorIds()));
+        if (task.publisherId() != null && !task.publisherId().isBlank()) {
+            receivers.add(task.publisherId());
+        }
+        eventPublisher.publishEvent(new DomainNotificationEvent(receivers, "TASK_CONFIRMED",
+                "最终版本已确认",
+                "任务《" + taskName(task) + "》已确认最终版本，可查看或导出。定位：/task/progress?taskId="
+                        + command.taskId(), false));
         return AppResult.ok(null,
                 ACTIONS.resolve(TaskStatus.CONFIRMED, IdentityType.ARBITER));
     }
@@ -1408,8 +1581,7 @@ public class AdjudicationAppService {
                 }
             }
             if (cuttingRequired) {
-                CutVersion unifiedCut = annotationRepository.findCutVersionByRound(
-                        round.roundId(), null).orElse(null);
+                CutVersion unifiedCut = unifiedCutFor(task, round, documentId);
                 unifiedCutReady = unifiedCut != null
                         && unifiedCut.cutPoints() != null
                         && !unifiedCut.cutPoints().isEmpty();
@@ -1502,18 +1674,18 @@ public class AdjudicationAppService {
         int expertPending = 0;
         for (String conflictId : conflicts) {
             AdjudicationRecord decision = decisions.get(conflictId);
+            // 专家问题未回复时，即使已有普通裁定，也不能视为可确认；先回复专家或撤回问题。
+            if (pendingExperts.contains(conflictId)) {
+                expertPending++;
+            }
             if (effectiveDecision(decision)) {
                 decided++;
                 continue;
             }
             undecided++;
-            // “提交专家”挂起且问题尚未回复时，给出更明确的门禁原因。
-            if (pendingExperts.contains(conflictId)
-                    && (decision == null || expertSuspended(decision))) {
-                expertPending++;
-            }
         }
-        return new ArbitrationCheck(decided, undecided, expertPending, undecided == 0);
+        return new ArbitrationCheck(decided, undecided, expertPending,
+                undecided == 0 && expertPending == 0);
     }
 
     /** 本任务中仍处于 PENDING 的专家问题所对应的冲突编号。 */
@@ -1585,6 +1757,30 @@ public class AdjudicationAppService {
         return adjudicationRepository.findFinalVersion(taskId, documentId).isPresent();
     }
 
+    /** 统计裁定“选择某位标注员结果”的票数，返回得票最多的标注员。 */
+    private String decisionWinner(AnnotationTask task, TaskRound round) {
+        if (task == null || round == null) {
+            return null;
+        }
+        Map<String, Integer> votes = new LinkedHashMap<>();
+        for (AdjudicationRecord decision : decisionsOf(round.roundId()).values()) {
+            if (!effectiveDecision(decision) || isBlank(decision.method())) {
+                continue;
+            }
+            String method = decision.method();
+            for (String annotatorId : taskAnnotatorIds(task)) {
+                String name = accountName(annotatorId);
+                if (!isBlank(name) && method.contains(name)) {
+                    votes.merge(annotatorId, 1, Integer::sum);
+                }
+            }
+        }
+        return votes.entrySet().stream()
+                .max(Map.Entry.comparingByValue())
+                .map(Map.Entry::getKey)
+                .orElse(null);
+    }
+
     private void saveFinalVersion(
             AnnotationTask task, String documentId, TaskRound round, CutVersion unifiedCut,
             String confirmerId, LocalDateTime now) {
@@ -1607,6 +1803,50 @@ public class AdjudicationAppService {
                 elementVersionId = relationVersionId == null ? null
                         : annotationRepository.findElementVersionByRelationVersion(relationVersionId)
                                 .orElse(elementVersionId);
+            }
+        }
+        if (round != null && unifiedCut != null) {
+            // 裁定结果按“选择某位标注员结果”记录在 method 中：先选中的那一位的
+            // 要素/关系/图示，再把它重建到统一切分版本下，保证最终版本是一条完整版本链。
+            String winnerId = decisionWinner(task, round);
+            if (winnerId != null) {
+                CutVersion winnerCut = annotationRepository
+                        .findCutVersionByRound(round.roundId(), winnerId).orElse(null);
+                if (winnerCut != null) {
+                    String sourceElement = annotationRepository
+                            .findLatestElementVersion(winnerCut.versionId()).orElse(null);
+                    if (sourceElement != null) {
+                        elementVersionId = sourceElement;
+                        relationVersionId = annotationRepository
+                                .findLatestRelationVersion(sourceElement).orElse(null);
+                        diagramId = relationVersionId == null ? null
+                                : annotationRepository.findDiagramByRelationVersion(relationVersionId)
+                                        .map(Diagram::diagramId).orElse(null);
+                    }
+                }
+            }
+            if (elementVersionId != null
+                    && annotationRepository.findLatestElementVersion(unifiedCut.versionId()).isEmpty()) {
+                String sourceElement = elementVersionId;
+                String sourceRelation = relationVersionId != null ? relationVersionId
+                        : annotationRepository.findLatestRelationVersion(sourceElement).orElse(null);
+                Diagram sourceDiagram = diagramId == null ? null
+                        : annotationRepository.findDiagram(diagramId).orElse(null);
+                String rebuiltElement = annotationRepository.saveElements(
+                        unifiedCut.versionId(),
+                        annotationRepository.findElementsByVersion(sourceElement));
+                List<Relation> sourceRelations = sourceRelation == null ? List.of()
+                        : annotationRepository.findRelationsByVersion(sourceRelation);
+                String rebuiltRelation = annotationRepository.saveRelations(
+                        rebuiltElement, sourceRelations);
+                if (sourceDiagram != null) {
+                    diagramId = annotationRepository.saveDiagram(new Diagram(
+                            null, rebuiltRelation, sourceDiagram.nodes(),
+                            sourceDiagram.edges(), sourceDiagram.layout(), 1, null,
+                            confirmerId, now));
+                }
+                elementVersionId = rebuiltElement;
+                relationVersionId = rebuiltRelation;
             }
         }
         FinalVersion version = new FinalVersion(
@@ -2439,6 +2679,28 @@ public class AdjudicationAppService {
     }
 
     private record SourceCut(String annotatorId, CutVersion version) {
+    }
+
+    private static boolean inArbitrationStage(TaskStatus status) {
+        return status == TaskStatus.CUTTING_PENDING || status == TaskStatus.STRUCTURED_PENDING
+                || status == TaskStatus.REOPENED || status == TaskStatus.CUTTING_CONFIRMED;
+    }
+
+    private String taskName(AnnotationTask task) {
+        return task == null || task.name() == null || task.name().isBlank()
+                ? "未命名任务" : task.name();
+    }
+
+    private static List<String> safeIds(List<String> ids) {
+        return ids == null ? List.of() : ids;
+    }
+
+    private void notifyAnnotators(AnnotationTask task, String type, String subject, String content) {
+        if (task == null) {
+            return;
+        }
+        eventPublisher.publishEvent(new DomainNotificationEvent(
+                safeIds(task.annotatorIds()), type, subject, content, false));
     }
 
     private record Actor(LoginUser user, Account account) {

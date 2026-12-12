@@ -105,8 +105,8 @@ class AdminAppServiceTest {
         stubAdminSession();
         AccountApplication app = new AccountApplication(
                 "app-1", "20260001", null, "张三", "法学院",
-                SystemType.TEACHING, IdentityType.STUDENT, ApplicationStatus.PENDING,
-                LocalDateTime.now(), null, null, "申请学习");
+                SystemType.ANNOTATION, IdentityType.ANNOTATOR, ApplicationStatus.PENDING,
+                LocalDateTime.now(), null, null, "申请标注");
         when(applicationRepository.findById("app-1")).thenReturn(Optional.of(app));
         when(accountRule.nextApplicationStatus(ApplicationStatus.PENDING, AccountRule.ApprovalAction.APPROVE))
                 .thenReturn(ApplicationStatus.APPROVED);
@@ -182,14 +182,14 @@ class AdminAppServiceTest {
         stubAdminSession();
         AccountApplication app = new AccountApplication(
                 "app-1", "20260001", null, "张三", "法学院",
-                SystemType.TEACHING, IdentityType.STUDENT, ApplicationStatus.PENDING,
-                LocalDateTime.now(), null, null, "申请学习");
+                SystemType.ANNOTATION, IdentityType.ANNOTATOR, ApplicationStatus.PENDING,
+                LocalDateTime.now(), null, null, "申请标注");
         when(applicationRepository.findById("app-1")).thenReturn(Optional.of(app));
         when(accountRule.nextApplicationStatus(ApplicationStatus.PENDING, AccountRule.ApprovalAction.APPROVE))
                 .thenReturn(ApplicationStatus.APPROVED);
         when(accountRepository.findByAccount("20260001")).thenReturn(Optional.of(new Account(
                 "u9", "20260001", "123456", "张三", "法学院", AccountStatus.ENABLED,
-                List.of(new Role("STUDENT", "学生", SystemType.TEACHING)))));
+                List.of(new Role("ANNOTATOR", "标注员", SystemType.ANNOTATION)))));
 
         AppResult<ProvisionedAccountResult> res = service.reviewApplication(
                 "cred-admin",

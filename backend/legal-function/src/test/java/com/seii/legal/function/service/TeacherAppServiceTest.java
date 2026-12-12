@@ -801,7 +801,7 @@ class TeacherAppServiceTest {
     }
 
     @Test
-    void saveExerciseDeduplicatesRecentSameNameTask() {
+    void saveExerciseRejectsRecentSameNameTaskInsteadOfSilentlyReusing() {
         teaching.questions.put("q1", question("q1", 1));
         ExerciseCommand command = new ExerciseCommand(null, "练习一", "说明",
                 LocalDateTime.now().plusDays(2), true, "v1.2", "c1", List.of("q1"));
@@ -810,8 +810,8 @@ class TeacherAppServiceTest {
         AppResult<IdResult> second = service.saveExercise(CRED, command);
 
         assertTrue(first.success());
-        assertTrue(second.success());
-        assertEquals(first.data().id(), second.data().id());
+        assertFalse(second.success());
+        assertTrue(second.message().contains("同名练习任务"));
         assertEquals(1, teaching.savedExercises.size());
     }
 
@@ -1088,6 +1088,7 @@ class TeacherAppServiceTest {
         private final Map<String, LearningStat> stats = new HashMap<>();
         private final Map<String, Integer> thresholds = new HashMap<>();
         private final Map<String, Double> scores = new HashMap<>();
+        private final Map<String, Double> itemScores = new HashMap<>();
         private final Map<String, String> statuses = new HashMap<>();
         private final Map<String, TeacherFeedback> feedbacks = new HashMap<>();
         private final Map<String, List<AnswerItem>> answerItems = new HashMap<>();
@@ -1341,6 +1342,11 @@ class TeacherAppServiceTest {
                         a.questionId(), a.answer(), a.submittedAt(), score, a.status(),
                         a.feedback(), a.teacherId()));
             }
+        }
+
+        @Override
+        public void updateAnswerItemScore(String answerId, String questionId, double score) {
+            itemScores.put(answerId + "|" + questionId, score);
         }
 
         @Override

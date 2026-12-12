@@ -8,6 +8,7 @@ import { normalizeGuideContent } from '@/utils/guide'
 import { presentTasks } from '@/utils/taskPresentation'
 import { useAuthStore } from '@/store/auth'
 import { fmtDateTime } from '@/utils/format'
+import { fetchAllMyTasks } from '@/utils/tasks'
 
 const route = useRoute()
 const router = useRouter()
@@ -230,7 +231,7 @@ async function load() {
   loadError.value = ''
   if (needsPicker.value) {
     loading.value = true
-    try { pickerTasks.value = (await taskApi.myTasks()).tasks || [] } catch (e) { pickerTasks.value = [] } finally { loading.value = false }
+    try { pickerTasks.value = (await fetchAllMyTasks()).tasks || [] } catch (e) { pickerTasks.value = [] } finally { loading.value = false }
     return
   }
   if (taskId.value && !documentId.value) {

@@ -435,6 +435,14 @@ public class TeachingAdminAppService {
         if (action == null) {
             return AppResult.fail("审批动作不合法");
         }
+        // 教学管理员只处理教师/学生申请，不能借申请把教学管理员/系统管理员降级成学生建号。
+        if (application.identity() != IdentityType.TEACHER
+                && application.identity() != IdentityType.STUDENT) {
+            return AppResult.fail("该申请不属于教学系统教师/学生账号");
+        }
+        if (command.identity() != null && command.identity() != application.identity()) {
+            return AppResult.fail("不能修改申请身份");
+        }
         IdentityType identity = command.identity() != null ? command.identity() : application.identity();
         if (action == AccountRule.ApprovalAction.APPROVE
                 && identity != IdentityType.TEACHER && identity != IdentityType.STUDENT) {

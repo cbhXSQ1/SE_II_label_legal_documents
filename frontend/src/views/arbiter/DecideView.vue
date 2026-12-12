@@ -6,6 +6,7 @@ import { taskApi, adjudicationApi, userApi } from '@/api'
 import {
   CONFLICT_STAGE_STATUSES,
   defaultRound,
+  fetchAllMyTasks,
   STRUCTURED_STATUSES
 } from '@/utils/tasks'
 import { presentTasks } from '@/utils/taskPresentation'
@@ -214,6 +215,13 @@ function goPicker() {
   router.push({ path: '/arbiter/decide' })
 }
 
+function goFinal() {
+  router.push({
+    path: '/arbiter/final',
+    query: { taskId: taskId.value, ...(documentId.value ? { documentId: documentId.value } : {}) }
+  })
+}
+
 async function loadExperts() {
   try {
     const res = await userApi.list({ identity: 'EXPERT' })
@@ -285,7 +293,7 @@ async function load() {
   if (needsPicker.value) {
     loading.value = true
     try {
-      pickerTasks.value = (await taskApi.myTasks()).tasks || []
+      pickerTasks.value = (await fetchAllMyTasks()).tasks || []
     } catch (e) {
       pickerTasks.value = []
     } finally {
@@ -669,6 +677,18 @@ watch([taskId, documentId], load)
         :title="phaseNotice"
         class="mb"
       />
+      <el-alert
+        v-if="!readOnly && stageReady && undecidedCount === 0 && data.conflicts.length"
+        type="success"
+        :closable="false"
+        show-icon
+        class="mb"
+        :title="round === 'CUTTING' ? '本轮冲突已全部裁定，可生成统一切分' : '本轮冲突已全部裁定，可进入最终确认'"
+      >
+        <el-button link type="primary" @click="goFinal">
+          {{ round === 'CUTTING' ? '去生成统一切分' : '去最终确认' }}
+        </el-button>
+      </el-alert>
       <div class="stat-row">
         <div class="stat-block">
           <div class="stat-label">平均一致度</div>
@@ -688,7 +708,12 @@ watch([taskId, documentId], load)
     </el-card>
 
     <el-card shadow="never">
-      <template #header><span class="title">区间对照（按原文位置对齐）</span></template>
+      <template #header>
+        <div class="head">
+          <span class="title">区间对照（按原文位置对齐）</span>
+          <span class="table-hint">表格较宽，可左右滑动查看完整裁定项</span>
+        </div>
+      </template>
       <IntervalDiffTable
         :annotators="tableAnnotators"
         :conflicts="data.conflicts"
@@ -859,6 +884,7 @@ watch([taskId, documentId], load)
 .picker-sub { color: var(--faint); font-size: 12px; font-weight: 400; }
 .history-toggle { display: flex; align-items: center; gap: 8px; margin: 14px 0 8px; color: var(--muted); font-size: 13px; }
 .head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+.table-hint { color: var(--faint); font-size: 12px; }
 .round-group { margin-left: 12px; }
 .stat { color: var(--muted); }
 .stat b { font-size: 16px; }

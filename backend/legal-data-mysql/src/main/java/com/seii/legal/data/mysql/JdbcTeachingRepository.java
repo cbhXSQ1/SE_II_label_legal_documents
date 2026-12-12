@@ -92,8 +92,8 @@ public class JdbcTeachingRepository implements TeachingRepository {
             rs.getObject("completed_at", LocalDateTime.class), rs.getLong("duration_seconds"));
 
     private static final RowMapper<PointScoreRow> POINT_SCORE_ROW = (rs, index) -> new PointScoreRow(
-            rs.getString("point_id"), rs.getDouble("score"), rs.getString("status"),
-            rs.getObject("submitted_at", LocalDateTime.class));
+            rs.getString("point_id"), rs.getString("student_id"), rs.getDouble("score"),
+            rs.getString("status"), rs.getObject("submitted_at", LocalDateTime.class));
 
     private static final RowMapper<TeacherFeedback> TEACHER_FEEDBACK = (rs, index) -> new TeacherFeedback(
             rs.getString("answer_id"), rs.getString("teacher_id"), rs.getString("content"),
@@ -492,7 +492,7 @@ public class JdbcTeachingRepository implements TeachingRepository {
     public List<PointScoreRow> findPointScoreRows(String studentId, String classId, String exerciseId,
             LocalDateTime from, LocalDateTime to) {
         return jdbc.query("""
-                SELECT p.point_id, a.score, a.status, a.submitted_at
+                SELECT p.point_id, a.student_id, i.score, a.status, a.submitted_at
                 FROM exercise_answer_item i
                 JOIN exercise_answer a ON a.answer_id=i.answer_id
                 JOIN exercise e ON e.exercise_id=a.exercise_id
@@ -533,6 +533,13 @@ public class JdbcTeachingRepository implements TeachingRepository {
     @Override
     public void updateAnswerScore(String answerId, double score) {
         jdbc.update("UPDATE exercise_answer SET score=? WHERE answer_id=?", score, answerId);
+    }
+
+    @Override
+    public void updateAnswerItemScore(String answerId, String questionId, double score) {
+        jdbc.update("""
+                UPDATE exercise_answer_item SET score=? WHERE answer_id=? AND question_id=?
+                """, score, answerId, questionId);
     }
 
     @Override

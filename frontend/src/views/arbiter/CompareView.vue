@@ -6,7 +6,7 @@ import { taskApi, adjudicationApi } from '@/api'
 import { percent } from '@/utils/format'
 import { TASK_STATUS } from '@/utils/dict'
 import IntervalDiffTable from '@/components/IntervalDiffTable.vue'
-import { actionableTasks, defaultRound, isActionableTask, matchesDocument, STRUCTURED_STATUSES } from '@/utils/tasks'
+import { actionableTasks, defaultRound, fetchAllMyTasks, isActionableTask, matchesDocument, STRUCTURED_STATUSES } from '@/utils/tasks'
 
 const route = useRoute()
 const router = useRouter()
@@ -78,7 +78,7 @@ async function load() {
 
   if (needsPicker.value) {
     loading.value = true
-    try { pickerTasks.value = actionableTasks((await taskApi.myTasks()).tasks) } catch (e) { pickerTasks.value = [] } finally { loading.value = false }
+    try { pickerTasks.value = actionableTasks((await fetchAllMyTasks()).tasks) } catch (e) { pickerTasks.value = [] } finally { loading.value = false }
     return
   }
   if (hasPartialParams.value) {
@@ -89,7 +89,7 @@ async function load() {
   const epoch = ++taskEpoch
   loading.value = true
   try {
-    const { tasks } = await taskApi.myTasks()
+    const { tasks } = await fetchAllMyTasks()
     if (epoch !== taskEpoch) return
     const task = (tasks || []).find((x) => x.id === taskId.value)
     if (!task || !matchesDocument(task, documentId.value)) {

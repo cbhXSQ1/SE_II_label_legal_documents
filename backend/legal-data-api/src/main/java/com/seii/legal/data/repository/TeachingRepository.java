@@ -92,6 +92,9 @@ public interface TeachingRepository {
 
     void updateAnswerScore(String answerId, double score);
 
+    /** 教师逐题录入/确认得分时同步题目明细，避免总分与逐题分口径不一致。 */
+    void updateAnswerItemScore(String answerId, String questionId, double score);
+
     void saveDifference(String answerId, List<DifferenceItem> items);
 
     List<DifferenceItem> findDifferences(String answerId, String questionId);

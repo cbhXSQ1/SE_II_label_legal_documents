@@ -175,6 +175,12 @@ public class AdminAppService {
                         return AppResult.fail("所选身份不属于申请的系统");
                     }
                 }
+                // FR-ACC：教师/学生账号由教学系统管理员审批，系统管理员不能越权建号。
+                boolean teachingRole = granted.stream()
+                        .anyMatch(role -> role == IdentityType.TEACHER || role == IdentityType.STUDENT);
+                if (teachingRole) {
+                    return AppResult.fail("教师/学生账号由教学系统管理员审批");
+                }
                 String loginCode = resolveAccountLogin(app);
                 if (loginCode == null) {
                     return AppResult.fail("申请缺少登录账号，无法批准");

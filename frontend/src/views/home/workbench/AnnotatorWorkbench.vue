@@ -8,6 +8,7 @@ import WorkbenchStats from '@/components/workbench/WorkbenchStats.vue'
 import WorkbenchPanel from '@/components/workbench/WorkbenchPanel.vue'
 import WorkItemList from '@/components/workbench/WorkItemList.vue'
 import { MY_SUBMISSION, presentTasks } from '@/utils/taskPresentation'
+import { fetchAllMyTasks } from '@/utils/tasks'
 
 const router = useRouter()
 const { loading, data, error: loadError, warning: refreshWarning, run } = useLoadState({ tasks: [] })
@@ -44,7 +45,7 @@ const todos = computed(() => todoRows.value.slice(0, 8).map((row) => ({
 
 function load() {
   return run(async ({ silent }) => {
-    const result = await taskApi.myTasks(undefined, { silent })
+    const result = await fetchAllMyTasks({ silent })
     return { tasks: result?.tasks || [] }
   })
 }

@@ -7,6 +7,7 @@ import { fmtDateTime } from '@/utils/format'
 import { TASK_STATUS, TASK_STATUS_TAG } from '@/utils/dict'
 import { presentTasks } from '@/utils/taskPresentation'
 import { normalizeWorkflow, workflowLabel, arbitrationLabel } from '@/utils/workflow'
+import { fetchAllMyTasks } from '@/utils/tasks'
 
 const route = useRoute()
 const router = useRouter()
@@ -18,15 +19,12 @@ const pickerTasks = ref([])
 const showPickerHistory = ref(false)
 const conflictCounts = ref({})
 const pickerRows = computed(() => presentTasks(pickerTasks.value, { identity: 'ARBITER' }))
-const PICKER_FINAL_STATUSES = ['STRUCTURED_PENDING']
+const PICKER_FINAL_STATUSES = ['CUTTING_PENDING', 'STRUCTURED_PENDING']
 const pendingPickerRows = computed(() => pickerRows.value.filter((row) => {
   if (!PICKER_FINAL_STATUSES.includes(row.status)) return false
-  // 结构化轮仍有未裁定冲突时不能进入最终确认，放到历史区并标注状态。
-  if (row.status === 'STRUCTURED_PENDING') {
-    const count = conflictCounts.value[row.id]
-    return count === undefined || count === null || count === 0
-  }
-  return true
+  // 有未裁定冲突时不能进入最终确认/生成统一切分，放到历史区并标注状态。
+  const count = conflictCounts.value[row.id]
+  return count === undefined || count === null || count === 0
 }))
 const historyPickerRows = computed(() => pickerRows.value.filter((row) => !pendingPickerRows.value.includes(row)))
 const loading = ref(false)
@@ -261,7 +259,7 @@ async function load() {
   if (needsPicker.value) {
     loading.value = true
     try {
-      pickerTasks.value = (await taskApi.myTasks()).tasks || []
+      pickerTasks.value = (await fetchAllMyTasks()).tasks || []
       await loadPickerConflicts()
     } catch (e) {
       pickerTasks.value = []

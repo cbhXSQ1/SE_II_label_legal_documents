@@ -20,7 +20,7 @@ export const WORKFLOW_TEMPLATES = [
   },
   {
     value: 'LIGHT',
-    label: '轻量',
+    label: '无图示审查',
     description: '切分 → 标注和图示 → 最终确认（不做图示审查）',
     cuttingRequired: true,
     structuredRequired: true,

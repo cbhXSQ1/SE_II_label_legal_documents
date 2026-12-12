@@ -66,9 +66,19 @@ class DefaultRelationRuleTest {
     }
 
     @Test
-    void isValidNestingChecksBalancedBrackets() {
-        assertTrue(rule.isValidNesting("J(P1, A(P2, P3))"));
+    void isValidNestingChecksBracketsAndRelationTypes() {
         assertTrue(rule.isValidNesting(""));
+        assertTrue(rule.isValidNesting("S(P1, P2)"));
+        assertTrue(rule.isValidNesting("S(J(P1, P2), P3)"));
+        assertTrue(rule.isValidNesting("M(J(P1, P2), P3)"));
+        assertTrue(rule.isValidNesting("J(M(P1, P2), P3)"));
+        assertTrue(rule.isValidNesting("A(P1, S(P2, P3))"));
+        assertFalse(rule.isValidNesting("J(P1, A(P2, P3))"));
+        assertFalse(rule.isValidNesting("J(P1, S(P2, P3))"));
+        assertFalse(rule.isValidNesting("S(P1, A(P2, P3))"));
+        assertFalse(rule.isValidNesting("I(S(P1, P2), P3)"));
+        assertFalse(rule.isValidNesting("S(P1)"));
+        assertFalse(rule.isValidNesting("A(S(P1, P2), P3)"));
         assertFalse(rule.isValidNesting("J(P1, A(P2, P3)))"));
         assertFalse(rule.isValidNesting("（P1]"));
         assertFalse(rule.isValidNesting("J(P1, P2"));

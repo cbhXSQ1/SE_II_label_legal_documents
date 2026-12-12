@@ -45,9 +45,12 @@ function parseTime(value) {
 function statusOf(table, code, fallbackLabel) {
   const normalized = String(code || '').toUpperCase()
   const known = table[normalized]
+  // 后端可能把枚举代码同时塞进 label（如 GRADED），不能让它覆盖中文展示名。
+  const fallback = String(fallbackLabel || '').trim()
+  const human = fallback && fallback.toUpperCase() !== normalized ? fallback : ''
   return {
     code: normalized || null,
-    label: fallbackLabel || known?.label || '—',
+    label: human || known?.label || fallback || '—',
     tag: known?.tag || 'info'
   }
 }
@@ -117,12 +120,23 @@ export function answerStatus(row) {
     return statusOf(COMPLETION_STATUS, explicit, row.completionLabel)
   }
   const label = row.completionLabel || row.completionStatus || row.completion || ''
-  if (/已截止/.test(label)) return statusOf(COMPLETION_STATUS, 'CLOSED', label)
-  if (/已批改/.test(label)) return statusOf(COMPLETION_STATUS, 'GRADED', label)
-  if (/待批改/.test(label)) return statusOf(COMPLETION_STATUS, 'PENDING_REVIEW', label)
-  if (/已提交|已完成/.test(label)) return statusOf(COMPLETION_STATUS, 'SUBMITTED', label)
-  if (/学习中|进行中|草稿/.test(label)) return statusOf(COMPLETION_STATUS, 'IN_PROGRESS', label)
-  if (/未开始|未学/.test(label)) return statusOf(COMPLETION_STATUS, 'NOT_STARTED', label)
+  const upperLabel = String(label).toUpperCase()
+  if (/已截止|CLOSED|OVERDUE/.test(label) || upperLabel.includes('CLOSED')) {
+    return statusOf(COMPLETION_STATUS, 'CLOSED', label)
+  }
+  if (/已批改/.test(label) || upperLabel === 'GRADED') return statusOf(COMPLETION_STATUS, 'GRADED', label)
+  if (/待批改/.test(label) || upperLabel.includes('PENDING_REVIEW')) {
+    return statusOf(COMPLETION_STATUS, 'PENDING_REVIEW', label)
+  }
+  if (/已提交|已完成/.test(label) || upperLabel === 'SUBMITTED') {
+    return statusOf(COMPLETION_STATUS, 'SUBMITTED', label)
+  }
+  if (/学习中|进行中|草稿/.test(label) || upperLabel === 'IN_PROGRESS') {
+    return statusOf(COMPLETION_STATUS, 'IN_PROGRESS', label)
+  }
+  if (/未开始|未学/.test(label) || upperLabel === 'NOT_STARTED') {
+    return statusOf(COMPLETION_STATUS, 'NOT_STARTED', label)
+  }
   if (label) return { code: null, label, tag: 'info' }
   return statusOf(COMPLETION_STATUS, 'NOT_STARTED')
 }

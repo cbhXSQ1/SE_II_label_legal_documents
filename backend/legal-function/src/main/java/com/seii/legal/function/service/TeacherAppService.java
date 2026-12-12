@@ -634,11 +634,11 @@ public class TeacherAppService {
                 return AppResult.fail("本班暂无薄弱知识点，无法发布针对性练习");
             }
         }
-        // 重复双击/重复提交防护：新建任务时同名且短时间内已创建则直接复用，避免生成重复任务。
+        // 重复双击时不能静默复用旧任务：同名新请求可能改了截止时间/题目，复用会丢数据。
         if (existing == null) {
             String duplicated = recentDuplicateExercise(classId, name);
             if (duplicated != null) {
-                return AppResult.ok(new IdResult(duplicated), List.of("查看练习列表"));
+                return AppResult.fail("同名练习任务刚刚已创建，请刷新列表后编辑或修改名称");
             }
         }
         String description = command.description() != null
@@ -997,17 +997,45 @@ public class TeacherAppService {
         List<Integer> practiceCounts = new ArrayList<>();
         List<Double> bestScores = new ArrayList<>();
         List<Double> recentScores = new ArrayList<>();
-        Map<String, Double> bestByPoint = new LinkedHashMap<>();
-        for (String pointId : pointIds) {
-            LearningStat stat = teachingRepository.findLearningStat(null, classId, pointId, null, null, null);
-            if (stat == null || stat.practiceCount() <= 0) {
+        // FR-LEARN-05/12：班级视图按每名学生的最好成绩取平均，而不是全班最高分。
+        Map<String, Map<String, Double>> bestByStudent = new LinkedHashMap<>();
+        Map<String, Map<String, Double>> latestByStudent = new LinkedHashMap<>();
+        for (PointScoreRow row : teachingRepository.findPointScoreRows(
+                null, classId, null, null, null)) {
+            if (row == null || blank(row.pointId())) {
                 continue;
             }
+            bestByStudent.computeIfAbsent(row.pointId(), key -> new LinkedHashMap<>())
+                    .merge(row.studentId(), row.score(), Math::max);
+            latestByStudent.computeIfAbsent(row.pointId(), key -> new LinkedHashMap<>())
+                    .put(row.studentId(), row.score());
+        }
+        Map<String, Double> bestByPoint = new LinkedHashMap<>();
+        for (String pointId : pointIds) {
+            Map<String, Double> students = bestByStudent.get(pointId);
+            if (students == null || students.isEmpty()) {
+                // 兼容旧仓储/历史数据没有逐题明细时，仍按班级统计读取。
+                LearningStat legacy = teachingRepository.findLearningStat(
+                        null, classId, pointId, null, null, null);
+                if (legacy == null || legacy.practiceCount() <= 0) {
+                    continue;
+                }
+                attempted.add(pointId);
+                practiceCounts.add(legacy.practiceCount());
+                bestScores.add(legacy.bestScore());
+                recentScores.add(legacy.latestScore());
+                bestByPoint.put(pointId, legacy.bestScore());
+                continue;
+            }
+            double averageBest = students.values().stream()
+                    .mapToDouble(Double::doubleValue).average().orElse(0);
+            double averageLatest = latestByStudent.getOrDefault(pointId, Map.of())
+                    .values().stream().mapToDouble(Double::doubleValue).average().orElse(averageBest);
             attempted.add(pointId);
-            practiceCounts.add(stat.practiceCount());
-            bestScores.add(stat.bestScore());
-            recentScores.add(stat.latestScore());
-            bestByPoint.put(pointId, stat.bestScore());
+            practiceCounts.add(students.size());
+            bestScores.add(averageBest);
+            recentScores.add(averageLatest);
+            bestByPoint.put(pointId, averageBest);
         }
         if (attempted.isEmpty()) {
             return Map.of();
@@ -1066,11 +1094,15 @@ public class TeacherAppService {
         teachingRepository.updateAnswerStatus(command.answerId(), TeachingStatus.ANSWER_GRADED,
                 content, auth.accountId(), now);
         teachingRepository.saveTeacherFeedback(command.answerId(), auth.accountId(), content, now);
-        String notice = command.score() == null
+        String scoreText = command.score() == null ? null
+                : command.score() == Math.rint(command.score())
+                ? String.valueOf(command.score().intValue())
+                : String.valueOf(command.score());
+        String notice = scoreText == null
                 ? "教师反馈：" + content
                 : "教师反馈：" + content
                         + (content.matches(".*[。！？!?；;]$") ? " 得分：" : "，得分：")
-                        + command.score();
+                        + scoreText;
         notificationService.sendInApp(answer.studentId(), notice, "TEACHER_FEEDBACK");
         return AppResult.ok(null);
     }
@@ -1103,6 +1135,15 @@ public class TeacherAppService {
             return AppResult.fail("请录入题目得分");
         }
         teachingRepository.updateAnswerScore(command.answerId(), aggregate);
+        if (command.scores() != null) {
+            for (ScoreItem item : command.scores()) {
+                if (item == null || blank(item.questionId()) || item.score() == null) {
+                    continue;
+                }
+                teachingRepository.updateAnswerItemScore(command.answerId(), item.questionId(),
+                        Math.max(0.0, Math.min(100.0, item.score())));
+            }
+        }
         return AppResult.ok(null);
     }
 

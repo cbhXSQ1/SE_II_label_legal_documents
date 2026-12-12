@@ -32,6 +32,7 @@ import com.seii.legal.function.dto.task.TaskListView;
 import com.seii.legal.function.dto.task.TaskProgressView;
 import com.seii.legal.function.dto.task.UpdateTaskCommand;
 import com.seii.legal.function.dto.task.WithdrawTaskCommand;
+import com.seii.legal.function.event.DomainNotificationEvent;
 import com.seii.legal.function.support.AllowedActionResolver;
 import com.seii.legal.function.support.AuthActionTemplate;
 import com.seii.legal.function.support.FunctionHelpers;
@@ -50,6 +51,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -90,13 +92,15 @@ public class TaskAppService {
     private final DocumentRepository documentRepository;
     private final RoundPolicy roundPolicy;
     private final TaskLifecycleService lifecycle;
+    private final ApplicationEventPublisher eventPublisher;
 
     public TaskAppService(AuthActionTemplate authTemplate, AccountRepository accountRepository,
                           IdentityRule identityRule, TaskRepository taskRepository,
                           AnnotationRepository annotationRepository, GuideRepository guideRepository,
                           TaskRule taskRule, TaskDocumentAdapter documentAdapter,
                           TaskQueryDispatcher queryDispatcher, DocumentRepository documentRepository,
-                          RoundPolicy roundPolicy, TaskLifecycleService lifecycle) {
+                          RoundPolicy roundPolicy, TaskLifecycleService lifecycle,
+                          ApplicationEventPublisher eventPublisher) {
         this.authTemplate = authTemplate;
         this.accountRepository = accountRepository;
         this.identityRule = identityRule;
@@ -109,6 +113,7 @@ public class TaskAppService {
         this.documentRepository = documentRepository;
         this.roundPolicy = roundPolicy;
         this.lifecycle = lifecycle;
+        this.eventPublisher = eventPublisher;
     }
 
     @Transactional
@@ -125,6 +130,14 @@ public class TaskAppService {
                     }
                     if (!taskRule.hasSingleArbiter(command.arbiterId())) {
                         return AppResult.fail("请选择一名仲裁员");
+                    }
+                    for (String annotatorId : annotatorIds) {
+                        if (!hasRole(annotatorId, "ANNOTATOR")) {
+                            return AppResult.fail("所选标注员不存在或没有标注员角色");
+                        }
+                    }
+                    if (!hasRole(command.arbiterId(), "ARBITER")) {
+                        return AppResult.fail("所选仲裁员不存在或没有仲裁员角色");
                     }
                     LocalDateTime deadline = parseTime(command.deadline());
                     if (deadline != null && !deadline.isAfter(LocalDateTime.now())) {
@@ -163,6 +176,10 @@ public class TaskAppService {
                     guideRepository.saveReference(TASK_REFERENCE, taskId, command.guideVersion());
                     // 每篇文书各自开启首轮，多文书任务互不阻塞。
                     lifecycle.ensureRounds(taskId, documentIds, workflow);
+                    if (status != TaskStatus.DRAFT) {
+                        // FR-TASK-03：发布后通知标注员和仲裁员。
+                        notifyPublished(taskId, command.name(), annotatorIds, command.arbiterId());
+                    }
                     return AppResult.ok(new TaskIdView(taskId),
                             ACTIONS.resolve(status, IdentityType.TASK_MANAGER));
                 });
@@ -201,6 +218,7 @@ public class TaskAppService {
                     } else {
                         lifecycle.ensureRounds(taskId, task.documentIds(), task.workflow());
                     }
+                    notifyPublished(taskId, task.name(), task.annotatorIds(), task.arbiterId());
                     return AppResult.ok(null, ACTIONS.resolve(target, IdentityType.TASK_MANAGER));
                 });
     }
@@ -389,6 +407,9 @@ public class TaskAppService {
                             command != null ? command.round() : null);
                     taskRepository.updateStatus(taskId, next, ctx.user().accountId(),
                             LocalDateTime.now());
+                    String reason = command == null || command.reason() == null
+                            ? "" : "重开原因：" + command.reason();
+                    notifyReopened(taskId, task.name(), task.annotatorIds(), reason);
                     return AppResult.ok(null, ACTIONS.resolve(next, IdentityType.TASK_MANAGER));
                 });
     }
@@ -729,6 +750,39 @@ public class TaskAppService {
 
     private static int normalizeSize(int size) {
         return FunctionHelpers.normalizeSize(size);
+    }
+
+    private boolean hasRole(String accountId, String roleCode) {
+        if (accountId == null || accountId.isBlank()) {
+            return false;
+        }
+        return accountRepository.findById(accountId)
+                .map(account -> account.roles() != null && account.roles().stream()
+                        .anyMatch(role -> role != null && roleCode.equals(role.code())))
+                .orElse(false);
+    }
+
+    private void notifyPublished(String taskId, String taskName,
+                                 List<String> annotatorIds, String arbiterId) {
+        List<String> receivers = new ArrayList<>(safeList(annotatorIds));
+        if (arbiterId != null && !arbiterId.isBlank()) {
+            receivers.add(arbiterId);
+        }
+        String name = taskName == null || taskName.isBlank() ? "未命名任务" : taskName;
+        eventPublisher.publishEvent(new DomainNotificationEvent(
+                receivers, "TASK_PUBLISHED", "新的标注任务",
+                "任务《" + name + "》已发布，请进入工作台查看待办。定位：/task/progress?taskId=" + taskId,
+                false));
+    }
+
+    private void notifyReopened(String taskId, String taskName,
+                                List<String> annotatorIds, String reason) {
+        String name = taskName == null || taskName.isBlank() ? "未命名任务" : taskName;
+        String content = "任务《" + name + "》已重开本轮，请修改后重新提交。"
+                + (reason == null || reason.isBlank() ? "" : reason)
+                + "定位：/task/progress?taskId=" + taskId;
+        eventPublisher.publishEvent(new DomainNotificationEvent(
+                safeList(annotatorIds), "TASK_REOPENED", "任务已重开", content, false));
     }
 
     private record MySubmission(String status, LocalDateTime submittedAt) {

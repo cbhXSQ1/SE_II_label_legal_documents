@@ -275,9 +275,10 @@ h1, h2, h3, h4, .display {
   to { opacity: 1; transform: translateY(0); }
 }
 
-.reveal { animation: rise-in var(--dur-slow) var(--ease-out) both; animation-delay: calc(var(--i, 0) * 80ms); }
-.reveal-scale { animation: scale-in var(--dur) var(--ease-out) both; }
-.stagger > * { animation: rise-in var(--dur-slow) var(--ease-out) both; animation-delay: calc(var(--i, 0) * 55ms); }
+/* backwards 避免动画终态锁死 transform，悬停位移仍然生效 */
+.reveal { animation: rise-in var(--dur-slow) var(--ease-out) backwards; animation-delay: calc(var(--i, 0) * 80ms); }
+.reveal-scale { animation: scale-in var(--dur) var(--ease-out) backwards; }
+.stagger > * { animation: rise-in var(--dur-slow) var(--ease-out) backwards; animation-delay: calc(var(--i, 0) * 55ms); }
 .stagger > *:nth-child(1) { --i: 0; }
 .stagger > *:nth-child(2) { --i: 1; }
 .stagger > *:nth-child(3) { --i: 2; }
@@ -286,7 +287,7 @@ h1, h2, h3, h4, .display {
 .stagger > *:nth-child(6) { --i: 5; }
 .stagger > *:nth-child(7) { --i: 6; }
 .stagger > *:nth-child(8) { --i: 7; }
-.stagger-fast > * { animation: rise-in var(--dur) var(--ease-out) both; animation-delay: calc(var(--i, 0) * 35ms); }
+.stagger-fast > * { animation: rise-in var(--dur) var(--ease-out) backwards; animation-delay: calc(var(--i, 0) * 35ms); }
 
 /* 页面转场（AppLayout 的 router-view） */
 .page-enter-active { transition: opacity var(--dur) var(--ease-out), transform var(--dur) var(--ease-out); }

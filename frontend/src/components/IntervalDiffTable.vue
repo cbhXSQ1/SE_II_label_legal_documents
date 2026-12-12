@@ -204,14 +204,14 @@ function expertReplied(row) {
     empty-text="暂无可对照的区间"
     class="interval-table"
   >
-    <el-table-column label="区间" width="118" fixed="left">
+    <el-table-column label="区间" width="104" fixed="left">
       <template #default="{ row }">
         <div class="range">[{{ row.start }}, {{ row.end }})</div>
         <div class="range-length">长度 {{ Math.max(0, Number(row.end) - Number(row.start) || 0) }}</div>
       </template>
     </el-table-column>
 
-    <el-table-column label="原文" min-width="260">
+    <el-table-column label="原文" min-width="200">
       <template #default="{ row }">
         <span class="source-text" :title="row.text || ''">{{ row.text ? summaryText(row.text, row) : '（无原文）' }}</span>
       </template>
@@ -221,7 +221,7 @@ function expertReplied(row) {
       v-for="annotator in columns"
       :key="annotator.id"
       :label="annotator.name || annotator.id"
-      min-width="156"
+      min-width="132"
     >
       <template #default="{ row }">
         <template v-if="valueOf(row, annotator.id)">
@@ -244,13 +244,13 @@ function expertReplied(row) {
       </template>
     </el-table-column>
 
-    <el-table-column label="情况" width="140" align="center">
+    <el-table-column label="情况" width="112" align="center">
       <template #default="{ row }">
         <el-tag size="small" :type="situationType(row)">{{ situation(row) }}</el-tag>
       </template>
     </el-table-column>
 
-    <el-table-column label="裁定结果 / 操作" min-width="196">
+    <el-table-column label="裁定结果 / 操作" min-width="180" fixed="right">
       <template #default="{ row }">
         <div v-if="expertWaiting(row) || expertReplied(row)" class="expert-state">
           <el-tag v-if="expertWaiting(row)" size="small" type="warning">等待专家</el-tag>

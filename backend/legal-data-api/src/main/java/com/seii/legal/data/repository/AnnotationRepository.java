@@ -65,5 +65,8 @@ public interface AnnotationRepository {
 
     List<Submission> findSubmissionsByRound(String roundId, String annotatorId);
 
+    /** 按提交幂等键查找已有提交，避免重放时重复写版本链。 */
+    Optional<Submission> findSubmissionByRequest(String annotatorId, String requestId);
+
     void updateSubmissionStatus(String submissionId, SubmissionStatus status, String returnReason, String auditNote);
 }

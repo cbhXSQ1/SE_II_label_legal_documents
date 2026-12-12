@@ -9,6 +9,7 @@ import WorkbenchStats from '@/components/workbench/WorkbenchStats.vue'
 import WorkbenchPanel from '@/components/workbench/WorkbenchPanel.vue'
 import WorkItemList from '@/components/workbench/WorkItemList.vue'
 import { presentTasks } from '@/utils/taskPresentation'
+import { fetchAllMyTasks } from '@/utils/tasks'
 
 const router = useRouter()
 const ACTIVE_STATUSES = ['PUBLISHED', 'CUTTING_PENDING', 'CUTTING_CONFIRMED', 'STRUCTURED_PENDING', 'REOPENED']
@@ -99,7 +100,7 @@ const todos = computed(() => {
 function load() {
   return run(async ({ silent }) => {
     const [taskResult, documentResult] = await Promise.allSettled([
-      taskApi.myTasks(undefined, { silent }),
+      fetchAllMyTasks({ silent }),
       documentApi.list({ page: 1, size: 1 }, { silent })
     ])
     if (taskResult.status !== 'fulfilled') throw taskResult.reason

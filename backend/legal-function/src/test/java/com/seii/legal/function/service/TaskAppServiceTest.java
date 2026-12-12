@@ -105,7 +105,8 @@ class TaskAppServiceTest {
             new AuthActionTemplate(sessions, accounts, identities);
     private final TaskAppService service = new TaskAppService(
             authTemplate, accounts, identities, tasks, annotations, guides, rules,
-            new TaskDocumentAdapter(), dispatcher, documents, roundPolicy, lifecycle);
+            new TaskDocumentAdapter(), dispatcher, documents, roundPolicy, lifecycle,
+            event -> { });
 
     TaskAppServiceTest() {
         documents.put(new Document("d1", "借款合同判决书", "（2026）京0101民初1号",
@@ -1552,6 +1553,11 @@ class TaskAppServiceTest {
         @Override
         public String saveSubmission(Submission submission, String requestId) {
             throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public Optional<Submission> findSubmissionByRequest(String annotatorId, String requestId) {
+            return Optional.empty();
         }
 
         @Override

@@ -13,7 +13,7 @@ import {
 const PAGE_SIZE = 10
 const router = useRouter()
 // 后端通知表没有深链列，专家回复会在文案末尾附带一条可定位的裁定页链接。
-const LINK_PATTERN = /定位：(\/arbiter\/decide\?[^\s]+)/
+const LINK_PATTERN = /定位：(\/[^\s]+)/
 
 const filter = ref('all') // all | unread
 const page = ref(1)
@@ -178,7 +178,9 @@ onMounted(() => {
       <el-empty
         v-else-if="!loading && !items.length"
         :description="filter === 'unread' ? '没有未读通知' : '暂无通知'"
-      />
+      >
+        <el-button type="primary" plain @click="router.push('/')">返回工作台</el-button>
+      </el-empty>
 
       <div
         v-for="item in items"

@@ -118,6 +118,16 @@ public class JdbcAnnotationRepository implements AnnotationRepository {
         return id;
     }
 
+    @Override
+    public Optional<Submission> findSubmissionByRequest(String annotatorId, String requestId) {
+        if (annotatorId == null || annotatorId.isBlank() || requestId == null || requestId.isBlank()) {
+            return Optional.empty();
+        }
+        return jdbc.query(SELECT + """
+                WHERE s.annotator_id = ? AND s.request_id = ?
+                """, ROW, annotatorId, requestId).stream().findFirst();
+    }
+
     private Optional<String> findReceipt(Submission submission, String requestId, boolean currentRead) {
         String sql = """
                 SELECT submission_id, round_id, guide_version, content FROM annotation_submission

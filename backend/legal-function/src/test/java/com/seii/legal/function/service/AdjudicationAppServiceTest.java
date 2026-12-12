@@ -109,7 +109,7 @@ class AdjudicationAppServiceTest {
             sessions, accounts, tasks, annotations, adjudications, documents, identities, rule, diagramRule,
             new AnnotationPayloadAdapter(new ObjectMapper()), intervalRule, notifications,
             roundPolicy, new TaskLifecycleService(tasks, roundPolicy),
-            expertQuestionReadModel, new ExpertQuestionDraftFactory(documents));
+            expertQuestionReadModel, new ExpertQuestionDraftFactory(documents), event -> { });
 
     @Test
     void compareUsesCurrentRoundAndReportsDifferences() {
@@ -2307,6 +2307,11 @@ class AdjudicationAppServiceTest {
         public List<Submission> findSubmissionsByRound(String roundId, String annotatorId) {
             lastSubmissionRoundId = roundId;
             return submissions;
+        }
+
+        @Override
+        public Optional<Submission> findSubmissionByRequest(String annotatorId, String requestId) {
+            return Optional.empty();
         }
 
         @Override

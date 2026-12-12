@@ -26,7 +26,13 @@ const detailLoading = ref(false)
 const detail = ref(null)
 
 function blankContent() {
-  return JSON.parse(JSON.stringify(normalizeGuideContent(null)))
+  // 新建指南必须从空标签开始；内置默认标签只用于展示枚举，不能当作已解析内容提交。
+  return {
+    nonProps: [],
+    props: [],
+    relations: [],
+    diagramRules: { nodes: {}, edges: {}, legend: [] }
+  }
 }
 
 // 解析未通过时绝不回退到内置默认标签：按后端返回的原样展示（可能为空），并禁止保存
@@ -50,7 +56,14 @@ function applyRawContent(raw) {
   legendText.value = content.value.diagramRules.legend.join('\n')
 }
 
+const labelCount = computed(() => {
+  const value = content.value || {}
+  return ['nonProps', 'props', 'relations']
+    .reduce((sum, key) => sum + (Array.isArray(value[key]) ? value[key].length : 0), 0)
+})
+
 const saveBlocked = computed(() => {
+  if (labelCount.value <= 0) return true
   if (!parseResult.value) return false
   return parseResult.value.parsedCount <= 0
     || (parseResult.value.errors || []).length > 0
@@ -88,7 +101,7 @@ function openImport() {
   fileName.value = ''
   parsed.value = false
   parseResult.value = null
-  applyContent(null)
+  applyRawContent(blankContent())
   importVisible.value = true
 }
 
@@ -161,6 +174,7 @@ function nextVersion(version) {
 
 async function onSave() {
   if (!form.version || !form.scope) { ElMessage.warning('请填写版本号和适用范围'); return }
+  if (labelCount.value <= 0) { ElMessage.error('指南至少需要一个标签，请解析文件或手工添加后再保存'); return }
   if (saveBlocked.value) { ElMessage.error('解析结果未通过校验，请先修正后再保存'); return }
   saving.value = true
   try {

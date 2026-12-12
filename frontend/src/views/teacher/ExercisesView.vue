@@ -456,35 +456,37 @@ onMounted(load)
       <el-tab-pane label="练习任务" name="exercises">
         <div class="mb"><el-button type="primary" @click="openExercise()">新建练习任务</el-button></div>
         <el-table :data="exercises" empty-text="暂无练习任务">
-          <el-table-column prop="name" label="任务名称" min-width="180" />
-          <el-table-column label="班级" width="130">
+          <el-table-column prop="name" label="任务名称" min-width="140" />
+          <el-table-column label="班级" width="110">
             <template #default="{ row }">{{ (classes.find((c) => c.classId === row.classId) || {}).name || row.classId || '—' }}</template>
           </el-table-column>
-          <el-table-column prop="guideVersion" label="指南版本" width="100" />
-          <el-table-column label="截止时间" width="160">
+          <el-table-column prop="guideVersion" label="指南版本" width="80" />
+          <el-table-column label="截止时间" width="150">
             <template #default="{ row }">{{ formatTime(row.deadline) }}</template>
           </el-table-column>
-          <el-table-column label="题目数" width="80">
+          <el-table-column label="题目数" width="60">
             <template #default="{ row }">{{ (row.questionIds || []).length }}</template>
           </el-table-column>
-          <el-table-column label="状态" width="100">
+          <el-table-column label="状态 / 答案" width="130">
             <template #default="{ row }">
-              <el-tag :type="exerciseStatus(row).tag" size="small">{{ exerciseStatus(row).label }}</el-tag>
+              <div class="state-stack">
+                <el-tag :type="exerciseStatus(row).tag" size="small">{{ exerciseStatus(row).label }}</el-tag>
+                <span class="answer-state">{{ row.answersPublished ? '答案已发布' : '答案未发布' }}</span>
+              </div>
             </template>
           </el-table-column>
-          <el-table-column label="答案状态" width="100">
-            <template #default="{ row }">{{ row.answersPublished ? '已发布' : '未发布' }}</template>
-          </el-table-column>
-          <el-table-column label="操作" width="300">
+          <el-table-column label="操作" width="220">
             <template #default="{ row }">
-              <el-button link type="primary" @click="openExercise(row)">修改</el-button>
-              <el-button v-if="isExercisePublished(row)" link type="warning" @click="toggleExerciseStatus(row)">撤回/下架</el-button>
-              <el-button v-else link type="success" @click="toggleExerciseStatus(row)">
-                {{ String(row.status || '') === '已下架' ? '重新发布' : '发布' }}
-              </el-button>
-              <el-button link type="primary" @click="toggleAnswers(row)">
-                {{ row.answersPublished ? '取消发布答案' : '发布答案' }}
-              </el-button>
+              <div class="op-btns">
+                <el-button link type="primary" @click="openExercise(row)">修改</el-button>
+                <el-button v-if="isExercisePublished(row)" link type="warning" @click="toggleExerciseStatus(row)">撤回</el-button>
+                <el-button v-else link type="success" @click="toggleExerciseStatus(row)">
+                  {{ /已下架|已撤回/.test(String(row.status || '')) ? '重新发布' : '发布' }}
+                </el-button>
+                <el-button v-if="isExercisePublished(row) || row.answersPublished" link type="primary" @click="toggleAnswers(row)">
+                  {{ row.answersPublished ? '取消发布答案' : '发布答案' }}
+                </el-button>
+              </div>
             </template>
           </el-table-column>
         </el-table>
@@ -635,6 +637,10 @@ onMounted(load)
 
 <style scoped>
 .mb { margin-bottom: 12px; }
+.state-stack { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+.answer-state { color: var(--faint); font-size: 12px; }
+.op-btns { display: flex; flex-wrap: wrap; gap: 2px 10px; }
+.op-btns :deep(.el-button) { margin-left: 0; padding: 2px 0; }
 .opts { width: 100%; }
 .opt-row { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; width: 100%; }
 .opt-letter { width: 18px; color: var(--faint); font-size: 13px; }

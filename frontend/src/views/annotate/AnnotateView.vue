@@ -13,6 +13,7 @@ import {
 } from '@/utils/guide'
 import { normalizeWorkflow } from '@/utils/workflow'
 import { MY_SUBMISSION, presentTasks } from '@/utils/taskPresentation'
+import { fetchAllMyTasks } from '@/utils/tasks'
 import ArgumentDiagram from '@/components/ArgumentDiagram.vue'
 
 const auth = useAuthStore()
@@ -140,6 +141,11 @@ const taskConfirmed = computed(() => taskInfo.value?.status === 'CONFIRMED' || !
 const readOnly = computed(() => (submitted.value && taskInfo.value?.status !== 'REOPENED')
   || taskConfirmed.value || overdue.value)
 const readOnlyReason = computed(() => {
+  if (finalInfo.value) {
+    const at = finalInfo.value.confirmedAt ? `（${finalInfo.value.confirmedAt}）` : ''
+    return `最终版本已确认${at}，当前为只读状态`
+  }
+  if (taskConfirmed.value) return '任务已确认，当前为只读状态'
   if (overdue.value) {
     return `已超过截止时间${deadlineValue.value ? `（${deadlineValue.value}）` : ''}，当前为只读状态`
   }
@@ -148,11 +154,6 @@ const readOnlyReason = computed(() => {
       ? '切分已提交，当前为只读状态'
       : '标注和图示已提交，当前为只读状态'
   }
-  if (finalInfo.value) {
-    const at = finalInfo.value.confirmedAt ? `（${finalInfo.value.confirmedAt}）` : ''
-    return `最终版本已确认${at}，当前为只读状态`
-  }
-  if (taskConfirmed.value) return '任务已确认，当前为只读状态'
   return ''
 })
 
@@ -309,7 +310,7 @@ function failLoad(message) {
 async function loadPicker() {
   pickerLoading.value = true
   try {
-    const result = await taskApi.myTasks()
+    const result = await fetchAllMyTasks()
     pickerTasks.value = result?.tasks || []
   } catch (e) {
     pickerTasks.value = []

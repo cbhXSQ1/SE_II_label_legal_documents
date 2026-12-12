@@ -1,4 +1,27 @@
 // 仲裁员相关页面的任务状态辅助，保证比对/裁定/审查/最终版本使用同一套轮次规则。
+import { taskApi } from '../api'
+
+const TASK_PAGE_SIZE = 100
+
+/**
+ * 工作台/选择页需要完整任务集，不能只取后端默认第一页（20 条）。
+ * 逐页拉取到 total，避免“已确认 0 条”这类统计失真。
+ */
+export async function fetchAllMyTasks(config = {}) {
+  const first = await taskApi.myTasks({ page: 1, size: TASK_PAGE_SIZE }, config)
+  const tasks = Array.isArray(first?.tasks) ? [...first.tasks] : []
+  const total = Number(first?.total ?? tasks.length)
+  let page = 1
+  while (tasks.length < total) {
+    page += 1
+    const next = await taskApi.myTasks({ page, size: TASK_PAGE_SIZE }, config)
+    const rows = Array.isArray(next?.tasks) ? next.tasks : []
+    if (!rows.length) break
+    tasks.push(...rows)
+    if (page >= 100) break
+  }
+  return { tasks, total }
+}
 
 // 进入结构化轮之后的状态（与后端 roundOrder 的推导保持一致）
 export const STRUCTURED_STATUSES = ['CUTTING_CONFIRMED', 'STRUCTURED_PENDING', 'CONFIRMED']

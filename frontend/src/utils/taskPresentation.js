@@ -323,7 +323,7 @@ export function nextStepOf(task, identity = '') {
   const roundType = resolveRoundType(task)
   const roundName = roundType === 'STRUCTURED' ? '标注' : '切分'
   const submission = normalizeSubmissionStatus(task.mySubmissionStatus)
-  const progress = { text: '', actionLabel: ACTION_LABELS.progress, path: '/task/progress', query: { taskId: task.id } }
+  const progress = { actionLabel: ACTION_LABELS.progress, path: '/task/progress', query: { taskId: task.id } }
 
   if (identity === 'ANNOTATOR') {
     if (status === 'REOPENED') {
@@ -396,7 +396,7 @@ export function nextStepOf(task, identity = '') {
     }
   }
 
-  return progress
+  return { text: '暂无待办，可查看任务进度', ...progress }
 }
 
 /**

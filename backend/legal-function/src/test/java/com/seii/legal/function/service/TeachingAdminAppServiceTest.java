@@ -588,7 +588,21 @@ class TeachingAdminAppServiceTest {
                 new ReviewCommand("a1", "APPROVE", IdentityType.TEACHING_ADMIN, "通过"));
 
         assertFalse(result.success());
-        assertEquals("教学账号身份只能是教师或学生", result.message());
+        assertEquals("不能修改申请身份", result.message());
+        assertNull(accounts.savedAccount);
+    }
+
+    @Test
+    void reviewRejectsTeachingAdminApplication() {
+        applications.applications.put("a2",
+                application("a2", SystemType.TEACHING, IdentityType.TEACHING_ADMIN,
+                        ApplicationStatus.PENDING));
+
+        AppResult<ProvisionedAccountResult> result = service.reviewApplication("cred",
+                new ReviewCommand("a2", "APPROVE", null, "通过"));
+
+        assertFalse(result.success());
+        assertEquals("该申请不属于教学系统教师/学生账号", result.message());
         assertNull(accounts.savedAccount);
     }
 

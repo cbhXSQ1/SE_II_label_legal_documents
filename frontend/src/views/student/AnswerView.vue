@@ -262,6 +262,10 @@ async function load() {
       const draft = await studentApi.answerDraft(exerciseId.value).catch(() => null)
       if (draft) hydrateDraft(draft)
     }
+    if (route.query.redo === '1' && submittedResult.value
+        && exercise.value?.allowRedo && !overdue.value) {
+      startRedo()
+    }
     startedAt.value = localDateTime()
     startedAtMs.value = Date.now()
     markClean()
