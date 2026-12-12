@@ -90,11 +90,14 @@ public final class FinalAnnotationComposer {
 
         AnnotationContent base = contents.getOrDefault(baseAnnotatorId, adapter.empty());
         AnnotationContent relationSource = contents.getOrDefault(relationAnnotatorId, base);
+        // 图示结构由最终要素/关系生成；标注员提交的图示只用于复用节点坐标。
+        List<Map<String, Object>> diagram = DiagramComposer.compose(
+                finalSegments, relationSource.relations(), relationSource.diagram());
         AnnotationContent composed = new AnnotationContent(
                 List.of(),
                 finalSegments,
                 relationSource.relations(),
-                relationSource.diagram());
+                diagram);
         return new Result(
                 AnnotationVersionChainBuilder.build(composed, adapter),
                 baseAnnotatorId,

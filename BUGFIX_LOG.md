@@ -92,9 +92,9 @@
 
 | 编号 | 原问题 | 重构结果 |
 |---|---|---|
-| GAP-01 | 裁定结果只按“整位标注员版本链 + 切分合并”落地，混合采纳会丢值 | 新增结构化裁定字段（`conflict_kind/target_start/target_end/selected_annotator_id/selected_payload`）与 `FinalAnnotationComposer`：统一切分做骨架，要素按裁定逐段选择标注员结果，关系/图示按关系裁定选中的标注员整体采用；最终版本由唯一生成器重建，不再整份复制。关系阶段的混合逐条采纳仍需继续细化 |
+| GAP-01 | 裁定结果只按“整位标注员版本链 + 切分合并”落地，混合采纳会丢值 | 新增结构化裁定字段（`conflict_kind/target_start/target_end/selected_annotator_id/selected_payload`）与 `FinalAnnotationComposer`：统一切分做骨架，要素按裁定逐段选择标注员结果，关系按关系裁定选中的标注员整体采用；图示由 `DiagramComposer` 从最终要素/关系生成，不再复制标注员图示。关系阶段的混合逐条采纳仍需继续细化 |
 | GAP-02 | 逐对一致度、最大值/平均值、80% 线未实现 | `interval-conflicts` 返回 `pairAgreements/maxAgreement/averageAgreement/allPairsAboveEighty`；切分轮任意一对 >80% 时允许直接确认统一切分，否则逐条裁定；裁定页展示逐对一致度 |
-| GAP-03 | `d1..d4` 与 `i-start-end` 两套冲突编号导致统计矛盾 | 裁定、就绪、进度统一使用区间/关系冲突键；新增 `ConflictStatsProvider`，任务进度不再用旧的“内容不同轮次数”估算；V018 将可解析的历史 `d*` 迁移为 `i-start-end`，读取时保留旧编号别名 |
+| GAP-03 | `d1..d4` 与 `i-start-end` 两套冲突编号导致统计矛盾 | 裁定、就绪、进度统一使用区间/关系冲突键；新增 `ConflictStatsProvider`，任务进度不再用旧的“内容不同轮次数”估算；系统未上线，不保留旧 `d*` 兼容层 |
 | GAP-04 | 增员/减员、单标注员降级确认记录、审批历史、指南标签数统计 | 仍未补齐，保留待办 |
 | GAP-05 | SRS 一任务一文书，系统支持多文书 | 采用混合模式：普通标注任务创建/修改时强制恰好一份文书，前端创建只允许选 1 份；教学练习通过“多题目、每题一份文书”支持多文书 |
 

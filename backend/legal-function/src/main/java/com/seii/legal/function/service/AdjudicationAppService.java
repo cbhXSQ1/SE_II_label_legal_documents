@@ -1463,10 +1463,6 @@ public class AdjudicationAppService implements ConflictStatsProvider {
             for (AdjudicationRecord record : records) {
                 if (record != null) {
                     decisions.putIfAbsent(record.conflictId(), record);
-                    String canonical = canonicalConflictId(record);
-                    if (canonical != null) {
-                        decisions.putIfAbsent(canonical, record);
-                    }
                 }
             }
         }
@@ -1474,18 +1470,6 @@ public class AdjudicationAppService implements ConflictStatsProvider {
     }
 
     /** 当前轮次真实存在的冲突键（含区间行与关系行），用于最终确认门禁。 */
-    private static String canonicalConflictId(AdjudicationRecord record) {
-        if (record == null || record.conflictId() == null
-                || !record.conflictId().matches("^d[0-9]+$")) {
-            return null;
-        }
-        String object = record.differenceObject();
-        if (object == null || !object.matches("^[0-9]+:[0-9]+$")) {
-            return null;
-        }
-        return "i-" + object.replace(':', '-');
-    }
-
     private Set<String> currentConflictIds(TaskRound round, String documentId) {
         List<Submission> submissions = validSubmissions(
                 annotationRepository.findSubmissionsByRound(round.roundId(), null));

@@ -39,6 +39,9 @@ class FinalAnnotationComposerTest {
         assertEquals("GF", result.snapshot().elements().get(1).typeCode());
         assertEquals(1, result.snapshot().relations().size());
         assertEquals("A(P1, P2)", result.snapshot().relations().get(0).formalExpression());
+        // 图示由最终要素/关系生成：2 个命题节点 + 1 个关系节点。
+        assertEquals(3, result.snapshot().diagram().nodes().size());
+        org.junit.jupiter.api.Assertions.assertFalse(result.snapshot().diagram().edges().isEmpty());
     }
 
     private Submission submission(String annotatorId, String firstType, String secondType,
