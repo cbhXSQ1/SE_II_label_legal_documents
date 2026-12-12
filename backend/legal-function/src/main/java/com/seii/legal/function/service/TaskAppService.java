@@ -34,6 +34,7 @@ import com.seii.legal.function.dto.task.UpdateTaskCommand;
 import com.seii.legal.function.dto.task.WithdrawTaskCommand;
 import com.seii.legal.function.event.DomainNotificationEvent;
 import com.seii.legal.function.support.AllowedActionResolver;
+import com.seii.legal.function.support.ConflictStatsProvider;
 import com.seii.legal.function.support.AuthActionTemplate;
 import com.seii.legal.function.support.FunctionHelpers;
 import com.seii.legal.function.support.RoundPolicy;
@@ -93,6 +94,7 @@ public class TaskAppService {
     private final RoundPolicy roundPolicy;
     private final TaskLifecycleService lifecycle;
     private final ApplicationEventPublisher eventPublisher;
+    private final ConflictStatsProvider conflictStatsProvider;
 
     public TaskAppService(AuthActionTemplate authTemplate, AccountRepository accountRepository,
                           IdentityRule identityRule, TaskRepository taskRepository,
@@ -100,7 +102,8 @@ public class TaskAppService {
                           TaskRule taskRule, TaskDocumentAdapter documentAdapter,
                           TaskQueryDispatcher queryDispatcher, DocumentRepository documentRepository,
                           RoundPolicy roundPolicy, TaskLifecycleService lifecycle,
-                          ApplicationEventPublisher eventPublisher) {
+                          ApplicationEventPublisher eventPublisher,
+                          ConflictStatsProvider conflictStatsProvider) {
         this.authTemplate = authTemplate;
         this.accountRepository = accountRepository;
         this.identityRule = identityRule;
@@ -114,6 +117,7 @@ public class TaskAppService {
         this.roundPolicy = roundPolicy;
         this.lifecycle = lifecycle;
         this.eventPublisher = eventPublisher;
+        this.conflictStatsProvider = conflictStatsProvider;
     }
 
     @Transactional
@@ -145,6 +149,11 @@ public class TaskAppService {
                     }
                     List<String> documentIds = documentAdapter.normalize(
                             command.documentId(), command.documentIds());
+                    // FR-SUBMIT-01 / FR-ADJ-13：普通标注任务只有一份文书；
+                    // 教学练习通过“多题目、每题一份文书”支持多文书场景。
+                    if (documentIds.size() != 1) {
+                        return AppResult.fail("普通标注任务只能包含一份文书");
+                    }
                     SystemType system = user.system() != null ? user.system() : SystemType.ANNOTATION;
 
                     AnnotationTask draft = new AnnotationTask(null, system, command.name(),
@@ -282,6 +291,9 @@ public class TaskAppService {
                             && !command.documentIds().isEmpty()
                             ? documentAdapter.normalize(null, command.documentIds())
                             : task.documentIds();
+                    if (documentIds.size() != 1) {
+                        return AppResult.fail("普通标注任务只能包含一份文书");
+                    }
                     AnnotationTask changes = new AnnotationTask(task.taskId(), task.system(),
                             name, description, deadline, task.guideVersion(),
                             documentIds, annotatorIds, arbiterId, next, draftAllowed,
@@ -549,16 +561,27 @@ public class TaskAppService {
             }
 
             TaskProgress progress = taskRepository.findProgress(taskId);
-            int adjudicated = progress != null ? progress.conflictCount() : 0;
             int confirmed = progress != null ? progress.confirmedCount() : 0;
-            // conflictCount 历史语义为已裁定冲突数；未裁定数由冲突组减去已裁定数得到。
-            int conflicts = countConflictingRounds(submissions);
-            int pending = Math.max(0, conflicts - adjudicated);
+            int adjudicated = 0;
+            int pending = 0;
+            if (conflictStatsProvider != null) {
+                // 与裁定页、最终就绪检查共用同一个冲突统计来源，避免三处数字不一致。
+                for (String documentId : safeList(task.documentIds())) {
+                    ConflictStatsProvider.ConflictStats stats =
+                            conflictStatsProvider.documentStats(task, documentId);
+                    adjudicated += stats.decided();
+                    pending += stats.pending();
+                }
+            } else {
+                adjudicated = progress != null ? progress.conflictCount() : 0;
+                pending = Math.max(0, countConflictingRounds(submissions) - adjudicated);
+            }
             TaskRound currentRound = rounds.isEmpty() ? null : rounds.get(0);
             TaskProgressView view = new TaskProgressView(
                     due, submissionCount, Math.max(0, due - submissionCount),
                     adjudicated, confirmed, annotators, adjudicated, pending,
-                    annotatorCount, documentCount, submissionCount, confirmedDocumentCount,
+                    annotatorCount, documentCount, submissionCount,
+                    confirmed > 0 ? confirmed : confirmedDocumentCount,
                     currentRound == null ? null : currentRound.type(),
                     currentRound == null ? null : currentRound.sequence(),
                     taskDocuments(task), task.status());

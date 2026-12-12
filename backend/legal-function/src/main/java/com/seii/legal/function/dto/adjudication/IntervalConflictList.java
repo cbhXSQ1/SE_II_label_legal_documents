@@ -18,6 +18,21 @@ public record IntervalConflictList(
         String documentText,
         List<IntervalConflict> conflicts,
         int relationConflicts,
-        List<String> warnings
+        List<String> warnings,
+        List<PairAgreement> pairAgreements,
+        double maxAgreement,
+        double averageAgreement,
+        boolean allPairsAboveEighty
 ) {
+    public IntervalConflictList(
+            List<AnnotatorSummary> annotators,
+            double agreement,
+            double difference,
+            String documentText,
+            List<IntervalConflict> conflicts,
+            int relationConflicts,
+            List<String> warnings) {
+        this(annotators, agreement, difference, documentText, conflicts, relationConflicts,
+                warnings, List.of(), agreement, agreement, false);
+    }
 }

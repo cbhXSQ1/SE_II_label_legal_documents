@@ -106,7 +106,7 @@ class TaskAppServiceTest {
     private final TaskAppService service = new TaskAppService(
             authTemplate, accounts, identities, tasks, annotations, guides, rules,
             new TaskDocumentAdapter(), dispatcher, documents, roundPolicy, lifecycle,
-            event -> { });
+            event -> { }, null);
 
     TaskAppServiceTest() {
         documents.put(new Document("d1", "借款合同判决书", "（2026）京0101民初1号",
@@ -771,19 +771,15 @@ class TaskAppServiceTest {
     }
 
     @Test
-    void createWithDocumentIdsOpensRoundPerDocument() {
+    void createRejectsMultipleDocumentsForNormalTask() {
         AppResult<TaskIdView> result = service.create("cred-mgr", new CreateTaskCommand(
                 "多文书任务", "说明", "2030-01-01 10:00:00", "v1.2", null,
                 List.of("a1", "a2"), "arb", true, TaskWorkflow.full(),
                 List.of("d1", "d2")));
 
-        assertTrue(result.success());
-        String taskId = result.data().taskId();
-        assertEquals(List.of("d1", "d2"), tasks.tasks.get(taskId).documentIds());
-        assertEquals(2, tasks.rounds.size());
-        assertEquals(Set.of("d1", "d2"), tasks.rounds.values().stream()
-                .map(TaskRound::documentId).collect(java.util.stream.Collectors.toSet()));
-        assertTrue(tasks.rounds.values().stream().allMatch(round -> round.sequence() == 1));
+        assertFalse(result.success());
+        assertEquals("普通标注任务只能包含一份文书", result.message());
+        assertTrue(tasks.rounds.isEmpty());
     }
 
     @Test
@@ -906,7 +902,7 @@ class TaskAppServiceTest {
     }
 
     @Test
-    void updateDraftDocumentIdsOpensRoundForNewDocument() {
+    void updateRejectsMultipleDocumentsForNormalTask() {
         tasks.put(task("t1", TaskStatus.DRAFT));
         tasks.rounds.put("r1", new TaskRound("r1", "t1", "d1", RoundType.CUTTING, 1, "OPEN",
                 LocalDateTime.of(2026, 9, 1, 9, 0), null));
@@ -915,31 +911,21 @@ class TaskAppServiceTest {
                 null, null, null, null, null, null, null, null, null,
                 List.of("d1", "d2")));
 
-        assertTrue(result.success());
-        assertEquals(List.of("d1", "d2"), tasks.tasks.get("t1").documentIds());
-        assertEquals(2, tasks.rounds.size());
-        assertTrue(tasks.findCurrentRound("t1", "d2", RoundType.CUTTING).isPresent());
+        assertFalse(result.success());
+        assertEquals("普通标注任务只能包含一份文书", result.message());
+        assertEquals(List.of("d1"), tasks.tasks.get("t1").documentIds());
     }
 
     @Test
-    void createWithTwoDocumentsPublishesWithOpenRoundPerDocument() {
+    void createRejectsMultipleDocumentsEvenWhenPublishing() {
         AppResult<TaskIdView> created = service.create("cred-mgr", new CreateTaskCommand(
                 "多文书任务", "说明", "2030-01-01 10:00:00", "v1.2", null,
                 List.of("a1", "a2"), "arb", true, TaskWorkflow.full(),
                 List.of("d1", "d2")));
-        assertTrue(created.success());
-        String taskId = created.data().taskId();
 
-        AppResult<Void> published = service.publish("cred-mgr", taskId);
-        assertTrue(published.success());
-        assertEquals(TaskStatus.PUBLISHED, tasks.tasks.get(taskId).status());
-        assertEquals(2, tasks.rounds.size());
-        for (String documentId : List.of("d1", "d2")) {
-            TaskRound round = tasks.findCurrentRound(taskId, documentId, RoundType.CUTTING)
-                    .orElseThrow();
-            assertEquals(1, round.sequence());
-            assertNull(round.closedAt());
-        }
+        assertFalse(created.success());
+        assertEquals("普通标注任务只能包含一份文书", created.message());
+        assertTrue(tasks.rounds.isEmpty());
     }
 
     @Test

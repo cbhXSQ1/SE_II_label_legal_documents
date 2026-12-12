@@ -31,7 +31,10 @@ public class JdbcAdjudicationRepository implements AdjudicationRepository {
             rs.getString("outcome"), rs.getString("arbiter_id"),
             rs.getObject("decided_at", LocalDateTime.class), rs.getString("element_version_id"),
             rs.getString("relation_version_id"), rs.getString("diagram_id"),
-            rs.getString("reason"), rs.getString("expert_reply_id"));
+            rs.getString("reason"), rs.getString("expert_reply_id"),
+            rs.getString("conflict_kind"), rs.getObject("target_start", Integer.class),
+            rs.getObject("target_end", Integer.class), rs.getString("selected_annotator_id"),
+            rs.getString("selected_payload"));
 
     private static final RowMapper<ExpertQuestion> EXPERT_QUESTION = (rs, index) -> new ExpertQuestion(
             rs.getString("question_id"), rs.getString("task_id"), rs.getString("document_id"),
@@ -91,11 +94,17 @@ public class JdbcAdjudicationRepository implements AdjudicationRepository {
         try {
             jdbc.update("""
                     INSERT INTO adjudication_decision
-                        (decision_id, task_id, document_id, round_type, round_id, conflict_id, difference_type, difference_object, value_a, value_b, decision_method, outcome, arbiter_id, decided_at, element_version_id, relation_version_id, diagram_id, reason, expert_reply_id)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        (decision_id, task_id, document_id, round_type, round_id, conflict_id,
+                         conflict_kind, target_start, target_end, selected_annotator_id, selected_payload,
+                         difference_type, difference_object, value_a, value_b, decision_method, outcome,
+                         arbiter_id, decided_at, element_version_id, relation_version_id, diagram_id,
+                         reason, expert_reply_id)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     id, record.taskId(), record.documentId(), record.round() == null ? null : record.round().name(),
-                    record.roundId(), record.conflictId(), record.differenceType(), record.differenceObject(),
+                    record.roundId(), record.conflictId(), record.conflictKind(), record.targetStart(),
+                    record.targetEnd(), record.selectedAnnotatorId(), record.selectedPayload(),
+                    record.differenceType(), record.differenceObject(),
                     record.valueA(), record.valueB(), record.method(), record.result(), record.arbiterId(),
                     record.decidedAt(), record.elementVersionId(), record.relationVersionId(), record.diagramId(),
                     record.reason(), record.expertReplyId());
@@ -110,13 +119,17 @@ public class JdbcAdjudicationRepository implements AdjudicationRepository {
     public void updateDecision(AdjudicationRecord record) {
         requireOpenRound(record.roundId(), record.taskId(), record.documentId(), record.round());
         int changed = jdbc.update("""
-                UPDATE adjudication_decision SET difference_type=?, difference_object=?, value_a=?, value_b=?,
+                UPDATE adjudication_decision SET conflict_id=?, conflict_kind=?, target_start=?, target_end=?,
+                    selected_annotator_id=?, selected_payload=?,
+                    difference_type=?, difference_object=?, value_a=?, value_b=?,
                     decision_method=?, outcome=?, arbiter_id=?, decided_at=?, reason=?, expert_reply_id=?
-                WHERE round_id=? AND conflict_id=? AND decision_id=?
+                WHERE round_id=? AND decision_id=?
                 """,
+                record.conflictId(), record.conflictKind(), record.targetStart(), record.targetEnd(),
+                record.selectedAnnotatorId(), record.selectedPayload(),
                 record.differenceType(), record.differenceObject(), record.valueA(), record.valueB(),
                 record.method(), record.result(), record.arbiterId(), record.decidedAt(), record.reason(),
-                record.expertReplyId(), record.roundId(), record.conflictId(), record.decisionId());
+                record.expertReplyId(), record.roundId(), record.decisionId());
         if (changed == 0) throw new DataConflictException("该冲突尚未裁定，无法更新");
     }
 

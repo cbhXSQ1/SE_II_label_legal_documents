@@ -518,14 +518,15 @@ onMounted(load)
           v-model="createForm.documentIds"
           multiple
           filterable
+          :multiple-limit="1"
           collapse-tags
           collapse-tags-tooltip
           style="width: 100%;"
-          placeholder="选择一份或多份文书"
+          placeholder="选择一份文书"
         >
           <el-option v-for="d in documents" :key="d.id" :label="d.title" :value="d.id" />
         </el-select>
-        <div class="form-hint">已选 {{ createForm.documentIds.length }} 份文书；每份文书会独立生成轮次，互不阻塞</div>
+        <div class="form-hint">普通标注任务只能选择 1 份文书；已选 {{ createForm.documentIds.length }} 份</div>
       </el-form-item>
       <el-form-item label="标注员" required>
         <el-select v-model="createForm.annotatorIds" multiple collapse-tags style="width: 100%;" :placeholder="`至少选择 ${createMinAnnotators} 名标注员`">

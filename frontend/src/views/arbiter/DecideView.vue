@@ -65,7 +65,11 @@ function switchDocument(id) {
 }
 
 function emptyData() {
-  return { annotators: [], agreement: null, difference: null, documentText: '', conflicts: [], warnings: [] }
+  return {
+    annotators: [], agreement: null, difference: null, documentText: '',
+    conflicts: [], warnings: [], pairAgreements: [], maxAgreement: null,
+    averageAgreement: null, allPairsAboveEighty: false
+  }
 }
 const data = ref(emptyData())
 
@@ -281,7 +285,13 @@ function baseDecidePayload(row, selectedId = '', selectedValue = '') {
     differenceType: row.differenceType || '区间标注',
     differenceObject: `${row.start}:${row.end}`,
     valueA: selectedValue || (first ? adoptValue(first) : ''),
-    valueB: annotatorValuesPayload(row, selectedId, selectedValue)
+    valueB: annotatorValuesPayload(row, selectedId, selectedValue),
+    conflictKind: String(row.differenceType || '').includes('关系')
+      ? 'RELATION' : (round.value === 'CUTTING' ? 'CUTTING' : 'ELEMENT'),
+    targetStart: row.start,
+    targetEnd: row.end,
+    selectedAnnotatorId: selectedId || '',
+    selectedPayload: selectedValue || ''
   }
 }
 
@@ -377,7 +387,11 @@ async function loadConflicts(epoch = taskEpoch) {
       difference: res?.difference ?? null,
       documentText: res?.documentText || '',
       conflicts: res?.conflicts || [],
-      warnings: Array.isArray(res?.warnings) ? res.warnings : []
+      warnings: Array.isArray(res?.warnings) ? res.warnings : [],
+      pairAgreements: Array.isArray(res?.pairAgreements) ? res.pairAgreements : [],
+      maxAgreement: res?.maxAgreement ?? null,
+      averageAgreement: res?.averageAgreement ?? null,
+      allPairsAboveEighty: !!res?.allPairsAboveEighty
     }
   } catch (e) {
     if (seq !== conflictSeq || epoch !== taskEpoch) return
@@ -705,6 +719,18 @@ watch([taskId, documentId], load)
           </div>
         </div>
       </div>
+      <div v-if="data.pairAgreements.length" class="pair-row">
+        <span class="stat-label">逐对一致度</span>
+        <el-tag
+          v-for="pair in data.pairAgreements"
+          :key="pair.annotatorAId + '-' + pair.annotatorBId"
+          size="small"
+          :type="pair.agreement > 80 ? 'success' : 'warning'"
+          effect="plain"
+        >{{ pair.annotatorAName || pair.annotatorAId }} / {{ pair.annotatorBName || pair.annotatorBId }}：{{ percent(pair.agreement) }}</el-tag>
+        <span class="pair-summary">最大 {{ percent(data.maxAgreement) }} · 平均 {{ percent(data.averageAgreement) }}</span>
+        <el-tag v-if="data.allPairsAboveEighty" size="small" type="success">全部超过 80%，可直接确认统一切分</el-tag>
+      </div>
     </el-card>
 
     <el-card shadow="never">
@@ -885,6 +911,8 @@ watch([taskId, documentId], load)
 .history-toggle { display: flex; align-items: center; gap: 8px; margin: 14px 0 8px; color: var(--muted); font-size: 13px; }
 .head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
 .table-hint { color: var(--faint); font-size: 12px; }
+.pair-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
+.pair-summary { color: var(--faint); font-size: 12px; }
 .round-group { margin-left: 12px; }
 .stat { color: var(--muted); }
 .stat b { font-size: 16px; }

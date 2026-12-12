@@ -62,6 +62,7 @@ import com.seii.legal.function.dto.adjudication.UnifiedCutView;
 import com.seii.legal.function.support.AnnotationPayloadAdapter;
 import com.seii.legal.function.support.ExpertQuestionDraftFactory;
 import com.seii.legal.function.support.ExpertQuestionReadModel;
+import com.seii.legal.function.support.FinalAnnotationComposer;
 import com.seii.legal.function.support.RoundPolicy;
 import com.seii.legal.rule.adjudication.AdjudicationRule;
 import com.seii.legal.rule.annotation.DiagramRule;
@@ -107,7 +108,9 @@ class AdjudicationAppServiceTest {
             new ExpertQuestionReadModel(adjudications, tasks, documents);
     private final AdjudicationAppService service = new AdjudicationAppService(
             sessions, accounts, tasks, annotations, adjudications, documents, identities, rule, diagramRule,
-            new AnnotationPayloadAdapter(new ObjectMapper()), intervalRule, notifications,
+            new AnnotationPayloadAdapter(new ObjectMapper()),
+            new FinalAnnotationComposer(new AnnotationPayloadAdapter(new ObjectMapper())),
+            intervalRule, notifications,
             roundPolicy, new TaskLifecycleService(tasks, roundPolicy),
             expertQuestionReadModel, new ExpertQuestionDraftFactory(documents), event -> { });
 
