@@ -74,6 +74,16 @@ public class AdjudicationController {
                 new IntervalConflictQuery(taskId, documentId, round, splitIds(annotatorIds)));
     }
 
+    @GetMapping("/submission-diagrams")
+    public AppResult<java.util.List<com.seii.legal.function.dto.adjudication.SubmissionDiagramView>>
+            submissionDiagrams(
+            @RequestHeader("Authorization") String credential,
+            @RequestParam String taskId,
+            @RequestParam String documentId,
+            @RequestParam RoundType round) {
+        return adjudicationAppService.submissionDiagrams(credential, taskId, documentId, round);
+    }
+
     @GetMapping("/resolved-diagram")
     public AppResult<com.seii.legal.function.dto.adjudication.ResolvedDiagramView> resolvedDiagram(
             @RequestHeader("Authorization") String credential,

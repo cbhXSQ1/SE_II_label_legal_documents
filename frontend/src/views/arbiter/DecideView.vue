@@ -75,8 +75,12 @@ function emptyData() {
 const data = ref(emptyData())
 const resolvedDiagram = ref([])
 const resolvedSegments = ref([])
+const submissionDiagrams = ref([])
+const activeSubmissionDiagram = ref('')
 const resolvedLoading = ref(false)
 const resolvedMeta = ref({ elementCount: 0, relationCount: 0, decidedConflicts: 0, pendingConflicts: 0 })
+const activeSubmissionDiagramData = computed(() =>
+  submissionDiagrams.value.find((item) => item.annotatorId === activeSubmissionDiagram.value) || null)
 
 const decideVisible = ref(false)
 const current = ref(null)
@@ -361,12 +365,40 @@ async function load() {
     }
     data.value = emptyData()
     loading.value = false
-    await Promise.all([loadConflicts(epoch), loadExpertQuestions(), loadResolvedDiagram(epoch)])
+    await Promise.all([loadConflicts(epoch), loadExpertQuestions(), loadResolvedDiagram(epoch),
+      loadSubmissionDiagrams(epoch)])
   } catch (e) {
     if (epoch !== taskEpoch) return
     invalid('任务或文书不存在，请重新选择')
   } finally {
     if (epoch === taskEpoch) loading.value = false
+  }
+}
+
+async function loadSubmissionDiagrams(epoch = taskEpoch) {
+  if (!hasParams.value || round.value !== 'STRUCTURED') {
+    submissionDiagrams.value = []
+    activeSubmissionDiagram.value = ''
+    return
+  }
+  try {
+    const res = await adjudicationApi.submissionDiagrams({
+      taskId: taskId.value,
+      documentId: documentId.value,
+      round: round.value
+    }, { silent: true })
+    if (epoch !== taskEpoch) return
+    const list = Array.isArray(res) ? res : (res?.data || [])
+    submissionDiagrams.value = list.map((item) => {
+      let parsed = []
+      try { parsed = item.diagramJson ? JSON.parse(item.diagramJson) : [] } catch (e) { parsed = [] }
+      return { ...item, diagram: parsed }
+    })
+    if (!submissionDiagrams.value.some((item) => item.annotatorId === activeSubmissionDiagram.value)) {
+      activeSubmissionDiagram.value = submissionDiagrams.value[0]?.annotatorId || ''
+    }
+  } catch (e) {
+    if (epoch === taskEpoch) submissionDiagrams.value = []
   }
 }
 
@@ -769,6 +801,28 @@ watch([taskId, documentId], load)
         <span class="pair-summary">最大 {{ percent(data.maxAgreement) }} · 平均 {{ percent(data.averageAgreement) }}</span>
         <el-tag v-if="data.allPairsAboveEighty" size="small" type="success">全部超过 80%，可直接确认统一切分</el-tag>
       </div>
+    </el-card>
+
+    <el-card v-if="submissionDiagrams.length" shadow="never" class="mb">
+      <template #header>
+        <div class="head">
+          <span class="title">标注员提交的图示</span>
+          <el-radio-group v-model="activeSubmissionDiagram" size="small">
+            <el-radio-button
+              v-for="item in submissionDiagrams"
+              :key="item.annotatorId"
+              :value="item.annotatorId"
+            >{{ item.annotatorName || item.annotatorId }}</el-radio-button>
+          </el-radio-group>
+        </div>
+      </template>
+      <ArgumentDiagram
+        v-if="activeSubmissionDiagramData"
+        :diagrams="activeSubmissionDiagramData.diagram"
+        :segments="resolvedSegments"
+        :rules="{}"
+        readonly
+      />
     </el-card>
 
     <el-card shadow="never" v-loading="resolvedLoading" class="mb">

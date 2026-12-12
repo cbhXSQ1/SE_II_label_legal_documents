@@ -62,6 +62,7 @@ import com.seii.legal.function.dto.adjudication.IntervalConflictList;
 import com.seii.legal.function.dto.adjudication.IntervalConflictQuery;
 import com.seii.legal.function.dto.adjudication.PairAgreement;
 import com.seii.legal.function.dto.adjudication.ResolvedDiagramView;
+import com.seii.legal.function.dto.adjudication.SubmissionDiagramView;
 import com.seii.legal.function.event.DomainNotificationEvent;
 import com.seii.legal.function.dto.adjudication.IntervalValue;
 import com.seii.legal.function.dto.adjudication.SegmentView;
@@ -532,6 +533,44 @@ public class AdjudicationAppService implements ConflictStatsProvider {
                 round.roundId(), composed.baseAnnotatorId(), composed.relationAnnotatorId(),
                 composed.snapshot().elements().size(), composed.snapshot().relations().size(),
                 decided, Math.max(0, conflicts.size() - decided), composed.diagram(), segments));
+    }
+
+    @Transactional(readOnly = true)
+    public AppResult<List<SubmissionDiagramView>> submissionDiagrams(
+            String credential, String taskId, String documentId, RoundType roundType) {
+        AuthAttempt auth = authenticate(credential, IdentityType.ARBITER, ARBITER_FORBIDDEN);
+        if (auth.error() != null) {
+            return AppResult.fail(auth.error());
+        }
+        TaskAccess access = arbiterTask(taskId, auth.actor().user().accountId());
+        if (access.error() != null) {
+            return AppResult.fail(access.error());
+        }
+        TaskRound round = currentRound(access.task(), documentId, roundType);
+        if (round == null) {
+            return AppResult.fail("当前轮次不存在");
+        }
+        List<SubmissionDiagramView> views = new ArrayList<>();
+        for (Submission submission : validSubmissions(
+                annotationRepository.findSubmissionsByRound(round.roundId(), null))) {
+            Diagram diagram = annotationRepository
+                    .findDiagramByRound(round.roundId(), submission.annotatorId()).orElse(null);
+            String layout = diagram == null ? null : diagram.layout();
+            if (layout == null || layout.isBlank()) {
+                try {
+                    AnnotationContent content = payloadAdapter.fromStorageJson(submission.content());
+                    layout = payloadAdapter.listToJson(content.diagram());
+                } catch (RuntimeException ignored) {
+                    layout = null;
+                }
+            }
+            if (layout != null && !layout.isBlank()) {
+                views.add(new SubmissionDiagramView(
+                        submission.annotatorId(), accountName(submission.annotatorId()),
+                        diagram == null ? null : diagram.diagramId(), layout));
+            }
+        }
+        return AppResult.ok(views);
     }
 
     private void persistArbiterDiagram(
