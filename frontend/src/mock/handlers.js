@@ -1293,16 +1293,137 @@ function intervalConflicts(ctx) {
   const differing = conflicts.filter((c) => new Set(c.values.map((v) => v.type)).size > 1).length
   const total = Math.max(segments.length, conflicts.length)
   const agreement = total ? Math.round((Math.max(0, total - differing) / total) * 1000) / 10 : 100
+  const difference = Math.round((100 - agreement) * 10) / 10
+  const pairAgreements = []
+  for (let i = 0; i < annotators.length; i += 1) {
+    for (let j = i + 1; j < annotators.length; j += 1) {
+      pairAgreements.push({
+        annotatorAId: annotators[i].id,
+        annotatorAName: annotators[i].name,
+        annotatorBId: annotators[j].id,
+        annotatorBName: annotators[j].name,
+        agreement,
+        difference
+      })
+    }
+  }
+  const maxAgreement = pairAgreements.length ? Math.max(...pairAgreements.map((p) => p.agreement)) : agreement
+  const averageAgreement = pairAgreements.length
+    ? Math.round((pairAgreements.reduce((sum, p) => sum + p.agreement, 0) / pairAgreements.length) * 10) / 10
+    : agreement
   return ok({
     annotators,
     agreement,
-    difference: Math.round((100 - agreement) * 10) / 10,
+    difference,
+    pairAgreements,
+    maxAgreement,
+    averageAgreement,
+    allPairsAboveEighty: pairAgreements.length ? pairAgreements.every((p) => p.agreement > 80) : agreement > 80,
     documentText,
     documentId,
     round,
     conflicts,
     warnings: []
   })
+}
+
+function mockDiagramOf(db, documentId, savedRow) {
+  let source = savedRow
+  if (!source) {
+    if (documentId === 'D1' && db.D1) {
+      source = {
+        pieces: db.D1.pieces,
+        segments: db.D1.segments,
+        relations: db.D1.relations,
+        diagram: db.D1.diagram
+      }
+    } else {
+      source = db.buildAnnotation(db.docSegmentsOf(documentId))
+    }
+  }
+  if (!source.diagram || !source.diagram.length) {
+    source = db.derivedAnnotation(source, documentId)
+  }
+  return JSON.parse(JSON.stringify(source))
+}
+
+function submissionDiagrams(ctx) {
+  const r = requireSession(ctx)
+  if (r.fail) return fail(r.message)
+  const { taskId, documentId } = { ...(ctx.query || {}), ...(ctx.params || {}) }
+  const task = ctx.db.tasks.find((t) => t.id === taskId)
+  if (!task) return fail('任务不存在')
+  if (!isTaskArbiter(task, r.session.accountId)) return fail('只有本任务仲裁员可以裁定')
+  const docId = documentId || task.documentId || ''
+  const ids = task.annotatorIds || []
+  const records = ids.map((annotatorId, index) => {
+    const saved = taskAnnotationRows(ctx.db, taskId)
+      .find((row) => row.documentId === docId && row.annotatorId === annotatorId && row.submitted)
+    const data = mockDiagramOf(ctx.db, docId, saved)
+    const diagram = Array.isArray(data.diagram) ? data.diagram : []
+    const diagramId = (diagram[0] && diagram[0].id) || `dg-${docId}-${index + 1}`
+    return {
+      annotatorId,
+      annotatorName: (task.annotators && task.annotators[index]) || nameOf(ctx.db, annotatorId),
+      diagramId,
+      diagramJson: JSON.stringify(diagram)
+    }
+  })
+  return ok(records)
+}
+
+function resolvedDiagram(ctx) {
+  const r = requireSession(ctx)
+  if (r.fail) return fail(r.message)
+  const { taskId, documentId, round } = { ...(ctx.query || {}), ...(ctx.params || {}) }
+  const task = ctx.db.tasks.find((t) => t.id === taskId)
+  if (!task) return fail('任务不存在')
+  if (!isTaskArbiter(task, r.session.accountId)) return fail('只有本任务仲裁员可以裁定')
+  const docId = documentId || task.documentId || ''
+  const roundType = String(round || roundTypeForTask(ctx.db, task)).toUpperCase()
+  const key = `${taskId}:${docId}:${roundType}`
+  const savedDiagram = (ctx.db.arbiterDiagrams || {})[key]
+  const baseRow = taskAnnotationRows(ctx.db, taskId)
+    .find((row) => row.documentId === docId && row.submitted)
+  const data = mockDiagramOf(ctx.db, docId, baseRow)
+  const segments = Array.isArray(data.segments) ? data.segments : []
+  const relations = Array.isArray(data.relations) ? data.relations : []
+  const diagram = Array.isArray(savedDiagram) && savedDiagram.length
+    ? JSON.parse(JSON.stringify(savedDiagram))
+    : (Array.isArray(data.diagram) ? data.diagram : [])
+  const diffs = conflictSetOf(ctx.db, task, docId, roundType)
+  const decidedConflicts = diffs.filter((d) => !!d.resolved).length
+  const pendingConflicts = Math.max(0, diffs.length - decidedConflicts)
+  const baseAnnotatorId = (task.annotatorIds && task.annotatorIds[0]) || ''
+  return ok({
+    roundId: `${taskId}-${docId}-${roundType}`,
+    baseAnnotatorId,
+    relationAnnotatorId: baseAnnotatorId,
+    elementCount: segments.length,
+    relationCount: relations.length,
+    decidedConflicts,
+    pendingConflicts,
+    diagram,
+    segments
+  })
+}
+
+function saveArbiterDiagram(ctx) {
+  const r = requireSession(ctx)
+  if (r.fail) return fail(r.message)
+  const { taskId, documentId, round, diagram } = ctx.body || {}
+  const task = ctx.db.tasks.find((t) => t.id === taskId)
+  if (!task) return fail('任务不存在')
+  if (!isTaskArbiter(task, r.session.accountId)) return fail('只有本任务仲裁员可以裁定')
+  if (task.status === 'CONFIRMED') return fail('任务已确认，当前为只读状态')
+  const docId = documentId || task.documentId || ''
+  if (!taskDocumentsOf(ctx.db, task).some((doc) => doc.id === docId)) return fail('该文书不属于当前任务')
+  if (!Array.isArray(diagram) || !diagram.length) return fail('裁定图示不能为空')
+  const roundType = String(round || roundTypeForTask(ctx.db, task)).toUpperCase()
+  ctx.db.arbiterDiagrams = ctx.db.arbiterDiagrams || {}
+  const key = `${taskId}:${docId}:${roundType}`
+  ctx.db.arbiterDiagrams[key] = JSON.parse(JSON.stringify(diagram))
+  return ok(`arb-dg-${docId}-${roundType}`)
 }
 
 // —— 任务管理 / 文书 / 导出 ——
@@ -1427,6 +1548,7 @@ function createTask(ctx) {
       .filter(Boolean)
   )]
   if (!documentList.length) return fail('缺少：文书')
+  if (documentList.length > 1) return fail('每个标注任务只能选择 1 份文书')
   const deadlineTs = new Date(String(deadline).replace(' ', 'T')).getTime()
   if (!Number.isNaN(deadlineTs) && deadlineTs <= Date.now()) return fail('截止时间不能早于当前时间')
   const id = 'T' + (ctx.db.tasks.length + 1)
@@ -4382,6 +4504,9 @@ const routes = [
   ['post', '/adjudication/decide', decide],
   ['get', '/adjudication/conflicts', conflicts],
   ['get', '/adjudication/interval-conflicts', intervalConflicts],
+  ['get', '/adjudication/submission-diagrams', submissionDiagrams],
+  ['get', '/adjudication/resolved-diagram', resolvedDiagram],
+  ['post', '/adjudication/arbiter-diagram', saveArbiterDiagram],
   ['post', '/adjudication/expert-question', expertQuestion],
   ['get', '/adjudication/expert-questions', expertQuestions],
   ['get', '/adjudication/task-expert-questions', taskExpertQuestions],
@@ -4494,6 +4619,7 @@ const ROLE_MAP = {
   '/annotation/load': ['ANNOTATOR', 'ARBITER', 'TASK_MANAGER', 'ADMIN'], '/annotation/draft': ['ANNOTATOR'], '/annotation/submit': ['ANNOTATOR'],
   // 裁定
   '/adjudication/compare': ['ARBITER'], '/adjudication/conflicts': ['ARBITER'], '/adjudication/interval-conflicts': ['ARBITER'], '/adjudication/decide': ['ARBITER'],
+  '/adjudication/submission-diagrams': ['ARBITER'], '/adjudication/resolved-diagram': ['ARBITER'], '/adjudication/arbiter-diagram': ['ARBITER'],
   '/adjudication/expert-question': ['ARBITER'], '/adjudication/expert-questions': ['EXPERT'], '/adjudication/expert-reply': ['EXPERT'],
   '/adjudication/task-expert-questions': ['ARBITER'],
   '/adjudication/diagram-review': ['ARBITER'], '/adjudication/diagram-reviews': ['ARBITER', 'TASK_MANAGER', 'ANNOTATOR', 'ADMIN'],

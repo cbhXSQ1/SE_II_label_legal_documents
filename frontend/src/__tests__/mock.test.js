@@ -141,4 +141,60 @@ describe('mock 鉴权与新增契约', () => {
       label: '去标注'
     })
   })
+
+  it('仲裁员可查看提交图示、实时裁定图示并保存调整结果', () => {
+    const arbiter = { accountId: 'u6', identity: 'ARBITER', name: '王仲裁' }
+    const conflicts = call('get', '/adjudication/interval-conflicts', {
+      session: arbiter,
+      query: { taskId: 'T2', documentId: 'D4', round: 'STRUCTURED' }
+    })
+    expect(conflicts.success).toBe(true)
+    expect(Array.isArray(conflicts.data.pairAgreements)).toBe(true)
+    expect(conflicts.data.pairAgreements.length).toBe(1)
+
+    const subs = call('get', '/adjudication/submission-diagrams', {
+      session: arbiter,
+      query: { taskId: 'T2', documentId: 'D4', round: 'STRUCTURED' }
+    })
+    expect(subs.success).toBe(true)
+    expect(subs.data.length).toBeGreaterThanOrEqual(2)
+    expect(subs.data[0].diagramJson).toBeTruthy()
+
+    const resolved = call('get', '/adjudication/resolved-diagram', {
+      session: arbiter,
+      query: { taskId: 'T2', documentId: 'D4', round: 'STRUCTURED' }
+    })
+    expect(resolved.success).toBe(true)
+    expect(resolved.data.diagram.length).toBeGreaterThan(0)
+
+    const edited = JSON.parse(JSON.stringify(resolved.data.diagram))
+    edited[0].title = '仲裁员调整后图示'
+    const saved = call('post', '/adjudication/arbiter-diagram', {
+      session: arbiter,
+      body: { taskId: 'T2', documentId: 'D4', round: 'STRUCTURED', diagram: edited }
+    })
+    expect(saved.success).toBe(true)
+
+    const reloaded = call('get', '/adjudication/resolved-diagram', {
+      session: arbiter,
+      query: { taskId: 'T2', documentId: 'D4', round: 'STRUCTURED' }
+    })
+    expect(reloaded.data.diagram[0].title).toBe('仲裁员调整后图示')
+  })
+
+  it('创建普通标注任务超过 1 份文书时被拦截', () => {
+    const manager = { accountId: 'u8', identity: 'TASK_MANAGER', name: '钱任务' }
+    const res = call('post', '/task/create', {
+      session: manager,
+      body: {
+        name: '多文书测试',
+        documentIds: ['D1', 'D2'],
+        annotatorIds: ['u3', 'u4'],
+        arbiterId: 'u6',
+        deadline: '2027-06-30 23:59:00'
+      }
+    })
+    expect(res.success).toBe(false)
+    expect(res.message).toContain('1 份文书')
+  })
 })
