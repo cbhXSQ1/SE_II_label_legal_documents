@@ -2,7 +2,7 @@
 import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
 import { useRoute, useRouter, onBeforeRouteLeave } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { studentApi } from '@/api'
+import { studentApi, guideApi } from '@/api'
 import { normalizeGuideContent } from '@/utils/guide'
 import {
   answerStatus,
@@ -26,7 +26,9 @@ const startedAt = ref('')
 const startedAtMs = ref(Date.now())
 const submittedResult = ref(null)
 const guideVisible = ref(false)
-const guideContent = computed(() => normalizeGuideContent(null))
+const guideContent = ref(normalizeGuideContent(null))
+const guideScope = ref('')
+const guideLoadError = ref('')
 const guideVersion = computed(() => exercise.value?.guideVersion || '')
 // 每秒刷新一次，用于截止倒计时
 const nowMs = ref(Date.now())
@@ -245,6 +247,25 @@ function applyDetail(result, detail) {
   }
 }
 
+async function loadGuideContent() {
+  const version = guideVersion.value
+  guideScope.value = ''
+  guideLoadError.value = ''
+  if (!version) {
+    guideContent.value = normalizeGuideContent(null)
+    guideLoadError.value = '该练习未绑定指南版本，以下为通用说明，请联系教师确认。'
+    return
+  }
+  try {
+    const data = await guideApi.content(version, { silent: true })
+    guideContent.value = normalizeGuideContent(data)
+    guideScope.value = data?.scope || ''
+  } catch (e) {
+    guideContent.value = normalizeGuideContent(null)
+    guideLoadError.value = '指南版本内容加载失败，以下为通用说明；请稍后重试或联系教师。'
+  }
+}
+
 async function load() {
   if (!exerciseId.value) {
     exercise.value = null
@@ -256,6 +277,7 @@ async function load() {
   submittedResult.value = null
   try {
     exercise.value = await studentApi.exerciseDetail(exerciseId.value)
+    await loadGuideContent()
     clearAnswers()
     const history = await studentApi.answers({ exerciseId: exerciseId.value }, { silent: true }).catch(() => null)
     const latest = pickLatestSubmitted(history?.answers)
@@ -570,12 +592,16 @@ onBeforeUnmount(() => {
 
   <el-dialog v-model="guideVisible" :title="`要素类型说明${guideVersion ? `（${guideVersion}）` : ''}`" width="min(760px, 94vw)">
     <el-alert
-      type="info"
+      v-if="guideLoadError"
+      type="warning"
       :closable="false"
       show-icon
       class="mb"
-      title="以下为命题/非命题要素的通用说明；若与教师发布的课程指南不一致，以课程指南为准。"
+      :title="guideLoadError"
     />
+    <p v-else class="guide-scope">
+      <b>适用范围：</b>{{ guideScope || '—' }}
+    </p>
     <el-tabs>
       <el-tab-pane :label="`非命题要素（${guideContent.nonProps.length}）`">
         <el-table :data="guideContent.nonProps" size="small" max-height="320">
@@ -618,6 +644,7 @@ onBeforeUnmount(() => {
 .anno-q { display: flex; flex-direction: column; gap: 8px; }
 .anno-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .guide-version { color: var(--faint); font-size: 12px; }
+.guide-scope { color: var(--muted); font-size: 13px; margin: 0 0 10px; }
 .mb { margin-bottom: 12px; }
 .anno-layout { display: flex; gap: 12px; align-items: stretch; }
 .doc-panel {

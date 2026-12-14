@@ -1491,6 +1491,15 @@ function guideList(ctx) {
   return ok({ versions: guideVersionsOf(ctx.db) })
 }
 
+function guideVersionContent(ctx, path) {
+  const r = requireSession(ctx)
+  if (r.fail) return fail(r.message)
+  const version = (path || {}).version || (ctx.params || {}).version
+  const found = findGuideVersion(ctx.db, version)
+  if (!found) return fail('指南版本不存在')
+  return ok({ ...found, ...guideParsedOf(ctx.db, version) })
+}
+
 function uploadDocument(ctx) {
   const r = requireSession(ctx)
   if (r.fail) return fail(r.message)
@@ -4474,6 +4483,7 @@ const routes = [
   ['get', '/auth/application', applicationStatusLookup],
   ['get', '/user/list', userList],
   ['get', '/guide/list', guideList],
+  ['get', '/guide/:version', guideVersionContent],
   ['get', '/task/my', myTasks],
   ['get', '/task/:id/progress', taskProgress],
   ['get', '/task/:id', taskDetail],

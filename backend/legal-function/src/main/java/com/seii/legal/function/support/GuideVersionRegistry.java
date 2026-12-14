@@ -6,7 +6,6 @@ import com.seii.legal.data.repository.GuideRepository;
 import java.time.LocalDateTime;
 import java.util.Comparator;
 import java.util.List;
-import java.util.Locale;
 import java.util.Optional;
 import org.springframework.stereotype.Component;
 
@@ -26,9 +25,7 @@ import org.springframework.stereotype.Component;
 @Component
 public class GuideVersionRegistry {
 
-    public static final String STATUS_ACTIVE = "ACTIVE";
     public static final String STATUS_AVAILABLE = "AVAILABLE";
-    public static final String STATUS_ARCHIVED = "ARCHIVED";
 
     private final GuideRepository guideRepository;
 
@@ -64,22 +61,9 @@ public class GuideVersionRegistry {
         return guideRepository.findVersion(version.trim());
     }
 
-    public static boolean isSelectable(GuideVersion version) {
-        return isStatus(version, STATUS_ACTIVE) || isStatus(version, STATUS_AVAILABLE);
-    }
-
-    public static boolean isArchived(GuideVersion version) {
-        return isStatus(version, STATUS_ARCHIVED);
-    }
-
     /** 版本展示名：仓库没有单独的 name 字段，这里用版本号派生稳定展示名，不伪造指南内容。 */
     public static String displayName(GuideVersion version) {
         return version == null || version.version() == null ? "" : "指南 " + version.version();
-    }
-
-    private static boolean isStatus(GuideVersion version, String status) {
-        return version != null && version.status() != null
-                && status.equals(version.status().trim().toUpperCase(Locale.ROOT));
     }
 
     private static List<GuideVersion> sortByRecency(List<GuideVersion> versions) {

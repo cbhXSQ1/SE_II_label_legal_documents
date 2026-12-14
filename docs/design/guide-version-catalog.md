@@ -33,6 +33,7 @@
 ## 4. 接口
 
 - `GET /app/guide/list`：返回全部指南版本（版本号、导入时间、操作人、范围）。
+- `GET /app/guide/{version}`：按版本读取指南内容，供学生按练习/题目绑定版本查看要素与关系定义。
 - `GET /app/admin/guide`：管理员版本目录，额外返回标签数和引用数。
 - `POST /app/admin/guide/import`：导入新版本，只新增，不修改旧版本状态。
 - `DELETE /app/admin/guide/{version}`：删除版本；引用数大于 0 时拒绝。

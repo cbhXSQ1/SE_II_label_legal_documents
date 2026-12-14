@@ -10,6 +10,7 @@ import com.seii.legal.data.entity.GuideVersion;
 import com.seii.legal.data.entity.Role;
 import com.seii.legal.data.repository.AccountRepository;
 import com.seii.legal.data.repository.SessionRepository;
+import com.seii.legal.function.dto.publicquery.GuideContentView;
 import com.seii.legal.function.dto.publicquery.GuideListResult;
 import com.seii.legal.function.dto.publicquery.GuideVersionView;
 import com.seii.legal.function.dto.publicquery.UserListResult;
@@ -108,6 +109,26 @@ public class PublicQueryAppService {
                         version.scope()))
                 .toList();
         return AppResult.ok(new GuideListResult(versions));
+    }
+
+    /** 按版本读取指南内容；学生只能按练习/题目绑定版本查看，不存在默认版本。 */
+    @Transactional(readOnly = true)
+    public AppResult<GuideContentView> guideContent(String credential, String version) {
+        Auth auth = authenticate(credential);
+        if (auth.failure() != null) {
+            return AppResult.fail(auth.failure());
+        }
+        GuideVersion guide = guideVersionRegistry.find(version).orElse(null);
+        if (guide == null) {
+            return AppResult.fail("指南版本不存在");
+        }
+        return AppResult.ok(new GuideContentView(
+                guide.version(),
+                guide.scope(),
+                guide.nonPropositionTypes(),
+                guide.propositionTypes(),
+                guide.relationTypes(),
+                guide.diagramRules()));
     }
 
     private static Set<IdentityType> queryableIdentities(IdentityType callerIdentity) {

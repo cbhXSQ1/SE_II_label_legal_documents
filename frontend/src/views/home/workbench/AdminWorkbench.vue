@@ -47,7 +47,7 @@ const todos = computed(() => {
   return list
 })
 
-const versions = computed(() => (guide.value.versions || []).slice(-5).reverse())
+const versions = computed(() => (guide.value.versions || []).slice(0, 5))
 
 function load() {
   return run(async ({ silent }) => {

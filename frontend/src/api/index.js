@@ -39,7 +39,8 @@ export const userApi = {
   list: (params) => request.get('/user/list', { params })
 }
 export const guideApi = {
-  list: () => request.get('/guide/list')
+  list: () => request.get('/guide/list'),
+  content: (version, config = {}) => request.get(`/guide/${encodeURIComponent(version)}`, { silent: true, ...config })
 }
 
 // ==================== 任务 ====================
