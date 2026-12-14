@@ -74,5 +74,14 @@ public interface AnnotationRepository {
     /** 按提交幂等键查找已有提交，避免重放时重复写版本链。 */
     Optional<Submission> findSubmissionByRequest(String annotatorId, String requestId);
 
+    /**
+     * 锁定轮次行，串行化同一轮次的提交。
+     *
+     * <p>并发提交时，两个事务各自只能看到自己的未提交插入；不锁轮次会导致
+     * “所有人都已提交”判定双方都不成立，任务永久停在待定状态。</p>
+     */
+    default void lockRound(String roundId) {
+    }
+
     void updateSubmissionStatus(String submissionId, SubmissionStatus status, String returnReason, String auditNote);
 }

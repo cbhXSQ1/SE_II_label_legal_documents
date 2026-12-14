@@ -266,6 +266,17 @@ public class JdbcTeachingRepository implements TeachingRepository {
     }
 
     @Override
+    public int removeQuestionFromExercises(String questionId, String teacherId) {
+        return jdbc.update("""
+                UPDATE exercise
+                SET question_ids = JSON_REMOVE(question_ids,
+                        JSON_UNQUOTE(JSON_SEARCH(question_ids, 'one', ?)))
+                WHERE teacher_id = ?
+                  AND JSON_SEARCH(question_ids, 'one', ?) IS NOT NULL
+                """, questionId, teacherId, questionId);
+    }
+
+    @Override
     public String saveExercise(Exercise exercise) {
         String id = JdbcRows.id(exercise.exerciseId());
         jdbc.update("""
@@ -355,6 +366,18 @@ public class JdbcTeachingRepository implements TeachingRepository {
     }
 
     @Override
+    public void addLearningDuration(String studentId, String materialId, int seconds, LocalDateTime readAt) {
+        int bounded = Math.max(0, Math.min(seconds, 3600));
+        jdbc.update("""
+                INSERT INTO learning_record (student_id, material_id, read_at, duration_seconds, first_read_at)
+                VALUES (?, ?, ?, ?, ?)
+                ON DUPLICATE KEY UPDATE read_at = VALUES(read_at),
+                    duration_seconds = LEAST(duration_seconds + VALUES(duration_seconds), 86400),
+                    first_read_at = COALESCE(first_read_at, VALUES(first_read_at))
+                """, studentId, materialId, readAt, bounded, readAt);
+    }
+
+    @Override
     public Optional<LearningRecord> findLearningRecord(String studentId, String materialId) {
         return jdbc.query("SELECT * FROM learning_record WHERE student_id = ? AND material_id = ?", LEARNING_RECORD, studentId, materialId).stream().findFirst();
     }
@@ -377,7 +400,7 @@ public class JdbcTeachingRepository implements TeachingRepository {
 
     @Override
     public PageResult<Question> findQuestions(String classId, String pointId, int page, int size) {
-        return JdbcRows.page(jdbc, QUESTION, "teaching_question WHERE class_id = ? AND (? IS NULL OR JSON_CONTAINS(point_ids, JSON_QUOTE(?)))",
+        return JdbcRows.page(jdbc, QUESTION, "teaching_question WHERE class_id = ? AND status <> 'DELETED' AND (? IS NULL OR JSON_CONTAINS(point_ids, JSON_QUOTE(?)))",
                 "question_id", page, size, classId, pointId, pointId);
     }
 
@@ -584,6 +607,8 @@ public class JdbcTeachingRepository implements TeachingRepository {
                 SELECT COUNT(*) OVER () AS attempts, MAX(a.score) OVER () AS best, a.score, a.status
                 FROM exercise_answer a JOIN exercise e ON e.exercise_id=a.exercise_id
                 WHERE (? IS NULL OR a.student_id=?) AND (? IS NULL OR e.class_id=?)
+                  AND e.status IN ('PUBLISHED', '已发布')
+                  AND (a.status IN ('SUBMITTED', 'GRADED') OR a.status IN ('已提交', '已批改'))
                   AND (? IS NULL OR e.exercise_id=?) AND (? IS NULL OR a.submitted_at>=?) AND (? IS NULL OR a.submitted_at<=?)
                   AND (? IS NULL
                        OR EXISTS (SELECT 1 FROM exercise_answer_item i

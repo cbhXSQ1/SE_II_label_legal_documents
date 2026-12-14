@@ -162,6 +162,12 @@ public class JdbcAnnotationRepository implements AnnotationRepository {
     }
 
     @Override
+    public void lockRound(String roundId) {
+        jdbc.queryForObject("SELECT round_id FROM task_round WHERE round_id = ? FOR UPDATE",
+                String.class, roundId);
+    }
+
+    @Override
     @Transactional
     public void updateSubmissionStatus(String submissionId, SubmissionStatus status, String returnReason, String auditNote) {
         List<String> previous = jdbc.query("""

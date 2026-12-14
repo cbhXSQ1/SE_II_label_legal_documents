@@ -1,5 +1,5 @@
 <script setup>
-import { ref, reactive, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import { teacherApi } from '@/api'
 import { describeLoadError } from '@/composables/useLoadState'
@@ -18,6 +18,15 @@ const detail = ref(null)
 const detailLoading = ref(false)
 const feedback = ref('')
 const score = ref(null)
+const itemScores = ref({})
+const detailItems = computed(() => (detail.value?.items || []).filter((item) => item && item.questionId))
+const computedAverage = computed(() => {
+  const items = detailItems.value
+  if (!items.length) return null
+  const values = items.map((item) => Number(itemScores.value[item.questionId]))
+  if (values.some((value) => !Number.isFinite(value))) return null
+  return (values.reduce((sum, value) => sum + value, 0) / values.length).toFixed(1)
+})
 const saving = ref(false)
 const page = ref(1)
 const size = ref(20)
@@ -125,23 +134,48 @@ async function openFeedback(row) {
   const existingScore = Number(row.score)
   score.value = Number.isFinite(existingScore) && existingScore > 0 ? existingScore : null
   detail.value = null
+  itemScores.value = {}
   saving.value = false
   dialogVisible.value = true
   detailLoading.value = true
   try {
     detail.value = await teacherApi.answerDetail(row.answerId || row.id)
+    const filled = {}
+    for (const item of detail.value?.items || []) {
+      if (item && item.questionId) {
+        filled[item.questionId] = Number(item.score) || 0
+      }
+    }
+    itemScores.value = filled
   } catch (e) { /* 拦截器已提示 */ } finally { detailLoading.value = false }
 }
 async function onSave() {
   if (saving.value) return
-  if (score.value === null || score.value === undefined || score.value === '') {
-    ElMessage.warning('请录入得分')
-    return
-  }
-  const numericScore = Number(score.value)
-  if (!Number.isFinite(numericScore) || numericScore < 0 || numericScore > 100) {
-    ElMessage.warning('得分应在 0-100 之间')
-    return
+  const items = detailItems.value
+  let scoresPayload = []
+  let numericScore = score.value
+  if (items.length) {
+    scoresPayload = items.map((item) => ({
+      questionId: item.questionId,
+      score: Number(itemScores.value[item.questionId])
+    }))
+    if (scoresPayload.some((item) => !Number.isFinite(item.score)
+      || item.score < 0 || item.score > 100)) {
+      ElMessage.warning('请为每道题录入 0-100 的得分')
+      return
+    }
+    numericScore = scoresPayload.reduce((sum, item) => sum + item.score, 0) / scoresPayload.length
+    score.value = Number(numericScore.toFixed(1))
+  } else {
+    if (score.value === null || score.value === undefined || score.value === '') {
+      ElMessage.warning('请录入得分')
+      return
+    }
+    numericScore = Number(score.value)
+    if (!Number.isFinite(numericScore) || numericScore < 0 || numericScore > 100) {
+      ElMessage.warning('得分应在 0-100 之间')
+      return
+    }
   }
   if (!feedback.value || !feedback.value.trim()) {
     ElMessage.warning('请填写反馈内容')
@@ -154,8 +188,9 @@ async function onSave() {
   }
   const payload = {
     answerId,
-    score: Number(numericScore.toFixed(1)),
-    feedback: feedback.value.trim()
+    score: Number(Number(numericScore).toFixed(1)),
+    feedback: feedback.value.trim(),
+    scores: scoresPayload
   }
   saving.value = true
   try {
@@ -166,6 +201,11 @@ async function onSave() {
       if (detail.value.answer) {
         detail.value.answer.score = payload.score
         detail.value.answer.status = '已批改'
+      }
+      for (const item of detail.value.items || []) {
+        if (item && item.questionId) {
+          item.score = Number(itemScores.value[item.questionId])
+        }
       }
       detail.value.teacherFeedback = {
         answerId,
@@ -332,8 +372,20 @@ onMounted(() => {
           <el-table-column label="作答" width="130">
             <template #default="{ row }">{{ formatAnswer(row.answer) }}</template>
           </el-table-column>
-          <el-table-column label="自动比对分" width="90">
-            <template #default="{ row }">{{ scoreText(row.score) }}</template>
+          <el-table-column label="教师评分" width="130">
+            <template #default="{ row }">
+              <el-input-number
+                v-if="row.questionId"
+                v-model="itemScores[row.questionId]"
+                :min="0"
+                :max="100"
+                :precision="1"
+                size="small"
+                controls-position="right"
+                style="width: 110px;"
+              />
+              <span v-else>{{ scoreText(row.score) }}</span>
+            </template>
           </el-table-column>
           <el-table-column label="差异" min-width="260">
             <template #default="{ row }">
@@ -362,17 +414,23 @@ onMounted(() => {
     <div class="feedback-form">
       <div class="score-row">
         <span class="label">教师评分</span>
-        <el-input-number
-          v-model="score"
-          :min="0"
-          :max="100"
-          :precision="1"
-          :step="1"
-          :disabled="saving"
-          controls-position="right"
-          placeholder="0-100"
-        />
-        <span class="hint">0-100，可保留一位小数</span>
+        <template v-if="detailItems.length">
+          <el-tag type="info" size="large">整卷分 {{ computedAverage ?? '—' }}</el-tag>
+          <span class="hint">由逐题得分平均自动计算，修改上方逐题分即可</span>
+        </template>
+        <template v-else>
+          <el-input-number
+            v-model="score"
+            :min="0"
+            :max="100"
+            :precision="1"
+            :step="1"
+            :disabled="saving"
+            controls-position="right"
+            placeholder="0-100"
+          />
+          <span class="hint">0-100，可保留一位小数</span>
+        </template>
       </div>
       <el-input
         v-model="feedback"

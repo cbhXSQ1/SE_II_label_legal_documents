@@ -61,6 +61,17 @@ public class JdbcAccountRepository implements AccountRepository {
     }
 
     @Override
+    public PageResult<Account> searchEnabled(String keyword, IdentityType identity, int page, int size) {
+        String query = keyword == null ? "" : keyword;
+        String code = identity == null ? null : identity.name();
+        return JdbcRows.page(jdbc, ACCOUNT, """
+                user_account WHERE (INSTR(login_name, ?) > 0 OR INSTR(name, ?) > 0)
+                AND status = 'ENABLED'
+                AND (? IS NULL OR JSON_CONTAINS(roles, JSON_OBJECT('code', ?)))
+                """, "login_name, account_id", page, size, query, query, code, code);
+    }
+
+    @Override
     public PageResult<Account> search(String keyword, AccountStatus status, int page, int size) {
         String query = keyword == null ? "" : keyword;
         String statusCode = status == null ? null : status.name();

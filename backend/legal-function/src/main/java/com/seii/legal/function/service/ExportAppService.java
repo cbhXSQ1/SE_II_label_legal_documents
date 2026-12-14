@@ -183,6 +183,10 @@ public class ExportAppService {
         GuideVersion guide = blank(guideVersion)
                 ? null : guideRepository.findVersion(guideVersion).orElse(null);
         List<String> documentIds = task.documentIds() == null ? List.of() : task.documentIds();
+        if (documentIds.size() != 1) {
+            // 导出格式与最终版本按单文书组织；多文书任务若只导第一份会与 manifest 声明矛盾。
+            return AppResult.fail("多文书任务暂不支持整体导出，请按文书分别导出");
+        }
         String documentId = documentIds.isEmpty() ? version.documentId() : documentIds.get(0);
         Document document = blank(documentId)
                 ? null : documentRepository.findById(documentId).orElse(null);
@@ -288,6 +292,13 @@ public class ExportAppService {
         List<String> documentIds = new ArrayList<>(preview.documentIds());
         if (documentIds.isEmpty() && !blank(preview.documentId())) {
             documentIds.add(preview.documentId().trim());
+        }
+        if (documentIds.size() > 1) {
+            return AppResult.fail("导出包包含多份文书，暂不支持导入");
+        }
+        if (documentIds.size() == 1
+                && documentRepository.findById(documentIds.get(0)).isEmpty()) {
+            return AppResult.fail("导出包引用的文书在本系统不存在：" + documentIds.get(0));
         }
         String fingerprint = blank(preview.fingerprint()) ? null : preview.fingerprint().trim();
         if (fingerprint == null) {

@@ -80,8 +80,8 @@ public class PublicQueryAppService {
         int safePage = FunctionHelpers.normalizePage(page);
         int safeSize = FunctionHelpers.normalizeSize(size);
         PageResult<Account> found = identity == null
-                ? accountRepository.search(keyword, safePage, safeSize)
-                : accountRepository.search(keyword, identity, safePage, safeSize);
+                ? accountRepository.searchEnabled(keyword, null, safePage, safeSize)
+                : accountRepository.searchEnabled(keyword, identity, safePage, safeSize);
         if (found == null) {
             return AppResult.ok(new UserListResult(List.of(), 0, safePage, safeSize));
         }
@@ -92,7 +92,7 @@ public class PublicQueryAppService {
                         account.name(),
                         identityOf(account, identity)))
                 .toList();
-        return AppResult.ok(new UserListResult(users, users.size(), found.page(), found.size()));
+        return AppResult.ok(new UserListResult(users, found.total(), found.page(), found.size()));
     }
 
     @Transactional(readOnly = true)

@@ -627,8 +627,25 @@ public class TeachingAdminAppService {
                     if (!unmatchedTeachers.contains(row.teacherNo())) {
                         unmatchedTeachers.add(row.teacherNo());
                     }
-                    unmatchedTeacherRows.add(new ImportFailure(row.rowNo(),
-                            "教师工号未匹配：" + row.teacherNo()));
+                    String reason = "教师工号未匹配：" + row.teacherNo();
+                    unmatchedTeacherRows.add(new ImportFailure(row.rowNo(), reason));
+                    missingRows.add(new ImportFailure(row.rowNo(), reason));
+                    failures.add(new ImportRow(row.rowNo(), row.classNo(), row.studentNo(),
+                            row.name(), row.teacherNo(), List.of(reason)));
+                    continue;
+                }
+            } else {
+                boolean existingClassHasTeacher = teachingAdminRepository
+                        .findClassByCode(row.classNo())
+                        .map(TeachingClass::teacherId)
+                        .map(id -> !isBlank(id))
+                        .orElse(false);
+                if (!existingClassHasTeacher) {
+                    String reason = "缺少教师工号，无法确定班级负责教师";
+                    missingRows.add(new ImportFailure(row.rowNo(), reason));
+                    failures.add(new ImportRow(row.rowNo(), row.classNo(), row.studentNo(),
+                            row.name(), row.teacherNo(), List.of(reason)));
+                    continue;
                 }
             }
             knownStudents.add(new Account(null, row.studentNo(), null, row.name(), null,

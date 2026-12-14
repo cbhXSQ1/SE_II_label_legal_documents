@@ -4,6 +4,11 @@ server:
 spring:
   application:
     name: legal-annotation-backend
+  flyway:
+    enabled: ${LEGAL_FLYWAY_ENABLED:true}
+    locations: classpath:db/mysql
+    baseline-on-migrate: true
+    baseline-version: 19
   datasource:
     url: ${LEGAL_JDBC_URL:jdbc:mysql://localhost:3306/legal_annotation?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai}
     username: ${LEGAL_DB_USER:root}

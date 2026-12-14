@@ -53,7 +53,8 @@ public class JdbcAdjudicationRepository implements AdjudicationRepository {
             rs.getString("review_id"), rs.getString("task_id"), rs.getString("document_id"),
             rs.getString("diagram_id"), rs.getString("reviewer_id"),
             rs.getObject("reviewed_at", LocalDateTime.class), rs.getString("outcome"),
-            JsonLists.decode(rs.getString("errors"), JsonLists.STRINGS));
+            JsonLists.decode(rs.getString("errors"), JsonLists.STRINGS),
+            rs.getString("round_id"));
 
     private static final RowMapper<FinalVersion> FINAL_VERSION = (rs, index) -> new FinalVersion(
             rs.getString("final_version_id"), rs.getString("task_id"), rs.getString("document_id"),
@@ -118,18 +119,23 @@ public class JdbcAdjudicationRepository implements AdjudicationRepository {
     @Transactional
     public void updateDecision(AdjudicationRecord record) {
         requireOpenRound(record.roundId(), record.taskId(), record.documentId(), record.round());
-        int changed = jdbc.update("""
-                UPDATE adjudication_decision SET conflict_id=?, conflict_kind=?, target_start=?, target_end=?,
-                    selected_annotator_id=?, selected_payload=?,
-                    difference_type=?, difference_object=?, value_a=?, value_b=?,
-                    decision_method=?, outcome=?, arbiter_id=?, decided_at=?, reason=?, expert_reply_id=?
-                WHERE round_id=? AND decision_id=?
-                """,
-                record.conflictId(), record.conflictKind(), record.targetStart(), record.targetEnd(),
-                record.selectedAnnotatorId(), record.selectedPayload(),
-                record.differenceType(), record.differenceObject(), record.valueA(), record.valueB(),
-                record.method(), record.result(), record.arbiterId(), record.decidedAt(), record.reason(),
-                record.expertReplyId(), record.roundId(), record.decisionId());
+        int changed;
+        try {
+            changed = jdbc.update("""
+                    UPDATE adjudication_decision SET conflict_id=?, conflict_kind=?, target_start=?, target_end=?,
+                        selected_annotator_id=?, selected_payload=?,
+                        difference_type=?, difference_object=?, value_a=?, value_b=?,
+                        decision_method=?, outcome=?, arbiter_id=?, decided_at=?, reason=?, expert_reply_id=?
+                    WHERE round_id=? AND decision_id=?
+                    """,
+                    record.conflictId(), record.conflictKind(), record.targetStart(), record.targetEnd(),
+                    record.selectedAnnotatorId(), record.selectedPayload(),
+                    record.differenceType(), record.differenceObject(), record.valueA(), record.valueB(),
+                    record.method(), record.result(), record.arbiterId(), record.decidedAt(), record.reason(),
+                    record.expertReplyId(), record.roundId(), record.decisionId());
+        } catch (DuplicateKeyException duplicate) {
+            throw new DataConflictException("该冲突已经裁定");
+        }
         if (changed == 0) throw new DataConflictException("该冲突尚未裁定，无法更新");
     }
 
@@ -278,10 +284,11 @@ public class JdbcAdjudicationRepository implements AdjudicationRepository {
     public void saveDiagramReview(DiagramReview review) {
         jdbc.update("""
                 INSERT INTO diagram_review
-                    (review_id, task_id, document_id, diagram_id, reviewer_id, reviewed_at, outcome, errors)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    (review_id, task_id, document_id, round_id, diagram_id, reviewer_id, reviewed_at, outcome, errors)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                JdbcRows.id(review.reviewId()), review.taskId(), review.documentId(), review.diagramId(),
+                JdbcRows.id(review.reviewId()), review.taskId(), review.documentId(),
+                review.roundId(), review.diagramId(),
                 review.reviewerId(), review.reviewedAt(), review.result(), JsonLists.encode(review.errors()));
     }
 
@@ -316,7 +323,7 @@ public class JdbcAdjudicationRepository implements AdjudicationRepository {
     public Optional<FinalVersion> findFinalVersion(String taskId, String documentId, VersionType versionType) {
         return jdbc.query("""
                 SELECT f.* FROM final_version f JOIN task_round r ON r.round_id=f.round_id
-                WHERE r.task_id=? AND r.document_id=? AND r.closed_at IS NULL AND f.version_type=?
+                WHERE r.task_id=? AND r.document_id=? AND f.version_type=?
                 ORDER BY f.confirmed_at DESC, f.final_version_id LIMIT 1
                 """, FINAL_VERSION, taskId, documentId, versionType.name()).stream().findFirst();
     }

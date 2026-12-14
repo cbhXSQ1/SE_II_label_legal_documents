@@ -218,7 +218,7 @@ public class TeacherAppService {
         List<TeacherMaterialView> views = page.records().stream()
                 .map(this::toMaterialView)
                 .collect(Collectors.toList());
-        return new PageResult<>(views, views.size(), page.page(), page.size());
+        return new PageResult<>(views, page.total(), page.page(), page.size());
     }
 
     private TeacherMaterialView toMaterialView(LearningMaterial material) {
@@ -226,7 +226,6 @@ public class TeacherAppService {
                 : fileRepository.find(material.fileId()).orElse(null);
         TeachingStatus.Status status = TeachingStatus.material(material.status());
         return new TeacherMaterialView(
-                material.materialId(),
                 material.materialId(),
                 material.title(),
                 material.type(),
@@ -372,7 +371,7 @@ public class TeacherAppService {
         List<Question> visible = page.records().stream()
                 .filter(question -> !"DELETED".equalsIgnoreCase(question.status()))
                 .collect(Collectors.toList());
-        return new PageResult<>(visible, visible.size(), page.page(), page.size());
+        return new PageResult<>(visible, page.total(), page.page(), page.size());
     }
 
     @Transactional
@@ -387,6 +386,10 @@ public class TeacherAppService {
         if (blank(command.difficulty())) {
             return AppResult.fail("请选择难度");
         }
+        if (!SUPPORTED_QUESTION_TYPES.contains(
+                command.type() == null ? "" : command.type().trim().toLowerCase(java.util.Locale.ROOT))) {
+            return AppResult.fail("不支持的题型");
+        }
         if (command.pointIds() == null || command.pointIds().isEmpty()) {
             return AppResult.fail("请至少关联一个知识点");
         }
@@ -400,6 +403,14 @@ public class TeacherAppService {
         }
         if (isObjectiveType(command.type()) && blank(command.answer())) {
             return AppResult.fail("请填写正确答案");
+        }
+        if (isChoiceType(command.type()) && !validChoiceAnswer(
+                command.type(), command.options(), command.answer())) {
+            return AppResult.fail("正确答案必须来自选项，多选题请填写多个有效选项");
+        }
+        if (isObjectiveType(command.type()) && !isChoiceType(command.type())
+                && !validJudgementAnswer(command.answer())) {
+            return AppResult.fail("判断题答案只能是正确/错误");
         }
         Question existing = null;
         if (!blank(command.id())) {
@@ -429,6 +440,9 @@ public class TeacherAppService {
         String guideVersion = blank(command.guideVersion())
                 ? existing == null ? null : existing.guideVersion()
                 : command.guideVersion();
+        if (!blank(guideVersion) && guideRepository.findVersion(guideVersion.trim()).isEmpty()) {
+            return AppResult.fail("所选指南版本不存在，请先在指南目录中导入");
+        }
         Question base = existing == null
                 ? new Question(null, classId, auth.accountId(), command.type(), command.stem(),
                         command.documentId(), command.difficulty(),
@@ -541,6 +555,8 @@ public class TeacherAppService {
         String id = teachingRepository.saveQuestion(deleted);
         teachingRepository.saveQuestionVersion(id, version, existing.standardJson(),
                 existing.guideVersion(), now);
+        // 删除后立即从该教师所有练习中移除该题，前端“任务中将不再包含此题”的承诺才成立。
+        teachingRepository.removeQuestionFromExercises(existing.questionId(), existing.teacherId());
         return AppResult.ok(usage, List.of("查看题目列表"));
     }
 
@@ -566,7 +582,6 @@ public class TeacherAppService {
     private TeacherExerciseView toExerciseView(Exercise exercise, LocalDateTime now) {
         TeachingStatus.Status status = TeachingStatus.exercise(exercise.status(), exercise.deadline(), now);
         return new TeacherExerciseView(
-                exercise.exerciseId(),
                 exercise.exerciseId(),
                 exercise.name(),
                 exercise.description(),
@@ -616,6 +631,13 @@ public class TeacherAppService {
                 : existing == null ? List.of() : safeIds(existing.questionIds());
         if (questionIds == null) {
             questionIds = List.of();
+        }
+        if (new java.util.HashSet<>(questionIds).size() != questionIds.size()) {
+            return AppResult.fail("题目不能重复");
+        }
+        if (alreadyPublished && !questionIds.equals(safeIds(existing.questionIds()))) {
+            // 已发布练习的题目集合被作答记录引用；改题会让历史明细与统计断裂。
+            return AppResult.fail("练习已发布，不能增删题目；请新建练习");
         }
         LocalDateTime deadline = keepPublished ? existing.deadline()
                 : command.deadline() != null
@@ -712,6 +734,8 @@ public class TeacherAppService {
     private String firstForeignQuestion(String classId, List<String> questionIds) {
         Set<String> owned = teachingRepository.findQuestions(classId, null, 1, MAX_SIZE)
                 .records().stream()
+                .filter(question -> question != null
+                        && !"DELETED".equalsIgnoreCase(question.status()))
                 .map(Question::questionId)
                 .collect(Collectors.toSet());
         for (String questionId : questionIds) {
@@ -851,12 +875,16 @@ public class TeacherAppService {
                 }
             }
             int submittedCount = submittedAnswers.size();
-            List<Double> knownScores = submittedAnswers.stream()
-                    .map(answer -> TeachingStatus.scoreOrNull(answer.score(), answer.status()))
-                    .filter(score -> score != null)
-                    .toList();
-            Double averageScore = knownScores.isEmpty() ? null
-                    : TeachingStatus.round1(knownScores.stream()
+            // 平均分按“每个练习取最好一次”再平均，避免重做把平均分越练越低。
+            Map<String, Double> bestByExercise = new LinkedHashMap<>();
+            for (AnswerRecord answer : submittedAnswers) {
+                Double value = TeachingStatus.scoreOrNull(answer.score(), answer.status());
+                if (value != null) {
+                    bestByExercise.merge(answer.exerciseId(), value, Math::max);
+                }
+            }
+            Double averageScore = bestByExercise.isEmpty() ? null
+                    : TeachingStatus.round1(bestByExercise.values().stream()
                             .mapToDouble(Double::doubleValue).average().orElse(0));
             String name = accountRepository.findById(member.studentId())
                     .map(Account::name).orElse(member.studentId());
@@ -892,13 +920,25 @@ public class TeacherAppService {
             int threshold,
             Map<String, String> pointNames) {
         if (!blank(pointFilter)) {
-            if (stat.practiceCount() <= 0) {
-                return new WeakPointResolution(List.of(), List.of());
+            List<PointScoreRow> pointRows = teachingRepository.findPointScoreRows(
+                    studentId, classId, exerciseId, null, null).stream()
+                    .filter(row -> pointFilter.equals(row.pointId()))
+                    .toList();
+            if (pointRows.isEmpty()) {
+                // 历史作答可能没有逐题行；只有在这种情况下才回退到整卷分。
+                if (stat.practiceCount() <= 0) {
+                    return new WeakPointResolution(List.of(), List.of());
+                }
+                List<String> legacyWeak = teachingRule.weakPoints(new TeachingRule.KnowledgeStat(
+                        List.of(pointFilter), List.of(stat.practiceCount()),
+                        List.of(stat.bestScore()), List.of(stat.latestScore())), threshold);
+                return toWeakResolution(legacyWeak, pointNames, Map.of(pointFilter, stat.bestScore()));
             }
+            double best = pointRows.stream().mapToDouble(PointScoreRow::score).max().orElse(0);
             List<String> weakIds = teachingRule.weakPoints(new TeachingRule.KnowledgeStat(
-                    List.of(pointFilter), List.of(stat.practiceCount()),
-                    List.of(stat.bestScore()), List.of(stat.latestScore())), threshold);
-            return toWeakResolution(weakIds, pointNames, Map.of(pointFilter, stat.bestScore()));
+                    List.of(pointFilter), List.of(pointRows.size()),
+                    List.of(best), List.of(pointRows.get(pointRows.size() - 1).score())), threshold);
+            return toWeakResolution(weakIds, pointNames, Map.of(pointFilter, best));
         }
         Map<String, List<PointScoreRow>> rowsByPoint = new LinkedHashMap<>();
         for (PointScoreRow row : teachingRepository.findPointScoreRows(
@@ -1083,7 +1123,8 @@ public class TeacherAppService {
         if (!ownsClass(auth.accountId(), exercise.classId())) {
             return AppResult.fail("只能评价自己班级的作答");
         }
-        if (command.score() == null && answer.score() <= 0) {
+        if (command.score() == null && (command.scores() == null || command.scores().isEmpty())
+                && answer.score() <= 0) {
             return AppResult.fail("请先录入得分");
         }
         if (command.score() != null && (command.score() < 0 || command.score() > 100)) {
@@ -1092,8 +1133,36 @@ public class TeacherAppService {
         if (blank(command.feedback())) {
             return AppResult.fail("请填写反馈内容");
         }
+        List<AnswerItem> answerItems = teachingRepository.findAnswerItems(command.answerId());
+        Set<String> itemQuestions = answerItems.stream()
+                .map(AnswerItem::questionId)
+                .filter(id -> id != null && !id.isBlank())
+                .collect(Collectors.toSet());
+        List<ScoreItem> itemScores = command.scores() == null ? List.of() : command.scores().stream()
+                .filter(item -> item != null && !blank(item.questionId()) && item.score() != null)
+                .toList();
+        if (!itemScores.isEmpty() && itemScores.size() != itemQuestions.size()) {
+            return AppResult.fail("请为每道题录入得分");
+        }
+        for (ScoreItem item : itemScores) {
+            if (!itemQuestions.contains(item.questionId())) {
+                return AppResult.fail("题目不属于本次作答：" + item.questionId());
+            }
+            if (item.score() < 0 || item.score() > 100) {
+                return AppResult.fail("题目得分应在0-100之间");
+            }
+        }
+        Double aggregate = command.score();
+        if (!itemScores.isEmpty()) {
+            // 教师逐题评分时，整卷分一律由逐题分重算，保证总分与逐题分同源。
+            aggregate = TeachingStatus.round1(teachingRule.average(
+                    itemScores.stream().map(ScoreItem::score).toList()));
+        }
+        if (aggregate == null) {
+            aggregate = answer.score();
+        }
         String content = command.feedback().trim();
-        double effectiveScore = command.score() == null ? answer.score() : command.score();
+        double effectiveScore = aggregate;
         // 重复提交同样的反馈（内容与得分都未变化）时保持幂等：
         // 不重复更新状态，也不重复发送 TEACHER_FEEDBACK 通知。
         TeacherFeedback previous = teachingRepository.findTeacherFeedback(command.answerId()).orElse(null);
@@ -1101,17 +1170,18 @@ public class TeacherAppService {
                 && Double.compare(effectiveScore, answer.score()) == 0) {
             return AppResult.ok(null);
         }
-        if (command.score() != null) {
-            teachingRepository.updateAnswerScore(command.answerId(), command.score());
+        for (ScoreItem item : itemScores) {
+            teachingRepository.updateAnswerItemScore(command.answerId(), item.questionId(),
+                    Math.max(0.0, Math.min(100.0, item.score())));
         }
+        teachingRepository.updateAnswerScore(command.answerId(), effectiveScore);
         LocalDateTime now = LocalDateTime.now();
         teachingRepository.updateAnswerStatus(command.answerId(), TeachingStatus.ANSWER_GRADED,
                 content, auth.accountId(), now);
         teachingRepository.saveTeacherFeedback(command.answerId(), auth.accountId(), content, now);
-        String scoreText = command.score() == null ? null
-                : command.score() == Math.rint(command.score())
-                ? String.valueOf(command.score().intValue())
-                : String.valueOf(command.score());
+        String scoreText = effectiveScore == Math.rint(effectiveScore)
+                ? String.valueOf((int) effectiveScore)
+                : String.valueOf(effectiveScore);
         String notice = scoreText == null
                 ? "教师反馈：" + content
                 : "教师反馈：" + content
@@ -1510,6 +1580,73 @@ public class TeacherAppService {
 
     private static String trimType(String questionType) {
         return questionType == null ? "" : questionType.trim();
+    }
+
+    private static final Set<String> SUPPORTED_QUESTION_TYPES = Set.of(
+            "切割", "要素标注", "关系标注", "综合标注", "单选", "多选", "判断",
+            "cut", "cutting", "segment", "segmentation",
+            "element", "elements", "relation", "relations",
+            "composite", "single", "single_choice", "singlechoice",
+            "multiple", "multi", "multiple_choice", "multiplechoice",
+            "judgement", "judgment", "true_false", "truefalse");
+
+    /** 选择题答案必须逐个落在选项集合内；多选题必须给出两个及以上不同选项。 */
+    private static boolean validChoiceAnswer(String type, List<String> options, String answer) {
+        if (blank(answer)) {
+            return false;
+        }
+        List<String> filled = options == null ? List.of() : options.stream()
+                .filter(option -> option != null && !option.isBlank())
+                .map(String::trim)
+                .toList();
+        if (filled.size() < 2) {
+            return false;
+        }
+        List<String> tokens = java.util.Arrays.stream(answer.split("[,，;；/\\s]+"))
+                .map(String::trim)
+                .filter(token -> !token.isEmpty())
+                .toList();
+        if (tokens.isEmpty()) {
+            return false;
+        }
+        String normalized = trimType(type).toLowerCase(java.util.Locale.ROOT);
+        boolean multiple = normalized.equals("多选")
+                || normalized.equals("multiple") || normalized.equals("multi")
+                || normalized.equals("multiple_choice") || normalized.equals("multiplechoice");
+        if (!multiple && tokens.size() != 1) {
+            return false;
+        }
+        Set<String> seen = new java.util.HashSet<>();
+        for (String token : tokens) {
+            String key = token.toUpperCase(java.util.Locale.ROOT);
+            if (!seen.add(key) || !matchesOption(token, filled)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean validJudgementAnswer(String answer) {
+        if (blank(answer)) {
+            return false;
+        }
+        String value = answer.trim().toLowerCase(java.util.Locale.ROOT);
+        return value.equals("正确") || value.equals("错误")
+                || value.equals("对") || value.equals("错")
+                || value.equals("true") || value.equals("false")
+                || value.equals("1") || value.equals("0");
+    }
+
+    private static boolean matchesOption(String token, List<String> options) {        String value = token.trim();
+        if (value.matches("(?i)^[A-Z]$")) {
+            int index = Character.toUpperCase(value.charAt(0)) - 'A';
+            return index >= 0 && index < options.size();
+        }
+        if (value.matches("(?i)^选项\\s*[A-Z]$")) {
+            int index = Character.toUpperCase(value.charAt(value.length() - 1)) - 'A';
+            return index >= 0 && index < options.size();
+        }
+        return options.stream().anyMatch(option -> option.equalsIgnoreCase(value));
     }
 
     private record Auth(boolean ok, String message, String accountId) {

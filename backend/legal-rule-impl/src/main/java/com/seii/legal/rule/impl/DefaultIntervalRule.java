@@ -4,6 +4,7 @@ import com.seii.legal.rule.interval.IntervalAnnotation;
 import com.seii.legal.rule.interval.IntervalBlock;
 import com.seii.legal.rule.interval.IntervalCell;
 import com.seii.legal.rule.interval.IntervalElement;
+import com.seii.legal.rule.interval.IntervalPairAgreement;
 import com.seii.legal.rule.interval.IntervalResult;
 import com.seii.legal.rule.interval.IntervalRule;
 import java.util.ArrayList;
@@ -78,6 +79,14 @@ public class DefaultIntervalRule implements IntervalRule {
         int pairTotal = resolved.size() * (resolved.size() - 1) / 2;
         long weightedLength = 0L;
         double weightedMatch = 0.0;
+        double[] pairMatchedLength = new double[pairTotal];
+        int[][] pairIndex = new int[resolved.size()][resolved.size()];
+        int pairCursor = 0;
+        for (int left = 0; left < resolved.size(); left++) {
+            for (int right = left + 1; right < resolved.size(); right++) {
+                pairIndex[left][right] = pairCursor++;
+            }
+        }
         List<IntervalBlock> blocks = new ArrayList<>();
         Set<String> emitted = new HashSet<>();
 
@@ -124,6 +133,7 @@ public class DefaultIntervalRule implements IntervalRule {
                             && left.start() == right.start()
                             && left.end() == right.end()) {
                         matches++;
+                        pairMatchedLength[pairIndex[i][j]] += length;
                     }
                 }
             }
@@ -145,7 +155,16 @@ public class DefaultIntervalRule implements IntervalRule {
         }
         double agreement = FULL * weightedMatch / weightedLength;
         double difference = FULL - agreement;
-        return new IntervalResult(agreement, difference, List.copyOf(blocks));
+        List<IntervalPairAgreement> pairs = new ArrayList<>(pairTotal);
+        for (int left = 0; left < resolved.size(); left++) {
+            for (int right = left + 1; right < resolved.size(); right++) {
+                double pairAgreement = FULL * pairMatchedLength[pairIndex[left][right]] / weightedLength;
+                pairs.add(new IntervalPairAgreement(
+                        resolved.get(left).annotatorId(), resolved.get(right).annotatorId(),
+                        pairAgreement));
+            }
+        }
+        return new IntervalResult(agreement, difference, List.copyOf(blocks), List.copyOf(pairs));
     }
 
     /**

@@ -200,8 +200,9 @@ class TeachingAdminAppServiceTest {
 
         assertTrue(result.success());
         assertEquals(List.of("T999"), result.data().unmatchedTeachers());
-        assertEquals(1, result.data().studentCount());
-        assertNull(teaching.savedClasses.get(0).teacherId());
+        // 教师工号未匹配的行不可导入，避免生成 teacher_id 为空的孤儿班级。
+        assertEquals(0, result.data().studentCount());
+        assertTrue(teaching.savedClasses.isEmpty());
     }
 
     @Test
@@ -253,10 +254,10 @@ class TeachingAdminAppServiceTest {
         assertTrue(result.success());
         ImportPreviewResult preview = result.data();
         assertEquals(1, preview.classCount());
-        assertEquals(2, preview.studentCount());
-        assertEquals(2, preview.failedRowCount());
+        assertEquals(1, preview.studentCount());
+        assertEquals(3, preview.failedRowCount());
         assertEquals(List.of("2026001"), preview.duplicateStudentNos());
-        assertEquals(1, preview.missingRows().size());
+        assertEquals(2, preview.missingRows().size());
         assertEquals(4, preview.missingRows().get(0).row());
         assertEquals(List.of("T999"), preview.unmatchedTeachers());
         assertEquals(1, preview.unmatchedTeacherRows().size());
@@ -265,7 +266,7 @@ class TeachingAdminAppServiceTest {
         assertTrue(preview.rows().get(0).valid());
         assertFalse(preview.rows().get(1).valid());
         assertEquals("学号重复", preview.rows().get(1).reason());
-        assertTrue(preview.rows().get(3).valid());
+        assertFalse(preview.rows().get(3).valid());
         assertTrue(teaching.savedClasses.isEmpty());
         assertTrue(teaching.createdStudents.isEmpty());
         assertTrue(teaching.importRecords.isEmpty());

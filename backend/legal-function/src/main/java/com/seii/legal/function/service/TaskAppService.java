@@ -165,6 +165,10 @@ public class TaskAppService {
                         }
                     }
                     SystemType system = user.system() != null ? user.system() : SystemType.ANNOTATION;
+                    if (command.guideVersion() == null || command.guideVersion().isBlank()
+                            || guideRepository.findVersion(command.guideVersion().trim()).isEmpty()) {
+                        return AppResult.fail("所选指南版本不存在，请先在指南目录中导入");
+                    }
 
                     AnnotationTask draft = new AnnotationTask(null, system, command.name(),
                             command.description(), deadline, command.guideVersion(), documentIds,
@@ -303,6 +307,11 @@ public class TaskAppService {
                             : task.documentIds();
                     if (documentIds.size() != 1) {
                         return AppResult.fail("普通标注任务只能包含一份文书");
+                    }
+                    if (task.status() != TaskStatus.DRAFT
+                            && !documentIds.equals(safeList(task.documentIds()))) {
+                        // 已发布任务的轮次、提交、裁定都绑定在原文书上；换文书只能撤回后重新创建。
+                        return AppResult.fail("任务发布后不能更换文书，请撤回后重新创建任务");
                     }
                     List<String> existingDocuments = safeList(task.documentIds());
                     for (String documentId : documentIds) {

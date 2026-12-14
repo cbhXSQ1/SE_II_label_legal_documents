@@ -48,6 +48,8 @@ import java.util.Set;
 import java.util.function.Function;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.interceptor.TransactionAspectSupport;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 @Service
 public class AnnotationAppService {
@@ -262,6 +264,8 @@ public class AnnotationAppService {
                         return AppResult.fail("当前轮次不存在");
                     }
                     TaskRound current = round.get();
+                    // 先锁轮次行，再判断/写入：两个人的提交必须串行，后提交者能看到前一条。
+                    annotationRepository.lockRound(current.roundId());
                     LocalDateTime now = LocalDateTime.now();
                     if (!taskRule.canSubmit(task.deadline(), now)) {
                         return AppResult.fail("已过截止时间，不能提交");
@@ -343,12 +347,6 @@ public class AnnotationAppService {
                             SubmissionStatus.SUBMITTED,
                             null);
                     String submissionId;
-                    try {
-                        submissionId = annotationRepository.saveSubmission(
-                                submission, command.requestId());
-                    } catch (DataConflictException e) {
-                        return AppResult.fail(e.getMessage());
-                    }
                     String cutVersionId;
                     String elementVersionId = null;
                     String relationVersionId = null;
@@ -369,7 +367,13 @@ public class AnnotationAppService {
                                     template.layout(), 1, null, accountId, now,
                                     current.roundId(), "ANNOTATOR", false));
                         }
+                        // 提交记录最后写：版本链任何一步失败都整体回滚，不能留下“已提交但无版本链”的记录。
+                        submissionId = annotationRepository.saveSubmission(
+                                submission, command.requestId());
                     } catch (DataConflictException e) {
+                        if (TransactionSynchronizationManager.isActualTransactionActive()) {
+                            TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
+                        }
                         return AppResult.fail(e.getMessage());
                     }
                     annotationRepository.deleteDraftByRound(current.roundId(), accountId);

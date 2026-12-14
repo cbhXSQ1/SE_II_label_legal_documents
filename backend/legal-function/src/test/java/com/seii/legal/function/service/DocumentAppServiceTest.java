@@ -420,7 +420,6 @@ class DocumentAppServiceTest {
         assertEquals(2, result.data().records().size());
         assertEquals("doc-1", result.data().records().get(0).id());
         assertEquals("原始判决书", result.data().records().get(0).type());
-        assertNull(result.data().records().get(0).taskId());
         assertEquals("合同", documents.lastKeyword);
         assertEquals(SystemType.ANNOTATION, documents.lastSystem);
     }

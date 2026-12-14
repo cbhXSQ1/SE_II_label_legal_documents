@@ -867,7 +867,7 @@ class TeacherAppServiceTest {
         var view = result.data().records().get(0);
         assertEquals("CLOSED", view.statusCode());
         assertEquals("已截止", view.statusLabel());
-        assertEquals("e1", view.exerciseId());
+        assertEquals("e1", view.id());
     }
 
     @Test
@@ -1475,7 +1475,8 @@ class TeacherAppServiceTest {
 
         @Override
         public Optional<GuideVersion> findVersion(String version) {
-            return Optional.empty();
+            return Optional.of(new GuideVersion(version, "课程组", LocalDateTime.now(), "u",
+                    "ACTIVE", List.of(), List.of(), List.of(), null, null));
         }
 
         @Override

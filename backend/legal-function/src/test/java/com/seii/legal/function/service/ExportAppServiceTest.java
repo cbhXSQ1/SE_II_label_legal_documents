@@ -65,6 +65,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -93,6 +94,14 @@ class ExportAppServiceTest {
     private final ExportAppService service = new ExportAppService(
             sessions, accounts, identities, tasks, exports, files, adjudications, annotations,
             documents, guides, rule, lifecycle);
+
+    @BeforeEach
+    void seedImportedDocument() {
+        documents.documents.put("doc1", new Document("doc1", "判决书", "（2026）京01民初1号",
+                "判决书", "", null, "u-mgr", NOW, null, SystemType.ANNOTATION, null, null));
+        documents.documents.put("d1", new Document("d1", "判决书", "（2026）京01民初2号",
+                "判决书", "", null, "u-mgr", NOW, null, SystemType.ANNOTATION, null, null));
+    }
 
     @Test
     void exportableTasksFiltersConfirmedTasksOfManager() {

@@ -440,8 +440,9 @@ public class DefaultTeachingRule implements TeachingRule {
     }
 
     private boolean hasSection(ParsedContent content, Section section) {
+        // 结构化题型必须给出显式分节标准答案，不能用一段原始文本同时冒充切分/要素/关系。
         if (!content.explicit()) {
-            return !content.raw().isEmpty();
+            return false;
         }
         List<String> tokens = content.sections().get(section);
         return tokens != null && !tokens.isEmpty();

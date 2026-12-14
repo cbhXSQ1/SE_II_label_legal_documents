@@ -1576,7 +1576,8 @@ class TaskAppServiceTest {
 
         @Override
         public Optional<GuideVersion> findVersion(String version) {
-            return Optional.empty();
+            return Optional.of(new GuideVersion(version, "课程组", LocalDateTime.now(), "u",
+                    "ACTIVE", List.of(), List.of(), List.of(), null, null));
         }
 
         @Override

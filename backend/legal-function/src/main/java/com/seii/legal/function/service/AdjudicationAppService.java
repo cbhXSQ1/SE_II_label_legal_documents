@@ -84,6 +84,7 @@ import com.seii.legal.rule.interval.IntervalAnnotation;
 import com.seii.legal.rule.interval.IntervalBlock;
 import com.seii.legal.rule.interval.IntervalCell;
 import com.seii.legal.rule.interval.IntervalElement;
+import com.seii.legal.rule.interval.IntervalPairAgreement;
 import com.seii.legal.rule.interval.IntervalResult;
 import com.seii.legal.rule.interval.IntervalRule;
 import com.seii.legal.rule.notification.NotificationService;
@@ -93,6 +94,7 @@ import java.security.NoSuchAlgorithmException;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -433,7 +435,7 @@ public class AdjudicationAppService implements ConflictStatsProvider {
         List<AnnotatorSummary> annotators = annotations.stream()
                 .map(item -> new AnnotatorSummary(item.annotatorId(), item.annotatorName()))
                 .toList();
-        List<PairAgreement> pairs = pairAgreements(submissions, round.type());
+        List<PairAgreement> pairs = toPairAgreements(result, annotations);
         double maxAgreement = pairs.stream().mapToDouble(PairAgreement::agreement).max()
                 .orElse(result.agreement());
         double averageAgreement = pairs.isEmpty() ? result.agreement()
@@ -455,29 +457,51 @@ public class AdjudicationAppService implements ConflictStatsProvider {
                 List.of("裁定区间冲突", "提交领域专家"));
     }
 
-    private List<PairAgreement> pairAgreements(List<Submission> submissions, RoundType round) {
+    private List<PairAgreement> pairAgreements(List<Submission> submissions, String documentId) {
         List<PairAgreement> pairs = new ArrayList<>();
         if (submissions == null || submissions.size() < 2) {
             return pairs;
         }
-        for (int left = 0; left < submissions.size(); left++) {
-            for (int right = left + 1; right < submissions.size(); right++) {
-                Submission a = submissions.get(left);
-                Submission b = submissions.get(right);
-                try {
-                    Agreement agreement = adjudicationRule.difference(
-                            a.content(), b.content(), round);
-                    if (agreement == null) {
-                        continue;
-                    }
-                    pairs.add(new PairAgreement(
-                            a.annotatorId(), accountName(a.annotatorId()),
-                            b.annotatorId(), accountName(b.annotatorId()),
-                            round1(agreement.agreement()), round1(agreement.difference())));
-                } catch (RuntimeException ignored) {
-                    // 单对解析失败不影响其他对；失败会通过 warnings/就绪检查暴露。
-                }
+        String text = documentText(documentId);
+        List<IntervalAnnotation> annotations = new ArrayList<>();
+        for (Submission submission : submissions) {
+            try {
+                AnnotationContent content = payloadAdapter.fromStorageJson(submission.content());
+                IntervalAnnotationExtractor.Extraction extraction = IntervalAnnotationExtractor.analyze(
+                        submission.annotatorId(), accountName(submission.annotatorId()), content, text);
+                annotations.add(extraction.annotation());
+            } catch (RuntimeException ignored) {
+                // 单个提交解析失败不参与一致度；就绪检查会暴露数据不完整。
             }
+        }
+        if (annotations.size() < 2) {
+            return pairs;
+        }
+        return toPairAgreements(intervalRule.analyze(annotations, text), annotations);
+    }
+
+    /** 把区间算法的逐对结果映射为展示 DTO，保证页面与门禁使用同一批数字。 */
+    private List<PairAgreement> toPairAgreements(
+            IntervalResult result, List<IntervalAnnotation> annotations) {
+        List<PairAgreement> pairs = new ArrayList<>();
+        if (result == null || result.pairs() == null) {
+            return pairs;
+        }
+        Map<String, String> names = new HashMap<>();
+        for (IntervalAnnotation annotation : annotations) {
+            if (annotation != null && annotation.annotatorId() != null) {
+                names.put(annotation.annotatorId(), annotation.annotatorName());
+            }
+        }
+        for (IntervalPairAgreement pair : result.pairs()) {
+            if (pair == null) {
+                continue;
+            }
+            double agreement = round1(pair.agreement());
+            pairs.add(new PairAgreement(
+                    pair.leftAnnotatorId(), names.getOrDefault(pair.leftAnnotatorId(), pair.leftAnnotatorId()),
+                    pair.rightAnnotatorId(), names.getOrDefault(pair.rightAnnotatorId(), pair.rightAnnotatorId()),
+                    agreement, round1(100.0 - agreement)));
         }
         return pairs;
     }
@@ -485,19 +509,22 @@ public class AdjudicationAppService implements ConflictStatsProvider {
     @Transactional(readOnly = true)
     public AppResult<ResolvedDiagramView> resolvedDiagram(
             String credential, String taskId, String documentId, RoundType roundType) {
-        AuthAttempt auth = authenticate(credential, IdentityType.ARBITER, ARBITER_FORBIDDEN);
+        AuthAttempt auth = authenticate(credential, null, null);
         if (auth.error() != null) {
             return AppResult.fail(auth.error());
         }
-        TaskAccess access = arbiterTask(taskId, auth.actor().user().accountId());
-        if (access.error() != null) {
-            return AppResult.fail(access.error());
+        AnnotationTask task = taskRepository.findById(taskId).orElse(null);
+        if (task == null) {
+            return AppResult.fail("任务不存在");
         }
-        TaskRound round = currentRound(access.task(), documentId, roundType);
+        if (!canReadTaskData(task, auth.actor().user())) {
+            return AppResult.fail("无权查看该任务的图示");
+        }
+        TaskRound round = currentRound(task, documentId, roundType);
         if (round == null) {
             return AppResult.fail("当前轮次不存在");
         }
-        CutVersion cut = unifiedCutFor(access.task(), round, documentId);
+        CutVersion cut = unifiedCutFor(task, round, documentId);
         if (cut == null) {
             return AppResult.fail("统一切分尚未生成");
         }
@@ -555,15 +582,7 @@ public class AdjudicationAppService implements ConflictStatsProvider {
         if (task == null) {
             return AppResult.fail("任务不存在");
         }
-        String accountId = auth.actor().user().accountId();
-        boolean participant = accountId.equals(task.publisherId())
-                || accountId.equals(task.arbiterId())
-                || (task.annotatorIds() != null && task.annotatorIds().contains(accountId))
-                || "ADMIN".equals(auth.actor().user().identity().name())
-                || ("EXPERT".equals(auth.actor().user().identity().name())
-                    && adjudicationRepository.findExpertQuestionsByTask(taskId, null).stream()
-                        .anyMatch(question -> accountId.equals(question.expertId())));
-        if (!participant) {
+        if (!canReadTaskData(task, auth.actor().user())) {
             return AppResult.fail("无权查看该任务的图示");
         }
         TaskRound round = currentRound(task, documentId, roundType);
@@ -605,15 +624,18 @@ public class AdjudicationAppService implements ConflictStatsProvider {
     @Transactional(readOnly = true)
     public AppResult<List<SubmissionDiagramView>> submissionDiagrams(
             String credential, String taskId, String documentId, RoundType roundType) {
-        AuthAttempt auth = authenticate(credential, IdentityType.ARBITER, ARBITER_FORBIDDEN);
+        AuthAttempt auth = authenticate(credential, null, null);
         if (auth.error() != null) {
             return AppResult.fail(auth.error());
         }
-        TaskAccess access = arbiterTask(taskId, auth.actor().user().accountId());
-        if (access.error() != null) {
-            return AppResult.fail(access.error());
+        AnnotationTask task = taskRepository.findById(taskId).orElse(null);
+        if (task == null) {
+            return AppResult.fail("任务不存在");
         }
-        TaskRound round = currentRound(access.task(), documentId, roundType);
+        if (!canReadTaskData(task, auth.actor().user())) {
+            return AppResult.fail("无权查看该任务的图示");
+        }
+        TaskRound round = currentRound(task, documentId, roundType);
         if (round == null) {
             return AppResult.fail("当前轮次不存在");
         }
@@ -690,6 +712,12 @@ public class AdjudicationAppService implements ConflictStatsProvider {
         if (access.error() != null) {
             return AppResult.fail(access.error());
         }
+        if (access.task().status() == TaskStatus.CONFIRMED) {
+            return AppResult.fail(CONFIRMED_READONLY + "，不能修改裁决图示");
+        }
+        if (!inArbitrationStage(access.task().status())) {
+            return AppResult.fail("任务尚未进入裁定阶段");
+        }
         TaskRound round = currentRound(access.task(), command.documentId(), command.round());
         if (round == null) {
             return AppResult.fail("当前轮次不存在");
@@ -727,6 +755,22 @@ public class AdjudicationAppService implements ConflictStatsProvider {
         TaskRound round = currentRound(access.task(), command.documentId(), command.round());
         if (round == null) {
             return AppResult.fail("当前轮次不存在");
+        }
+        // 冲突编号必须由当前轮次的服务端比对结果产生，不能接受客户端自造的 i-start-end。
+        if (!conflictBelongsToRound(round, command.documentId(), command.conflictId())) {
+            return AppResult.fail("冲突不属于当前轮次，请刷新后重新裁定");
+        }
+        int[] conflictRange = ExpertQuestionReadModel.parseRange(command.conflictId());
+        if (conflictRange != null) {
+            boolean startOutside = command.targetStart() != null
+                    && (command.targetStart() < conflictRange[0]
+                    || command.targetStart() > conflictRange[1]);
+            boolean endOutside = command.targetEnd() != null
+                    && (command.targetEnd() < conflictRange[0]
+                    || command.targetEnd() > conflictRange[1]);
+            if (startOutside || endOutside) {
+                return AppResult.fail("裁定的切分点不在冲突区间内");
+            }
         }
         if (!isBlank(command.expertReplyId())) {
             ExpertReply reply = adjudicationRepository.findExpertReply(command.expertReplyId())
@@ -873,8 +917,10 @@ public class AdjudicationAppService implements ConflictStatsProvider {
         try {
             conflicts = currentConflictIds(round, documentId);
         } catch (RuntimeException failure) {
-            return true;
+            return false;
         }
+        // 冲突集无法计算（不足两名有效提交）时不在这里拦截；真正的安全边界在
+        // mergedCutPoints 只采信当前冲突集内的编号，历史/未知编号不会影响统一切分。
         return conflicts.isEmpty() || conflicts.contains(conflictId);
     }
 
@@ -1120,7 +1166,8 @@ public class AdjudicationAppService implements ConflictStatsProvider {
                 auth.actor().user().accountId(),
                 LocalDateTime.now(),
                 Boolean.TRUE.equals(command.passed()) ? "通过" : "不通过",
-                errors);
+                errors,
+                round.roundId());
         adjudicationRepository.saveDiagramReview(review);
         if (!Boolean.TRUE.equals(command.passed())) {
             // FR-DIAG-11：审查不通过时把对应标注员的提交置为 RETURNED，
@@ -1171,16 +1218,7 @@ public class AdjudicationAppService implements ConflictStatsProvider {
         if (task == null) {
             return AppResult.fail("任务不存在");
         }
-        String accountId = auth.actor().user().accountId();
-        IdentityType identity = auth.actor().user().identity();
-        boolean allowed = (identity == IdentityType.ARBITER
-                    && task.arbiterId() != null && task.arbiterId().equals(accountId))
-                || (identity == IdentityType.ANNOTATOR
-                    && task.annotatorIds() != null && task.annotatorIds().contains(accountId))
-                || (identity == IdentityType.TASK_MANAGER
-                    && task.publisherId() != null && task.publisherId().equals(accountId))
-                || identity == IdentityType.ADMIN;
-        if (!allowed) {
+        if (!canReadTaskData(task, auth.actor().user())) {
             return AppResult.fail("无权查看该任务的图示审查");
         }
         List<DiagramReviewView> views = adjudicationRepository
@@ -1204,14 +1242,13 @@ public class AdjudicationAppService implements ConflictStatsProvider {
             return AppResult.fail("任务不存在");
         }
         LoginUser user = auth.actor().user();
-        if (!identityRule.hasRole(auth.actor().account(), user.identity()) || !involvedInTask(task, user)) {
+        if (!canReadTaskData(task, user)) {
             return AppResult.fail("当前身份不能查看最终版本");
         }
         TaskRound round = currentRound(task, query.documentId(), null);
-        if (round == null) {
-            return AppResult.fail("当前轮次不存在");
-        }
-        Optional<FinalVersion> version = adjudicationRepository.findFinalVersionByRound(round.roundId(), VersionType.FINAL);
+        Optional<FinalVersion> version = round == null
+                ? Optional.empty()
+                : adjudicationRepository.findFinalVersionByRound(round.roundId(), VersionType.FINAL);
         if (version.isEmpty()) {
             version = adjudicationRepository.findFinalVersion(query.taskId(), query.documentId(), VersionType.FINAL);
         }
@@ -1360,7 +1397,7 @@ public class AdjudicationAppService implements ConflictStatsProvider {
         Map<String, AdjudicationRecord> decisions = decisionsOf(round.roundId());
         boolean highAgreement = false;
         if (round.type() == RoundType.CUTTING && workflow.arbitrationRequired()) {
-            List<PairAgreement> pairs = pairAgreements(submissions, round.type());
+            List<PairAgreement> pairs = pairAgreements(submissions, command.documentId());
             // FR-ADJ-06：任意一对都超过 80% 时可按四项原则直接确认统一切分；
             // 只要有一对不超过 80%，必须逐条裁定切分冲突。
             highAgreement = !pairs.isEmpty()
@@ -1430,6 +1467,15 @@ public class AdjudicationAppService implements ConflictStatsProvider {
         if (round == null || round.type() != RoundType.CUTTING || source.isEmpty() || decisions.isEmpty()) {
             return source;
         }
+        Set<String> currentConflicts;
+        try {
+            currentConflicts = currentConflictIds(round, documentId);
+        } catch (RuntimeException failure) {
+            return source;
+        }
+        if (currentConflicts.isEmpty()) {
+            return source;
+        }
         java.util.TreeMap<Integer, String> points = new java.util.TreeMap<>();
         for (String value : source) {
             int offset = cutOffset(value, Integer.MAX_VALUE);
@@ -1441,7 +1487,8 @@ public class AdjudicationAppService implements ConflictStatsProvider {
         boolean changed = false;
         for (AdjudicationRecord decision : decisions.values()) {
             if (!effectiveDecision(decision) || decision.conflictId() == null
-                    || !decision.conflictId().startsWith("i-")) {
+                    || !decision.conflictId().startsWith("i-")
+                    || !currentConflicts.contains(decision.conflictId())) {
                 continue;
             }
             String[] parts = decision.conflictId().split("-");
@@ -1456,20 +1503,31 @@ public class AdjudicationAppService implements ConflictStatsProvider {
             } catch (NumberFormatException ignored) {
                 continue;
             }
-            java.util.regex.Matcher matcher = range.matcher(
-                    decision.result() == null ? "" : decision.result());
-            if (!matcher.find()) {
+            if (blockStart < 0 || blockEnd <= blockStart || blockEnd > max) {
                 continue;
             }
             int chosenStart;
             int chosenEnd;
-            try {
-                chosenStart = Integer.parseInt(matcher.group(1));
-                chosenEnd = Integer.parseInt(matcher.group(2));
-            } catch (NumberFormatException ignored) {
-                continue;
+            Integer storedStart = decision.targetStart();
+            Integer storedEnd = decision.targetEnd();
+            if (storedStart != null && storedEnd != null && storedEnd > storedStart) {
+                chosenStart = storedStart;
+                chosenEnd = storedEnd;
+            } else {
+                java.util.regex.Matcher matcher = range.matcher(
+                        decision.result() == null ? "" : decision.result());
+                if (!matcher.find()) {
+                    continue;
+                }
+                try {
+                    chosenStart = Integer.parseInt(matcher.group(1));
+                    chosenEnd = Integer.parseInt(matcher.group(2));
+                } catch (NumberFormatException ignored) {
+                    continue;
+                }
             }
-            if (chosenStart < 0 || chosenEnd <= chosenStart || chosenEnd > max) {
+            // 只能在该冲突块内部调整边界，禁止用客户端自造的区间向统一切分注入切分点。
+            if (chosenStart < blockStart || chosenEnd > blockEnd || chosenEnd <= chosenStart) {
                 continue;
             }
             boolean coversBlock = chosenStart <= blockStart && chosenEnd >= blockEnd;
@@ -1866,6 +1924,8 @@ public class AdjudicationAppService implements ConflictStatsProvider {
                     confirmerId, now, command.diagram());
         }
         adjudicationRepository.confirmTask(command.taskId(), confirmerId, now);
+        // 最终确认后关闭全部开放轮次；最终版本读取已不再依赖 open 轮，历史产物仍可查。
+        taskLifecycleService.closeAllRounds(task);
         // FR-ADJ-13：确认最终版本后通知任务管理者和标注员。
         List<String> receivers = new ArrayList<>(safeIds(task.annotatorIds()));
         if (task.publisherId() != null && !task.publisherId().isBlank()) {
@@ -1917,6 +1977,24 @@ public class AdjudicationAppService implements ConflictStatsProvider {
         int undecidedCount = 0;
         List<String> blockers = new ArrayList<>();
         TaskRound round = currentRound(task, documentId, null);
+        boolean confirmedOrClosedWithFinal = task.status() == TaskStatus.CONFIRMED
+                || (round == null && adjudicationRepository.findFinalVersion(
+                        task.taskId(), documentId, VersionType.FINAL).isPresent());
+        if (confirmedOrClosedWithFinal) {
+            // 确认后轮次已关闭，不能再按 open 轮判断；只认最终版本是否落库。
+            boolean confirmedReady = adjudicationRepository.findFinalVersion(
+                    task.taskId(), documentId, VersionType.FINAL).isPresent();
+            List<String> confirmedBlockers = confirmedReady
+                    ? List.of() : List.of("最终版本不存在");
+            DocumentReadinessView view = new DocumentReadinessView(
+                    documentId, documentTitle(documentId),
+                    stage == null ? null : stage.name(),
+                    cuttingRequired, true, null, null, null,
+                    true, arbitrationRequired, 0, 0, true,
+                    diagramReviewRequired, true, confirmedReady,
+                    List.copyOf(confirmedBlockers));
+            return new DocumentReadiness(view, round);
+        }
         if (round == null) {
             blockers.add("当前轮次不存在");
         } else {
@@ -1965,7 +2043,11 @@ public class AdjudicationAppService implements ConflictStatsProvider {
             }
             if (diagramReviewRequired) {
                 List<DiagramReview> reviews = adjudicationRepository.findDiagramReviews(
-                        task.taskId(), documentId);
+                        task.taskId(), documentId).stream()
+                        // 只认当前轮次的审查；历史 null 轮次记录按兼容数据处理。
+                        .filter(review -> review.roundId() == null
+                                || review.roundId().equals(round.roundId()))
+                        .toList();
                 boolean hasReviews = reviews != null && !reviews.isEmpty();
                 // 退回后重新审查时只认最新一条，避免历史“通过”记录让审查条件失效。
                 DiagramReview latest = latestReview(reviews);
@@ -2022,7 +2104,7 @@ public class AdjudicationAppService implements ConflictStatsProvider {
         try {
             Set<String> conflicts = currentConflictIds(round, documentId);
             Map<String, AdjudicationRecord> decisions = decisionsOf(round.roundId());
-            Set<String> pendingExperts = pendingExpertConflictIds(task);
+            Set<String> pendingExperts = pendingExpertConflictIds(task, round);
             int decided = 0;
             int expertPending = 0;
             for (String conflictId : conflicts) {
@@ -2053,7 +2135,7 @@ public class AdjudicationAppService implements ConflictStatsProvider {
             return new ArbitrationCheck(0, 1, 0, false);
         }
         Map<String, AdjudicationRecord> decisions = decisionsOf(round.roundId());
-        Set<String> pendingExperts = pendingExpertConflictIds(task);
+        Set<String> pendingExperts = pendingExpertConflictIds(task, round);
         int decided = 0;
         int undecided = 0;
         int expertPending = 0;
@@ -2073,9 +2155,9 @@ public class AdjudicationAppService implements ConflictStatsProvider {
                 undecided == 0 && expertPending == 0);
     }
 
-    /** 本任务中仍处于 PENDING 的专家问题所对应的冲突编号。 */
-    private Set<String> pendingExpertConflictIds(AnnotationTask task) {
-        if (task == null || isBlank(task.taskId())) {
+    /** 本任务当前轮次中仍处于 PENDING 的专家问题所对应的冲突编号。 */
+    private Set<String> pendingExpertConflictIds(AnnotationTask task, TaskRound round) {
+        if (task == null || isBlank(task.taskId()) || round == null) {
             return Set.of();
         }
         List<ExpertQuestion> questions;
@@ -2090,7 +2172,10 @@ public class AdjudicationAppService implements ConflictStatsProvider {
             if (question == null || isBlank(question.conflictId())) {
                 continue;
             }
-            // 历史数据可能把 documentId 记成任务的首篇文书，因此仅按冲突编号匹配。
+            // 不同轮次/不同文书的冲突编号会重复；只认当前轮次，历史 round_id 为空的问题不再参与门禁。
+            if (!round.roundId().equals(question.roundId())) {
+                continue;
+            }
             conflicts.add(question.conflictId());
         }
         return conflicts;
@@ -2834,13 +2919,37 @@ public class AdjudicationAppService implements ConflictStatsProvider {
         return value;
     }
 
-    private boolean involvedInTask(AnnotationTask task, LoginUser user) {
-        return switch (user.identity()) {
-            case ARBITER -> user.accountId().equals(task.arbiterId());
-            case TASK_MANAGER -> user.accountId().equals(task.publisherId());
-            case ANNOTATOR -> task.annotatorIds() != null && task.annotatorIds().contains(user.accountId());
-            default -> false;
-        };
+    /**
+     * 任务数据的统一读取权限：任务管理者（发布者）、仲裁员、标注员、管理员，
+     * 以及被该任务问过问题的专家。最终版本、合成图示、提交图示、图示审查共用这一套。
+     */
+    private boolean canReadTaskData(AnnotationTask task, LoginUser user) {
+        if (task == null || user == null || user.identity() == null) {
+            return false;
+        }
+        if (user.identity() == IdentityType.ADMIN) {
+            return true;
+        }
+        String accountId = user.accountId();
+        if (accountId == null) {
+            return false;
+        }
+        if (accountId.equals(task.publisherId()) || accountId.equals(task.arbiterId())) {
+            return true;
+        }
+        if (task.annotatorIds() != null && task.annotatorIds().contains(accountId)) {
+            return true;
+        }
+        if (user.identity() == IdentityType.EXPERT) {
+            try {
+                return adjudicationRepository.findExpertQuestionsByTask(task.taskId(), null).stream()
+                        .anyMatch(question -> question != null
+                                && accountId.equals(question.expertId()));
+            } catch (RuntimeException failure) {
+                return false;
+            }
+        }
+        return false;
     }
 
     private static QuestionStatus replyStatus(ExpertReplyCommand command) {

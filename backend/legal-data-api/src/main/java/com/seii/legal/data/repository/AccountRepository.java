@@ -20,6 +20,11 @@ public interface AccountRepository {
 
     PageResult<Account> search(String keyword, IdentityType identity, int page, int size);
 
+    /** 只返回启用账号，供选人接口使用，保证分页 total 与过滤后结果一致。 */
+    default PageResult<Account> searchEnabled(String keyword, IdentityType identity, int page, int size) {
+        return search(keyword, identity, page, size);
+    }
+
     /**
      * 按关键词与账号状态分页查询；status 为 null 时返回全部状态。
      */

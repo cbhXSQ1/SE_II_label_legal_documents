@@ -1739,7 +1739,8 @@ class AdjudicationAppServiceTest {
                 "dec-i-0-1", "t1", "d1", RoundType.STRUCTURED, "r1", "i-0-1", "区间标注", "0:1",
                 "SM", "SF", "提交专家", "专家裁定", "u-arb", NOW, null, null, null, "等专家", null));
         adjudications.expertQuestionsByTask = List.of(new ExpertQuestion(
-                "q1", "t1", "d1", "i-0-1", "u-exp", "问题", QuestionStatus.PENDING, NOW, null));
+                "q1", "t1", "d1", "i-0-1", "u-exp", "问题", QuestionStatus.PENDING, NOW, null,
+                "r1", 0, 1, "A", "任务", "文书", null));
 
         AppResult<FinalReadinessView> result = service.finalReadiness("cred", "t1");
 

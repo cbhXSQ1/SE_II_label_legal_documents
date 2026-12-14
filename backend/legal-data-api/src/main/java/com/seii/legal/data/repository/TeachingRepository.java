@@ -42,6 +42,14 @@ public interface TeachingRepository {
 
     void saveLearningRecord(LearningRecord record);
 
+    /**
+     * 原子累加学习时长并设置上限，避免并发上报丢失与客户端无限刷时长。
+     * 默认实现退回整条覆盖，兼容测试替身。
+     */
+    default void addLearningDuration(String studentId, String materialId, int seconds, LocalDateTime readAt) {
+        saveLearningRecord(new LearningRecord(studentId, materialId, readAt, seconds, readAt));
+    }
+
     Optional<LearningRecord> findLearningRecord(String studentId, String materialId);
 
     String saveQuestion(Question question);
@@ -53,6 +61,11 @@ public interface TeachingRepository {
     Optional<QuestionVersion> findQuestionVersion(String questionId, int version);
 
     PageResult<Question> findQuestions(String classId, String pointId, int page, int size);
+
+    /** 从该教师所有练习的题目集合中移除已删除题目，避免“删除后仍在考”。 */
+    default int removeQuestionFromExercises(String questionId, String teacherId) {
+        return 0;
+    }
 
     String saveExercise(Exercise exercise);
 

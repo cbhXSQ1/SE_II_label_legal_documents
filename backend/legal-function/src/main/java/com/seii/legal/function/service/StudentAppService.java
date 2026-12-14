@@ -143,16 +143,11 @@ public class StudentAppService {
             if (!PUBLISHED.equals(material.status())) {
                 return AppResult.fail("学习材料尚未发布");
             }
-            LearningRecord existing = teachingRepository
-                    .findLearningRecord(context.user().accountId(), material.materialId())
-                    .orElse(null);
-            int duration = (existing == null ? 0 : existing.durationSeconds())
-                    + command.resolvedDuration();
-            LocalDateTime readAt = command.readAt() != null
-                    ? command.readAt() : LocalDateTime.now();
-            teachingRepository.saveLearningRecord(new LearningRecord(
-                    context.user().accountId(), material.materialId(), readAt, duration,
-                    existing == null || existing.firstReadAt() == null ? readAt : existing.firstReadAt()));
+            // 服务端记录阅读时间与上限：客户端只提供“本次阅读时长”，不能改写 readAt 或无限累加。
+            LocalDateTime readAt = LocalDateTime.now();
+            teachingRepository.addLearningDuration(
+                    context.user().accountId(), material.materialId(),
+                    command.resolvedDuration(), readAt);
             return AppResult.ok(null);
         });
     }
@@ -418,8 +413,13 @@ public class StudentAppService {
             teachingRepository.saveDifference(answerId, differences);
             teachingRepository.saveAnswerItems(answerId, items);
             LocalDateTime startedAt = command.startedAt();
+            if (startedAt != null && startedAt.isAfter(submittedAt)) {
+                startedAt = submittedAt;
+            }
             long duration = command.durationSeconds() != null ? Math.max(0, command.durationSeconds())
                     : startedAt == null ? 0 : Math.max(0, Duration.between(startedAt, submittedAt).getSeconds());
+            // 单次作答时长上限 4 小时，防止客户端上报任意值。
+            duration = Math.min(duration, 4 * 60 * 60);
             teachingRepository.saveAnswerTiming(
                     new AnswerTiming(answerId, startedAt, submittedAt, duration));
             teachingRepository.deleteAnswerDraft(context.user().accountId(), exercise.exerciseId());
@@ -710,6 +710,9 @@ public class StudentAppService {
                 exercise.classId(), null, 1, PAGE_SIZE);
         Map<String, Question> byId = new HashMap<>();
         for (Question question : records(page)) {
+            if (question == null || "DELETED".equalsIgnoreCase(question.status())) {
+                continue;
+            }
             byId.put(question.questionId(), question);
         }
         List<String> questionIds = exercise.questionIds() == null ? List.of() : exercise.questionIds();

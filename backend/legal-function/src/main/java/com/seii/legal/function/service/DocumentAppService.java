@@ -315,8 +315,7 @@ public class DocumentAppService {
                         document.documentId(),
                         document.title(),
                         document.caseNo(),
-                        document.documentType(),
-                        null))
+                        document.documentType()))
                 .toList();
         return AppResult.ok(new PageResult<>(records, found.total(), found.page(), found.size()));
     }

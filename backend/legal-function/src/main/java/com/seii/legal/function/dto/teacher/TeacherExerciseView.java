@@ -8,7 +8,6 @@ import java.util.List;
  */
 public record TeacherExerciseView(
         String id,
-        String exerciseId,
         String name,
         String description,
         LocalDateTime deadline,

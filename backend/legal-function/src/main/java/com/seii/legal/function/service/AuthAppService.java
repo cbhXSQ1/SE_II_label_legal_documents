@@ -55,11 +55,24 @@ public class AuthAppService {
         this.identityRule = identityRule;
     }
 
+    private static final int MAX_FAILURES = 5;
+    private static final java.time.Duration LOCK_DURATION = java.time.Duration.ofMinutes(5);
+    private final java.util.Map<String, LoginAttempt> loginAttempts = new java.util.concurrent.ConcurrentHashMap<>();
+
+    private record LoginAttempt(int failures, LocalDateTime lockedUntil) {
+    }
+
     @Transactional
     public AppResult<SessionView> login(LoginCommand command) {
         if (command.account() == null || command.account().isBlank()
                 || command.password() == null || command.password().isBlank()) {
             return AppResult.fail("账号或密码错误");
+        }
+        String attemptKey = command.account().trim().toLowerCase(java.util.Locale.ROOT);
+        LoginAttempt attempt = loginAttempts.get(attemptKey);
+        if (attempt != null && attempt.lockedUntil() != null
+                && attempt.lockedUntil().isAfter(LocalDateTime.now())) {
+            return AppResult.fail("账号或密码错误次数过多，请稍后再试");
         }
         Account account = accountRepository.findByAccount(command.account()).orElse(null);
         // 账号不存在时也对假哈希做一次等价校验，保持与“密码错误”近似恒时；
@@ -67,8 +80,15 @@ public class AuthAppService {
         String storedPassword = account == null ? AccountPasswords.dummyHash() : account.password();
         boolean passwordMatched = AccountPasswords.matches(storedPassword, command.password());
         if (account == null || !passwordMatched) {
+            loginAttempts.compute(attemptKey, (key, previous) -> {
+                int failures = (previous == null ? 0 : previous.failures()) + 1;
+                return failures >= MAX_FAILURES
+                        ? new LoginAttempt(failures, LocalDateTime.now().plus(LOCK_DURATION))
+                        : new LoginAttempt(failures, null);
+            });
             return AppResult.fail("账号或密码错误");
         }
+        loginAttempts.remove(attemptKey);
         if (!AccountPasswords.isEncoded(account.password())) {
             // 历史明文口令一次性迁移：成功登录后立即改写为 PBKDF2 哈希，数据库不再保留明文。
             accountRepository.updatePassword(

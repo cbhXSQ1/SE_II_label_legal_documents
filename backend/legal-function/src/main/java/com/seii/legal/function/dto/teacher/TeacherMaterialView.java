@@ -9,7 +9,6 @@ import java.util.List;
  */
 public record TeacherMaterialView(
         String id,
-        String materialId,
         String title,
         String type,
         String guideVersion,
