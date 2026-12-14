@@ -10,8 +10,7 @@ const loading = ref(false)
 const loadError = ref('')
 const actionLoading = ref('')
 const versions = ref([])
-const latest = ref('')
-const currentVersion = ref('')
+const latestVersion = computed(() => versions.value[0]?.version || '')
 
 const importVisible = ref(false)
 const form = reactive({ version: '', scope: '' })
@@ -94,73 +93,34 @@ async function load() {
     const r = await adminApi.guide()
     loadError.value = ''
     versions.value = r.versions || []
-    latest.value = r.latest || ''
-    currentVersion.value = r.currentVersion || r.latest || ''
   } catch (e) {
     loadError.value = describeLoadError(e, '指南版本加载失败，请重试')
   } finally { loading.value = false }
 }
 
-async function setCurrent(row) {
+async function deleteGuide(row) {
   if (!row?.version || actionLoading.value) return
+  if (Number(row.referenceCount || 0) > 0) {
+    ElMessage.warning(`该版本已被 ${row.referenceCount} 个任务/材料/练习/题目引用，不能删除`)
+    return
+  }
   try {
     await ElMessageBox.confirm(
-      `切换后新任务、新材料、新练习默认引用 ${row.version}；已有任务仍按各自绑定版本读取。是否继续？`,
-      '设为当前指南',
-      { type: 'warning', confirmButtonText: '设为当前', cancelButtonText: '取消' }
+      `删除指南版本 ${row.version} 后不可恢复。该版本当前没有任何引用，是否继续？`,
+      '删除指南版本',
+      { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' }
     )
   } catch (e) { return }
   actionLoading.value = row.version
   try {
-    await adminApi.setCurrentGuide(row.version)
-    ElMessage.success(`已将 ${row.version} 设为当前生效版本`)
+    await adminApi.deleteGuide(row.version)
+    ElMessage.success(`已删除 ${row.version}`)
     await load()
   } catch (e) {
     // 拦截器已提示
   } finally {
     actionLoading.value = ''
   }
-}
-
-async function archiveGuide(row) {
-  if (!row?.version || actionLoading.value) return
-  try {
-    await ElMessageBox.confirm(
-      `归档 ${row.version} 后，新任务/材料不能再引用该版本；已有任务仍可只读解析。是否继续？`,
-      '归档指南版本',
-      { type: 'warning', confirmButtonText: '归档', cancelButtonText: '取消' }
-    )
-  } catch (e) { return }
-  actionLoading.value = row.version
-  try {
-    await adminApi.archiveGuide(row.version)
-    ElMessage.success(`已归档 ${row.version}`)
-    await load()
-  } catch (e) {
-    // 拦截器已提示
-  } finally {
-    actionLoading.value = ''
-  }
-}
-
-async function restoreGuide(row) {
-  if (!row?.version || actionLoading.value) return
-  actionLoading.value = row.version
-  try {
-    await adminApi.restoreGuide(row.version)
-    ElMessage.success(`已恢复 ${row.version} 为可用版本`)
-    await load()
-  } catch (e) {
-    // 拦截器已提示
-  } finally {
-    actionLoading.value = ''
-  }
-}
-
-function onGuideCommand(command, row) {
-  if (command === 'current') return setCurrent(row)
-  if (command === 'archive') return archiveGuide(row)
-  if (command === 'restore') return restoreGuide(row)
 }
 
 function openImport() {
@@ -230,7 +190,7 @@ async function onParse() {
       applyRawContent(r.content || r)
       ElMessage.error(errors[0] || '指南解析未通过，不能保存')
     }
-    if (!form.version) form.version = nextVersion(currentVersion.value || latest.value)
+    if (!form.version) form.version = nextVersion(latestVersion.value)
   } catch (e) { /* ignore */ } finally { parsing.value = false }
 }
 
@@ -287,7 +247,6 @@ onMounted(load)
       <div class="head">
         <span class="title">标注指南</span>
         <div class="head-actions">
-          <span class="current-tip">当前生效：{{ currentVersion || '暂无' }}</span>
           <el-button type="primary" @click="openImport">导入指南</el-button>
         </div>
       </div>
@@ -296,11 +255,11 @@ onMounted(load)
       <el-button link type="primary" @click="load">重试</el-button>
     </el-alert>
     <el-table v-if="!loadError" :data="versions" empty-text="暂无指南版本">
-      <el-table-column prop="version" label="版本号" width="90" />
-      <el-table-column prop="scope" label="适用范围" min-width="120" />
-      <el-table-column prop="operator" label="操作人" width="80" />
-      <el-table-column prop="importedAt" label="导入时间" width="140" />
-      <el-table-column label="标签数" width="160">
+      <el-table-column prop="version" label="版本号" width="80" />
+      <el-table-column prop="scope" label="适用范围" min-width="110" />
+      <el-table-column prop="operator" label="操作人" width="70" />
+      <el-table-column prop="importedAt" label="导入时间" width="130" />
+      <el-table-column label="标签数" width="150">
         <template #default="{ row }">
           <div class="label-count">
             <span>{{ Number(row.nonPropCount || 0) + Number(row.propCount || 0) + Number(row.relationCount || 0) }} 个</span>
@@ -309,27 +268,25 @@ onMounted(load)
           <div class="sub">非命题 {{ row.nonPropCount || 0 }} · 命题 {{ row.propCount || 0 }} · 关系 {{ row.relationCount || 0 }}</div>
         </template>
       </el-table-column>
-      <el-table-column label="状态" width="110">
+      <el-table-column label="引用" width="110">
         <template #default="{ row }">
-          <el-tag v-if="row.current" type="success" size="small">当前生效</el-tag>
-          <el-tag v-else-if="row.status === 'ARCHIVED'" type="info" size="small">已归档</el-tag>
-          <el-tag v-else type="warning" size="small">可用（非当前）</el-tag>
+          <el-tag v-if="Number(row.referenceCount || 0) > 0" size="small" type="warning">被引用 {{ row.referenceCount }}</el-tag>
+          <el-tag v-else size="small" type="info">无引用</el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="操作" width="150" fixed="right">
+      <el-table-column label="操作" width="140" fixed="right">
         <template #default="{ row }">
           <el-button link type="primary" @click="viewDetail(row)">查看</el-button>
-          <el-dropdown trigger="click" @command="(command) => onGuideCommand(command, row)">
-            <el-button link type="primary" :loading="actionLoading === row.version">管理</el-button>
-            <template #dropdown>
-              <el-dropdown-menu>
-                <el-dropdown-item v-if="!row.current && row.status !== 'ARCHIVED'" command="current">设为当前</el-dropdown-item>
-                <el-dropdown-item v-if="!row.current && row.status !== 'ARCHIVED'" command="archive">归档</el-dropdown-item>
-                <el-dropdown-item v-if="row.status === 'ARCHIVED'" command="restore">恢复为可用</el-dropdown-item>
-                <el-dropdown-item v-if="row.current" disabled>当前生效版本</el-dropdown-item>
-              </el-dropdown-menu>
-            </template>
-          </el-dropdown>
+          <el-button
+            v-if="Number(row.referenceCount || 0) === 0"
+            link
+            type="danger"
+            :loading="actionLoading === row.version"
+            @click="deleteGuide(row)"
+          >删除</el-button>
+          <el-tooltip v-else content="已被任务/材料/练习/题目引用，不能删除" placement="top">
+            <span class="delete-disabled">删除</span>
+          </el-tooltip>
         </template>
       </el-table-column>
     </el-table>
@@ -466,7 +423,6 @@ onMounted(load)
       <template v-if="detail">
         <el-descriptions :column="2" border size="small">
           <el-descriptions-item label="版本号">{{ detail.version }}</el-descriptions-item>
-          <el-descriptions-item label="状态">{{ detail.status === 'ARCHIVED' ? '已归档' : detail.status === 'ACTIVE' ? '当前可用' : (detail.status || '—') }}</el-descriptions-item>
           <el-descriptions-item label="适用范围">{{ detail.scope }}</el-descriptions-item>
           <el-descriptions-item label="导入时间">{{ detail.importedAt }}</el-descriptions-item>
           <el-descriptions-item label="操作人">{{ detail.operator }}</el-descriptions-item>
@@ -525,6 +481,7 @@ onMounted(load)
 .mb { margin-bottom: 12px; }
 .label-count { display: flex; align-items: center; gap: 6px; }
 .sub { color: var(--faint); font-size: 12px; margin-top: 2px; }
+.delete-disabled { color: var(--faint); font-size: 13px; margin-left: 12px; }
 .head { display: flex; justify-content: space-between; align-items: center; }
 .head-actions { display: flex; align-items: center; gap: 12px; }
 .current-tip { color: #67c23a; font-size: 13px; }

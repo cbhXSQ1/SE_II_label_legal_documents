@@ -261,8 +261,7 @@ public class ExportAppService {
         if (file == null) {
             return AppResult.fail("文件不存在");
         }
-        String currentGuideVersion = currentGuideVersion();
-        ExportRule.ImportPreview preview = exportRule.parseImport(file.content(), currentGuideVersion);
+        ExportRule.ImportPreview preview = exportRule.parseImport(file.content(), null);
         if (preview == null) {
             return AppResult.fail("导入文件解析失败");
         }
@@ -456,6 +455,19 @@ public class ExportAppService {
             ExportRule.ImportPreview preview, List<String> extraWarnings) {
         List<String> warnings = new ArrayList<>(
                 preview.warnings() == null ? List.of() : preview.warnings());
+        // 不再有全局“当前指南版本”：只检查导出包使用的版本是否已在本系统导入。
+        warnings.removeIf(warning -> warning != null
+                && (warning.startsWith("当前没有可用的指南版本")
+                || warning.startsWith("指南版本不一致")));
+        boolean guideVersionAvailable = !blank(preview.guideVersion())
+                && guideRepository.findVersion(preview.guideVersion().trim()).isPresent();
+        if (!blank(preview.guideVersion()) && !guideVersionAvailable) {
+            String warning = "本系统尚未导入指南版本 " + preview.guideVersion().trim()
+                    + "，请先导入该版本再导入此任务";
+            if (!warnings.contains(warning)) {
+                warnings.add(warning);
+            }
+        }
         for (String warning : extraWarnings) {
             if (warning != null && !warning.isBlank() && !warnings.contains(warning)) {
                 warnings.add(warning);
@@ -465,11 +477,11 @@ public class ExportAppService {
                 preview.taskName(),
                 preview.documentCount(),
                 preview.submissionCount(),
-                preview.guideVersionMatch(),
+                guideVersionAvailable,
                 preview.errors() == null ? List.of() : preview.errors(),
                 preview.taskId(),
                 preview.guideVersion(),
-                preview.currentGuideVersion(),
+                null,
                 preview.documentId(),
                 preview.documentTitle(),
                 preview.documentIds() == null ? List.of() : preview.documentIds(),
@@ -519,18 +531,6 @@ public class ExportAppService {
         return builder.toString();
     }
 
-    private String currentGuideVersion() {
-        List<GuideVersion> available = guideRepository.findAvailable();
-        if (available == null || available.isEmpty()) {
-            return null;
-        }
-        for (GuideVersion guide : available) {
-            if (guide != null && "ACTIVE".equalsIgnoreCase(guide.status())) {
-                return guide.version();
-            }
-        }
-        return available.get(0) == null ? null : available.get(0).version();
-    }
 
     private String zipFileName(String fileName) {
         String base = blank(fileName) ? "导出包" : fileName.trim();

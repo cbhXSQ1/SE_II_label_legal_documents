@@ -10,7 +10,6 @@ import com.seii.legal.data.entity.GuideVersion;
 import com.seii.legal.data.entity.Role;
 import com.seii.legal.data.repository.AccountRepository;
 import com.seii.legal.data.repository.SessionRepository;
-import com.seii.legal.function.dto.publicquery.GuideCurrentView;
 import com.seii.legal.function.dto.publicquery.GuideListResult;
 import com.seii.legal.function.dto.publicquery.GuideVersionView;
 import com.seii.legal.function.dto.publicquery.UserListResult;
@@ -101,36 +100,14 @@ public class PublicQueryAppService {
         if (auth.failure() != null) {
             return AppResult.fail(auth.failure());
         }
-        String currentVersion = guideVersionRegistry.current()
-                .map(GuideVersion::version)
-                .orElse(null);
         List<GuideVersionView> versions = guideVersionRegistry.available().stream()
                 .map(version -> new GuideVersionView(
                         version.version(),
                         version.importedAt(),
                         version.operatorId(),
-                        version.scope(),
-                        version.version().equals(currentVersion)))
+                        version.scope()))
                 .toList();
-        return AppResult.ok(new GuideListResult(versions, currentVersion));
-    }
-
-    /**
-     * 当前生效指南版本。登录页需要在登录前展示，故不要求 Authorization；
-     * 只暴露版本号、展示名、导入时间、适用范围，不包含指南内容。
-     */
-    @Transactional(readOnly = true)
-    public AppResult<GuideCurrentView> currentGuide() {
-        GuideCurrentView view = guideVersionRegistry.current()
-                .map(version -> new GuideCurrentView(
-                        version.version(),
-                        GuideVersionRegistry.displayName(version),
-                        version.importedAt(),
-                        version.scope(),
-                        version.status(),
-                        true))
-                .orElse(null);
-        return AppResult.ok(view);
+        return AppResult.ok(new GuideListResult(versions));
     }
 
     private static Set<IdentityType> queryableIdentities(IdentityType callerIdentity) {

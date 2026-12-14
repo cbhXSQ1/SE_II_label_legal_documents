@@ -23,33 +23,14 @@ class GuideVersionRegistryTest {
     private final GuideVersionRegistry registry = new GuideVersionRegistry(repository);
 
     @Test
-    void currentPrefersLatestActiveAndIgnoresArchived() {
+    void availableReturnsAllImportedVersionsWithoutGlobalCurrent() {
         repository.all.add(guide("v1.1", "ARCHIVED", LocalDateTime.of(2026, 10, 1, 9, 0)));
         repository.all.add(guide("v1.2", "ACTIVE", LocalDateTime.of(2026, 11, 1, 9, 0)));
-        repository.all.add(guide("v1.3", "ACTIVE", LocalDateTime.of(2026, 12, 1, 9, 0)));
-        repository.available.addAll(List.of(
-                repository.all.get(2), repository.all.get(1)));
+        repository.all.add(guide("v1.3", "AVAILABLE", LocalDateTime.of(2026, 12, 1, 9, 0)));
 
-        assertEquals("v1.3", registry.current().orElseThrow().version());
-        assertTrue(registry.isCurrent("v1.3"));
-        assertFalse(registry.isCurrent("v1.2"));
-    }
+        List<String> versions = registry.available().stream().map(GuideVersion::version).toList();
 
-    @Test
-    void currentTreatsLegacyAvailableAsEffectiveWhenNoActiveExists() {
-        repository.available.add(guide("v1.2", "AVAILABLE", LocalDateTime.of(2026, 11, 1, 9, 0)));
-
-        assertEquals("v1.2", registry.current().orElseThrow().version());
-    }
-
-    @Test
-    void currentIsEmptyWhenAllVersionsAreArchived() {
-        repository.all.add(guide("v1.1", "ARCHIVED", LocalDateTime.of(2026, 10, 1, 9, 0)));
-
-        assertTrue(registry.current().isEmpty());
-        assertTrue(registry.available().isEmpty());
-        assertEquals(1, registry.all().size());
-        assertTrue(GuideVersionRegistry.isArchived(registry.all().get(0)));
+        assertEquals(List.of("v1.3", "v1.2", "v1.1"), versions);
     }
 
     @Test
@@ -70,13 +51,12 @@ class GuideVersionRegistryTest {
 
         assertEquals("v1.1", resolved.version());
         assertTrue(registry.find("v1.1").isPresent());
-        assertTrue(registry.current().isEmpty());
     }
 
     @Test
-    void availableKeepsRecencyOrderForSelectableVersions() {
-        repository.available.add(guide("v1.2", "ACTIVE", LocalDateTime.of(2026, 11, 1, 9, 0)));
-        repository.available.add(guide("v1.3", "ACTIVE", LocalDateTime.of(2026, 12, 1, 9, 0)));
+    void availableKeepsRecencyOrderForAllVersions() {
+        repository.all.add(guide("v1.2", "ACTIVE", LocalDateTime.of(2026, 11, 1, 9, 0)));
+        repository.all.add(guide("v1.3", "ACTIVE", LocalDateTime.of(2026, 12, 1, 9, 0)));
 
         List<String> versions = registry.available().stream().map(GuideVersion::version).toList();
 

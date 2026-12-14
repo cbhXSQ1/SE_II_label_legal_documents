@@ -3,7 +3,7 @@ import { ref, reactive, computed, onMounted } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { useAuthStore } from '@/store/auth'
-import { authApi, guideApi } from '@/api'
+import { authApi } from '@/api'
 import { SYSTEMS, IDENTITIES, IDENTITY_SYSTEM } from '@/utils/dict'
 
 const auth = useAuthStore()
@@ -107,29 +107,6 @@ onMounted(() => {
   if (route.query.expired) {
     ElMessage.error('登录已失效，请重新登录')
   }
-  loadCurrentGuide()
-})
-
-// 当前指南版本：登录前即可读取；失败只提示“暂不可用”，不阻塞登录
-const guideVersion = ref('')
-const guideState = ref('loading')
-async function loadCurrentGuide() {
-  try {
-    const current = await guideApi.current()
-    if (current && current.version) {
-      guideVersion.value = current.version
-      guideState.value = 'ready'
-    } else {
-      guideState.value = 'unavailable'
-    }
-  } catch (e) {
-    guideState.value = 'unavailable'
-  }
-}
-const guideSubtitle = computed(() => {
-  if (guideState.value === 'ready') return `当前指南版本 ${guideVersion.value}`
-  if (guideState.value === 'loading') return '正在读取指南版本…'
-  return '指南版本信息暂不可用'
 })
 
 function openApply() {
@@ -230,7 +207,7 @@ async function onSubmitApply() {
       </div>
 
       <div class="brand-foot reveal" style="--i: 4">
-        <span>{{ guideSubtitle }}</span>
+        <span>多版本指南 · 按任务选择版本</span>
         <span>标注 / 裁定 / 教学</span>
       </div>
     </aside>

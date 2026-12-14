@@ -132,16 +132,11 @@ public final class AdminDtos {
             String importedAt,
             String operator,
             String scope,
-            String status,
-            boolean current,
             int nonPropCount,
             int propCount,
-            int relationCount
+            int relationCount,
+            int referenceCount
     ) {
-        public GuideVersionItem(String version, String importedAt, String operator,
-                                String scope, String status, boolean current) {
-            this(version, importedAt, operator, scope, status, current, 0, 0, 0);
-        }
         /** 兼容旧调用方使用的 operatorName 字段。 */
         public String operatorName() {
             return operator;
@@ -149,15 +144,9 @@ public final class AdminDtos {
     }
 
     public record GuideListResponse(
-            List<GuideVersionItem> versions,
-            String latest,
-            String currentVersion
+            List<GuideVersionItem> versions
     ) {
-        public GuideListResponse(List<GuideVersionItem> versions, String latest) {
-            this(versions, latest, latest);
-        }
-
-        /** 兼容旧调用方使用的 list 字段。 */
+        /** 兼容旧调用方读取 list 字段。 */
         public List<GuideVersionItem> list() {
             return versions;
         }

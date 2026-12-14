@@ -390,13 +390,12 @@ onMounted(load)
         <el-descriptions-item v-if="importResult.preview?.taskName && importResult.preview.taskName !== importTaskName" label="源任务名称" :span="2">
           {{ importResult.preview.taskName }}
         </el-descriptions-item>
-        <el-descriptions-item label="指南版本校验">
+        <el-descriptions-item label="指南版本可用性">
           <el-tag :type="importResult.preview?.guideVersionMatch ? 'success' : 'warning'" size="small">
-            {{ importResult.preview?.guideVersionMatch ? '通过' : '不一致' }}
+            {{ importResult.preview?.guideVersionMatch ? '已导入' : '未导入' }}
           </el-tag>
         </el-descriptions-item>
         <el-descriptions-item label="导出指南版本">{{ importResult.preview?.guideVersion || '—' }}</el-descriptions-item>
-        <el-descriptions-item label="当前指南版本">{{ importResult.preview?.currentGuideVersion || '—' }}</el-descriptions-item>
         <el-descriptions-item label="文书" :span="2">
           {{ importResult.preview?.documentTitle || '—' }}
         </el-descriptions-item>
@@ -408,7 +407,7 @@ onMounted(load)
         type="warning"
         :closable="false"
         show-icon
-        title="导出文件的指南版本与当前版本不一致，请核对后再修改/发布任务"
+        title="本系统尚未导入导出包使用的指南版本，请先导入对应版本后再修改/发布任务"
         class="mt"
       />
       <el-alert v-if="importWarnings.length" type="warning" :closable="false" show-icon class="mt">

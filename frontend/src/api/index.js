@@ -20,9 +20,7 @@ export const adminApi = {
   importGuide: (payload) => request.post('/admin/guide/import', payload),
   guide: () => request.get('/admin/guide'),
   guideDetail: (version) => request.get(`/admin/guide/${encodeURIComponent(version)}`),
-  setCurrentGuide: (version) => request.post(`/admin/guide/${encodeURIComponent(version)}/current`),
-  archiveGuide: (version) => request.post(`/admin/guide/${encodeURIComponent(version)}/archive`),
-  restoreGuide: (version) => request.post(`/admin/guide/${encodeURIComponent(version)}/restore`),
+  deleteGuide: (version) => request.delete(`/admin/guide/${encodeURIComponent(version)}`),
   overview: (params, config) => request.get('/admin/overview', { params, ...(config || {}) })
 }
 
@@ -41,9 +39,7 @@ export const userApi = {
   list: (params) => request.get('/user/list', { params })
 }
 export const guideApi = {
-  list: () => request.get('/guide/list'),
-  // 当前生效指南版本：登录页、教师端统一读这一份（silent 避免未登录时弹错误提示）
-  current: (config = {}) => request.get('/guide/current', { silent: true, ...config })
+  list: () => request.get('/guide/list')
 }
 
 // ==================== 任务 ====================

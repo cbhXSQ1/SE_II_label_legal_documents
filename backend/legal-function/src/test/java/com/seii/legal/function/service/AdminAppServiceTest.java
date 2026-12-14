@@ -423,67 +423,49 @@ class AdminAppServiceTest {
     }
 
     @Test
-    void listGuidesMarksCurrentVersionAmongActiveAndArchived() {
+    void listGuidesReturnsAllVersionsWithoutGlobalCurrent() {
         stubAdminSession();
-        GuideVersion old = guide("v1.2", "ACTIVE", LocalDateTime.of(2026, 11, 20, 9, 0));
-        GuideVersion current = guide("v1.3", "ACTIVE", LocalDateTime.of(2026, 12, 1, 9, 0));
+        GuideVersion old = guide("v1.2", "AVAILABLE", LocalDateTime.of(2026, 11, 20, 9, 0));
+        GuideVersion current = guide("v1.3", "AVAILABLE", LocalDateTime.of(2026, 12, 1, 9, 0));
         GuideVersion archived = guide("v1.1", "ARCHIVED", LocalDateTime.of(2026, 10, 1, 9, 0));
-        when(guideRepository.findAvailable()).thenReturn(List.of(current, old));
         when(guideRepository.findAll()).thenReturn(List.of(current, old, archived));
+        when(guideRepository.countReferences("v1.2")).thenReturn(2);
 
         AppResult<AdminDtos.GuideListResponse> result = service.listGuides("cred-admin");
 
         assertTrue(result.success());
-        assertEquals("v1.3", result.data().currentVersion());
-        assertEquals("v1.3", result.data().latest());
         assertEquals(3, result.data().versions().size());
-        assertTrue(result.data().versions().get(0).current());
         assertEquals("v1.3", result.data().versions().get(0).version());
-        AdminDtos.GuideVersionItem archivedItem = result.data().versions().stream()
-                .filter(item -> "v1.1".equals(item.version())).findFirst().orElseThrow();
-        assertFalse(archivedItem.current());
-        assertEquals("ARCHIVED", archivedItem.status());
+        AdminDtos.GuideVersionItem referenced = result.data().versions().stream()
+                .filter(item -> "v1.2".equals(item.version())).findFirst().orElseThrow();
+        assertEquals(2, referenced.referenceCount());
     }
 
     @Test
-    void setCurrentGuideDemotesOtherActiveAndPromotesTarget() {
+    void deleteGuideRejectsReferencedVersion() {
         stubAdminSession();
-        GuideVersion old = guide("v1.2", "ACTIVE", LocalDateTime.of(2026, 11, 20, 9, 0));
-        GuideVersion current = guide("v1.3", "ACTIVE", LocalDateTime.of(2026, 12, 1, 9, 0));
-        when(guideRepository.findVersion("v1.2")).thenReturn(Optional.of(old));
-        when(guideRepository.findAvailable()).thenReturn(List.of(current, old));
+        GuideVersion version = guide("v1.2", "AVAILABLE", LocalDateTime.of(2026, 11, 20, 9, 0));
+        when(guideRepository.findVersion("v1.2")).thenReturn(Optional.of(version));
+        when(guideRepository.countReferences("v1.2")).thenReturn(3);
 
-        AppResult<Void> result = service.setCurrentGuide("cred-admin", "v1.2");
-
-        assertTrue(result.success());
-        verify(guideRepository).updateStatuses("ACTIVE", "AVAILABLE");
-        verify(guideRepository).updateStatus("v1.2", "ACTIVE");
-    }
-
-    @Test
-    void archiveCurrentGuideIsRejected() {
-        stubAdminSession();
-        GuideVersion current = guide("v1.3", "ACTIVE", LocalDateTime.of(2026, 12, 1, 9, 0));
-        when(guideRepository.findVersion("v1.3")).thenReturn(Optional.of(current));
-        when(guideRepository.findAvailable()).thenReturn(List.of(current));
-
-        AppResult<Void> result = service.archiveGuide("cred-admin", "v1.3");
+        AppResult<Void> result = service.deleteGuide("cred-admin", "v1.2");
 
         assertFalse(result.success());
-        assertTrue(result.message().contains("当前生效版本"));
-        verify(guideRepository, never()).updateStatus("v1.3", "ARCHIVED");
+        assertTrue(result.message().contains("不能删除"));
+        verify(guideRepository, never()).deleteVersion("v1.2");
     }
 
     @Test
-    void restoreArchivedGuideAsAvailable() {
+    void deleteGuideRemovesUnreferencedVersion() {
         stubAdminSession();
-        GuideVersion archived = guide("v1.1", "ARCHIVED", LocalDateTime.of(2026, 10, 1, 9, 0));
-        when(guideRepository.findVersion("v1.1")).thenReturn(Optional.of(archived));
+        GuideVersion version = guide("v1.1", "ARCHIVED", LocalDateTime.of(2026, 10, 1, 9, 0));
+        when(guideRepository.findVersion("v1.1")).thenReturn(Optional.of(version));
+        when(guideRepository.countReferences("v1.1")).thenReturn(0);
 
-        AppResult<Void> result = service.restoreGuide("cred-admin", "v1.1");
+        AppResult<Void> result = service.deleteGuide("cred-admin", "v1.1");
 
         assertTrue(result.success());
-        verify(guideRepository).updateStatus("v1.1", "AVAILABLE");
+        verify(guideRepository).deleteVersion("v1.1");
     }
 
     private static GuideVersion guide(String version, String status, LocalDateTime importedAt) {

@@ -143,7 +143,7 @@ async function openCreate() {
   arbiters.value = b.users || []
   Object.assign(createForm, {
     name: '', description: '', deadline: '',
-    guideVersion: guides.value[0]?.version || '',
+    guideVersion: '',
     documentIds: [], annotatorIds: [], arbiterId: '', draft: false,
     workflowTemplate: DEFAULT_WORKFLOW_TEMPLATE, arbitrationRequired: true
   })

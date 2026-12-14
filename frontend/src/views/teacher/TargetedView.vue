@@ -11,10 +11,10 @@ const weakPoints = ref([])
 const questions = ref([])
 const classes = ref([])
 const pointOptions = ref([])
-const currentVersion = ref('')
+const guideVersions = ref([])
 const threshold = ref(60)
 const basis = ref('')
-const form = reactive({ name: '', description: '', deadline: '', classId: '', questionIds: [] })
+const form = reactive({ name: '', description: '', deadline: '', classId: '', guideVersion: '', questionIds: [] })
 const publishing = ref(false)
 
 const canPublish = computed(() => weakPoints.value.length > 0 && !publishing.value)
@@ -51,8 +51,8 @@ async function loadPointOptions() {
   } catch (e) { /* 拦截器已提示 */ }
 }
 async function loadGuides() {
-  const current = await guideApi.current().catch(() => null)
-  currentVersion.value = current?.version || ''
+  const g = await guideApi.list().catch(() => ({ versions: [] }))
+  guideVersions.value = g.versions || []
 }
 async function load() {
   loading.value = true
@@ -82,7 +82,7 @@ async function onPublish() {
   if (weakPoints.value.length === 0) { ElMessage.warning('本班暂无薄弱知识点，无需发布针对性练习'); return }
   if (form.questionIds.length === 0) { ElMessage.warning('请选择题目'); return }
   if (!form.deadline) { ElMessage.warning('请选择截止时间'); return }
-  if (!currentVersion.value) { ElMessage.warning('暂无可用指南版本，请先完成指南导入'); return }
+  if (!form.guideVersion) { ElMessage.warning('请选择指南版本'); return }
   publishing.value = true
   try {
     await teacherApi.saveExercise({
@@ -90,7 +90,7 @@ async function onPublish() {
       description: form.description,
       deadline: form.deadline,
       allowRedo: true,
-      guideVersion: currentVersion.value,
+      guideVersion: form.guideVersion,
       classId: form.classId,
       questionIds: form.questionIds,
       publish: true,
@@ -98,7 +98,7 @@ async function onPublish() {
       targeted: true,
       requestId: 'targeted-' + Date.now()
     })
-    ElMessage.success('针对性练习已发布（指南版本 ' + currentVersion.value + '）')
+    ElMessage.success('针对性练习已发布（指南版本 ' + form.guideVersion + '）')
   } catch (e) { /* 拦截器已提示 */ } finally { publishing.value = false }
 }
 onMounted(async () => {
@@ -124,7 +124,10 @@ onMounted(async () => {
           </el-select>
         </el-form-item>
         <el-form-item label="指南版本">
-          <span class="version">{{ currentVersion || '暂无可用版本' }}</span>
+          <el-select v-model="form.guideVersion" placeholder="请选择指南版本" style="width: 220px;">
+            <el-option v-for="g in guideVersions" :key="g.version"
+              :label="g.version + (g.scope ? `（${g.scope}）` : '')" :value="g.version" />
+          </el-select>
         </el-form-item>
       </el-form>
       <el-alert

@@ -50,7 +50,6 @@ const points = computed(() => lists.value.points)
 const documents = computed(() => lists.value.documents || [])
 const activeTab = ref('exercises')
 const guideVersions = ref([])
-const currentGuideVersion = ref('')
 
 const exerciseVisible = ref(false)
 const exerciseForm = reactive({
@@ -155,12 +154,8 @@ function buildStandard() {
 }
 
 async function loadGuides() {
-  const [g, current] = await Promise.all([
-    guideApi.list().catch(() => ({ versions: [] })),
-    guideApi.current().catch(() => null)
-  ])
+  const g = await guideApi.list().catch(() => ({ versions: [] }))
   guideVersions.value = g.versions || []
-  currentGuideVersion.value = current?.version || ''
   return guideVersions.value
 }
 
@@ -197,7 +192,7 @@ async function openExercise(row = null) {
     description: row?.description || '',
     deadline: row?.deadline ? String(row.deadline).replace('T', ' ').slice(0, 19) : '',
     allowRedo: row ? !!row.allowRedo : true,
-    guideVersion: row?.guideVersion || currentGuideVersion.value,
+    guideVersion: row?.guideVersion || '',
     classId,
     questionIds: (row?.questionIds || []).slice(),
     status: row?.status || ''
@@ -216,6 +211,7 @@ function onExerciseClassChange() {
 function validateExercise(requireCompletable) {
   if (!exerciseForm.name || !exerciseForm.name.trim()) { ElMessage.warning('请填写任务名称'); return false }
   if (!exerciseForm.classId) { ElMessage.warning('请选择发布班级'); return false }
+  if (!exerciseForm.guideVersion) { ElMessage.warning('请选择指南版本'); return false }
   if (requireCompletable) {
     if (!exerciseForm.deadline) { ElMessage.warning('请选择截止时间，截止时间不能为空'); return false }
     if (exerciseForm.questionIds.length === 0) { ElMessage.warning('请至少选择一道题目'); return false }
@@ -346,7 +342,7 @@ async function openQuestion(row = null) {
     type: row?.type || '单选',
     stem: row?.stem || '',
     documentId: row?.documentId || '',
-    guideVersion: row?.guideVersion || currentGuideVersion.value,
+    guideVersion: row?.guideVersion || '',
     difficulty: row?.difficulty || '中',
     pointIds,
     options: options.length ? options : ['', ''],
@@ -361,6 +357,7 @@ async function openQuestion(row = null) {
 
 async function onSaveQuestion() {
   if (!questionForm.stem || !questionForm.stem.trim()) { ElMessage.warning('请填写题干'); return }
+  if (!questionForm.guideVersion) { ElMessage.warning('请选择指南版本'); return }
   if (!OBJECTIVE_TYPES.includes(questionForm.type) && !questionForm.documentId) {
     ElMessage.warning('标注题必须关联一份裁判文书，学生才能看到原文和裁判理由')
     return
@@ -553,6 +550,12 @@ onMounted(load)
           <el-option v-for="c in classes" :key="c.classId" :label="c.name || c.classCode" :value="c.classId" />
         </el-select>
       </el-form-item>
+      <el-form-item label="指南版本" required>
+        <el-select v-model="exerciseForm.guideVersion" style="width: 100%;" placeholder="请选择指南版本">
+          <el-option v-for="g in guideVersions" :key="g.version"
+            :label="g.version + (g.scope ? `（${g.scope}）` : '')" :value="g.version" />
+        </el-select>
+      </el-form-item>
       <el-form-item label="截止时间" required>
         <el-date-picker v-model="exerciseForm.deadline" type="datetime" value-format="YYYY-MM-DD HH:mm:ss" placeholder="请选择截止时间" style="width: 100%;" />
       </el-form-item>
@@ -616,7 +619,7 @@ onMounted(load)
       <el-form-item label="指南版本">
         <el-select v-model="questionForm.guideVersion" style="width: 100%;" placeholder="与练习任务的指南版本保持一致">
           <el-option v-for="g in guideVersions" :key="g.version"
-            :label="g.version + (g.current || g.version === currentGuideVersion ? '（当前生效）' : '')"
+            :label="g.version + (g.scope ? `（${g.scope}）` : '')"
             :value="g.version" />
         </el-select>
       </el-form-item>

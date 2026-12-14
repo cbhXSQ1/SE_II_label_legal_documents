@@ -79,6 +79,23 @@ public class JdbcGuideRepository implements GuideRepository {
     }
 
     @Override
+    public int countReferences(String version) {
+        Integer count = jdbc.queryForObject("""
+                SELECT
+                    (SELECT COUNT(*) FROM annotation_task WHERE guide_version = ?) +
+                    (SELECT COUNT(*) FROM learning_material WHERE guide_version = ?) +
+                    (SELECT COUNT(*) FROM exercise WHERE guide_version = ?) +
+                    (SELECT COUNT(*) FROM teaching_question WHERE guide_version = ?)
+                """, Integer.class, version, version, version, version);
+        return count == null ? 0 : count;
+    }
+
+    @Override
+    public void deleteVersion(String version) {
+        jdbc.update("DELETE FROM guide_version WHERE version = ?", version);
+    }
+
+    @Override
     public void saveReference(String objectType, String objectId, String version) {
         jdbc.update("""
                 INSERT INTO guide_reference(object_type, object_id, version) VALUES (?, ?, ?)

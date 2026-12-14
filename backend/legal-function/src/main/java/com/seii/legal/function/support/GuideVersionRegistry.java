@@ -36,22 +36,12 @@ public class GuideVersionRegistry {
         this.guideRepository = guideRepository;
     }
 
-    /** 当前生效版本；没有可生效版本时为空。 */
-    public Optional<GuideVersion> current() {
-        List<GuideVersion> selectable = available();
-        Optional<GuideVersion> active = selectable.stream()
-                .filter(version -> isStatus(version, STATUS_ACTIVE))
-                .findFirst();
-        return active.isPresent() ? active : selectable.stream().findFirst();
-    }
-
-    /** 可用于新建任务/材料的版本（ACTIVE、兼容 AVAILABLE），按导入时间倒序。 */
+    /** 全部可选版本：指南目录没有全局默认版本，所有导入版本都可用于新对象选择。 */
     public List<GuideVersion> available() {
-        List<GuideVersion> versions = guideRepository.findAvailable();
-        return versions == null ? List.of() : sortByRecency(versions);
+        return all();
     }
 
-    /** 全部版本（含 ARCHIVED），按导入时间倒序，供版本管理展示。 */
+    /** 全部版本，按导入时间倒序，供版本管理展示。 */
     public List<GuideVersion> all() {
         List<GuideVersion> versions = guideRepository.findAll();
         return versions == null ? List.of() : sortByRecency(versions);
@@ -72,13 +62,6 @@ public class GuideVersionRegistry {
             return Optional.empty();
         }
         return guideRepository.findVersion(version.trim());
-    }
-
-    public boolean isCurrent(String version) {
-        if (version == null || version.isBlank()) {
-            return false;
-        }
-        return current().map(item -> item.version().equalsIgnoreCase(version.trim())).orElse(false);
     }
 
     public static boolean isSelectable(GuideVersion version) {

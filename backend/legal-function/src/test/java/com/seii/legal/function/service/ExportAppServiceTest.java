@@ -410,7 +410,8 @@ class ExportAppServiceTest {
         AppResult<ImportResult> result = service.importFile("cred", new ImportCommand("f1"));
 
         assertTrue(result.success());
-        assertEquals("v1.2", rule.lastCurrentGuide);
+        assertNull(rule.lastCurrentGuide);
+        assertFalse(result.data().preview().guideVersionMatch());
         AnnotationTask draft = tasks.lastSaved;
         assertNotNull(draft);
         assertEquals("期末练习（导入）", draft.name());
@@ -420,8 +421,8 @@ class ExportAppServiceTest {
         assertEquals("u-arb", draft.arbiterId());
         assertTrue(draft.description().contains("判决书"));
         assertTrue(draft.description().contains("张三"));
-        assertTrue(result.data().preview().warnings()
-                .contains("指南版本不一致：导出包为 v1.1，当前为 v1.2"));
+        assertTrue(result.data().preview().warnings().stream()
+                .anyMatch(warning -> warning.contains("尚未导入指南版本 v1.1")));
         assertTrue(result.data().preview().warnings().stream()
                 .anyMatch(warning -> warning.contains("未找到对应账号")));
     }

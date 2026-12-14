@@ -78,11 +78,6 @@ function guideParsedOf(db, version) {
   return cloneGuideContent(fallback || guide.parsed || {})
 }
 
-function currentGuideVersion(db) {
-  const versions = guideVersionsOf(db)
-  const active = versions.find((v) => String(v.status || 'ACTIVE').toUpperCase() === 'ACTIVE')
-  return (active && active.version) || (versions[0] && versions[0].version) || (db.guide && db.guide.version) || ''
-}
 
 // 标注记录按“账号:任务:文书”隔离；同时兼容旧种子里的“任务:文书”键
 function annotationKey(session, taskId, documentId) {
@@ -1053,7 +1048,7 @@ function taskGuide(ctx) {
   if (identity === 'TASK_MANAGER' && task.managerId !== accountId) {
     return fail('无权查看该任务')
   }
-  const version = task.guide || currentGuideVersion(ctx.db)
+  const version = task.guide || ''
   const guide = findGuideVersion(ctx.db, version)
   const record = (ctx.db.guideReadings || {})[accountId + ':' + version]
   return ok({
@@ -1075,7 +1070,7 @@ function confirmGuide(ctx) {
     return fail('只有本任务标注员可以标注')
   }
   if (taskOverdue(task)) return fail('已过截止时间，不能确认指南')
-  const version = task.guide || currentGuideVersion(ctx.db)
+  const version = task.guide || ''
   ctx.db.guideReadings = ctx.db.guideReadings || {}
   ctx.db.guideReadings[r.session.accountId + ':' + version] = {
     accountId: r.session.accountId,
@@ -1490,32 +1485,10 @@ function userList(ctx) {
   return ok({ users: paged.records, total: paged.total, page: paged.page, size: paged.size })
 }
 
-function guideCurrent(ctx) {
-  const versions = guideVersionsOf(ctx.db)
-  const version = currentGuideVersion(ctx.db)
-  const current = versions.find((item) => item.version === version) || null
-  if (!current) return ok(null)
-  return ok({
-    version: current.version,
-    name: '指南 ' + current.version,
-    importedAt: current.importedAt,
-    scope: current.scope,
-    status: current.status || 'ACTIVE',
-    current: true
-  })
-}
-
 function guideList(ctx) {
   const r = requireSession(ctx)
   if (r.fail) return fail(r.message)
-  const currentVersion = currentGuideVersion(ctx.db)
-  return ok({
-    versions: guideVersionsOf(ctx.db).map((version) => ({
-      ...version,
-      current: version.version === currentVersion
-    })),
-    currentVersion
-  })
+  return ok({ versions: guideVersionsOf(ctx.db) })
 }
 
 function uploadDocument(ctx) {
@@ -1554,7 +1527,7 @@ function createTask(ctx) {
   const id = 'T' + (ctx.db.tasks.length + 1)
   const wfStatus = draft ? 'DRAFT' : (wf.cuttingRequired ? 'PUBLISHED' : 'CUTTING_CONFIRMED')
   ctx.db.tasks.push({
-    id, name: name || '未命名任务', description: description || '', guide: guideVersion || currentGuideVersion(ctx.db),
+    id, name: name || '未命名任务', description: description || '', guide: guideVersion || '',
     documentId: documentList[0],
     documentIds: documentList,
     annotators: annotatorIds.map((x) => nameOf(ctx.db, x)),
@@ -1914,7 +1887,7 @@ async function exportCreate(ctx) {
   }
   const finalName = (fileName || (task.id + '_标注导出.zip')).replace(/(\.zip)+$/i, '') + '.zip'
   const exportedAt = now()
-  const guideVersion = task.guide || currentGuideVersion(ctx.db)
+  const guideVersion = task.guide || ''
   const annotators = (task.annotatorIds || []).map((id, index) => ({
     id,
     name: (task.annotators || [])[index] || nameOf(ctx.db, id)
@@ -2172,11 +2145,11 @@ async function exportImport(ctx) {
   )
   const documentCount = Math.max(Number(manifest.documentCount) || 0, documentIds.length)
 
-  const currentVersion = currentGuideVersion(ctx.db)
-  const guideVersionMatch = !!(guideVersion && currentVersion && guideVersion.toLowerCase() === currentVersion.toLowerCase())
+  const guideVersionAvailable = !!(guideVersion && findGuideVersion(ctx.db, guideVersion))
+  const guideVersionMatch = guideVersionAvailable
   if (!guideVersion) warnings.push('缺少指南版本')
-  else if (currentVersion && !guideVersionMatch) {
-    warnings.push('指南版本不一致：导出包为 ' + guideVersion + '，当前为 ' + currentVersion)
+  else if (!guideVersionAvailable) {
+    warnings.push('本系统尚未导入指南版本 ' + guideVersion + '，请先导入该版本再导入此任务')
   }
   if (!documentCount) warnings.push('缺少文书')
   if (!submissionCount) warnings.push('缺少提交记录')
@@ -2230,7 +2203,7 @@ async function exportImport(ctx) {
     id: newTaskId,
     name: taskName,
     description,
-    guide: guideVersion || currentVersion,
+    guide: guideVersion || '',
     documentId,
     documentIds: documentIds.slice(),
     annotators: annotatorNames.slice(),
@@ -2254,7 +2227,6 @@ async function exportImport(ctx) {
       taskName,
       taskId,
       guideVersion,
-      currentGuideVersion: currentVersion,
       guideVersionMatch,
       documentId,
       documentTitle,
@@ -2408,7 +2380,7 @@ function guideParse(ctx) {
   const body = ctx.body || {}
   const fileId = body.fileId || (ctx.params || {}).fileId || ''
   const stored = fileId ? (ctx.db.uploadedFiles || {})[fileId] : null
-  const version = body.version || currentGuideVersion(ctx.db)
+  const version = body.version || ''
   const parsed = guideParsedOf(ctx.db, version)
   const nonProps = Array.isArray(parsed.nonProps) ? parsed.nonProps : []
   const props = Array.isArray(parsed.props) ? parsed.props : []
@@ -2685,7 +2657,7 @@ function finalConfirmTask(ctx) {
       fv = { taskId: task.id, documentId: doc.documentId, versionType: 'FINAL' }
       list.push(fv)
     }
-    fv.guideVersion = task.guide || currentGuideVersion(ctx.db)
+    fv.guideVersion = task.guide || ''
     fv.confirmedBy = r.session.name
     fv.confirmedAt = confirmedAt
     fv.status = 'CONFIRMED'
@@ -2740,7 +2712,7 @@ function finalConfirm(ctx) {
     fv = { taskId, documentId, versionType: 'FINAL', status: 'CONFIRMED' }
     list.push(fv)
   }
-  fv.guideVersion = task.guide || currentGuideVersion(ctx.db)
+  fv.guideVersion = task.guide || ''
   fv.confirmedBy = r.session.name
   fv.confirmedAt = confirmedAt
   fv.status = 'CONFIRMED'
@@ -2873,20 +2845,27 @@ function adminUpdateRoles(ctx) {
   if (status) acc.status = status
   return ok(null)
 }
+function guideReferenceCount(db, version) {
+  const match = (value) => value === version
+  return (db.tasks || []).filter((row) => match(row.guide || row.guideVersion)).length
+    + (db.materials || []).filter((row) => match(row.guideVersion)).length
+    + (db.exercises || []).filter((row) => match(row.guideVersion)).length
+    + (db.questions || []).filter((row) => match(row.guideVersion)).length
+}
 function adminGuide(ctx) {
   const r = requireSession(ctx)
   if (r.fail) return fail(r.message)
-  const currentVersion = currentGuideVersion(ctx.db)
-  const versions = guideVersionsOf(ctx.db).map((version) => ({
-    ...version,
-    current: version.version === currentVersion
-  }))
-  return ok({
-    versions,
-    list: versions,
-    latest: currentVersion || (versions[0] ? versions[0].version : null),
-    currentVersion
+  const versions = guideVersionsOf(ctx.db).map((version) => {
+    const parsed = guideParsedOf(ctx.db, version.version)
+    return {
+      ...version,
+      nonPropCount: (parsed.nonProps || []).length,
+      propCount: (parsed.props || []).length,
+      relationCount: (parsed.relations || []).length,
+      referenceCount: guideReferenceCount(ctx.db, version.version)
+    }
   })
+  return ok({ versions, list: versions })
 }
 function adminGuideDetail(ctx, path) {
   const r = requireSession(ctx)
@@ -2898,9 +2877,24 @@ function adminGuideDetail(ctx, path) {
     ...found,
     fileId: found.fileId || null,
     fileName: found.fileName || null,
-    current: version === currentGuideVersion(ctx.db),
     ...guideParsedOf(ctx.db, version)
   })
+}
+function adminDeleteGuide(ctx, path) {
+  const r = requireSession(ctx)
+  if (r.fail) return fail(r.message)
+  const version = (path || {}).version || (ctx.params || {}).version
+  const found = findGuideVersion(ctx.db, version)
+  if (!found) return fail('指南版本不存在')
+  const references = guideReferenceCount(ctx.db, version)
+  if (references > 0) return fail('该指南版本已被 ' + references + ' 个任务/材料/练习/题目引用，不能删除')
+  ctx.db.guide.versions = (ctx.db.guide.versions || []).filter((item) => item.version !== version)
+  if (ctx.db.guide.parsedByVersion) delete ctx.db.guide.parsedByVersion[version]
+  if (ctx.db.guide.version === version) {
+    const next = ctx.db.guide.versions[0]
+    ctx.db.guide.version = next ? next.version : ''
+  }
+  return ok(null, ['查看指南版本列表'])
 }
 function guideContentErrors(content) {
   const errors = []
@@ -4480,7 +4474,6 @@ const routes = [
   ['get', '/auth/application', applicationStatusLookup],
   ['get', '/user/list', userList],
   ['get', '/guide/list', guideList],
-  ['get', '/guide/current', guideCurrent],
   ['get', '/task/my', myTasks],
   ['get', '/task/:id/progress', taskProgress],
   ['get', '/task/:id', taskDetail],
@@ -4532,6 +4525,7 @@ const routes = [
   ['get', '/admin/accounts', adminAccounts],
   ['post', '/admin/accounts/roles', adminUpdateRoles],
   ['get', '/admin/guide/:version', adminGuideDetail],
+  ['delete', '/admin/guide/:version', adminDeleteGuide],
   ['get', '/admin/guide', adminGuide],
   ['post', '/admin/guide/import', adminImportGuide],
   ['get', '/admin/overview', adminOverview],

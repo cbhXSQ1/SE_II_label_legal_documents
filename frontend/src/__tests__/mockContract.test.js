@@ -529,22 +529,18 @@ describe('K5 教学读模型状态、分数与学习统计', () => {
 })
 
 describe('K4 指南解析与保存校验', () => {
-  it('当前指南返回 current 标记，版本列表标记当前生效版本', () => {
-    const current = call('get', '/guide/current', { session: null })
-    expect(current.success).toBe(true)
-    expect(current.data.current).toBe(true)
-    expect(current.data.version).toBe('v1.2')
-    expect(current.data.name).toContain('v1.2')
-
+  it('指南列表只返回版本目录，不返回当前版本标记', () => {
     const list = call('get', '/guide/list', { session: SESSIONS.annotator })
     expect(list.success).toBe(true)
-    expect(list.data.currentVersion).toBe('v1.2')
-    expect(list.data.versions.find((item) => item.version === 'v1.2').current).toBe(true)
+    expect(list.data.currentVersion).toBeUndefined()
+    expect(list.data.versions.find((item) => item.version === 'v1.2').current).toBeUndefined()
 
     const adminList = call('get', '/admin/guide', { session: SESSIONS.admin })
     expect(adminList.success).toBe(true)
-    expect(adminList.data.currentVersion).toBe('v1.2')
-    expect(adminList.data.versions.find((item) => item.version === 'v1.2').current).toBe(true)
+    expect(adminList.data.currentVersion).toBeUndefined()
+    const version = adminList.data.versions.find((item) => item.version === 'v1.2')
+    expect(version.current).toBeUndefined()
+    expect(version.referenceCount).toBeGreaterThanOrEqual(0)
   })
 
   it('解析返回 parsedCount/errors/warnings/canSave；零标签时禁止保存', () => {

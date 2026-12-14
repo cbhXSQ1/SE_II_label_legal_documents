@@ -26,6 +26,16 @@ public interface GuideRepository {
         throw new UnsupportedOperationException("指南状态批量更新未实现");
     }
 
+    /** 某指南版本被任务、材料、练习、题目引用的总次数；>0 时禁止删除。 */
+    default int countReferences(String version) {
+        throw new UnsupportedOperationException("指南引用统计未实现");
+    }
+
+    /** 删除未被任何业务对象引用的指南版本。 */
+    default void deleteVersion(String version) {
+        throw new UnsupportedOperationException("指南版本删除未实现");
+    }
+
     void saveReference(String objectType, String objectId, String version);
 
     Optional<String> findReference(String objectType, String objectId);

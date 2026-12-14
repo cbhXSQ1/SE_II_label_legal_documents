@@ -395,7 +395,7 @@ public class AdminAppService {
                     request.scope().trim(),
                     TimeFormats.now(),
                     ctx.user().accountId(),
-                    GuideVersionRegistry.STATUS_ACTIVE,
+                    GuideVersionRegistry.STATUS_AVAILABLE,
                     nonProps,
                     props,
                     relations,
@@ -403,9 +403,6 @@ public class AdminAppService {
                     request.fileId()
             );
             guideRule.ensureReadOnly(version);
-            // 新导入版本默认成为当前版本：先把旧 ACTIVE 降为 AVAILABLE，保持“单当前版本”不变量。
-            guideRepository.updateStatuses(GuideVersionRegistry.STATUS_ACTIVE,
-                    GuideVersionRegistry.STATUS_AVAILABLE);
             String savedVersion = guideRepository.saveVersion(version);
             return AppResult.ok(new AdminDtos.ImportGuideResponse(savedVersion, parseWarnings),
                     List.of("查看指南版本列表"));
@@ -493,73 +490,35 @@ public class AdminAppService {
     public AppResult<AdminDtos.GuideListResponse> listGuides(String credential) {
         return authTemplate.execute(credential, ADMIN_ONLY, null, null, "仅管理员可查看指南版本管理", ctx -> {
             List<GuideVersion> list = guideVersionRegistry.all();
-            String currentVersion = guideVersionRegistry.current()
-                    .map(GuideVersion::version)
-                    .orElse(null);
             List<AdminDtos.GuideVersionItem> items = list.stream()
                     .map(g -> new AdminDtos.GuideVersionItem(
                             g.version(),
                             TimeFormats.format(g.importedAt()),
                             resolveUserName(g.operatorId()),
                             g.scope(),
-                            g.status(),
-                            g.version().equals(currentVersion),
                             g.nonPropositionTypes() == null ? 0 : g.nonPropositionTypes().size(),
                             g.propositionTypes() == null ? 0 : g.propositionTypes().size(),
-                            g.relationTypes() == null ? 0 : g.relationTypes().size()
+                            g.relationTypes() == null ? 0 : g.relationTypes().size(),
+                            guideRepository.countReferences(g.version())
                     ))
                     .toList();
-            return AppResult.ok(new AdminDtos.GuideListResponse(items, currentVersion, currentVersion));
+            return AppResult.ok(new AdminDtos.GuideListResponse(items));
         });
     }
 
     @Transactional
-    public AppResult<Void> setCurrentGuide(String credential, String version) {
-        return authTemplate.execute(credential, ADMIN_ONLY, null, null, "只有管理员可以切换当前指南版本", ctx -> {
+    public AppResult<Void> deleteGuide(String credential, String version) {
+        return authTemplate.execute(credential, ADMIN_ONLY, null, null, "只有管理员可以删除指南版本", ctx -> {
             GuideVersion target = guideVersionRegistry.find(version).orElse(null);
             if (target == null) {
                 return AppResult.fail("指南版本不存在");
             }
-            if (guideVersionRegistry.isCurrent(target.version())) {
-                return AppResult.ok(null, java.util.List.of("查看指南版本列表"));
+            int references = guideRepository.countReferences(target.version());
+            if (references > 0) {
+                return AppResult.fail("该指南版本已被 " + references
+                        + " 个任务/材料/练习/题目引用，不能删除");
             }
-            // 当前版本 = 最新一个 ACTIVE；先把旧 ACTIVE 降为 AVAILABLE，再提升目标版本。
-            guideRepository.updateStatuses(GuideVersionRegistry.STATUS_ACTIVE,
-                    GuideVersionRegistry.STATUS_AVAILABLE);
-            guideRepository.updateStatus(target.version(), GuideVersionRegistry.STATUS_ACTIVE);
-            return AppResult.ok(null, java.util.List.of("查看指南版本列表"));
-        });
-    }
-
-    @Transactional
-    public AppResult<Void> archiveGuide(String credential, String version) {
-        return authTemplate.execute(credential, ADMIN_ONLY, null, null, "只有管理员可以归档指南版本", ctx -> {
-            GuideVersion target = guideVersionRegistry.find(version).orElse(null);
-            if (target == null) {
-                return AppResult.fail("指南版本不存在");
-            }
-            if (guideVersionRegistry.isCurrent(target.version())) {
-                return AppResult.fail("当前生效版本不能直接归档，请先切换当前版本");
-            }
-            if (GuideVersionRegistry.isArchived(target)) {
-                return AppResult.ok(null, java.util.List.of("查看指南版本列表"));
-            }
-            guideRepository.updateStatus(target.version(), GuideVersionRegistry.STATUS_ARCHIVED);
-            return AppResult.ok(null, java.util.List.of("查看指南版本列表"));
-        });
-    }
-
-    @Transactional
-    public AppResult<Void> restoreGuide(String credential, String version) {
-        return authTemplate.execute(credential, ADMIN_ONLY, null, null, "只有管理员可以恢复指南版本", ctx -> {
-            GuideVersion target = guideVersionRegistry.find(version).orElse(null);
-            if (target == null) {
-                return AppResult.fail("指南版本不存在");
-            }
-            if (!GuideVersionRegistry.isArchived(target)) {
-                return AppResult.fail("只有已归档版本可以恢复");
-            }
-            guideRepository.updateStatus(target.version(), GuideVersionRegistry.STATUS_AVAILABLE);
+            guideRepository.deleteVersion(target.version());
             return AppResult.ok(null, java.util.List.of("查看指南版本列表"));
         });
     }

@@ -16,7 +16,6 @@ import com.seii.legal.data.entity.Role;
 import com.seii.legal.data.repository.AccountRepository;
 import com.seii.legal.data.repository.GuideRepository;
 import com.seii.legal.data.repository.SessionRepository;
-import com.seii.legal.function.dto.publicquery.GuideCurrentView;
 import com.seii.legal.function.dto.publicquery.GuideListResult;
 import com.seii.legal.function.dto.publicquery.UserListResult;
 import com.seii.legal.function.support.GuideVersionRegistry;
@@ -115,7 +114,7 @@ class PublicQueryAppServiceTest {
 
     @Test
     void listGuidesMapsAvailableVersions() {
-        guides.available.add(new GuideVersion("v1.2", "全部", LocalDateTime.of(2026, 11, 27, 10, 30),
+        guides.all.add(new GuideVersion("v1.2", "全部", LocalDateTime.of(2026, 11, 27, 10, 30),
                 "admin", "AVAILABLE", List.of(), List.of(), List.of(), GuideCatalog.diagramRules(), "f1"));
 
         AppResult<GuideListResult> result = service.listGuides("cred-1");
@@ -126,34 +125,6 @@ class PublicQueryAppServiceTest {
         assertEquals("admin", result.data().versions().get(0).operator());
         assertEquals("全部", result.data().versions().get(0).scope());
         assertEquals(LocalDateTime.of(2026, 11, 27, 10, 30), result.data().versions().get(0).importedAt());
-        assertEquals("v1.2", result.data().currentVersion());
-        assertTrue(result.data().versions().get(0).current());
-    }
-
-    @Test
-    void currentGuideReturnsLatestActiveVersionWithoutLogin() {
-        guides.all.add(guide("v1.2", "ACTIVE", LocalDateTime.of(2026, 11, 20, 9, 0), "全部任务"));
-        guides.all.add(guide("v1.3", "ACTIVE", LocalDateTime.of(2026, 12, 1, 9, 0), "标注任务"));
-        guides.available.addAll(guides.all);
-
-        AppResult<GuideCurrentView> result = service.currentGuide();
-
-        assertTrue(result.success());
-        assertEquals("v1.3", result.data().version());
-        assertEquals("指南 v1.3", result.data().name());
-        assertEquals("标注任务", result.data().scope());
-        assertEquals(LocalDateTime.of(2026, 12, 1, 9, 0), result.data().importedAt());
-        assertTrue(result.data().current());
-    }
-
-    @Test
-    void currentGuideReturnsNullWhenOnlyArchivedVersionsExist() {
-        guides.all.add(guide("v1.1", "ARCHIVED", LocalDateTime.of(2026, 10, 1, 9, 0), "历史"));
-
-        AppResult<GuideCurrentView> result = service.currentGuide();
-
-        assertTrue(result.success());
-        assertNull(result.data());
     }
 
     private static GuideVersion guide(String version, String status, LocalDateTime importedAt, String scope) {

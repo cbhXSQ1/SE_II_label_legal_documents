@@ -11,7 +11,7 @@ import { IDENTITIES, SYSTEMS } from '@/utils/dict'
 const { loading, data, error: loadError, warning: refreshWarning, run } = useLoadState({
   applications: { records: [], total: 0 },
   accountTotal: 0,
-  guide: { versions: [], currentVersion: '' }
+  guide: { versions: [] }
 })
 
 const applications = computed(() => data.value.applications.records || [])
@@ -21,8 +21,7 @@ const guide = computed(() => data.value.guide || {})
 const stats = computed(() => [
   { key: 'apply', label: '待审批申请', value: pendingTotal.value, hint: '批准后自动创建账号', tone: 'warning', to: '/admin/apply' },
   { key: 'accounts', label: '账号总数', value: data.value.accountTotal, hint: '含各系统身份', tone: 'primary', to: '/admin/accounts' },
-  { key: 'guide', label: '指南版本', value: (guide.value.versions || []).length, hint: guide.value.currentVersion ? '当前 ' + guide.value.currentVersion : '尚未导入', tone: 'success', to: '/admin/guide' },
-  { key: 'current', label: '当前指南', value: guide.value.currentVersion || '—', hint: '标注端使用的版本', tone: 'default', to: '/admin/guide' }
+  { key: 'guide', label: '指南版本', value: (guide.value.versions || []).length, hint: '导入后由任务/材料/练习选择版本', tone: 'success', to: '/admin/guide' }
 ])
 
 const todos = computed(() => {
@@ -35,11 +34,11 @@ const todos = computed(() => {
     to: '/admin/apply',
     tone: 'primary'
   }))
-  if (!guide.value.currentVersion) {
+  if (!(guide.value.versions || []).length) {
     list.unshift({
       key: 'guide-missing',
-      title: '还没有生效的标注指南',
-      meta: '上传并解析指南 docx，导入后标注端才会使用',
+      title: '还没有导入标注指南',
+      meta: '上传并解析指南 docx，导入后创建任务/材料时选择版本',
       tag: { text: '指南', type: 'info' },
       actionLabel: '去导入',
       to: '/admin/guide'
@@ -67,8 +66,7 @@ function load() {
       },
       accountTotal: Number(accountsResult.value?.total || 0),
       guide: {
-        versions: guideResult.value?.versions || [],
-        currentVersion: guideResult.value?.currentVersion || guideResult.value?.latest || ''
+        versions: guideResult.value?.versions || []
       }
     }
   })
@@ -111,7 +109,7 @@ onMounted(load)
               key: item.version || item,
               title: typeof item === 'string' ? item : (item.version || '未命名版本'),
               meta: typeof item === 'string' ? '' : [item.scope, item.importedAt || item.createdAt].filter(Boolean).join(' · '),
-              tag: { text: (typeof item === 'string' ? item : item.version) === guide.currentVersion ? '当前生效' : '历史版本', type: (typeof item === 'string' ? item : item.version) === guide.currentVersion ? 'success' : 'info' },
+              tag: { text: '版本', type: 'info' },
               actionLabel: '查看',
               to: '/admin/guide',
               plain: true

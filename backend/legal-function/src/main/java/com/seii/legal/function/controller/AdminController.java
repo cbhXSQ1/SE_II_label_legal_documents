@@ -6,6 +6,7 @@ import com.seii.legal.common.result.AppResult;
 import com.seii.legal.function.dto.AdminDtos;
 import com.seii.legal.function.dto.teachingadmin.ProvisionedAccountResult;
 import com.seii.legal.function.service.AdminAppService;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -88,25 +89,11 @@ public class AdminController {
         return adminAppService.guideDetail(credential, version);
     }
 
-    @PostMapping("/guide/{version}/current")
-    public AppResult<Void> setCurrentGuide(
+    @DeleteMapping("/guide/{version}")
+    public AppResult<Void> deleteGuide(
             @RequestHeader("Authorization") String credential,
             @PathVariable String version) {
-        return adminAppService.setCurrentGuide(credential, version);
-    }
-
-    @PostMapping("/guide/{version}/archive")
-    public AppResult<Void> archiveGuide(
-            @RequestHeader("Authorization") String credential,
-            @PathVariable String version) {
-        return adminAppService.archiveGuide(credential, version);
-    }
-
-    @PostMapping("/guide/{version}/restore")
-    public AppResult<Void> restoreGuide(
-            @RequestHeader("Authorization") String credential,
-            @PathVariable String version) {
-        return adminAppService.restoreGuide(credential, version);
+        return adminAppService.deleteGuide(credential, version);
     }
 
     @GetMapping("/overview")
