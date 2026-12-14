@@ -281,5 +281,6 @@
 | PROFILE-01 | 个人资料 | 除重置学生密码外没有改密入口 | 新增 `/app/profile` GET/PUT 与 `/app/profile/password`；头像下拉进入个人资料页，可看账号/角色/当前身份，改显示名/单位 | 真实接口：资料读取正常 |
 | PROFILE-02 | 修改密码 | 改密后旧会话仍可用 | 原密码校验 + 新密码 8-64 位且含字母数字；改密成功撤销该账号全部 `login_session`；前端弹“请重新登录”并跳登录页 | 真实接口：改密后旧会话失效、旧密码登录失败、新密码登录成功；测试后已还原演示账号 |
 | PERF-01 | N+1 | 材料列表每行 `find(fileId)` 拉完整 LONGBLOB；裁定循环逐条查账号 | `StoredFileMeta` + `findMetaByIds` 一次取文件名/格式；`AccountRepository.findByIds` 批量取账号；材料列表和裁定投票改为 Map 查名 | 编译 + 单测；列表不再按行读文件正文 |
+| STATS-01 | 知识点统计 | `PointStatView.practiceCount` 把一次作答的多道题算多次 | `PointScoreRow` 增加 `answerId`，知识点练习次数按 distinct 作答计数 | 单测 + 真实接口班级学习/学生学习 |
 
 第三轮验证：后端 `478` 项、前端 `64` 项、生产构建通过；`legal_test` 升至 v022；全新库 21 个迁移、50 张表；真实接口复核题目删除语义、个人资料、改密会话撤销。

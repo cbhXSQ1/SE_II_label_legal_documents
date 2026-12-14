@@ -421,7 +421,7 @@ class StudentAppServiceTest {
         teaching.learningStat = new LearningStat(1, 88, 88, "已提交");
         teaching.pointPool = List.of(new KnowledgePoint("kp1", "支持关系", "说明", null,
                 "关系", "t1", now, "中"));
-        teaching.pointScoreRows = List.of(new PointScoreRow("kp1", "u1", 88, "已提交", now));
+        teaching.pointScoreRows = List.of(new PointScoreRow("kp1", "u1", "a1", 88, "已提交", now));
 
         AppResult<LearningView> result = service.learning("cred", "kp1", "e1", null, null);
 

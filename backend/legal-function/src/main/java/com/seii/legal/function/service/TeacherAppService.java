@@ -933,7 +933,7 @@ public class TeacherAppService {
             }
             double best = pointRows.stream().mapToDouble(PointScoreRow::score).max().orElse(0);
             List<String> weakIds = teachingRule.weakPoints(new TeachingRule.KnowledgeStat(
-                    List.of(pointFilter), List.of(pointRows.size()),
+                    List.of(pointFilter), List.of(distinctAnswers(pointRows)),
                     List.of(best), List.of(pointRows.get(pointRows.size() - 1).score())), threshold);
             return toWeakResolution(weakIds, pointNames, Map.of(pointFilter, best));
         }
@@ -954,7 +954,7 @@ public class TeacherAppService {
             }
             double best = rows.stream().mapToDouble(PointScoreRow::score).max().orElse(0);
             attempted.add(id);
-            counts.add(rows.size());
+            counts.add(distinctAnswers(rows));
             bestScores.add(best);
             latestScores.add(rows.get(rows.size() - 1).score());
             bestByPoint.put(id, best);
@@ -965,6 +965,14 @@ public class TeacherAppService {
         List<String> weakIds = teachingRule.weakPoints(new TeachingRule.KnowledgeStat(
                 attempted, counts, bestScores, latestScores), threshold);
         return toWeakResolution(weakIds, pointNames, bestByPoint);
+    }
+
+    private static int distinctAnswers(List<PointScoreRow> rows) {
+        return (int) rows.stream()
+                .map(PointScoreRow::answerId)
+                .filter(id -> id != null && !id.isBlank())
+                .distinct()
+                .count();
     }
 
     private WeakPointResolution toWeakResolution(

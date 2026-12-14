@@ -88,8 +88,9 @@ public class JdbcTeachingRepository implements TeachingRepository {
             rs.getObject("completed_at", LocalDateTime.class), rs.getLong("duration_seconds"));
 
     private static final RowMapper<PointScoreRow> POINT_SCORE_ROW = (rs, index) -> new PointScoreRow(
-            rs.getString("point_id"), rs.getString("student_id"), rs.getDouble("score"),
-            rs.getString("status"), rs.getObject("submitted_at", LocalDateTime.class));
+            rs.getString("point_id"), rs.getString("student_id"), rs.getString("answer_id"),
+            rs.getDouble("score"), rs.getString("status"),
+            rs.getObject("submitted_at", LocalDateTime.class));
 
     private static final RowMapper<TeacherFeedback> TEACHER_FEEDBACK = (rs, index) -> new TeacherFeedback(
             rs.getString("answer_id"), rs.getString("teacher_id"), rs.getString("content"),
@@ -640,7 +641,7 @@ public class JdbcTeachingRepository implements TeachingRepository {
     public List<PointScoreRow> findPointScoreRows(String studentId, String classId, String exerciseId,
             LocalDateTime from, LocalDateTime to) {
         return jdbc.query("""
-                SELECT p.point_id, a.student_id, i.score, a.status, a.submitted_at
+                SELECT p.point_id, a.student_id, a.answer_id, i.score, a.status, a.submitted_at
                 FROM exercise_answer_item i
                 JOIN exercise_answer a ON a.answer_id=i.answer_id
                 JOIN exercise e ON e.exercise_id=a.exercise_id
@@ -740,7 +741,7 @@ public class JdbcTeachingRepository implements TeachingRepository {
                                         AND q2.version=eq.question_version
                                        WHERE eq.exercise_id=e.exercise_id
                                          AND JSON_CONTAINS(q2.point_ids, JSON_QUOTE(?))
-                                         AND (q2.question_id=a.question_id OR a.question_id IS NULL)))))
+                                         AND (q2.question_id=a.question_id OR a.question_id IS NULL))))
                 ORDER BY a.submitted_at DESC, a.answer_id LIMIT 1
                 """, (rs, index) -> new LearningStat(rs.getInt("attempts"), rs.getDouble("best"),
                 rs.getDouble("score"), rs.getString("status")), studentId, studentId, classId, classId,

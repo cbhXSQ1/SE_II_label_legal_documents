@@ -586,10 +586,15 @@ public class StudentAppService {
                 List<PointScoreRow> rows = entry.getValue();
                 double best = rows.stream().mapToDouble(PointScoreRow::score).max().orElse(0);
                 PointScoreRow latest = rows.get(rows.size() - 1);
+                int practiceCount = (int) rows.stream()
+                        .map(PointScoreRow::answerId)
+                        .filter(id -> id != null && !id.isBlank())
+                        .distinct()
+                        .count();
                 points.add(new PointStatView(
                         entry.getKey(),
                         pointNames.getOrDefault(entry.getKey(), entry.getKey()),
-                        rows.size(),
+                        practiceCount,
                         TeachingStatus.round1(best),
                         TeachingStatus.round1(latest.score()),
                         TeachingStatus.answer(latest.status()).label()));
