@@ -16,6 +16,16 @@ public interface GuideRepository {
 
     String saveVersion(GuideVersion version);
 
+    /** 更新单个版本的状态（ACTIVE / AVAILABLE / ARCHIVED）。 */
+    default void updateStatus(String version, String status) {
+        throw new UnsupportedOperationException("指南状态更新未实现");
+    }
+
+    /** 把某一状态的所有版本批量改为另一状态，用于切换当前生效版本。 */
+    default void updateStatuses(String fromStatus, String toStatus) {
+        throw new UnsupportedOperationException("指南状态批量更新未实现");
+    }
+
     void saveReference(String objectType, String objectId, String version);
 
     Optional<String> findReference(String objectType, String objectId);

@@ -69,6 +69,16 @@ public class JdbcGuideRepository implements GuideRepository {
     }
 
     @Override
+    public void updateStatus(String version, String status) {
+        jdbc.update("UPDATE guide_version SET status = ? WHERE version = ?", status, version);
+    }
+
+    @Override
+    public void updateStatuses(String fromStatus, String toStatus) {
+        jdbc.update("UPDATE guide_version SET status = ? WHERE status = ?", toStatus, fromStatus);
+    }
+
+    @Override
     public void saveReference(String objectType, String objectId, String version) {
         jdbc.update("""
                 INSERT INTO guide_reference(object_type, object_id, version) VALUES (?, ?, ?)

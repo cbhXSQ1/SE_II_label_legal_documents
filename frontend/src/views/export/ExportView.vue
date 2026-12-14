@@ -273,11 +273,27 @@ onMounted(load)
       <el-button link type="primary" @click="load">重试</el-button>
     </el-alert>
     <el-table v-if="!loadError" :data="pagedTasks" empty-text="没有可导出的任务（需先确认最终版本）">
-      <el-table-column prop="name" label="任务名称" min-width="220" />
-      <el-table-column prop="guideVersion" label="指南版本" width="100" />
-      <el-table-column prop="confirmedAt" label="确认时间" width="170" />
-      <el-table-column prop="annotatorCount" label="标注员人数" width="100" />
-      <el-table-column label="操作" width="120">
+      <el-table-column label="任务 / 指南" min-width="200">
+        <template #default="{ row }">
+          <div class="primary">{{ row.name }}</div>
+          <div class="sub">指南 {{ row.guideVersion || '—' }} · 标注员 {{ row.annotatorCount }} 人</div>
+        </template>
+      </el-table-column>
+      <el-table-column prop="confirmedAt" label="确认时间" width="150" />
+      <el-table-column label="文书 / 数据量" min-width="240">
+        <template #default="{ row }">
+          <div class="primary">{{ row.documentCount || 0 }} 份文书</div>
+          <div class="sub" :title="row.documentTitles || ''">{{ row.documentTitles || '—' }}</div>
+          <div class="sub">切分 {{ row.cutCount || 0 }} · 要素 {{ row.elementCount || 0 }} · 关系 {{ row.relationCount || 0 }} · 提交 {{ row.submissionCount || 0 }}</div>
+        </template>
+      </el-table-column>
+      <el-table-column label="导出状态" width="150">
+        <template #default="{ row }">
+          <el-tag :type="row.exported ? 'success' : 'info'" size="small">{{ row.exported ? '已导出' : '未导出' }}</el-tag>
+          <div v-if="row.lastExportedAt" class="sub">最近 {{ row.lastExportedAt }}</div>
+        </template>
+      </el-table-column>
+      <el-table-column label="操作" width="100" fixed="right">
         <template #default="{ row }">
           <el-button type="primary" size="small" @click="openExport(row)">导出</el-button>
         </template>
@@ -428,6 +444,8 @@ onMounted(load)
 <style scoped>
 .head { display: flex; justify-content: space-between; align-items: center; }
 .title { font-weight: 600; }
+.primary { font-weight: 600; }
+.sub { color: var(--faint); font-size: 12px; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .toolbar { display: flex; gap: 8px; margin-bottom: 12px; }
 .pager { display: flex; justify-content: flex-end; margin-top: 12px; }
 .mb { margin-bottom: 16px; }

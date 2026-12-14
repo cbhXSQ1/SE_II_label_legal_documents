@@ -26,7 +26,7 @@ const loadError = ref('')
 const classes = ref([])
 const exerciseOptions = ref([])
 const students = ref([])
-const filters = reactive({ classId: '', exerciseId: '', studentId: '' })
+const filters = reactive({ classId: '', exerciseId: '', studentId: '', status: '' })
 let loadSeq = 0
 
 const SECTION_LABELS = { cut: '切分', element: '要素', relation: '关系', diagram: '图示' }
@@ -60,6 +60,7 @@ async function load() {
     if (filters.classId) params.classId = filters.classId
     if (filters.exerciseId) params.exerciseId = filters.exerciseId
     if (filters.studentId.trim()) params.studentId = filters.studentId.trim()
+    if (filters.status) params.status = filters.status
     const result = await teacherApi.answers(params)
     if (seq !== loadSeq) return
     loadError.value = ''
@@ -109,6 +110,7 @@ function resetFilters() {
   filters.classId = ''
   filters.exerciseId = ''
   filters.studentId = ''
+  filters.status = ''
   students.value = []
   applyFilters()
 }
@@ -229,6 +231,19 @@ onMounted(() => {
           />
         </el-select>
       </el-form-item>
+      <el-form-item label="批改状态">
+        <el-select
+          v-model="filters.status"
+          clearable
+          placeholder="全部状态"
+          style="width: 150px;"
+          @change="applyFilters"
+        >
+          <el-option label="待批改" value="SUBMITTED" />
+          <el-option label="待复核" value="PENDING_REVIEW" />
+          <el-option label="已批改" value="GRADED" />
+        </el-select>
+      </el-form-item>
       <el-form-item label="学生">
         <el-select
           v-model="filters.studentId"
@@ -248,7 +263,12 @@ onMounted(() => {
       </el-form-item>
     </el-form>
     <el-table v-if="!loadError" :data="list" empty-text="暂无作答记录">
-      <el-table-column prop="student" label="学生" width="100" />
+      <el-table-column label="学生 / 班级" width="150">
+        <template #default="{ row }">
+          <div>{{ row.student }}</div>
+          <div class="sub">{{ row.className || row.classId || '—' }}</div>
+        </template>
+      </el-table-column>
       <el-table-column prop="task" label="任务" min-width="180" />
       <el-table-column label="提交时间" width="170">
         <template #default="{ row }">{{ formatTime(row.submittedAt) }}</template>
@@ -384,6 +404,7 @@ onMounted(() => {
 .diff-label { color: var(--faint); margin-right: 4px; }
 .diff-note { margin-top: 3px; color: var(--muted); }
 .muted { color: var(--faint); }
+.sub { color: var(--faint); font-size: 12px; margin-top: 2px; }
 @media (max-width: 600px) {
   .pager { justify-content: center; }
 }

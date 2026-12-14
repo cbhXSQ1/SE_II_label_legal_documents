@@ -213,8 +213,9 @@ public class TeacherController {
             @RequestParam(value = "classId", required = false) String classId,
             @RequestParam(value = "exerciseId", required = false) String exerciseId,
             @RequestParam(value = "studentId", required = false) String studentId,
+            @RequestParam(value = "status", required = false) String status,
             @RequestParam(value = "page", required = false) Integer page,
             @RequestParam(value = "size", required = false) Integer size) {
-        return teacherAppService.answers(credential, classId, exerciseId, studentId, page, size);
+        return teacherAppService.answers(credential, classId, exerciseId, studentId, status, page, size);
     }
 }

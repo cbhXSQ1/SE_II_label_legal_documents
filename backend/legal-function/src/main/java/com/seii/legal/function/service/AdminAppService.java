@@ -403,6 +403,9 @@ public class AdminAppService {
                     request.fileId()
             );
             guideRule.ensureReadOnly(version);
+            // 新导入版本默认成为当前版本：先把旧 ACTIVE 降为 AVAILABLE，保持“单当前版本”不变量。
+            guideRepository.updateStatuses(GuideVersionRegistry.STATUS_ACTIVE,
+                    GuideVersionRegistry.STATUS_AVAILABLE);
             String savedVersion = guideRepository.saveVersion(version);
             return AppResult.ok(new AdminDtos.ImportGuideResponse(savedVersion, parseWarnings),
                     List.of("查看指南版本列表"));
@@ -507,6 +510,57 @@ public class AdminAppService {
                     ))
                     .toList();
             return AppResult.ok(new AdminDtos.GuideListResponse(items, currentVersion, currentVersion));
+        });
+    }
+
+    @Transactional
+    public AppResult<Void> setCurrentGuide(String credential, String version) {
+        return authTemplate.execute(credential, ADMIN_ONLY, null, null, "只有管理员可以切换当前指南版本", ctx -> {
+            GuideVersion target = guideVersionRegistry.find(version).orElse(null);
+            if (target == null) {
+                return AppResult.fail("指南版本不存在");
+            }
+            if (guideVersionRegistry.isCurrent(target.version())) {
+                return AppResult.ok(null, java.util.List.of("查看指南版本列表"));
+            }
+            // 当前版本 = 最新一个 ACTIVE；先把旧 ACTIVE 降为 AVAILABLE，再提升目标版本。
+            guideRepository.updateStatuses(GuideVersionRegistry.STATUS_ACTIVE,
+                    GuideVersionRegistry.STATUS_AVAILABLE);
+            guideRepository.updateStatus(target.version(), GuideVersionRegistry.STATUS_ACTIVE);
+            return AppResult.ok(null, java.util.List.of("查看指南版本列表"));
+        });
+    }
+
+    @Transactional
+    public AppResult<Void> archiveGuide(String credential, String version) {
+        return authTemplate.execute(credential, ADMIN_ONLY, null, null, "只有管理员可以归档指南版本", ctx -> {
+            GuideVersion target = guideVersionRegistry.find(version).orElse(null);
+            if (target == null) {
+                return AppResult.fail("指南版本不存在");
+            }
+            if (guideVersionRegistry.isCurrent(target.version())) {
+                return AppResult.fail("当前生效版本不能直接归档，请先切换当前版本");
+            }
+            if (GuideVersionRegistry.isArchived(target)) {
+                return AppResult.ok(null, java.util.List.of("查看指南版本列表"));
+            }
+            guideRepository.updateStatus(target.version(), GuideVersionRegistry.STATUS_ARCHIVED);
+            return AppResult.ok(null, java.util.List.of("查看指南版本列表"));
+        });
+    }
+
+    @Transactional
+    public AppResult<Void> restoreGuide(String credential, String version) {
+        return authTemplate.execute(credential, ADMIN_ONLY, null, null, "只有管理员可以恢复指南版本", ctx -> {
+            GuideVersion target = guideVersionRegistry.find(version).orElse(null);
+            if (target == null) {
+                return AppResult.fail("指南版本不存在");
+            }
+            if (!GuideVersionRegistry.isArchived(target)) {
+                return AppResult.fail("只有已归档版本可以恢复");
+            }
+            guideRepository.updateStatus(target.version(), GuideVersionRegistry.STATUS_AVAILABLE);
+            return AppResult.ok(null, java.util.List.of("查看指南版本列表"));
         });
     }
 

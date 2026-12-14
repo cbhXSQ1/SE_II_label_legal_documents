@@ -445,6 +445,47 @@ class AdminAppServiceTest {
         assertEquals("ARCHIVED", archivedItem.status());
     }
 
+    @Test
+    void setCurrentGuideDemotesOtherActiveAndPromotesTarget() {
+        stubAdminSession();
+        GuideVersion old = guide("v1.2", "ACTIVE", LocalDateTime.of(2026, 11, 20, 9, 0));
+        GuideVersion current = guide("v1.3", "ACTIVE", LocalDateTime.of(2026, 12, 1, 9, 0));
+        when(guideRepository.findVersion("v1.2")).thenReturn(Optional.of(old));
+        when(guideRepository.findAvailable()).thenReturn(List.of(current, old));
+
+        AppResult<Void> result = service.setCurrentGuide("cred-admin", "v1.2");
+
+        assertTrue(result.success());
+        verify(guideRepository).updateStatuses("ACTIVE", "AVAILABLE");
+        verify(guideRepository).updateStatus("v1.2", "ACTIVE");
+    }
+
+    @Test
+    void archiveCurrentGuideIsRejected() {
+        stubAdminSession();
+        GuideVersion current = guide("v1.3", "ACTIVE", LocalDateTime.of(2026, 12, 1, 9, 0));
+        when(guideRepository.findVersion("v1.3")).thenReturn(Optional.of(current));
+        when(guideRepository.findAvailable()).thenReturn(List.of(current));
+
+        AppResult<Void> result = service.archiveGuide("cred-admin", "v1.3");
+
+        assertFalse(result.success());
+        assertTrue(result.message().contains("当前生效版本"));
+        verify(guideRepository, never()).updateStatus("v1.3", "ARCHIVED");
+    }
+
+    @Test
+    void restoreArchivedGuideAsAvailable() {
+        stubAdminSession();
+        GuideVersion archived = guide("v1.1", "ARCHIVED", LocalDateTime.of(2026, 10, 1, 9, 0));
+        when(guideRepository.findVersion("v1.1")).thenReturn(Optional.of(archived));
+
+        AppResult<Void> result = service.restoreGuide("cred-admin", "v1.1");
+
+        assertTrue(result.success());
+        verify(guideRepository).updateStatus("v1.1", "AVAILABLE");
+    }
+
     private static GuideVersion guide(String version, String status, LocalDateTime importedAt) {
         return new GuideVersion(version, "全部任务", importedAt, "u1", status,
                 List.of(new GuideTypeItem("IS", "争议焦点", "非命题")),

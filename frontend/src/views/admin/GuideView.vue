@@ -1,6 +1,6 @@
 <script setup>
 import { ref, reactive, computed, onMounted } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { adminApi, fileApi } from '@/api'
 import { validateUploadFile } from '@/utils/uploadRules'
 import { normalizeGuideContent, DEFAULT_PROP_TYPES, DEFAULT_RELATION_TYPES } from '@/utils/guide'
@@ -8,6 +8,7 @@ import { describeLoadError } from '@/composables/useLoadState'
 
 const loading = ref(false)
 const loadError = ref('')
+const actionLoading = ref('')
 const versions = ref([])
 const latest = ref('')
 const currentVersion = ref('')
@@ -98,6 +99,68 @@ async function load() {
   } catch (e) {
     loadError.value = describeLoadError(e, '指南版本加载失败，请重试')
   } finally { loading.value = false }
+}
+
+async function setCurrent(row) {
+  if (!row?.version || actionLoading.value) return
+  try {
+    await ElMessageBox.confirm(
+      `切换后新任务、新材料、新练习默认引用 ${row.version}；已有任务仍按各自绑定版本读取。是否继续？`,
+      '设为当前指南',
+      { type: 'warning', confirmButtonText: '设为当前', cancelButtonText: '取消' }
+    )
+  } catch (e) { return }
+  actionLoading.value = row.version
+  try {
+    await adminApi.setCurrentGuide(row.version)
+    ElMessage.success(`已将 ${row.version} 设为当前生效版本`)
+    await load()
+  } catch (e) {
+    // 拦截器已提示
+  } finally {
+    actionLoading.value = ''
+  }
+}
+
+async function archiveGuide(row) {
+  if (!row?.version || actionLoading.value) return
+  try {
+    await ElMessageBox.confirm(
+      `归档 ${row.version} 后，新任务/材料不能再引用该版本；已有任务仍可只读解析。是否继续？`,
+      '归档指南版本',
+      { type: 'warning', confirmButtonText: '归档', cancelButtonText: '取消' }
+    )
+  } catch (e) { return }
+  actionLoading.value = row.version
+  try {
+    await adminApi.archiveGuide(row.version)
+    ElMessage.success(`已归档 ${row.version}`)
+    await load()
+  } catch (e) {
+    // 拦截器已提示
+  } finally {
+    actionLoading.value = ''
+  }
+}
+
+async function restoreGuide(row) {
+  if (!row?.version || actionLoading.value) return
+  actionLoading.value = row.version
+  try {
+    await adminApi.restoreGuide(row.version)
+    ElMessage.success(`已恢复 ${row.version} 为可用版本`)
+    await load()
+  } catch (e) {
+    // 拦截器已提示
+  } finally {
+    actionLoading.value = ''
+  }
+}
+
+function onGuideCommand(command, row) {
+  if (command === 'current') return setCurrent(row)
+  if (command === 'archive') return archiveGuide(row)
+  if (command === 'restore') return restoreGuide(row)
 }
 
 function openImport() {
@@ -233,11 +296,11 @@ onMounted(load)
       <el-button link type="primary" @click="load">重试</el-button>
     </el-alert>
     <el-table v-if="!loadError" :data="versions" empty-text="暂无指南版本">
-      <el-table-column prop="version" label="版本号" width="100" />
-      <el-table-column prop="scope" label="适用范围" min-width="160" />
-      <el-table-column prop="operator" label="操作人" width="100" />
-      <el-table-column prop="importedAt" label="导入时间" width="170" />
-      <el-table-column label="标签数" width="180">
+      <el-table-column prop="version" label="版本号" width="90" />
+      <el-table-column prop="scope" label="适用范围" min-width="120" />
+      <el-table-column prop="operator" label="操作人" width="80" />
+      <el-table-column prop="importedAt" label="导入时间" width="140" />
+      <el-table-column label="标签数" width="160">
         <template #default="{ row }">
           <div class="label-count">
             <span>{{ Number(row.nonPropCount || 0) + Number(row.propCount || 0) + Number(row.relationCount || 0) }} 个</span>
@@ -246,15 +309,28 @@ onMounted(load)
           <div class="sub">非命题 {{ row.nonPropCount || 0 }} · 命题 {{ row.propCount || 0 }} · 关系 {{ row.relationCount || 0 }}</div>
         </template>
       </el-table-column>
-      <el-table-column label="状态" width="130">
+      <el-table-column label="状态" width="110">
         <template #default="{ row }">
           <el-tag v-if="row.current" type="success" size="small">当前生效</el-tag>
           <el-tag v-else-if="row.status === 'ARCHIVED'" type="info" size="small">已归档</el-tag>
           <el-tag v-else type="warning" size="small">可用（非当前）</el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="操作" width="100">
-        <template #default="{ row }"><el-button link type="primary" @click="viewDetail(row)">查看</el-button></template>
+      <el-table-column label="操作" width="150" fixed="right">
+        <template #default="{ row }">
+          <el-button link type="primary" @click="viewDetail(row)">查看</el-button>
+          <el-dropdown trigger="click" @command="(command) => onGuideCommand(command, row)">
+            <el-button link type="primary" :loading="actionLoading === row.version">管理</el-button>
+            <template #dropdown>
+              <el-dropdown-menu>
+                <el-dropdown-item v-if="!row.current && row.status !== 'ARCHIVED'" command="current">设为当前</el-dropdown-item>
+                <el-dropdown-item v-if="!row.current && row.status !== 'ARCHIVED'" command="archive">归档</el-dropdown-item>
+                <el-dropdown-item v-if="row.status === 'ARCHIVED'" command="restore">恢复为可用</el-dropdown-item>
+                <el-dropdown-item v-if="row.current" disabled>当前生效版本</el-dropdown-item>
+              </el-dropdown-menu>
+            </template>
+          </el-dropdown>
+        </template>
       </el-table-column>
     </el-table>
   </el-card>

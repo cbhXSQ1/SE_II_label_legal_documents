@@ -20,6 +20,9 @@ export const adminApi = {
   importGuide: (payload) => request.post('/admin/guide/import', payload),
   guide: () => request.get('/admin/guide'),
   guideDetail: (version) => request.get(`/admin/guide/${encodeURIComponent(version)}`),
+  setCurrentGuide: (version) => request.post(`/admin/guide/${encodeURIComponent(version)}/current`),
+  archiveGuide: (version) => request.post(`/admin/guide/${encodeURIComponent(version)}/archive`),
+  restoreGuide: (version) => request.post(`/admin/guide/${encodeURIComponent(version)}/restore`),
   overview: (params, config) => request.get('/admin/overview', { params, ...(config || {}) })
 }
 

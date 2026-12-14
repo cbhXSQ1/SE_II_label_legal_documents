@@ -19,6 +19,15 @@ public record TeacherAnswerItem(
         String status,
         String statusCode,
         String statusLabel,
-        long answerDurationSeconds
+        long answerDurationSeconds,
+        String classId,
+        String className
 ) {
+    public TeacherAnswerItem(String id, String answerId, String studentId, String student,
+                             String exerciseId, String exercise, String task,
+                             LocalDateTime submittedAt, Double score, String status,
+                             String statusCode, String statusLabel, long answerDurationSeconds) {
+        this(id, answerId, studentId, student, exerciseId, exercise, task, submittedAt,
+                score, status, statusCode, statusLabel, answerDurationSeconds, null, null);
+    }
 }

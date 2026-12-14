@@ -88,6 +88,27 @@ public class AdminController {
         return adminAppService.guideDetail(credential, version);
     }
 
+    @PostMapping("/guide/{version}/current")
+    public AppResult<Void> setCurrentGuide(
+            @RequestHeader("Authorization") String credential,
+            @PathVariable String version) {
+        return adminAppService.setCurrentGuide(credential, version);
+    }
+
+    @PostMapping("/guide/{version}/archive")
+    public AppResult<Void> archiveGuide(
+            @RequestHeader("Authorization") String credential,
+            @PathVariable String version) {
+        return adminAppService.archiveGuide(credential, version);
+    }
+
+    @PostMapping("/guide/{version}/restore")
+    public AppResult<Void> restoreGuide(
+            @RequestHeader("Authorization") String credential,
+            @PathVariable String version) {
+        return adminAppService.restoreGuide(credential, version);
+    }
+
     @GetMapping("/overview")
     public AppResult<AdminDtos.OverviewResponse> overview(
             @RequestHeader("Authorization") String credential,

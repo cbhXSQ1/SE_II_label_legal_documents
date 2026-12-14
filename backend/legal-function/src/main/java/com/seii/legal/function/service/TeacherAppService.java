@@ -1258,6 +1258,12 @@ public class TeacherAppService {
     public AppResult<PageResult<TeacherAnswerItem>> answers(
             String credential, String classId, String exerciseId, String studentId,
             Integer page, Integer size) {
+        return answers(credential, classId, exerciseId, studentId, null, page, size);
+    }
+
+    public AppResult<PageResult<TeacherAnswerItem>> answers(
+            String credential, String classId, String exerciseId, String studentId, String status,
+            Integer page, Integer size) {
         Auth auth = authenticate(credential, classId);
         if (!auth.ok()) {
             return AppResult.fail(auth.message());
@@ -1274,6 +1280,8 @@ public class TeacherAppService {
         }
         List<TeacherAnswerItem> all = new ArrayList<>();
         for (String currentClassId : classIds) {
+            String className = teachingAdminRepository.findClass(currentClassId)
+                    .map(TeachingClass::name).orElse(currentClassId);
             List<Exercise> exercises = teachingRepository.findExercises(
                     currentClassId, null, 1, MAX_SIZE).records();
             List<ClassMember> members = teachingAdminRepository.findClassMembers(currentClassId);
@@ -1289,7 +1297,10 @@ public class TeacherAppService {
                             member.studentId(), exercise.exerciseId())) {
                         String studentName = accountRepository.findById(answer.studentId())
                                 .map(Account::name).orElse(answer.studentId());
-                        TeachingStatus.Status status = TeachingStatus.answer(answer.status());
+                        TeachingStatus.Status answerStatus = TeachingStatus.answer(answer.status());
+                        if (!blank(status) && !status.equalsIgnoreCase(answerStatus.code())) {
+                            continue;
+                        }
                         long duration = teachingRepository.findAnswerTiming(answer.answerId())
                                 .map(AnswerTiming::durationSeconds).orElse(0L);
                         all.add(new TeacherAnswerItem(
@@ -1302,10 +1313,12 @@ public class TeacherAppService {
                                 exercise.name(),
                                 answer.submittedAt(),
                                 TeachingStatus.scoreOrNull(answer.score(), answer.status()),
-                                status.label(),
-                                status.code(),
-                                status.label(),
-                                Math.max(0, duration)));
+                                answerStatus.label(),
+                                answerStatus.code(),
+                                answerStatus.label(),
+                                Math.max(0, duration),
+                                currentClassId,
+                                className));
                     }
                 }
             }

@@ -115,8 +115,31 @@ public class ExportAppService {
                 String confirmedAt = version.confirmedAt() == null
                         ? null : version.confirmedAt().format(TIME_FORMAT);
                 int annotatorCount = task.annotatorIds() == null ? 0 : task.annotatorIds().size();
+                List<String> documentIds = task.documentIds() == null ? List.of() : task.documentIds();
+                List<String> documentTitles = documentIds.stream()
+                        .map(documentId -> documentRepository.findById(documentId)
+                                .map(Document::title).orElse(documentId))
+                        .toList();
+                CutVersion cut = version.cutVersionId() == null ? null
+                        : annotationRepository.findCutVersion(version.cutVersionId()).orElse(null);
+                int cutCount = cut == null || cut.cutPoints() == null ? 0 : cut.cutPoints().size();
+                int elementCount = version.elementVersionId() == null ? 0
+                        : annotationRepository.findElementsByVersion(version.elementVersionId()).size();
+                int relationCount = version.relationVersionId() == null ? 0
+                        : annotationRepository.findRelationsByVersion(version.relationVersionId()).size();
+                int submissionCount = submissions(version, task).size();
+                List<ExportRecord> records = exportRepository.findRecords(task.taskId());
+                String lastExportedAt = records == null ? null : records.stream()
+                        .map(ExportRecord::exportedAt)
+                        .filter(java.util.Objects::nonNull)
+                        .max(LocalDateTime::compareTo)
+                        .map(time -> time.format(TIME_FORMAT))
+                        .orElse(null);
                 tasks.add(new ExportTaskView(task.taskId(), task.name(), confirmedAt,
-                        annotatorCount, task.guideVersion()));
+                        annotatorCount, task.guideVersion(),
+                        documentIds.size(), String.join("、", documentTitles),
+                        cutCount, elementCount, relationCount, submissionCount,
+                        records != null && !records.isEmpty(), lastExportedAt));
             }
         }
         return AppResult.ok(new ExportTaskListView(tasks));
