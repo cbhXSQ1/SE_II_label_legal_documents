@@ -11,6 +11,7 @@ import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
 
 @Repository
 public class JdbcGuideRepository implements GuideRepository {
@@ -80,9 +81,26 @@ public class JdbcGuideRepository implements GuideRepository {
         return count == null ? 0 : count;
     }
 
+    /**
+     * 删除未被业务对象引用的指南版本。
+     *
+     * <p>{@code guide_reference} 与 {@code guide_reading} 是版本自身的附属元数据，
+     * 对 {@code guide_version} 有 RESTRICT 外键。它们不是“任务/材料/练习/题目”引用，
+     * 删除版本时一并清理，避免外键把可删除的误导入版本挡住。</p>
+     */
     @Override
+    @Transactional
     public void deleteVersion(String version) {
-        jdbc.update("DELETE FROM guide_version WHERE version = ?", version);
+        jdbc.update("DELETE FROM guide_reading WHERE version = ?", version);
+        jdbc.update("DELETE FROM guide_reference WHERE version = ?", version);
+        try {
+            int deleted = jdbc.update("DELETE FROM guide_version WHERE version = ?", version);
+            if (deleted == 0) {
+                throw new DataConflictException("指南版本不存在或已被删除");
+            }
+        } catch (org.springframework.dao.DataIntegrityViolationException conflict) {
+            throw new DataConflictException("指南版本仍被引用，无法删除");
+        }
     }
 
     @Override

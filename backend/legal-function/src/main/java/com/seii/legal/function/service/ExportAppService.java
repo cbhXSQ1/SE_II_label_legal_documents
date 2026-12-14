@@ -261,6 +261,9 @@ public class ExportAppService {
         if (file == null) {
             return AppResult.fail("文件不存在");
         }
+        if (file.uploaderId() != null && !file.uploaderId().equals(auth.user().accountId())) {
+            return AppResult.fail("只能导入自己上传的导出包");
+        }
         ExportRule.ImportPreview preview = exportRule.parseImport(file.content());
         if (preview == null) {
             return AppResult.fail("导入文件解析失败");

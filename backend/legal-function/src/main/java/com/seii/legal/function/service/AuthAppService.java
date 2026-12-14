@@ -69,6 +69,11 @@ public class AuthAppService {
         if (account == null || !passwordMatched) {
             return AppResult.fail("账号或密码错误");
         }
+        if (!AccountPasswords.isEncoded(account.password())) {
+            // 历史明文口令一次性迁移：成功登录后立即改写为 PBKDF2 哈希，数据库不再保留明文。
+            accountRepository.updatePassword(
+                    account.accountId(), command.password(), account.accountId(), LocalDateTime.now());
+        }
         if (!identityRule.isEnabled(account)) {
             return AppResult.fail("账号已停用，请联系管理员");
         }
@@ -192,6 +197,11 @@ public class AuthAppService {
         }
         if (!command.identity().belongsTo(command.system())) {
             return AppResult.fail("所选身份不属于申请的系统");
+        }
+        if (command.identity() == IdentityType.ADMIN
+                || command.identity() == IdentityType.TEACHING_ADMIN) {
+            // 高权限身份不能通过公开申请自助获得，只能由现有管理员在账号管理中显式创建/授予。
+            return AppResult.fail("管理员身份不能自助申请，请联系现有管理员");
         }
         if (requestedAccount != null && !requestedAccount.matches(ACCOUNT_PATTERN)) {
             return AppResult.fail("登录账号格式不正确，需为 3-" + MAX_ACCOUNT_LENGTH + " 位字母、数字、下划线、点或短横线");

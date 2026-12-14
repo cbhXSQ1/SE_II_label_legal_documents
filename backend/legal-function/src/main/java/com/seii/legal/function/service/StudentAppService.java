@@ -326,6 +326,41 @@ public class StudentAppService {
             if (!taskRule.canSubmit(exercise.deadline(), submittedAt)) {
                 return AppResult.fail("练习任务已截止");
             }
+            // 幂等重放：同一个 requestId 已经落库时直接返回原结果，绝不重算分数、覆盖教师批改或重写用时。
+            Optional<AnswerRecord> replayed = teachingRepository.findAnswerByRequest(
+                    context.user().accountId(), command.requestId());
+            if (replayed.isPresent() && !TeachingStatus.isDraft(replayed.get().status())) {
+                AnswerRecord existing = replayed.get();
+                List<Question> replayQuestions = loadQuestions(exercise);
+                if (replayQuestions == null) {
+                    return AppResult.fail("题目不存在");
+                }
+                Map<String, Question> replayById = new HashMap<>();
+                for (Question question : replayQuestions) {
+                    replayById.put(question.questionId(), question);
+                }
+                List<AnswerItem> replayItems = teachingRepository.findAnswerItems(existing.answerId());
+                List<DifferenceItem> replayDifferences = teachingRepository.findDifferences(
+                        existing.answerId(), null);
+                TeachingStatus.Status replayStatus = TeachingStatus.answer(existing.status());
+                boolean replayShowStandard = exercise.answersPublished()
+                        || TeachingStatus.isClosed(exercise.deadline(), submittedAt);
+                Map<String, Document> replayDocuments = loadDocuments(replayQuestions);
+                long replayDuration = teachingRepository.findAnswerTiming(existing.answerId())
+                        .map(AnswerTiming::durationSeconds).orElse(0L);
+                return AppResult.ok(new SubmitAnswerResult(
+                        existing.answerId(),
+                        existing.score(),
+                        existing.status(),
+                        replayStatus.code(),
+                        replayStatus.label(),
+                        toDifferenceViews(replayDifferences, replayShowStandard),
+                        systemFeedback(replayStatus, replayDifferences, replayShowStandard),
+                        List.copyOf(toItemViews(
+                                replayItems, replayById, replayDocuments,
+                                replayShowStandard, replayStatus)),
+                        replayDuration));
+            }
             List<AnswerRecord> previousAnswers = teachingRepository.findAnswers(
                     context.user().accountId(), exercise.exerciseId());
             boolean alreadySubmitted = previousAnswers.stream()

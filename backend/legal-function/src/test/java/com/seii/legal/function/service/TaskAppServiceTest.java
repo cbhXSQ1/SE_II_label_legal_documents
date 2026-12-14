@@ -51,6 +51,7 @@ import com.seii.legal.function.support.AdminTaskQueryStrategy;
 import com.seii.legal.function.support.AnnotatorTaskQueryStrategy;
 import com.seii.legal.function.support.ArbiterTaskQueryStrategy;
 import com.seii.legal.function.support.AuthActionTemplate;
+import com.seii.legal.function.support.DocumentUsagePolicy;
 import com.seii.legal.function.support.ManagerTaskQueryStrategy;
 import com.seii.legal.function.support.RoundPolicy;
 import com.seii.legal.function.support.TaskDocumentAdapter;
@@ -106,13 +107,13 @@ class TaskAppServiceTest {
     private final TaskAppService service = new TaskAppService(
             authTemplate, accounts, identities, tasks, annotations, guides, rules,
             new TaskDocumentAdapter(), dispatcher, documents, roundPolicy, lifecycle,
-            event -> { }, null);
+            event -> { }, null, new DocumentUsagePolicy(documents));
 
     TaskAppServiceTest() {
         documents.put(new Document("d1", "借款合同判决书", "（2026）京0101民初1号",
-                "原始判决书", "", null, null, null, null, SystemType.ANNOTATION, null, null));
+                "原始判决书", "", null, "mgr", null, null, SystemType.ANNOTATION, null, null));
         documents.put(new Document("d2", "买卖合同判决书", "（2026）京0101民初2号",
-                "原始判决书", "", null, null, null, null, SystemType.ANNOTATION, null, null));
+                "原始判决书", "", null, "mgr", null, null, SystemType.ANNOTATION, null, null));
         sessions.saved.put("cred-mgr", new LoginUser("mgr", SystemType.ANNOTATION,
                 IdentityType.TASK_MANAGER, "cred-mgr", LocalDateTime.now().plusHours(1)));
         sessions.saved.put("cred-a1", new LoginUser("a1", SystemType.ANNOTATION,
@@ -241,16 +242,16 @@ class TaskAppServiceTest {
         tasks.put(task("t1", TaskStatus.PUBLISHED));
 
         AppResult<Void> result = service.update("cred-mgr", "t1", new UpdateTaskCommand(
-                "新说明", "2031-05-01 09:00:00", List.of("a1", "a2", "a3"), "arb2"));
+                "新说明", "2031-05-01 09:00:00", List.of("a1", "a2", "liu"), "arb"));
 
         assertTrue(result.success());
         AnnotationTask updated = tasks.tasks.get("t1");
         assertEquals("新说明", updated.description());
         assertEquals(LocalDateTime.of(2031, 5, 1, 9, 0, 0), updated.deadline());
-        assertEquals(List.of("a1", "a2", "a3"), updated.annotatorIds());
-        assertEquals("arb2", updated.arbiterId());
-        assertEquals(List.of("a1", "a2", "a3"), tasks.assignments.get("t1").annotatorIds());
-        assertEquals("arb2", tasks.assignments.get("t1").arbiterId());
+        assertEquals(List.of("a1", "a2", "liu"), updated.annotatorIds());
+        assertEquals("arb", updated.arbiterId());
+        assertEquals(List.of("a1", "a2", "liu"), tasks.assignments.get("t1").annotatorIds());
+        assertEquals("arb", tasks.assignments.get("t1").arbiterId());
         assertEquals(TaskRule.TaskAction.UPDATE, rules.lastAction);
         assertEquals(List.of("修改任务", "查看进度", "撤回任务"), result.allowedActions());
     }

@@ -259,6 +259,19 @@ class AnnotationAppServiceTest {
     }
 
     @Test
+    void saveDraftAllowsReturnedSubmission() {
+        annotations.submissions.add(new Submission("s0", "t1", "d1", RoundType.CUTTING, "r-cut",
+                "u1", LocalDateTime.now(), "v1", "{}", SubmissionStatus.RETURNED, "图示审查不通过"));
+
+        AppResult<SaveDraftView> result = service.saveDraft("cred-1",
+                new SaveDraftCommand("t1", "d1", null, pieces(), segments(),
+                        relationPayload(), diagramPayload()));
+
+        assertTrue(result.success(), result.message());
+        assertNotNull(annotations.savedDraft);
+    }
+
+    @Test
     void saveDraftRejectsMissingCurrentRound() {
         tasks.rounds.clear();
 

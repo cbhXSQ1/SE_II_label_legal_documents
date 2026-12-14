@@ -15,6 +15,7 @@ import com.seii.legal.data.entity.AnswerRecord;
 import com.seii.legal.data.entity.AnswerTiming;
 import com.seii.legal.data.entity.ClassMember;
 import com.seii.legal.data.entity.DifferenceItem;
+import com.seii.legal.data.entity.Document;
 import com.seii.legal.data.entity.Exercise;
 import com.seii.legal.data.entity.ImportRecord;
 import com.seii.legal.data.entity.KnowledgePoint;
@@ -30,6 +31,7 @@ import com.seii.legal.data.entity.StudentAccountResult;
 import com.seii.legal.data.entity.TeacherFeedback;
 import com.seii.legal.data.entity.TeachingClass;
 import com.seii.legal.data.repository.AccountRepository;
+import com.seii.legal.data.repository.DocumentRepository;
 import com.seii.legal.data.repository.FileRepository;
 import com.seii.legal.data.repository.GuideRepository;
 import com.seii.legal.data.repository.SessionRepository;
@@ -39,6 +41,7 @@ import com.seii.legal.data.entity.GuideVersion;
 import com.seii.legal.data.entity.ReadingRecord;
 import com.seii.legal.function.dto.student.AnswerDetailView;
 import com.seii.legal.function.dto.student.AnswerItemView;
+import com.seii.legal.function.support.DocumentUsagePolicy;
 import com.seii.legal.function.support.FileUploadValidator;
 import com.seii.legal.function.dto.teacher.ClassLearningView;
 import com.seii.legal.function.dto.teacher.ExerciseCommand;
@@ -92,9 +95,10 @@ class TeacherAppServiceTest {
     private final FakeFileRepository files = new FakeFileRepository();
     private final FakeTeachingRule rule = new FakeTeachingRule();
     private final FakeNotificationService notifications = new FakeNotificationService();
+    private final FakeDocumentRepository documents = new FakeDocumentRepository();
     private final TeacherAppService service = new TeacherAppService(
             sessions, accounts, identities, teaching, guides, files, teachingAdmin, rule,
-            notifications, new ObjectMapper());
+            notifications, new ObjectMapper(), new DocumentUsagePolicy(documents));
 
     TeacherAppServiceTest() {
         sessions.saved.put(CRED, new LoginUser(TEACHER_ID, SystemType.TEACHING, IdentityType.TEACHER,
@@ -1597,6 +1601,49 @@ class TeacherAppServiceTest {
         @Override
         public long studyDuration(LocalDateTime first, LocalDateTime last, List<LocalDateTime> leaves) {
             return 0;
+        }
+    }
+
+    private static final class FakeDocumentRepository implements DocumentRepository {
+        private final java.util.Map<String, Document> documents = new java.util.HashMap<>();
+
+        @Override
+        public String save(Document document) {
+            documents.put(document.documentId(), document);
+            return document.documentId();
+        }
+
+        @Override
+        public java.util.Optional<Document> findById(String documentId) {
+            return java.util.Optional.ofNullable(documents.get(documentId));
+        }
+
+        @Override
+        public java.util.Optional<Document> findByCaseNo(String caseNo) {
+            return documents.values().stream()
+                    .filter(document -> java.util.Objects.equals(document.caseNo(), caseNo))
+                    .findFirst();
+        }
+
+        @Override
+        public PageResult<Document> search(String keyword, SystemType system, int page, int size) {
+            return new PageResult<>(List.copyOf(documents.values()), documents.size(), page, size);
+        }
+
+        @Override
+        public void saveCaseInfo(String documentId, com.seii.legal.data.entity.CaseInfo caseInfo,
+                                 boolean autoParsed, boolean manualEdited, String operatorId,
+                                 LocalDateTime time) {
+        }
+
+        @Override
+        public java.util.Optional<com.seii.legal.data.entity.CaseInfo> findCaseInfo(String documentId) {
+            return java.util.Optional.empty();
+        }
+
+        @Override
+        public void saveRangeChange(String documentId, String beforeRange, String afterRange,
+                                    String operatorId, LocalDateTime time) {
         }
     }
 

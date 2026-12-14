@@ -115,6 +115,50 @@ public class JdbcDocumentRepository implements DocumentRepository {
     }
 
     @Override
+    public PageResult<Document> searchVisible(
+            String keyword,
+            SystemType system,
+            String accountId,
+            boolean includeOwnTasks,
+            boolean includeOwnClasses,
+            int page,
+            int size) {
+        String query = keyword == null ? "" : keyword;
+        String source = system == null ? null : system.name();
+        int ownTasks = includeOwnTasks ? 1 : 0;
+        int ownClasses = includeOwnClasses ? 1 : 0;
+        return JdbcRows.page(jdbc, DOCUMENT, """
+                legal_document WHERE (? IS NULL OR source_system=?) AND
+                    (INSTR(title,?)>0 OR INSTR(case_no,?)>0) AND
+                    NOT EXISTS (SELECT 1 FROM document_archive a
+                                WHERE a.document_id = legal_document.document_id) AND
+                    (uploader_id = ?
+                     OR (? = 1 AND EXISTS (SELECT 1 FROM annotation_task t
+                            WHERE t.publisher_id = ?
+                              AND JSON_CONTAINS(t.document_ids,
+                                                JSON_QUOTE(legal_document.document_id))))
+                     OR (? = 1 AND EXISTS (SELECT 1 FROM teaching_question q
+                            JOIN teaching_class c ON c.class_id = q.class_id
+                            WHERE q.document_id = legal_document.document_id
+                              AND c.teacher_id = ?)))
+                """, "uploaded_at DESC, document_id", page, size,
+                source, source, query, query,
+                accountId, ownTasks, accountId, ownClasses, accountId);
+    }
+
+    @Override
+    public boolean isTeachingDocumentVisibleTo(String documentId, String teacherId) {
+        Boolean visible = jdbc.queryForObject("""
+                SELECT EXISTS(
+                    SELECT 1 FROM teaching_question q
+                    JOIN teaching_class c ON c.class_id = q.class_id
+                    WHERE q.document_id = ? AND c.teacher_id = ?
+                )
+                """, Boolean.class, documentId, teacherId);
+        return Boolean.TRUE.equals(visible);
+    }
+
+    @Override
     @Transactional
     public void saveCaseInfo(String documentId, CaseInfo caseInfo, boolean autoParsed, boolean manualEdited, String operatorId, LocalDateTime time) {
         String caseNo = caseInfo.caseNo() == null || caseInfo.caseNo().isBlank() ? null : caseInfo.caseNo().strip();

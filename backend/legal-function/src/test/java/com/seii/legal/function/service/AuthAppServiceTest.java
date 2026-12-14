@@ -391,6 +391,11 @@ class AuthAppServiceTest {
         }
 
         @Override
+        public void updatePassword(String accountId, String password, String operatorId, LocalDateTime time) {
+            // 登录时的明文口令迁移在测试替身中无需落库。
+        }
+
+        @Override
         public PageResult<Account> search(String keyword, int page, int size) {
             throw new UnsupportedOperationException();
         }

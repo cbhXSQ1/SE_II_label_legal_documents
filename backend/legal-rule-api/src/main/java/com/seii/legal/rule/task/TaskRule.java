@@ -32,6 +32,14 @@ public interface TaskRule {
             return round == RoundType.STRUCTURED
                     ? TaskStatus.STRUCTURED_PENDING : TaskStatus.CUTTING_PENDING;
         }
+        // 仲裁员退回某位标注员的提交后，其余人已完成提交，任务会停留在“待定”状态；
+        // 此时必须允许被退回者重新提交，否则图示审查不通过后无路可走。
+        if (round == RoundType.STRUCTURED && current == TaskStatus.STRUCTURED_PENDING) {
+            return TaskStatus.STRUCTURED_PENDING;
+        }
+        if (round == RoundType.CUTTING && current == TaskStatus.CUTTING_PENDING) {
+            return TaskStatus.CUTTING_PENDING;
+        }
         return nextStatus(current, TaskAction.SUBMIT);
     }
 

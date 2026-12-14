@@ -1123,6 +1123,29 @@ public class AdjudicationAppService implements ConflictStatsProvider {
                 errors);
         adjudicationRepository.saveDiagramReview(review);
         if (!Boolean.TRUE.equals(command.passed())) {
+            // FR-DIAG-11：审查不通过时把对应标注员的提交置为 RETURNED，
+            // 使其可以继续保存草稿并重新提交；否则 SUBMITTED 会永久占住唯一槽位。
+            String annotatorId = diagram.createdBy();
+            boolean annotatorDiagram = !"ARBITER".equalsIgnoreCase(diagram.authorRole())
+                    && annotatorId != null
+                    && access.task().annotatorIds() != null
+                    && access.task().annotatorIds().contains(annotatorId);
+            if (annotatorDiagram) {
+                String reason = errors.isEmpty()
+                        ? "图示审查未通过" : "图示审查未通过：" + String.join("；", errors);
+                List<Submission> submissions = annotationRepository.findSubmissionsByRound(
+                        round.roundId(), annotatorId);
+                for (int index = submissions.size() - 1; index >= 0; index--) {
+                    Submission candidate = submissions.get(index);
+                    if (candidate.status() == SubmissionStatus.SUBMITTED
+                            || candidate.status() == SubmissionStatus.LOCKED) {
+                        annotationRepository.updateSubmissionStatus(
+                                candidate.submissionId(), SubmissionStatus.RETURNED,
+                                reason, "图示审查不通过");
+                        break;
+                    }
+                }
+            }
             // FR-DIAG-11：图示错误项通知标注员修改。
             String detail = errors.isEmpty() ? "" : "：" + String.join("；", errors);
             notifyAnnotators(access.task(), "DIAGRAM_RETURNED", "图示审查未通过",

@@ -1177,6 +1177,28 @@ class AdjudicationAppServiceTest {
     }
 
     @Test
+    void reviewDiagramReturnedUnlocksAnnotatorSubmission() {
+        login("u-arb", IdentityType.ARBITER);
+        task("t1", "u-arb", TaskStatus.STRUCTURED_PENDING, "d1");
+        round("r1", "t1", "d1", RoundType.STRUCTURED);
+        annotations.diagrams.put("dg1",
+                new Diagram("dg1", "rel1", List.of("P1"), List.of("P1->n1"), "{}", 1, null, "a1", NOW));
+        annotations.diagramRounds.put("dg1", "r1");
+        annotations.submissions = List.of(new Submission("s1", "t1", "d1", RoundType.STRUCTURED,
+                "r1", "a1", NOW, "v1", "{}",
+                com.seii.legal.common.enums.SubmissionStatus.SUBMITTED, null));
+
+        AppResult<Void> result = service.reviewDiagram("cred",
+                new DiagramReviewCommand("t1", "d1", "dg1", false,
+                        List.of(new DiagramError("n1", "符号错误", "应为实心圆"))));
+
+        assertTrue(result.success(), result.message());
+        assertEquals("s1", annotations.lastReturnedSubmissionId);
+        assertEquals(com.seii.legal.common.enums.SubmissionStatus.RETURNED,
+                annotations.lastSubmissionStatus);
+    }
+
+    @Test
     void reviewDiagramRejectsDiagramFromAnotherDocumentOrRound() {
         login("u-arb", IdentityType.ARBITER);
         task("t1", "u-arb", TaskStatus.STRUCTURED_PENDING, "d1");
@@ -2292,6 +2314,8 @@ class AdjudicationAppServiceTest {
 
     private static final class FakeAnnotationRepository implements AnnotationRepository {
         private List<Submission> submissions = List.of();
+        private String lastReturnedSubmissionId;
+        private com.seii.legal.common.enums.SubmissionStatus lastSubmissionStatus;
         private Optional<CutVersion> unifiedCut = Optional.empty();
         private final Map<String, CutVersion> unifiedCutsByRound = new HashMap<>();
         private final Map<String, CutVersion> cuts = new HashMap<>();
@@ -2472,7 +2496,8 @@ class AdjudicationAppServiceTest {
         @Override
         public void updateSubmissionStatus(String submissionId, com.seii.legal.common.enums.SubmissionStatus status,
                                            String returnReason, String auditNote) {
-            throw new UnsupportedOperationException();
+            lastReturnedSubmissionId = submissionId;
+            lastSubmissionStatus = status;
         }
     }
 

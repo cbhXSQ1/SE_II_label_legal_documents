@@ -57,6 +57,7 @@ import com.seii.legal.function.dto.teacher.TeacherExerciseView;
 import com.seii.legal.function.dto.teacher.TeacherMaterialView;
 import com.seii.legal.function.dto.teacher.ThresholdCommand;
 import com.seii.legal.function.dto.teacher.WeakPointView;
+import com.seii.legal.function.support.DocumentUsagePolicy;
 import com.seii.legal.function.support.FileUploadValidator;
 import com.seii.legal.function.support.FunctionHelpers;
 import com.seii.legal.function.support.TeachingStatus;
@@ -95,6 +96,7 @@ public class TeacherAppService {
     private final TeachingRule teachingRule;
     private final NotificationService notificationService;
     private final ObjectMapper objectMapper;
+    private final DocumentUsagePolicy documentUsage;
 
     public TeacherAppService(SessionRepository sessionRepository,
                              AccountRepository accountRepository,
@@ -105,7 +107,8 @@ public class TeacherAppService {
                              TeachingAdminRepository teachingAdminRepository,
                              TeachingRule teachingRule,
                              NotificationService notificationService,
-                             ObjectMapper objectMapper) {
+                             ObjectMapper objectMapper,
+                             DocumentUsagePolicy documentUsage) {
         this.sessionRepository = sessionRepository;
         this.accountRepository = accountRepository;
         this.identityRule = identityRule;
@@ -116,6 +119,7 @@ public class TeacherAppService {
         this.teachingRule = teachingRule;
         this.notificationService = notificationService;
         this.objectMapper = objectMapper;
+        this.documentUsage = documentUsage;
     }
 
     @Transactional(readOnly = true)
@@ -260,6 +264,10 @@ public class TeacherAppService {
             StoredFile stored = fileRepository.find(command.fileId()).orElse(null);
             if (stored == null) {
                 return AppResult.fail("文件不存在");
+            }
+            if (stored.uploaderId() != null
+                    && !auth.accountId().equals(stored.uploaderId())) {
+                return AppResult.fail("只能使用自己上传的文件");
             }
             String invalid = FileUploadValidator.validateMaterial(
                     stored.fileName(), stored.format(), stored.content());
@@ -410,6 +418,12 @@ public class TeacherAppService {
         }
         if (!ownsClass(auth.accountId(), classId)) {
             return AppResult.fail("只能操作自己班级的题目");
+        }
+        if (!blank(command.documentId())) {
+            String denied = documentUsage.teachingDocumentError(auth.accountId(), command.documentId());
+            if (denied != null) {
+                return AppResult.fail(denied);
+            }
         }
         String standardJson = serializeStandard(command.standard());
         String guideVersion = blank(command.guideVersion())

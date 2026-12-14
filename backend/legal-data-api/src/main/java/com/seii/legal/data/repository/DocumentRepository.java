@@ -21,7 +21,31 @@ public interface DocumentRepository {
         return Optional.empty();
     }
 
+    /** 管理端全量检索：不做归属过滤，只允许管理员入口调用。 */
     PageResult<Document> search(String keyword, SystemType system, int page, int size);
+
+    /**
+     * 业务端可见范围检索：返回与对象级读权限一致的文书。
+     *
+     * <p>账号可见的文书 = 自己上传的文书 + 自己发布任务引用过的文书（includeOwnTasks）
+     * + 自己班级题目引用过的文书（includeOwnClasses）。测试替身默认退化为
+     * {@link #search(String, SystemType, int, int)}，生产实现必须覆盖。</p>
+     */
+    default PageResult<Document> searchVisible(
+            String keyword,
+            SystemType system,
+            String accountId,
+            boolean includeOwnTasks,
+            boolean includeOwnClasses,
+            int page,
+            int size) {
+        return search(keyword, system, page, size);
+    }
+
+    /** 文书是否已在自己班级的教学题目中引用，用于教师侧对象级授权。 */
+    default boolean isTeachingDocumentVisibleTo(String documentId, String teacherId) {
+        return false;
+    }
 
     void saveCaseInfo(String documentId, CaseInfo caseInfo, boolean autoParsed, boolean manualEdited, String operatorId, LocalDateTime time);
 

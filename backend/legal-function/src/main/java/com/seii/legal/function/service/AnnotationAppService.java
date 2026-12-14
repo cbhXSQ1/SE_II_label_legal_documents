@@ -198,7 +198,9 @@ public class AnnotationAppService {
                     TaskRound current = round.get();
                     List<Submission> existing = annotationRepository.findSubmissionsByRound(
                             current.roundId(), accountId);
-                    if (!existing.isEmpty()) {
+                    boolean hasActiveSubmission = existing.stream()
+                            .anyMatch(submission -> submission.status() != SubmissionStatus.RETURNED);
+                    if (hasActiveSubmission) {
                         return AppResult.fail("本轮已经提交");
                     }
                     // 与 submit 保持一致：只有当前任务状态允许提交时才能写草稿，

@@ -93,6 +93,10 @@ public class DocumentAppService {
             if (stored == null) {
                 return AppResult.fail("文件不存在");
             }
+            if (stored.uploaderId() != null
+                    && !auth.user().accountId().equals(stored.uploaderId())) {
+                return AppResult.fail("只能使用自己上传的文件");
+            }
             fileName = firstNonBlank(stored.fileName(), fileName);
             format = firstNonBlank(stored.format(), format);
             bytes = stored.content() == null
@@ -133,7 +137,7 @@ public class DocumentAppService {
         if (caseNo != null) {
             Document existing = documentRepository.findByCaseNo(caseNo).orElse(null);
             if (existing != null) {
-                return AppResult.ok(duplicateResult(existing));
+                return AppResult.ok(duplicateResult(existing, auth));
             }
         }
         LocalDateTime now = LocalDateTime.now();
@@ -163,7 +167,7 @@ public class DocumentAppService {
             documentId = documentRepository.save(document);
         } catch (DuplicateDocumentException duplicate) {
             TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
-            return AppResult.ok(duplicateResult(duplicate.existing()));
+            return AppResult.ok(duplicateResult(duplicate.existing(), auth));
         }
         CaseInfo caseInfo = withMeta(
                 withCaseNo(parsedInfo, caseNo), documentId, true, false, auth.user().accountId(), now);
@@ -295,11 +299,14 @@ public class DocumentAppService {
         }
         int safePage = FunctionHelpers.normalizePage(page);
         int safeSize = FunctionHelpers.normalizeSize(size);
-        // 教师只管理教学系统文书，避免把标注系统文书混入教师端列表
-        SystemType scope = auth.user().identity() == IdentityType.TEACHER
-                ? SystemType.TEACHING
-                : system;
-        PageResult<Document> found = documentRepository.search(keyword, scope, safePage, safeSize);
+        // 列表必须与对象级读权限一致：只返回自己上传、自己任务引用或自己班级题目引用的文书。
+        // 教师只管理教学系统文书，避免把标注系统文书混入教师端列表。
+        String accountId = auth.user().accountId();
+        PageResult<Document> found = auth.user().identity() == IdentityType.TEACHER
+                ? documentRepository.searchVisible(
+                        keyword, SystemType.TEACHING, accountId, false, true, safePage, safeSize)
+                : documentRepository.searchVisible(
+                        keyword, system, accountId, true, false, safePage, safeSize);
         if (found == null) {
             return AppResult.ok(new PageResult<>(List.of(), 0, safePage, safeSize));
         }
@@ -314,7 +321,12 @@ public class DocumentAppService {
         return AppResult.ok(new PageResult<>(records, found.total(), found.page(), found.size()));
     }
 
-    private DocumentUploadResult duplicateResult(Document existing) {
+    private DocumentUploadResult duplicateResult(Document existing, Auth auth) {
+        if (readDeniedReason(existing, auth) != null) {
+            // 案号重复只说明库里已存在同一案号；在无法确认归属时不得回吐他人文书标题、理由与案件信息。
+            return new DocumentUploadResult(
+                    null, null, existing.caseNo(), null, null, true, null);
+        }
         CaseInfo caseInfo = documentRepository.findCaseInfo(existing.documentId()).orElse(null);
         return new DocumentUploadResult(
                 existing.documentId(),

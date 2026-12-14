@@ -1,0 +1,96 @@
+# 后端整体审计 · 汇总与修复记录（2026-12-14）
+
+- **范围**：`label_legal_document/backend` 全部模块（common / data-api / data-mysql / rule-api / rule-impl / function / app）。
+- **方式**：四组并行只读审计（核心标注与裁定、权限与账号、教学与导出、数据层与架构）+ 主会话逐条复核 + 真实 MySQL（`legal_test`）只读核对 + 真实后端 HTTP 复现。
+- **子报告**（保留全部证据、行号、触发条件）：
+  - [core/REPORT.md](./core/REPORT.md)
+  - [auth-admin/REPORT.md](./auth-admin/REPORT.md)
+  - [teaching-export/REPORT.md](./teaching-export/REPORT.md)
+  - [data-arch/REPORT.md](./data-arch/REPORT.md)
+- **本轮修复**：11 条（含 4 条 P0、6 条 P1、1 条数据一致性）。修复后后端 `478` 项、前端 `64` 项、生产构建全部通过。
+
+## 1. 发现总量
+
+| 域 | P0 | P1 | P2 | 冗余/架构 |
+|---|---:|---:|---:|---:|
+| 核心标注 / 裁定 | 2 | 11 | 21 | 10+ 组 |
+| 认证 / 权限 / 管理员 / 指南 | 2 | 6 | 18 | 8 组 |
+| 教学 / 导出 / 导入 | 0 | 11 | 18 | 6+ 组 |
+| 数据层 / 架构 / 部署 | 1 | 10 | 10 | 10+ 组 |
+| **合计（去重前）** | **5** | **38** | **67** | **30+ 组** |
+
+多数跨域问题是同几个根因的不同表现：
+
+1. **对象级授权靠“引用反推”**：先允许任意引用，再由引用授予读/写权。
+2. **“当前轮/当前提交”用 `closed_at IS NULL`、`active_slot` 两套隐式语义**，关闭轮次后历史数据集体不可见。
+3. **状态机存在单向门禁**：图示退回、跨标注员并发提交、最终确认后关闭轮次，都没有反向路径。
+4. **统计与分页口径分散**：一致度、冲突数、平均分、`total` 各有 2–4 套实现。
+5. **部署不可复现**：迁移脚本未接入应用启动，默认库与代码 schema 漂移。
+6. **多个巨型服务**（`AdjudicationAppService` 3136 行、`AdminAppService` 707 行）承担 5–10 类用例。
+
+## 2. 本轮已修复（真实后端/数据已验证）
+
+| # | 级别 | 问题 | 修复 | 验证 |
+|---|---|---|---|---|
+| A1 | P0 | 文书列表不做范围过滤，任一任务管理者可枚举全库文书 | `DocumentRepository.searchVisible`：只返回自己上传 + 自己任务已引用 + 自己班级题目已引用的文书；`DocumentAppService.list` 改用它 | 真实接口：`qian` 从 35 篇降到 25 篇（24 篇自有 + 1 篇历史任务引用），`zhao` 仅 1 篇 |
+| A2 | P0 | 建任务/建题目不校验文书归属，可先伪造引用再读取/篡改/归档他人文书 | 新增 `DocumentUsagePolicy`，`TaskAppService.create/update` 与 `TeacherAppService.saveQuestion` 统一校验；修改任务只校验新增文书 | 真实接口：`qian` 用他人文书建任务返回“只能使用自己上传或自己任务已引用的文书”；自有文书建任务/删除成功 |
+| A3 | P1 | 上传重复案号回吐他人文书标题、理由、完整案件信息 | 重复时先走对象级读权限；无权时只返回 `duplicated=true` 与案号 | 真实接口：重复上传返回 `duplicated=true`，`title/caseInfo=null` |
+| A4 | P1 | `fileId` 可跨账号复用，把他人文件挂到自己的文书/材料/导入包 | 文书上传、学习材料、导出导入均校验 `stored_file.uploader_id == 当前账号` | 真实接口：复用他人文件返回“只能使用自己上传的文件”；导入返回“只能导入自己上传的导出包” |
+| A5 | P1 | 指南版本删除漏算 `guide_reference` / `guide_reading` 外键，误报通用数据库错误 | 删除时在同一事务清理版本自身的引用/阅读元数据，外键冲突转为业务提示 | 真实数据：构造仅有 reference+reading 的临时版本，删除成功且三张表记录清零 |
+| A6 | P1 | 存量明文口令可被直接读取，且无迁移路径 | 登录成功后立即把明文口令改写为 PBKDF2；保留一次性兼容读取 | 真实库：`admin/qian/zhao` 登录后 `password_hash` 已变为 `pbkdf2-sha256$...` |
+| A7 | P1 | 任何人可自助申请 `ADMIN`，管理员一次点击即建管理员号 | 公开申请接口拒绝 `ADMIN/TEACHING_ADMIN`；登录页申请表单不再提供这两个身份 | 后端单测 + 前端构建通过 |
+| A8 | P0 | `update` 绕过 `create` 的人员校验，可把双人仲裁改成单人、换成无角色仲裁员 | `update` 复用标注员数量/角色与仲裁员角色校验 | 后端单测（含新增断言） |
+| A9 | P0 | 图示审查“不通过”只发通知，提交仍占唯一槽位，标注员无法改也无法重提 | 退回时把对应提交置为 `RETURNED`；`saveDraft` 忽略已退回提交；`submitStatus` 允许 `STRUCTURED_PENDING/CUTTING_PENDING` 重新提交 | 后端单测：退回后提交状态为 `RETURNED`；仅有 `RETURNED` 时可保存草稿 |
+| A10 | P1 | 学生作答 `requestId` 重放会覆盖教师已批改分数、逐题分与用时 | 提交前按 `studentId + requestId` 查已落库作答，命中则原样返回，不再重算/覆盖 | 新增单测：重放返回原 `answerId/score`，未触发任何写入 |
+| A11 | P1 | 修改任务/新增文书时仍可用任意历史文书扩大访问 | 与 A2 同一策略；已存在文书保留兼容，新增文书必须通过归属校验 | 后端单测 + 真实接口 |
+
+## 3. 仍然开放的高优先级问题（按建议修复顺序）
+
+### P0
+
+1. **迁移脚本未接入启动（data-arch P0）**
+   - `application.yml` 默认库 `legal_annotation` 缺 `annotation_diagram.round_id/author_role/authoritative`、`adjudication_decision.conflict_kind/target_*/selected_*` 等列，默认配置下提交标注/裁定直接 `Unknown column`。
+   - 建议：接入 Flyway（`flyway-core` + `flyway-mysql`，`locations=classpath:db/mysql`），已有库 `baseline-on-migrate` + `baseline-version=019`；把 `MysqlTestSchema`/集成测试的硬编码清单改为通配；修复 V018 源文件缺失（仅 `target/classes` 残留）。
+
+### P1（核心状态机）
+
+2. **最终确认不关闭轮次**：`closeAllRounds` 注释写“撤回/最终确认”，实际只有撤回调用；19/19 CONFIRMED 任务残留 open STRUCTURED 轮。读取侧全部依赖 open 轮，一旦按注释关闭，`finalVersion/finalVersionExists/resolvedDiagram` 立刻不可见。需要同时改写入与读取口径。
+3. **并发提交死锁**：两名标注员同时提交时，各自只见自己的提交，`advanceIfAllSubmitted` 双方都不推进，任务停在 PUBLISHED。需要行锁/重试或在同一事务内加锁重算。
+4. **`submit` 半提交**：submission 先落库，后续切分/要素/关系/图示失败时 `return AppResult.fail` 仍提交事务；同 `requestId` 重试命中幂等分支直接成功，永不补写。已定位，未改。
+5. **`saveArbiterDiagram` 无 CONFIRMED/阶段守卫**：已确认任务仍可写入权威图示，破坏只读边界。
+6. **`decide` 不校验 `conflictId` 归属**：两套冲突编号并存（`d1..dN` 与 `i-*`），旧通道裁定永不算已裁定；伪造 `i-0-999999` 可注入切分点。
+7. **专家 PENDING 问题按 `conflictId` 全局匹配**：忽略 `roundId`，历史问题会永久阻塞新轮确认。
+
+### P1（教学/导出）
+
+8. **教师评分不写逐题分**，知识点统计仍用自动比对分；真实库 16 条中 4 条总分 ≠ 逐题均分。
+9. **删除题目只打 `DELETED`**，练习仍包含该题，学生继续按旧标准判分；真实库已存在 1 例。
+10. **班级平均分按提交次数平均**，重做会拉低；下架练习/待批改 0 分也计入。
+11. **知识点“最好成绩”双口径**：过滤 `pointId` 时用整卷分、不过滤时用单题分。
+12. **多文书任务只导出第一份文书的最终版本**，manifest 却声明全部文书。
+13. **学习时长/开始时间完全由客户端上报**，可任意刷时长。
+14. **名单导入把“教师工号未匹配”标为可导入**，生成 `teacher_id=NULL` 的孤儿班级（真实库已有 1 个）。
+
+### P1（数据层/部署）
+
+15. 数据层 29 个 SQL 测试因 `@EnabledIfEnvironmentVariable` 长期 **Skipped**，迁移与 SQL 零执行覆盖。
+16. `closed_at IS NULL` 让 91 条提交 / 37 条裁定 / 2 条结构化提交在关闭轮次后不可见。
+17. 分页 `total` 多处写成 `records.size()`（`PublicQueryAppService:95`、`TeacherAppService:217/367/546`），前端永远只有第 1 页。
+18. `findProgress.average_score` 用 `annotation_task.task_id = exercise_answer.exercise_id` 关联，两个 ID 空间不同，恒为 0。
+19. 全表扫描/缺索引：`login_session.expires_at`、`guide_version` 计数、`annotation_task.annotator_ids` JSON 匹配、`task_change_log.task_id`。
+20. 导入指纹作用域过大导致旧答案被覆盖；`updateDecision` 未捕获唯一键。
+
+## 4. 冗余与架构（择要）
+
+- **鉴权有 6 套并行实现**，失败状态码 401/200 混杂；ADMIN 判定 3 套。
+- **`AdjudicationAppService` 3136 行 / 10 类职责**；切分点↔段落 4 份实现且已分叉，冲突数 4 套定义，当前轮 4 套实现。
+- **`support/` 历史兼容层**：`RoundPolicy.documents()` 注释与实现矛盾；`saveFinalVersionLegacy`、`resolveDiagramByRound` 等只服务旧数据。
+- **DTO 兼容构造器**散落（`ImportPreview` 旧构造、`OverviewTaskItem.averageScore()` 等），容易让错误字段长期存活。
+- **生产零调用方法**：`saveRangeChange`、`import_preview` 三件套、`updateSubmissionStatus`（本轮已启用）、`GuideRepository.findAvailable`。
+- **`GuideVersionRegistry` 注释仍描述 ACTIVE/ARCHIVED**，实际等价 `all()`，`findAvailable()` 已是死代码。
+
+## 5. 结论
+
+- 本轮把“任一任务管理者可枚举/接管全库文书”这条最严重水平越权链完整关闭，并补上了图示退回与作答重放两个会造成数据不可恢复的路径。
+- 剩余 P0 是部署问题（迁移未接入），不影响当前 `legal_test` 实例，但会让新环境默认配置直接不可用。
+- 剩余 P1 集中在状态机与统计口径，建议按第 3 节顺序逐项处理，每项都补“真实数据 + 接口”复现，不再只靠单测。

@@ -451,6 +451,15 @@ public class JdbcTeachingRepository implements TeachingRepository {
     }
 
     @Override
+    public Optional<AnswerRecord> findAnswerByRequest(String studentId, String requestId) {
+        if (studentId == null || requestId == null || requestId.isBlank()) {
+            return Optional.empty();
+        }
+        return jdbc.query("SELECT * FROM exercise_answer WHERE student_id=? AND request_id=?",
+                ANSWER_RECORD, studentId, requestId).stream().findFirst();
+    }
+
+    @Override
     public List<AnswerRecord> findAnswers(String studentId, String exerciseId) {
         return jdbc.query("""
                 SELECT * FROM exercise_answer WHERE student_id=? AND (? IS NULL OR exercise_id=?)

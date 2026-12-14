@@ -75,6 +75,11 @@ public interface TeachingRepository {
 
     Optional<AnswerRecord> findAnswer(String answerId);
 
+    /** 按客户端提交标识查找已落库的作答，用于幂等重放。 */
+    default Optional<AnswerRecord> findAnswerByRequest(String studentId, String requestId) {
+        return Optional.empty();
+    }
+
     List<AnswerRecord> findAnswers(String studentId, String exerciseId);
 
     void saveAnswerItems(String answerId, List<AnswerItem> items);

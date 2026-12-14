@@ -35,6 +35,7 @@ import com.seii.legal.function.dto.task.WithdrawTaskCommand;
 import com.seii.legal.function.event.DomainNotificationEvent;
 import com.seii.legal.function.support.AllowedActionResolver;
 import com.seii.legal.function.support.ConflictStatsProvider;
+import com.seii.legal.function.support.DocumentUsagePolicy;
 import com.seii.legal.function.support.AuthActionTemplate;
 import com.seii.legal.function.support.FunctionHelpers;
 import com.seii.legal.function.support.RoundPolicy;
@@ -95,6 +96,7 @@ public class TaskAppService {
     private final TaskLifecycleService lifecycle;
     private final ApplicationEventPublisher eventPublisher;
     private final ConflictStatsProvider conflictStatsProvider;
+    private final DocumentUsagePolicy documentUsage;
 
     public TaskAppService(AuthActionTemplate authTemplate, AccountRepository accountRepository,
                           IdentityRule identityRule, TaskRepository taskRepository,
@@ -103,7 +105,8 @@ public class TaskAppService {
                           TaskQueryDispatcher queryDispatcher, DocumentRepository documentRepository,
                           RoundPolicy roundPolicy, TaskLifecycleService lifecycle,
                           ApplicationEventPublisher eventPublisher,
-                          ConflictStatsProvider conflictStatsProvider) {
+                          ConflictStatsProvider conflictStatsProvider,
+                          DocumentUsagePolicy documentUsage) {
         this.authTemplate = authTemplate;
         this.accountRepository = accountRepository;
         this.identityRule = identityRule;
@@ -118,6 +121,7 @@ public class TaskAppService {
         this.lifecycle = lifecycle;
         this.eventPublisher = eventPublisher;
         this.conflictStatsProvider = conflictStatsProvider;
+        this.documentUsage = documentUsage;
     }
 
     @Transactional
@@ -153,6 +157,12 @@ public class TaskAppService {
                     // 教学练习通过“多题目、每题一份文书”支持多文书场景。
                     if (documentIds.size() != 1) {
                         return AppResult.fail("普通标注任务只能包含一份文书");
+                    }
+                    for (String documentId : documentIds) {
+                        String denied = documentUsage.taskDocumentError(user.accountId(), documentId);
+                        if (denied != null) {
+                            return AppResult.fail(denied);
+                        }
                     }
                     SystemType system = user.system() != null ? user.system() : SystemType.ANNOTATION;
 
@@ -293,6 +303,33 @@ public class TaskAppService {
                             : task.documentIds();
                     if (documentIds.size() != 1) {
                         return AppResult.fail("普通标注任务只能包含一份文书");
+                    }
+                    List<String> existingDocuments = safeList(task.documentIds());
+                    for (String documentId : documentIds) {
+                        if (existingDocuments.contains(documentId)) {
+                            continue;
+                        }
+                        String denied = documentUsage.taskDocumentError(
+                                ctx.user().accountId(), documentId);
+                        if (denied != null) {
+                            return AppResult.fail(denied);
+                        }
+                    }
+                    // 修改与创建必须使用同一套人员约束，不能在已发布任务上把双人仲裁改成单人。
+                    if (!taskRule.hasEnoughAnnotators(annotatorIds, workflow.arbitrationRequired())) {
+                        return AppResult.fail(workflow.arbitrationRequired()
+                                ? "至少需要两名标注员" : "至少需要一名标注员");
+                    }
+                    for (String annotatorId : annotatorIds) {
+                        if (!hasRole(annotatorId, "ANNOTATOR")) {
+                            return AppResult.fail("所选标注员不存在或没有标注员角色");
+                        }
+                    }
+                    if (!taskRule.hasSingleArbiter(arbiterId)) {
+                        return AppResult.fail("请选择一名仲裁员");
+                    }
+                    if (!hasRole(arbiterId, "ARBITER")) {
+                        return AppResult.fail("所选仲裁员不存在或没有仲裁员角色");
                     }
                     AnnotationTask changes = new AnnotationTask(task.taskId(), task.system(),
                             name, description, deadline, task.guideVersion(),

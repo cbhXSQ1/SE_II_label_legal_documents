@@ -281,6 +281,26 @@ class StudentAppServiceTest {
     }
 
     @Test
+    void submitReplaysExistingRequestWithoutOverwritingGradedAnswer() {
+        teaching.exercise = exercise("e1", "c1", now.plusDays(1), "已发布");
+        teaching.questionPool = List.of(question("q1"), question("q2"));
+        teaching.answerByRequest = Optional.of(
+                answer("a1", "e1", "u1", 77.5, "已批改", now.minusHours(1)));
+        teachingRule.scores.put("10", new TeachingRule.Score(10, List.of()));
+
+        AppResult<SubmitAnswerResult> result = service.submit("cred",
+                new AnswerSubmitCommand("e1",
+                        List.of(new AnswerDraftItem("q1", "10")), "req-1"));
+
+        assertTrue(result.success(), result.message());
+        assertEquals("a1", result.data().answerId());
+        assertEquals(77.5, result.data().score());
+        assertNull(teaching.savedAnswer);
+        assertEquals(0.0, teaching.updatedScore);
+        assertEquals(List.of(), teaching.savedAnswerItems);
+    }
+
+    @Test
     void submitIgnoresDraftWhenRedoDisallowed() {
         teaching.exercise = new Exercise("e1", "c1", "t1", "练习e1", List.of("q1", "q2"),
                 now.plusDays(1), "已发布", now.minusDays(1), "练习说明", false, "v1.2", now.minusDays(1));
@@ -964,6 +984,7 @@ class StudentAppServiceTest {
         private AnswerRecord savedDraft;
         private AnswerRecord savedAnswer;
         private String saveAnswerId = "a1";
+        private Optional<AnswerRecord> answerByRequest = Optional.empty();
         private String lastRequestId;
         private double updatedScore;
         private final Map<String, Double> updatedItemScores = new HashMap<>();
@@ -1120,6 +1141,11 @@ class StudentAppServiceTest {
         @Override
         public Optional<AnswerRecord> findAnswer(String answerId) {
             return Optional.ofNullable(answers.get(answerId));
+        }
+
+        @Override
+        public Optional<AnswerRecord> findAnswerByRequest(String studentId, String requestId) {
+            return answerByRequest;
         }
 
         @Override

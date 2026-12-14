@@ -54,6 +54,9 @@ class DefaultTaskRuleTest {
                 rule.submitStatus(TaskStatus.REOPENED, RoundType.CUTTING));
         assertEquals(TaskStatus.STRUCTURED_PENDING,
                 rule.submitStatus(TaskStatus.REOPENED, RoundType.STRUCTURED));
+        assertEquals(TaskStatus.STRUCTURED_PENDING,
+                rule.submitStatus(TaskStatus.STRUCTURED_PENDING, RoundType.STRUCTURED));
+        assertNull(rule.submitStatus(TaskStatus.CONFIRMED, RoundType.STRUCTURED));
         assertTransition(TaskStatus.WITHDRAWN, TaskStatus.WITHDRAWN, TaskRule.TaskAction.UPDATE);
     }
 
