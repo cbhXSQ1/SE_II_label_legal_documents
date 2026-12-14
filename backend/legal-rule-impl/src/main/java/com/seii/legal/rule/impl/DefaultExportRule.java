@@ -620,42 +620,42 @@ public class DefaultExportRule implements ExportRule {
     }
 
     @Override
-    public ImportPreview parseImport(byte[] file, String currentGuideVersion) {
+    public ImportPreview parseImport(byte[] file) {
         if (file == null || file.length == 0) {
-            return new ImportPreview("", 0, 0, false, List.of("导入文件为空"));
+            return new ImportPreview("", 0, 0, List.of("导入文件为空"));
         }
         if (!isZip(file)) {
-            return new ImportPreview("", 0, 0, false, List.of(ZIP_MAGIC_ERROR));
+            return new ImportPreview("", 0, 0, List.of(ZIP_MAGIC_ERROR));
         }
         Map<String, byte[]> entries;
         try {
             entries = SafeZipReader.readAll(file);
         } catch (SafeZipReader.LimitExceededException exception) {
-            return new ImportPreview("", 0, 0, false, List.of(SafeZipReader.LIMIT_MESSAGE));
+            return new ImportPreview("", 0, 0, List.of(SafeZipReader.LIMIT_MESSAGE));
         } catch (IOException exception) {
-            return new ImportPreview("", 0, 0, false, List.of("ZIP 导出包为空或已损坏"));
+            return new ImportPreview("", 0, 0, List.of("ZIP 导出包为空或已损坏"));
         }
         if (entries.isEmpty()) {
-            return new ImportPreview("", 0, 0, false, List.of("ZIP 导出包为空或已损坏"));
+            return new ImportPreview("", 0, 0, List.of("ZIP 导出包为空或已损坏"));
         }
         String manifestText = textEntry(entries, "manifest.json");
         if (blank(manifestText)) {
-            return new ImportPreview("", 0, 0, false, List.of("导出包缺少 manifest.json"));
+            return new ImportPreview("", 0, 0, List.of("导出包缺少 manifest.json"));
         }
         JsonNode manifest;
         try {
             manifest = OBJECT_MAPPER.readTree(manifestText);
         } catch (Exception exception) {
-            return new ImportPreview("", 0, 0, false, List.of("manifest.json 格式错误"));
+            return new ImportPreview("", 0, 0, List.of("manifest.json 格式错误"));
         }
         if (manifest == null || !manifest.isObject()) {
-            return new ImportPreview("", 0, 0, false, List.of("manifest.json 格式错误"));
+            return new ImportPreview("", 0, 0, List.of("manifest.json 格式错误"));
         }
         if (!isOwnExportPackage(manifest)) {
-            return new ImportPreview("", 0, 0, false,
+            return new ImportPreview("", 0, 0,
                     List.of("不是本系统的导出包，请上传由本系统导出的 ZIP 文件"));
         }
-        return parsePackage(manifest, manifestText, entries, currentGuideVersion);
+        return parsePackage(manifest, manifestText, entries);
     }
 
     /**
@@ -680,20 +680,19 @@ public class DefaultExportRule implements ExportRule {
     private ImportPreview parsePackage(
             JsonNode manifest,
             String manifestText,
-            Map<String, byte[]> entries,
-            String currentGuideVersion) {
+            Map<String, byte[]> entries) {
         JsonNode annotations = optionalJson(entries, "annotations.json");
         String annotationsTsv = textEntry(entries, "annotations.tsv");
 
         ImportPreview jsonFallback = annotations == null
-                ? null : parseJson(annotations.toString(), currentGuideVersion);
+                ? null : parseJson(annotations.toString());
         ImportPreview tsvFallback = null;
         if (!blank(annotationsTsv)) {
             String content = annotationsTsv;
             if (!content.isEmpty() && content.charAt(0) == '\uFEFF') {
                 content = content.substring(1);
             }
-            tsvFallback = parseDelimited(content, currentGuideVersion);
+            tsvFallback = parseDelimited(content);
         }
 
         List<String> warnings = new ArrayList<>();
@@ -788,7 +787,6 @@ public class DefaultExportRule implements ExportRule {
         }
 
         List<String> errors = new ArrayList<>();
-        boolean guideVersionMatch = compareGuideVersion(guideVersion, currentGuideVersion, warnings);
         if (blank(guideVersion)) {
             errors.add("缺少指南版本");
         }
@@ -800,24 +798,9 @@ public class DefaultExportRule implements ExportRule {
         }
         String exportedAt = firstText(manifest, "exportedAt");
         String fingerprint = fingerprintOf(manifest, manifestText);
-        return new ImportPreview(taskName, documentCount, submissionCount, guideVersionMatch, errors,
-                taskId, guideVersion, currentGuideVersion, documentId, documentTitle, documentIds,
+        return new ImportPreview(taskName, documentCount, submissionCount, errors,
+                taskId, guideVersion, documentId, documentTitle, documentIds,
                 annotatorIds, annotatorNames, arbiterId, arbiterName, exportedAt, warnings, fingerprint);
-    }
-
-    private boolean compareGuideVersion(String guideVersion, String current, List<String> warnings) {
-        if (blank(guideVersion)) {
-            return false;
-        }
-        if (blank(current)) {
-            warnings.add("当前没有可用的指南版本，无法校验导出包的指南版本");
-            return false;
-        }
-        boolean match = guideVersion.trim().equalsIgnoreCase(current.trim());
-        if (!match) {
-            warnings.add("指南版本不一致：导出包为 " + guideVersion.trim() + "，当前为 " + current.trim());
-        }
-        return match;
     }
 
     private boolean isZip(byte[] file) {
@@ -938,15 +921,15 @@ public class DefaultExportRule implements ExportRule {
         }
     }
 
-    private ImportPreview parseJson(String content, String currentGuideVersion) {
+    private ImportPreview parseJson(String content) {
         JsonNode root;
         try {
             root = OBJECT_MAPPER.readTree(content);
         } catch (Exception exception) {
-            return new ImportPreview("", 0, 0, false, List.of("JSON 格式错误"));
+            return new ImportPreview("", 0, 0, List.of("JSON 格式错误"));
         }
         if (root == null || !root.isObject()) {
-            return new ImportPreview("", 0, 0, false, List.of("JSON 格式错误"));
+            return new ImportPreview("", 0, 0, List.of("JSON 格式错误"));
         }
         JsonNode version = root.path("finalVersion");
         String taskName = firstText(root, "taskName", "task", "name");
@@ -987,17 +970,19 @@ public class DefaultExportRule implements ExportRule {
             submissionCount = 1;
         }
         List<String> errors = new ArrayList<>();
-        boolean guideVersionMatch = guideVersionMatch(guideVersion, currentGuideVersion, errors);
+        if (blank(guideVersion)) {
+            errors.add("缺少指南版本");
+        }
         if (documentCount == 0) {
             errors.add("缺少文书");
         }
         if (submissionCount == 0) {
             errors.add("缺少提交记录");
         }
-        return new ImportPreview(taskName, documentCount, submissionCount, guideVersionMatch, errors);
+        return new ImportPreview(taskName, documentCount, submissionCount, errors);
     }
 
-    private ImportPreview parseDelimited(String content, String currentGuideVersion) {
+    private ImportPreview parseDelimited(String content) {
         String[] lines = content.split("\\r?\\n", -1);
         List<String> rows = new ArrayList<>();
         for (String line : lines) {
@@ -1006,7 +991,7 @@ public class DefaultExportRule implements ExportRule {
             }
         }
         if (rows.isEmpty()) {
-            return new ImportPreview("", 0, 0, false, List.of("导入文件为空"));
+            return new ImportPreview("", 0, 0, List.of("导入文件为空"));
         }
         char delimiter = delimiter(rows);
         List<String> headerCells = cells(rows.get(0), delimiter);
@@ -1109,29 +1094,16 @@ public class DefaultExportRule implements ExportRule {
         if (dataRows == 0) {
             errors.add("文件格式无法识别");
         }
-        boolean guideVersionMatch = guideVersionMatch(guideVersion, currentGuideVersion, errors);
+        if (blank(guideVersion)) {
+            errors.add("缺少指南版本");
+        }
         if (documentCount == 0) {
             errors.add("缺少文书");
         }
         if (submissionCount == 0) {
             errors.add("缺少提交记录");
         }
-        return new ImportPreview(taskName, documentCount, submissionCount, guideVersionMatch, errors);
-    }
-
-    private boolean guideVersionMatch(String guideVersion, String current, List<String> errors) {
-        if (blank(guideVersion)) {
-            errors.add("缺少指南版本");
-            return false;
-        }
-        if (blank(current)) {
-            return true;
-        }
-        boolean match = guideVersion.trim().equalsIgnoreCase(current.trim());
-        if (!match) {
-            errors.add("指南版本不一致");
-        }
-        return match;
+        return new ImportPreview(taskName, documentCount, submissionCount, errors);
     }
 
     private char delimiter(List<String> rows) {

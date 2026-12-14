@@ -358,7 +358,7 @@ class ExportAppServiceTest {
     void importRejectsPackageWithoutFingerprint() {
         login("u-mgr", IdentityType.TASK_MANAGER);
         files.files.put("f1", storedFile("f1"));
-        rule.preview = new ExportRule.ImportPreview("导入任务", 1, 1, true, List.of());
+        rule.preview = new ExportRule.ImportPreview("导入任务", 1, 1, List.of());
 
         AppResult<ImportResult> result = service.importFile("cred", new ImportCommand("f1"));
 
@@ -402,16 +402,15 @@ class ExportAppServiceTest {
         guides.versions.add(new GuideVersion("v1.2", "课程组", NOW, "admin", "ACTIVE",
                 List.of(), List.of(), List.of(), GuideCatalog.diagramRules(), null));
         rule.preview = new ExportRule.ImportPreview(
-                "期末练习", 1, 1, false, List.of(),
-                "t1", "v1.1", "v1.2", "d1", "判决书",
+                "期末练习", 1, 1, List.of(),
+                "t1", "v1.1", "d1", "判决书",
                 List.of("d1"), List.of("a1"), List.of("张三"), "u-arb", "李四",
-                "2026-11-28T10:00:00", List.of("指南版本不一致：导出包为 v1.1，当前为 v1.2"), "fp-meta");
+                "2026-11-28T10:00:00", List.of(), "fp-meta");
 
         AppResult<ImportResult> result = service.importFile("cred", new ImportCommand("f1"));
 
         assertTrue(result.success());
-        assertNull(rule.lastCurrentGuide);
-        assertFalse(result.data().preview().guideVersionMatch());
+        assertFalse(result.data().guideVersionAvailable());
         AnnotationTask draft = tasks.lastSaved;
         assertNotNull(draft);
         assertEquals("期末练习（导入）", draft.name());
@@ -431,7 +430,7 @@ class ExportAppServiceTest {
     void importDoesNotSaveWhenAnyRowInvalid() {
         login("u-mgr", IdentityType.TASK_MANAGER);
         files.files.put("f1", storedFile("f1"));
-        rule.preview = new ExportRule.ImportPreview("导入任务", 2, 1, false, List.of("第2行缺少文书"));
+        rule.preview = new ExportRule.ImportPreview("导入任务", 2, 1, List.of("第2行缺少文书"));
 
         AppResult<ImportResult> result = service.importFile("cred", new ImportCommand("f1"));
 
@@ -485,8 +484,8 @@ class ExportAppServiceTest {
     }
 
     private static ExportRule.ImportPreview preview(String fingerprint) {
-        return new ExportRule.ImportPreview("导入任务", 1, 1, true, List.of(),
-                "t1", "v1.2", "v1.2", "doc1", "判决书", List.of("doc1"),
+        return new ExportRule.ImportPreview("导入任务", 1, 1, List.of(),
+                "t1", "v1.2", "doc1", "判决书", List.of("doc1"),
                 List.of("a1"), List.of("张三"), null, null,
                 "2026-12-01T10:00:00", List.of(), fingerprint);
     }
@@ -1158,7 +1157,6 @@ class ExportAppServiceTest {
         private int toJsonCalls;
         private int toExcelCalls;
         private int packageCalls;
-        private String lastCurrentGuide;
 
         @Override
         public String assemble(FinalVersion version, String selection) {
@@ -1191,8 +1189,7 @@ class ExportAppServiceTest {
         }
 
         @Override
-        public ImportPreview parseImport(byte[] file, String currentGuideVersion) {
-            lastCurrentGuide = currentGuideVersion;
+        public ImportPreview parseImport(byte[] file) {
             return preview;
         }
 

@@ -9,6 +9,10 @@ import com.seii.legal.rule.export.ExportRule;
 public record ImportResult(
         String taskId,
         String taskName,
-        ExportRule.ImportPreview preview
+        ExportRule.ImportPreview preview,
+        boolean guideVersionAvailable
 ) {
+    public ImportResult(String taskId, String taskName, ExportRule.ImportPreview preview) {
+        this(taskId, taskName, preview, false);
+    }
 }

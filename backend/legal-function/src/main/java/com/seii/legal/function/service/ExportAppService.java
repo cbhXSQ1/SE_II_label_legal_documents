@@ -261,14 +261,21 @@ public class ExportAppService {
         if (file == null) {
             return AppResult.fail("文件不存在");
         }
-        ExportRule.ImportPreview preview = exportRule.parseImport(file.content(), null);
+        ExportRule.ImportPreview preview = exportRule.parseImport(file.content());
         if (preview == null) {
             return AppResult.fail("导入文件解析失败");
         }
         if (preview.errors() != null && !preview.errors().isEmpty()) {
             return AppResult.fail("导入失败：" + String.join("；", preview.errors()));
         }
+        String guideVersion = blank(preview.guideVersion()) ? null : preview.guideVersion().trim();
+        boolean guideVersionAvailable = guideVersion != null
+                && guideRepository.findVersion(guideVersion).isPresent();
         List<String> warnings = new ArrayList<>();
+        if (guideVersion != null && !guideVersionAvailable) {
+            warnings.add("本系统尚未导入指南版本 " + guideVersion
+                    + "，请先导入该版本再导入此任务");
+        }
         List<String> annotatorIds = resolveAnnotators(preview, warnings);
         if (!blank(preview.arbiterId()) && accountRepository.findById(preview.arbiterId()).isEmpty()) {
             warnings.add("裁定员 " + display(preview.arbiterName(), preview.arbiterId())
@@ -279,7 +286,6 @@ public class ExportAppService {
         if (documentIds.isEmpty() && !blank(preview.documentId())) {
             documentIds.add(preview.documentId().trim());
         }
-        String guideVersion = blank(preview.guideVersion()) ? null : preview.guideVersion().trim();
         String fingerprint = blank(preview.fingerprint()) ? null : preview.fingerprint().trim();
         if (fingerprint == null) {
             return AppResult.fail("导入文件缺少去重标识，请使用系统最新导出的 ZIP 包");
@@ -311,7 +317,8 @@ public class ExportAppService {
         // 导入的草稿同样进入统一轮次模型，发布后可直接标注。
         taskLifecycle.ensureRounds(taskId, documentIds, draft.workflow());
         exportRepository.bindImportFingerprint(fingerprint, taskId);
-        return AppResult.ok(new ImportResult(taskId, draft.name(), preview), List.of("修改任务", "发布任务"));
+        return AppResult.ok(new ImportResult(taskId, draft.name(), preview, guideVersionAvailable),
+                List.of("修改任务", "发布任务"));
     }
 
     /** 导入任务默认加“（导入）”后缀，避免与源任务同名难以区分。 */
@@ -455,19 +462,6 @@ public class ExportAppService {
             ExportRule.ImportPreview preview, List<String> extraWarnings) {
         List<String> warnings = new ArrayList<>(
                 preview.warnings() == null ? List.of() : preview.warnings());
-        // 不再有全局“当前指南版本”：只检查导出包使用的版本是否已在本系统导入。
-        warnings.removeIf(warning -> warning != null
-                && (warning.startsWith("当前没有可用的指南版本")
-                || warning.startsWith("指南版本不一致")));
-        boolean guideVersionAvailable = !blank(preview.guideVersion())
-                && guideRepository.findVersion(preview.guideVersion().trim()).isPresent();
-        if (!blank(preview.guideVersion()) && !guideVersionAvailable) {
-            String warning = "本系统尚未导入指南版本 " + preview.guideVersion().trim()
-                    + "，请先导入该版本再导入此任务";
-            if (!warnings.contains(warning)) {
-                warnings.add(warning);
-            }
-        }
         for (String warning : extraWarnings) {
             if (warning != null && !warning.isBlank() && !warnings.contains(warning)) {
                 warnings.add(warning);
@@ -477,11 +471,9 @@ public class ExportAppService {
                 preview.taskName(),
                 preview.documentCount(),
                 preview.submissionCount(),
-                guideVersionAvailable,
                 preview.errors() == null ? List.of() : preview.errors(),
                 preview.taskId(),
                 preview.guideVersion(),
-                null,
                 preview.documentId(),
                 preview.documentTitle(),
                 preview.documentIds() == null ? List.of() : preview.documentIds(),

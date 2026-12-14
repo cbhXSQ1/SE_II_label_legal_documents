@@ -2232,11 +2232,11 @@ async function exportImport(ctx) {
   const documentTitle = sourceTitle
   return ok({
     taskId: newTaskId,
+    guideVersionAvailable,
     preview: {
       taskName,
       taskId,
       guideVersion,
-      guideVersionMatch,
       documentId,
       documentTitle,
       documentIds: documentIds.slice(),

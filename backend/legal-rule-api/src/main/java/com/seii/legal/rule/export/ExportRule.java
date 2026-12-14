@@ -23,7 +23,7 @@ public interface ExportRule {
 
     byte[] toPackage(ExportPackageContext context);
 
-    ImportPreview parseImport(byte[] file, String currentGuideVersion);
+    ImportPreview parseImport(byte[] file);
 
     record Annotator(String id, String name) {
     }
@@ -74,11 +74,9 @@ public interface ExportRule {
             String taskName,
             int documentCount,
             int submissionCount,
-            boolean guideVersionMatch,
             List<String> errors,
             String taskId,
             String guideVersion,
-            String currentGuideVersion,
             String documentId,
             String documentTitle,
             List<String> documentIds,
@@ -94,10 +92,9 @@ public interface ExportRule {
                 String taskName,
                 int documentCount,
                 int submissionCount,
-                boolean guideVersionMatch,
                 List<String> errors) {
-            this(taskName, documentCount, submissionCount, guideVersionMatch, errors,
-                    null, null, null, null, null, List.of(), List.of(), List.of(),
+            this(taskName, documentCount, submissionCount, errors,
+                    null, null, null, null, List.of(), List.of(), List.of(),
                     null, null, null, List.of(), null);
         }
     }

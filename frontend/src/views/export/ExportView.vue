@@ -391,8 +391,8 @@ onMounted(load)
           {{ importResult.preview.taskName }}
         </el-descriptions-item>
         <el-descriptions-item label="指南版本可用性">
-          <el-tag :type="importResult.preview?.guideVersionMatch ? 'success' : 'warning'" size="small">
-            {{ importResult.preview?.guideVersionMatch ? '已导入' : '未导入' }}
+          <el-tag :type="importResult.guideVersionAvailable ? 'success' : 'warning'" size="small">
+            {{ importResult.guideVersionAvailable ? '已导入' : '未导入' }}
           </el-tag>
         </el-descriptions-item>
         <el-descriptions-item label="导出指南版本">{{ importResult.preview?.guideVersion || '—' }}</el-descriptions-item>
@@ -403,7 +403,7 @@ onMounted(load)
         <el-descriptions-item label="提交数">{{ importResult.preview?.submissionCount ?? '—' }}</el-descriptions-item>
       </el-descriptions>
       <el-alert
-        v-if="importResult.preview && !importResult.preview.guideVersionMatch"
+        v-if="importResult && !importResult.guideVersionAvailable"
         type="warning"
         :closable="false"
         show-icon

@@ -53,6 +53,12 @@
 - 只检查本系统是否已导入该版本；
 - 未导入时提示先导入对应版本，不阻止预览生成任务草稿。
 
+后端分层：
+
+- 规则层 `ExportRule.parseImport(byte[])` 只解析导出包并提取 `guideVersion`，不接收也不判断“当前版本”；
+- 功能层 `ExportAppService` 用指南目录校验版本是否存在，并通过 `ImportResult.guideVersionAvailable` 明确返回结果；
+- 前端只读这个布尔值，不再从 `preview.guideVersionMatch` 推断。
+
 ## 7. 验证
 
 - 后端：475 项通过。

@@ -145,7 +145,7 @@ class DefaultExportRuleTest {
         assertEquals(1, manifest.path("submissionCount").asInt());
         assertEquals(1, manifest.path("documentCount").asInt());
 
-        ExportRule.ImportPreview preview = rule.parseImport(rule.toPackage(context("Excel")), "v1.2");
+        ExportRule.ImportPreview preview = rule.parseImport(rule.toPackage(context("Excel")));
         assertTrue(preview.errors().isEmpty());
         assertEquals(1, preview.submissionCount());
         assertEquals(1, preview.documentCount());
@@ -176,7 +176,7 @@ class DefaultExportRuleTest {
         JsonNode manifest = OBJECT_MAPPER.readTree(entries.get("manifest.json"));
         assertEquals("JSON", manifest.path("dataFormat").asText());
 
-        ExportRule.ImportPreview preview = rule.parseImport(rule.toPackage(context("JSON")), "v1.2");
+        ExportRule.ImportPreview preview = rule.parseImport(rule.toPackage(context("JSON")));
         assertTrue(preview.errors().isEmpty());
         assertEquals(1, preview.submissionCount());
     }
@@ -261,12 +261,11 @@ class DefaultExportRuleTest {
 
     @Test
     void packageImportPreservesManifestMetadata() {
-        ExportRule.ImportPreview preview = rule.parseImport(rule.toPackage(context("Both")), "v1.2");
+        ExportRule.ImportPreview preview = rule.parseImport(rule.toPackage(context("Both")));
 
         assertEquals("期末练习", preview.taskName());
         assertEquals("t1", preview.taskId());
         assertEquals("v1.2", preview.guideVersion());
-        assertEquals("v1.2", preview.currentGuideVersion());
         assertEquals("doc1", preview.documentId());
         assertEquals("判决书", preview.documentTitle());
         assertEquals(List.of("doc1"), preview.documentIds());
@@ -276,7 +275,6 @@ class DefaultExportRuleTest {
         assertEquals("王五", preview.arbiterName());
         assertEquals(1, preview.documentCount());
         assertEquals(1, preview.submissionCount());
-        assertTrue(preview.guideVersionMatch());
         assertTrue(preview.errors().isEmpty());
         assertTrue(preview.warnings().isEmpty());
     }
@@ -284,10 +282,10 @@ class DefaultExportRuleTest {
     @Test
     void fingerprintStableAcrossPackagesAndFormats() throws Exception {
         byte[] pkg = rule.toPackage(context("Both"));
-        ExportRule.ImportPreview fromBoth = rule.parseImport(pkg, "v1.2");
-        ExportRule.ImportPreview fromExcel = rule.parseImport(rule.toPackage(context("Excel")), "v1.2");
-        ExportRule.ImportPreview fromJson = rule.parseImport(rule.toPackage(context("JSON")), "v1.2");
-        ExportRule.ImportPreview changed = rule.parseImport(rule.toPackage(context("Both")), "v1.2");
+        ExportRule.ImportPreview fromBoth = rule.parseImport(pkg);
+        ExportRule.ImportPreview fromExcel = rule.parseImport(rule.toPackage(context("Excel")));
+        ExportRule.ImportPreview fromJson = rule.parseImport(rule.toPackage(context("JSON")));
+        ExportRule.ImportPreview changed = rule.parseImport(rule.toPackage(context("Both")));
 
         assertNotNull(fromBoth.fingerprint());
         assertEquals(64, fromBoth.fingerprint().length());
@@ -297,17 +295,16 @@ class DefaultExportRuleTest {
         assertEquals(fromBoth.fingerprint(),
                 OBJECT_MAPPER.readTree(entries(pkg).get("manifest.json")).path("fingerprint").asText());
         assertNotEquals(fromBoth.fingerprint(),
-                rule.parseImport(rule.toPackage(context("Both", "2026-12-01T11:00:00")), "v1.2")
+                rule.parseImport(rule.toPackage(context("Both", "2026-12-01T11:00:00")))
                         .fingerprint());
     }
 
     @Test
-    void packageImportReportsGuideVersionMismatch() {
-        ExportRule.ImportPreview preview = rule.parseImport(rule.toPackage(context("Both")), "v1.3");
+    void packageImportLeavesGuideAvailabilityToService() {
+        ExportRule.ImportPreview preview = rule.parseImport(rule.toPackage(context("Both")));
 
-        assertFalse(preview.guideVersionMatch());
-        assertTrue(preview.warnings().stream()
-                .anyMatch(warning -> warning.contains("指南版本不一致")));
+        assertEquals("v1.2", preview.guideVersion());
+        assertTrue(preview.warnings().isEmpty());
         assertTrue(preview.errors().isEmpty());
     }
 
@@ -315,17 +312,17 @@ class DefaultExportRuleTest {
     void nonZipFilesAreRejected() {
         String json = rule.toJson(context("JSON"));
         ExportRule.ImportPreview fromJson = rule.parseImport(
-                json.getBytes(StandardCharsets.UTF_8), "v1.2");
+                json.getBytes(StandardCharsets.UTF_8));
         ExportRule.ImportPreview fromTsv = rule.parseImport(
-                rule.toExcel(context("Excel")).getBytes(StandardCharsets.UTF_8), "v1.2");
+                rule.toExcel(context("Excel")).getBytes(StandardCharsets.UTF_8));
         ExportRule.ImportPreview csv = rule.parseImport(
                 "taskName,guideVersion,documentCount,submissionCount\n导入任务,v1.2,2,3\n"
-                        .getBytes(StandardCharsets.UTF_8), "v1.2");
+                        .getBytes(StandardCharsets.UTF_8));
 
         assertTrue(fromJson.errors().contains("仅支持 ZIP 导出包"));
         assertTrue(fromTsv.errors().contains("仅支持 ZIP 导出包"));
         assertTrue(csv.errors().contains("仅支持 ZIP 导出包"));
-        assertTrue(rule.parseImport(new byte[0], "v1.2").errors().contains("导入文件为空"));
+        assertTrue(rule.parseImport(new byte[0]).errors().contains("导入文件为空"));
     }
 
     @Test
@@ -337,7 +334,7 @@ class DefaultExportRuleTest {
             zip.closeEntry();
         }
 
-        ExportRule.ImportPreview preview = rule.parseImport(output.toByteArray(), "v1.2");
+        ExportRule.ImportPreview preview = rule.parseImport(output.toByteArray());
 
         assertTrue(preview.errors().contains("导出包缺少 manifest.json"));
     }
@@ -345,7 +342,7 @@ class DefaultExportRuleTest {
     @Test
     void malformedManifestIsReported() throws Exception {
         ExportRule.ImportPreview preview = rule.parseImport(
-                zipWith("manifest.json", "{ 这不是 JSON"), "v1.2");
+                zipWith("manifest.json", "{ 这不是 JSON"));
 
         assertTrue(preview.errors().contains("manifest.json 格式错误"));
     }
@@ -353,7 +350,7 @@ class DefaultExportRuleTest {
     @Test
     void foreignZipIsReportedAsNotOurPackage() throws Exception {
         ExportRule.ImportPreview preview = rule.parseImport(
-                zipWith("manifest.json", "{\"name\":\"其他系统的导出包\"}"), "v1.2");
+                zipWith("manifest.json", "{\"name\":\"其他系统的导出包\"}"));
 
         assertTrue(preview.errors().contains("不是本系统的导出包，请上传由本系统导出的 ZIP 文件"));
     }
@@ -362,8 +359,7 @@ class DefaultExportRuleTest {
     void manifestWithForeignFormatIsRejected() throws Exception {
         ExportRule.ImportPreview preview = rule.parseImport(
                 zipWith("manifest.json",
-                        "{\"format\":\"other-system-zip\",\"taskId\":\"t1\",\"guideVersion\":\"v1.2\"}"),
-                "v1.2");
+                        "{\"format\":\"other-system-zip\",\"taskId\":\"t1\",\"guideVersion\":\"v1.2\"}"));
 
         assertTrue(preview.errors().stream().anyMatch(error -> error.contains("不是本系统的导出包")));
     }
@@ -371,7 +367,7 @@ class DefaultExportRuleTest {
     @Test
     void zipWithHighCompressionRatioIsRejected() throws Exception {
         ExportRule.ImportPreview preview = rule.parseImport(
-                zipBomb("manifest.json", 2 * 1024 * 1024), "v1.2");
+                zipBomb("manifest.json", 2 * 1024 * 1024));
 
         assertTrue(preview.errors().stream().anyMatch(error -> error.contains("压缩炸弹")));
         assertTrue(preview.errors().stream().anyMatch(error -> error.contains("拒绝")));
@@ -388,7 +384,7 @@ class DefaultExportRuleTest {
             }
         }
 
-        ExportRule.ImportPreview preview = rule.parseImport(output.toByteArray(), "v1.2");
+        ExportRule.ImportPreview preview = rule.parseImport(output.toByteArray());
 
         assertTrue(preview.errors().stream().anyMatch(error -> error.contains("压缩炸弹")));
     }

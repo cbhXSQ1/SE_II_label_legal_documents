@@ -117,7 +117,6 @@ public final class AdminDtos {
             String scope,
             String importedAt,
             String operator,
-            String status,
             String fileId,
             String fileName,
             List<GuideTypeItem> nonProps,

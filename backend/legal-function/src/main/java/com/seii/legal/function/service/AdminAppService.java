@@ -475,7 +475,6 @@ public class AdminAppService {
                     guide.scope(),
                     TimeFormats.format(guide.importedAt()),
                     resolveUserName(guide.operatorId()),
-                    guide.status(),
                     guide.fileId(),
                     fileName,
                     guide.nonPropositionTypes(),
