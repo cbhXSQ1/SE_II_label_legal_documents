@@ -45,6 +45,11 @@ export const useAuthStore = defineStore('auth', {
       try { await authApi.logout() } catch (e) { /* 忽略 */ }
       clearSession()
       this.$reset()
+    },
+    updateLocalProfile(name, unit) {
+      this.name = name
+      this.unit = unit
+      saveSession({ ...(getSession() || {}), name, unit })
     }
   }
 })

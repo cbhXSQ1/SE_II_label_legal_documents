@@ -24,6 +24,7 @@ const routes = [
     children: [
       { path: '', name: 'home', component: () => import('@/views/home/HomeView.vue'), meta: { title: '工作台' } },
       { path: 'notifications', name: 'notifications', component: () => import('@/views/notification/NotificationsView.vue'), meta: { title: '我的通知' } },
+      { path: 'profile', name: 'profile', component: () => import('@/views/profile/ProfileView.vue'), meta: { title: '个人资料' } },
       { path: 'annotate', name: 'annotate', component: () => import('@/views/annotate/AnnotateView.vue'), meta: { title: '标注工作台' } },
 
       // —— 管理后台 ——

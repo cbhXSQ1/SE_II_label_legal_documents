@@ -1061,13 +1061,7 @@ class StudentAppServiceTest {
         }
 
         @Override
-        public int saveQuestionVersion(String questionId, int version, String standardAnswer,
-                                       String guideVersion, LocalDateTime effectiveAt) {
-            throw new UnsupportedOperationException();
-        }
-
-        @Override
-        public Optional<QuestionVersion> findQuestionVersion(String questionId, int version) {
+        public Optional<Question> findQuestionVersion(String questionId, int version) {
             return Optional.empty();
         }
 

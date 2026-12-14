@@ -12,7 +12,6 @@ import com.seii.legal.data.entity.LearningRecord;
 import com.seii.legal.data.entity.LearningStat;
 import com.seii.legal.data.entity.PointScoreRow;
 import com.seii.legal.data.entity.Question;
-import com.seii.legal.data.entity.QuestionVersion;
 import com.seii.legal.data.entity.TeacherFeedback;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -56,16 +55,40 @@ public interface TeachingRepository {
 
     Optional<Question> findQuestion(String questionId);
 
-    int saveQuestionVersion(String questionId, int version, String standardAnswer, String guideVersion, LocalDateTime effectiveAt);
+    /** 按题目 id + 版本读取内容，用于历史作答按当时标准评分。 */
+    Optional<Question> findQuestionVersion(String questionId, int version);
 
-    Optional<QuestionVersion> findQuestionVersion(String questionId, int version);
+    /** 读取练习绑定的题目版本内容；题库移除不影响已有练习。 */
+    default List<Question> findExerciseQuestions(String exerciseId) {
+        return findExercise(exerciseId)
+                .map(exercise -> exercise.questionIds() == null ? List.<Question>of()
+                        : exercise.questionIds().stream()
+                                .map(this::findQuestion)
+                                .filter(Optional::isPresent)
+                                .map(Optional::get)
+                                .toList())
+                .orElse(List.of());
+    }
 
-    PageResult<Question> findQuestions(String classId, String pointId, int page, int size);
-
-    /** 从该教师所有练习的题目集合中移除已删除题目，避免“删除后仍在考”。 */
-    default int removeQuestionFromExercises(String questionId, String teacherId) {
+    /** 把题目从教师题库移除：只改题库状态，不动已有练习引用。 */
+    default int removeQuestionFromBank(String questionId, String teacherId, LocalDateTime time) {
         return 0;
     }
+
+    /** 题库、练习、历史作答都不再引用时，物理清理题目及版本。 */
+    default boolean purgeQuestionIfUnreferenced(String questionId) {
+        return false;
+    }
+
+    default boolean hasExerciseReference(String questionId, int version) {
+        return false;
+    }
+
+    default boolean hasAnswerReference(String questionId, int version) {
+        return false;
+    }
+
+    PageResult<Question> findQuestions(String classId, String pointId, int page, int size);
 
     String saveExercise(Exercise exercise);
 

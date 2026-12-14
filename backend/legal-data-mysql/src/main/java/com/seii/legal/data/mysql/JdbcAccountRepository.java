@@ -10,7 +10,9 @@ import com.seii.legal.data.entity.Role;
 import com.seii.legal.data.repository.AccountRepository;
 import com.seii.legal.data.repository.DataConflictException;
 import java.time.LocalDateTime;
+import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -43,6 +45,25 @@ public class JdbcAccountRepository implements AccountRepository {
     public Optional<Account> findByAccount(String account) {
         return jdbc.query("SELECT * FROM user_account WHERE login_name=?",
                 ACCOUNT, account).stream().findFirst();
+    }
+
+    @Override
+    public Map<String, Account> findByIds(Collection<String> accountIds) {
+        if (accountIds == null || accountIds.isEmpty()) {
+            return Map.of();
+        }
+        List<String> ids = accountIds.stream()
+                .filter(id -> id != null && !id.isBlank())
+                .distinct()
+                .toList();
+        if (ids.isEmpty()) {
+            return Map.of();
+        }
+        String placeholders = String.join(",", java.util.Collections.nCopies(ids.size(), "?"));
+        return jdbc.query("SELECT * FROM user_account WHERE account_id IN (" + placeholders + ")",
+                ACCOUNT, ids.toArray()).stream()
+                .collect(java.util.stream.Collectors.toMap(
+                        Account::accountId, account -> account, (left, right) -> left));
     }
 
     @Override
@@ -115,6 +136,16 @@ public class JdbcAccountRepository implements AccountRepository {
             return id;
         } catch (DuplicateKeyException duplicate) {
             throw new DataConflictException("账号已经存在");
+        }
+    }
+
+    @Override
+    @Transactional
+    public void updateProfile(String accountId, String name, String unit,
+                              String operatorId, LocalDateTime time) {
+        if (jdbc.update("UPDATE user_account SET name=?, unit=?, updated_by=?, updated_at=? WHERE account_id=?",
+                name, unit, operatorId, time, accountId) == 0) {
+            throw new DataConflictException("账号不存在");
         }
     }
 

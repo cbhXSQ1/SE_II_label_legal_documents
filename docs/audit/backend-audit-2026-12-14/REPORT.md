@@ -112,3 +112,12 @@
 - 文档/练习/材料列表删除重复的 `taskId/exerciseId/materialId` 字段。
 
 逐条记录、验证方式和剩余项见 `BUGFIX_LOG.md` 的“后端审计第二轮修复”。仍需继续处理的主要是：数据层 N+1 与 `average_score`、旧 `compare/conflicts` 通道下线、多文书导出合并、完整自助改密。
+
+## 7. 第三轮修复（同日）
+
+- **题目模型重构（V022）**：`teaching_question` 只保留题库归属/状态/当前版本；`teaching_question_version` 以 `(question_id, version)` 为主键保存不可变内容；`exercise_question` 保存练习→题目版本绑定。练习不再存 `question_ids` JSON。
+- **删除语义**：删除题目只移出题库，不动已有练习；`purgeQuestionIfUnreferenced` 检查题库、练习、历史作答三重引用，全部无引用才物理删除。
+- **个人资料与修改密码**：头像下拉进入个人资料页，可查看账号/角色/当前身份、修改显示名/单位；改密后撤销全部会话，前端提示“请重新登录”并跳登录页。
+- **N+1**：材料列表改为一次批量读取文件元数据，不再逐行加载 LONGBLOB；裁定/进度循环账号名改为 `findByIds` 批量查询。
+
+第三轮后，N+1 与“自助改密”两项已关闭；仍剩 `average_score`、旧 `compare/conflicts` 通道、多文书导出合并。

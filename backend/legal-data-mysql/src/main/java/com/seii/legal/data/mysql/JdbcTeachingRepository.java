@@ -13,12 +13,12 @@ import com.seii.legal.data.entity.LearningRecord;
 import com.seii.legal.data.entity.LearningStat;
 import com.seii.legal.data.entity.PointScoreRow;
 import com.seii.legal.data.entity.Question;
-import com.seii.legal.data.entity.QuestionVersion;
 import com.seii.legal.data.entity.TeacherFeedback;
 import com.seii.legal.data.repository.DataConflictException;
 import com.seii.legal.data.repository.TeachingRepository;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -60,13 +60,9 @@ public class JdbcTeachingRepository implements TeachingRepository {
             JsonLists.decode(rs.getString("options"), JsonLists.STRINGS), rs.getString("answer"),
             rs.getString("guide_version"), rs.getInt("version"), rs.getString("status"));
 
-    private static final RowMapper<QuestionVersion> QUESTION_VERSION = (rs, index) -> new QuestionVersion(
-            rs.getString("question_id"), rs.getInt("version"), rs.getString("standard_answer"),
-            rs.getString("guide_version"), rs.getObject("effective_at", LocalDateTime.class));
-
     private static final RowMapper<Exercise> EXERCISE = (rs, index) -> new Exercise(
             rs.getString("exercise_id"), rs.getString("class_id"), rs.getString("teacher_id"),
-            rs.getString("name"), JsonLists.decode(rs.getString("question_ids"), JsonLists.STRINGS),
+            rs.getString("name"), null,
             rs.getObject("deadline", LocalDateTime.class), rs.getString("status"),
             rs.getObject("created_at", LocalDateTime.class), rs.getString("description"),
             rs.getBoolean("allow_redo"), rs.getString("guide_version"),
@@ -140,7 +136,7 @@ public class JdbcTeachingRepository implements TeachingRepository {
             return;
         }
         removePointLinks("learning_material", "material_id", pointId);
-        removePointLinks("teaching_question", "question_id", pointId);
+        removePointLinks("teaching_question_version", "question_id", pointId);
         jdbc.update("UPDATE knowledge_point SET parent_id = NULL WHERE parent_id = ?", pointId);
         jdbc.update("DELETE FROM knowledge_point WHERE point_id = ?", pointId);
     }
@@ -226,96 +222,223 @@ public class JdbcTeachingRepository implements TeachingRepository {
     public String saveQuestion(Question question) {
         lockPoints(question.pointIds());
         String id = JdbcRows.id(question.questionId());
+        LocalDateTime now = LocalDateTime.now();
+        // 题库条目：只保存归属、状态和当前版本指针
         jdbc.update("""
-            INSERT INTO teaching_question (question_id, class_id, teacher_id, type, stem, document_id, difficulty, point_ids, standard_json, options, answer, guide_version, version, status)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO teaching_question
+                (question_id, class_id, teacher_id, status, latest_version, created_at, removed_at)
+            VALUES (?, ?, ?, ?, ?, ?, NULL)
             ON DUPLICATE KEY UPDATE class_id = VALUES(class_id),
                                     teacher_id = VALUES(teacher_id),
-                                    type = VALUES(type),
-                                    stem = VALUES(stem),
-                                    document_id = VALUES(document_id),
-                                    difficulty = VALUES(difficulty),
-                                    point_ids = VALUES(point_ids),
-                                    standard_json = VALUES(standard_json),
-                                    options = VALUES(options),
-                                    answer = VALUES(answer),
-                                    guide_version = VALUES(guide_version),
-                                    version = VALUES(version),
-                                    status = VALUES(status)
+                                    status = VALUES(status),
+                                    latest_version = GREATEST(latest_version, VALUES(latest_version)),
+                                    removed_at = NULL
             """,
-                id,
-                question.classId(),
-                question.teacherId(),
-                question.type(),
-                question.stem(),
-                question.documentId(),
-                question.difficulty(),
-                JsonLists.encode(question.pointIds()),
-                question.standardJson(),
-                JsonLists.encode(question.options()),
-                question.answer(),
-                question.guideVersion(),
-                question.version(),
-                question.status());
+                id, question.classId(), question.teacherId(),
+                question.status() == null ? "PUBLISHED" : question.status(),
+                Math.max(1, question.version()), now);
+        // 内容快照：PK(question_id, version)，之后只追加不原地改
+        jdbc.update("""
+            INSERT INTO teaching_question_version
+                (question_id, version, type, stem, document_id, difficulty, point_ids,
+                 standard_json, options, answer, guide_version, created_at, created_by)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON DUPLICATE KEY UPDATE question_id = VALUES(question_id)
+            """,
+                id, Math.max(1, question.version()), question.type(), question.stem(),
+                question.documentId(), question.difficulty(),
+                JsonLists.encode(question.pointIds()), question.standardJson(),
+                JsonLists.encode(question.options()), question.answer(),
+                question.guideVersion(), now, question.teacherId());
         return id;
     }
 
     @Override
     public Optional<Question> findQuestion(String questionId) {
-        return jdbc.query("SELECT * FROM teaching_question WHERE question_id = ?", QUESTION, questionId).stream().findFirst();
+        return jdbc.query("SELECT * FROM teaching_question_current WHERE question_id = ?",
+                QUESTION, questionId).stream().findFirst();
     }
 
     @Override
-    public int removeQuestionFromExercises(String questionId, String teacherId) {
+    public Optional<Question> findQuestionVersion(String questionId, int version) {
+        return jdbc.query("""
+                SELECT v.question_id, q.class_id, q.teacher_id, q.status,
+                       v.version, v.type, v.stem, v.document_id, v.difficulty, v.point_ids,
+                       v.standard_json, v.options, v.answer, v.guide_version
+                FROM teaching_question_version v
+                JOIN teaching_question q ON q.question_id = v.question_id
+                WHERE v.question_id = ? AND v.version = ?
+                """, QUESTION, questionId, version).stream().findFirst();
+    }
+
+    @Override
+    public List<Question> findExerciseQuestions(String exerciseId) {
+        return jdbc.query("""
+                SELECT v.question_id, q.class_id, q.teacher_id, q.status,
+                       v.version, v.type, v.stem, v.document_id, v.difficulty, v.point_ids,
+                       v.standard_json, v.options, v.answer, v.guide_version
+                FROM exercise_question eq
+                JOIN teaching_question q ON q.question_id = eq.question_id
+                JOIN teaching_question_version v
+                  ON v.question_id = eq.question_id AND v.version = eq.question_version
+                WHERE eq.exercise_id = ?
+                ORDER BY eq.sort_no
+                """, QUESTION, exerciseId);
+    }
+
+    @Override
+    public int removeQuestionFromBank(String questionId, String teacherId, LocalDateTime time) {
         return jdbc.update("""
-                UPDATE exercise
-                SET question_ids = JSON_REMOVE(question_ids,
-                        JSON_UNQUOTE(JSON_SEARCH(question_ids, 'one', ?)))
-                WHERE teacher_id = ?
-                  AND JSON_SEARCH(question_ids, 'one', ?) IS NOT NULL
-                """, questionId, teacherId, questionId);
+                UPDATE teaching_question
+                SET status = 'REMOVED', removed_at = ?
+                WHERE question_id = ? AND teacher_id = ? AND status <> 'REMOVED'
+                """, time, questionId, teacherId);
+    }
+
+    @Override
+    @Transactional
+    public boolean purgeQuestionIfUnreferenced(String questionId) {
+        List<Integer> versions = jdbc.queryForList(
+                "SELECT version FROM teaching_question_version WHERE question_id = ?",
+                Integer.class, questionId);
+        for (Integer version : versions) {
+            if (version == null) {
+                continue;
+            }
+            if (hasExerciseReference(questionId, version) || hasAnswerReference(questionId, version)) {
+                continue;
+            }
+            jdbc.update("DELETE FROM teaching_question_version WHERE question_id = ? AND version = ?",
+                    questionId, version);
+        }
+        Integer remaining = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM teaching_question_version WHERE question_id = ?",
+                Integer.class, questionId);
+        if (remaining != null && remaining > 0) {
+            return false;
+        }
+        // 版本已全部清理；题库条目也没有任何引用，可以物理删除
+        return jdbc.update("DELETE FROM teaching_question WHERE question_id = ?", questionId) > 0;
+    }
+
+    @Override
+    public boolean hasExerciseReference(String questionId, int version) {
+        Boolean exists = jdbc.queryForObject("""
+                SELECT EXISTS(SELECT 1 FROM exercise_question
+                              WHERE question_id = ? AND question_version = ?)
+                """, Boolean.class, questionId, version);
+        return Boolean.TRUE.equals(exists);
+    }
+
+    @Override
+    public boolean hasAnswerReference(String questionId, int version) {
+        Boolean exists = jdbc.queryForObject("""
+                SELECT EXISTS(SELECT 1 FROM exercise_answer_item
+                              WHERE question_id = ? AND question_version = ?)
+                """, Boolean.class, questionId, version);
+        return Boolean.TRUE.equals(exists);
     }
 
     @Override
     public String saveExercise(Exercise exercise) {
         String id = JdbcRows.id(exercise.exerciseId());
         jdbc.update("""
-            INSERT INTO exercise (exercise_id, class_id, teacher_id, name, question_ids, deadline, status,
+            INSERT INTO exercise (exercise_id, class_id, teacher_id, name, deadline, status,
                                   created_at, description, allow_redo, guide_version, published_at,
                                   answers_published)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON DUPLICATE KEY UPDATE class_id = VALUES(class_id),
                                     teacher_id = VALUES(teacher_id),
                                     name = VALUES(name),
-                                    question_ids = VALUES(question_ids),
                                     deadline = VALUES(deadline),
                                     status = VALUES(status),
-                                    created_at = VALUES(created_at),
                                     description = VALUES(description),
                                     allow_redo = VALUES(allow_redo),
                                     guide_version = VALUES(guide_version),
                                     published_at = VALUES(published_at),
                                     answers_published = VALUES(answers_published)
             """,
-                id,
-                exercise.classId(),
-                exercise.teacherId(),
-                exercise.name(),
-                JsonLists.encode(exercise.questionIds()),
-                exercise.deadline(),
-                exercise.status(),
-                exercise.createdAt(),
-                exercise.description(),
-                exercise.allowRedo(),
-                exercise.guideVersion(),
-                exercise.publishedAt(),
-                exercise.answersPublished());
+                id, exercise.classId(), exercise.teacherId(), exercise.name(),
+                exercise.deadline(), exercise.status(), exercise.createdAt(),
+                exercise.description(), exercise.allowRedo(), exercise.guideVersion(),
+                exercise.publishedAt(), exercise.answersPublished());
+        syncExerciseQuestions(id, exercise.questionIds());
         return id;
+    }
+
+    private void syncExerciseQuestions(String exerciseId, List<String> questionIds) {
+        List<String> requested = questionIds == null ? List.of() : questionIds.stream()
+                .filter(id -> id != null && !id.isBlank())
+                .distinct()
+                .toList();
+        List<String> current = jdbc.queryForList(
+                "SELECT question_id FROM exercise_question WHERE exercise_id = ? ORDER BY sort_no",
+                String.class, exerciseId);
+        if (current.equals(requested)) {
+            // 题目集合没变：保留原版本绑定，避免已发布练习被悄悄升级到新版本。
+            return;
+        }
+        jdbc.update("DELETE FROM exercise_question WHERE exercise_id = ?", exerciseId);
+        int sort = 1;
+        for (String questionId : requested) {
+            Integer latest = jdbc.query("""
+                    SELECT latest_version FROM teaching_question
+                    WHERE question_id = ? AND status <> 'REMOVED'
+                    """, (rs, index) -> rs.getInt(1), questionId).stream().findFirst().orElse(null);
+            if (latest == null) {
+                throw new DataConflictException("题目不存在或已从题库移除：" + questionId);
+            }
+            jdbc.update("""
+                    INSERT INTO exercise_question(exercise_id, sort_no, question_id, question_version)
+                    VALUES (?, ?, ?, ?)
+                    """, exerciseId, sort++, questionId, latest);
+        }
     }
 
     @Override
     public Optional<Exercise> findExercise(String exerciseId) {
-        return jdbc.query("SELECT * FROM exercise WHERE exercise_id = ?", EXERCISE, exerciseId).stream().findFirst();
+        return jdbc.query("SELECT * FROM exercise WHERE exercise_id = ?", EXERCISE, exerciseId)
+                .stream().findFirst()
+                .map(exercise -> withQuestionIds(exercise,
+                        questionIdsOf(List.of(exercise.exerciseId()))));
+    }
+
+    private List<String> questionIdsOf(List<String> exerciseIds) {
+        if (exerciseIds == null || exerciseIds.isEmpty()) {
+            return List.of();
+        }
+        String placeholders = String.join(",", java.util.Collections.nCopies(exerciseIds.size(), "?"));
+        return jdbc.queryForList("""
+                SELECT question_id FROM exercise_question
+                WHERE exercise_id IN (""" + placeholders + """
+                )
+                ORDER BY sort_no
+                """, String.class, exerciseIds.toArray());
+    }
+
+    private Map<String, List<String>> questionIdsByExercise(List<String> exerciseIds) {
+        Map<String, List<String>> result = new java.util.HashMap<>();
+        if (exerciseIds == null || exerciseIds.isEmpty()) {
+            return result;
+        }
+        String placeholders = String.join(",", java.util.Collections.nCopies(exerciseIds.size(), "?"));
+        jdbc.query("""
+                SELECT exercise_id, question_id FROM exercise_question
+                WHERE exercise_id IN (""" + placeholders + """
+                )
+                ORDER BY exercise_id, sort_no
+                """, rs -> {
+            result.computeIfAbsent(rs.getString(1), key -> new java.util.ArrayList<>())
+                    .add(rs.getString(2));
+        }, (Object[]) exerciseIds.toArray());
+        return result;
+    }
+
+    private static Exercise withQuestionIds(Exercise exercise, List<String> questionIds) {
+        return new Exercise(exercise.exerciseId(), exercise.classId(), exercise.teacherId(),
+                exercise.name(), questionIds, exercise.deadline(), exercise.status(),
+                exercise.createdAt(), exercise.description(), exercise.allowRedo(),
+                exercise.guideVersion(), exercise.publishedAt(), exercise.answersPublished());
     }
 
     @Override
@@ -345,8 +468,16 @@ public class JdbcTeachingRepository implements TeachingRepository {
 
     @Override
     public PageResult<Exercise> findExercises(String classId, String status, int page, int size) {
-        return JdbcRows.page(jdbc, EXERCISE, "exercise WHERE class_id = ? AND (? IS NULL OR status = ?)",
+        PageResult<Exercise> found = JdbcRows.page(jdbc, EXERCISE,
+                "exercise WHERE class_id = ? AND (? IS NULL OR status = ?)",
                 "created_at DESC, exercise_id", page, size, classId, status, status);
+        Map<String, List<String>> ids = questionIdsByExercise(
+                found.records().stream().map(Exercise::exerciseId).toList());
+        List<Exercise> records = found.records().stream()
+                .map(exercise -> withQuestionIds(exercise,
+                        ids.getOrDefault(exercise.exerciseId(), List.of())))
+                .toList();
+        return new PageResult<>(records, found.total(), found.page(), found.size());
     }
 
     @Override
@@ -383,24 +514,9 @@ public class JdbcTeachingRepository implements TeachingRepository {
     }
 
     @Override
-    public int saveQuestionVersion(String questionId, int version, String standardAnswer, String guideVersion, LocalDateTime effectiveAt) {
-        try {
-            jdbc.update("INSERT INTO question_version(question_id,version,standard_answer,guide_version,effective_at) VALUES (?,?,?,?,?)",
-                    questionId, version, standardAnswer, guideVersion, effectiveAt);
-        } catch (DuplicateKeyException duplicate) {
-            throw new DataConflictException("题目版本已存在");
-        }
-        return version;
-    }
-
-    @Override
-    public Optional<QuestionVersion> findQuestionVersion(String questionId, int version) {
-        return jdbc.query("SELECT * FROM question_version WHERE question_id = ? AND version = ?", QUESTION_VERSION, questionId, version).stream().findFirst();
-    }
-
-    @Override
     public PageResult<Question> findQuestions(String classId, String pointId, int page, int size) {
-        return JdbcRows.page(jdbc, QUESTION, "teaching_question WHERE class_id = ? AND status <> 'DELETED' AND (? IS NULL OR JSON_CONTAINS(point_ids, JSON_QUOTE(?)))",
+        return JdbcRows.page(jdbc, QUESTION,
+                "teaching_question_current WHERE class_id = ? AND status <> 'REMOVED' AND (? IS NULL OR JSON_CONTAINS(point_ids, JSON_QUOTE(?)))",
                 "question_id", page, size, classId, pointId, pointId);
     }
 
@@ -528,7 +644,8 @@ public class JdbcTeachingRepository implements TeachingRepository {
                 FROM exercise_answer_item i
                 JOIN exercise_answer a ON a.answer_id=i.answer_id
                 JOIN exercise e ON e.exercise_id=a.exercise_id
-                JOIN teaching_question q ON q.question_id=i.question_id
+                JOIN teaching_question_version q
+                  ON q.question_id=i.question_id AND q.version=i.question_version
                 JOIN JSON_TABLE(q.point_ids, '$[*]' COLUMNS(point_id VARCHAR(64) PATH '$')) p
                 WHERE (? IS NULL OR a.student_id=?)
                   AND (? IS NULL OR e.class_id=?)
@@ -612,15 +729,18 @@ public class JdbcTeachingRepository implements TeachingRepository {
                   AND (? IS NULL OR e.exercise_id=?) AND (? IS NULL OR a.submitted_at>=?) AND (? IS NULL OR a.submitted_at<=?)
                   AND (? IS NULL
                        OR EXISTS (SELECT 1 FROM exercise_answer_item i
-                                  JOIN teaching_question q ON q.question_id=i.question_id
+                                  JOIN teaching_question_version q
+                                    ON q.question_id=i.question_id AND q.version=i.question_version
                                   WHERE i.answer_id=a.answer_id
                                     AND JSON_CONTAINS(q.point_ids, JSON_QUOTE(?)))
                        OR (NOT EXISTS (SELECT 1 FROM exercise_answer_item i2 WHERE i2.answer_id=a.answer_id)
-                           AND EXISTS (SELECT 1 FROM teaching_question q2
-                                       WHERE JSON_CONTAINS(q2.point_ids, JSON_QUOTE(?))
-                                         AND (q2.question_id=a.question_id
-                                              OR (a.question_id IS NULL
-                                                  AND JSON_CONTAINS(e.question_ids, JSON_QUOTE(q2.question_id)))))))
+                           AND EXISTS (SELECT 1 FROM exercise_question eq
+                                       JOIN teaching_question_version q2
+                                         ON q2.question_id=eq.question_id
+                                        AND q2.version=eq.question_version
+                                       WHERE eq.exercise_id=e.exercise_id
+                                         AND JSON_CONTAINS(q2.point_ids, JSON_QUOTE(?))
+                                         AND (q2.question_id=a.question_id OR a.question_id IS NULL)))))
                 ORDER BY a.submitted_at DESC, a.answer_id LIMIT 1
                 """, (rs, index) -> new LearningStat(rs.getInt("attempts"), rs.getDouble("best"),
                 rs.getDouble("score"), rs.getString("status")), studentId, studentId, classId, classId,

@@ -44,7 +44,9 @@ final class MysqlTestSchema {
                     "V011__adjudication_decision_unique.sql", "V012__structured_guide_content.sql",
                     "V013__adjudication_reason.sql", "V014__task_workflow.sql",
                     "V015__document_archive.sql", "V016__expert_question_lifecycle.sql",
-                    "V017__structured_adjudication.sql", "V019__round_diagram_roles.sql"}) {
+                    "V017__structured_adjudication.sql", "V019__round_diagram_roles.sql",
+                    "V020__audit_indexes.sql", "V021__diagram_review_round.sql",
+                    "V022__question_version_model.sql"}) {
                 scripts.addScript(new ClassPathResource("db/mysql/" + script));
             }
             scripts.execute(db);

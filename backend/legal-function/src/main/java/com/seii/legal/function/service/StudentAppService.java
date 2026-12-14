@@ -21,7 +21,6 @@ import com.seii.legal.data.entity.LearningRecord;
 import com.seii.legal.data.entity.LearningStat;
 import com.seii.legal.data.entity.PointScoreRow;
 import com.seii.legal.data.entity.Question;
-import com.seii.legal.data.entity.QuestionVersion;
 import com.seii.legal.data.entity.StoredFile;
 import com.seii.legal.data.entity.TeacherFeedback;
 import com.seii.legal.data.entity.TeachingClass;
@@ -706,25 +705,9 @@ public class StudentAppService {
                 && exercise.questionIds().stream().anyMatch(pointQuestionIds::contains);
     }
 
-    private List<Question> loadQuestions(Exercise exercise) {        PageResult<Question> page = teachingRepository.findQuestions(
-                exercise.classId(), null, 1, PAGE_SIZE);
-        Map<String, Question> byId = new HashMap<>();
-        for (Question question : records(page)) {
-            if (question == null || "DELETED".equalsIgnoreCase(question.status())) {
-                continue;
-            }
-            byId.put(question.questionId(), question);
-        }
-        List<String> questionIds = exercise.questionIds() == null ? List.of() : exercise.questionIds();
-        List<Question> questions = new ArrayList<>();
-        for (String questionId : questionIds) {
-            Question question = byId.get(questionId);
-            if (question == null) {
-                return null;
-            }
-            questions.add(question);
-        }
-        return questions;
+    private List<Question> loadQuestions(Exercise exercise) {
+        // 按练习绑定的题目版本读取；题库移除不影响已有练习。
+        return teachingRepository.findExerciseQuestions(exercise.exerciseId());
     }
 
     private Map<String, String> loadPointNames(StudentContext context) {
@@ -916,7 +899,7 @@ public class StudentAppService {
             return null;
         }
         return teachingRepository.findQuestionVersion(questionId, questionVersion)
-                .map(QuestionVersion::standardAnswer)
+                .map(Question::standardJson)
                 .filter(answer -> answer != null && !answer.isBlank())
                 .orElse(null);
     }

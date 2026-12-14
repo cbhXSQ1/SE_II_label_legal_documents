@@ -215,15 +215,21 @@ public class TeacherAppService {
     }
 
     private PageResult<TeacherMaterialView> toMaterialViews(PageResult<LearningMaterial> page) {
+        Map<String, com.seii.legal.data.entity.StoredFileMeta> files =
+                fileRepository.findMetaByIds(page.records().stream()
+                        .map(LearningMaterial::fileId)
+                        .filter(id -> id != null && !id.isBlank())
+                        .toList());
         List<TeacherMaterialView> views = page.records().stream()
-                .map(this::toMaterialView)
+                .map(material -> toMaterialView(material, files))
                 .collect(Collectors.toList());
         return new PageResult<>(views, page.total(), page.page(), page.size());
     }
 
-    private TeacherMaterialView toMaterialView(LearningMaterial material) {
-        StoredFile file = blank(material.fileId()) ? null
-                : fileRepository.find(material.fileId()).orElse(null);
+    private TeacherMaterialView toMaterialView(
+            LearningMaterial material,
+            Map<String, com.seii.legal.data.entity.StoredFileMeta> files) {
+        var file = blank(material.fileId()) ? null : files.get(material.fileId());
         TeachingStatus.Status status = TeachingStatus.material(material.status());
         return new TeacherMaterialView(
                 material.materialId(),
@@ -474,7 +480,6 @@ public class TeacherAppService {
                 version,
                 existing == null ? "PUBLISHED" : existing.status());
         String id = teachingRepository.saveQuestion(question);
-        teachingRepository.saveQuestionVersion(id, version, standardJson, guideVersion, now);
         return AppResult.ok(new QuestionResult(id, version, questionUsageCount(id, classId)));
     }
 
@@ -544,19 +549,11 @@ public class TeacherAppService {
         }
         // 删除前先统计引用，响应中返回“被 N 个练习任务使用”，前端可据此提示确认。
         QuestionUsageView usage = questionUsage(existing);
-        // 复用版本机制：作废同样产生新版本，历史作答仍能追溯原标准答案。
+        // 删除题库项：只让题目不再出现在题库和新建练习中，已有练习继续引用原版本。
         LocalDateTime now = LocalDateTime.now();
-        int version = teachingRule.nextVersion(existing);
-        Question deleted = new Question(existing.questionId(), existing.classId(),
-                existing.teacherId(), existing.type(), existing.stem(), existing.documentId(),
-                existing.difficulty(), existing.pointIds(), existing.standardJson(),
-                existing.options(), existing.answer(), existing.guideVersion(), version,
-                "DELETED");
-        String id = teachingRepository.saveQuestion(deleted);
-        teachingRepository.saveQuestionVersion(id, version, existing.standardJson(),
-                existing.guideVersion(), now);
-        // 删除后立即从该教师所有练习中移除该题，前端“任务中将不再包含此题”的承诺才成立。
-        teachingRepository.removeQuestionFromExercises(existing.questionId(), existing.teacherId());
+        teachingRepository.removeQuestionFromBank(existing.questionId(), existing.teacherId(), now);
+        // 题库、练习、历史作答都不再引用时，才物理清理题目与版本。
+        teachingRepository.purgeQuestionIfUnreferenced(existing.questionId());
         return AppResult.ok(usage, List.of("查看题目列表"));
     }
 
@@ -1252,10 +1249,7 @@ public class TeacherAppService {
             return AppResult.fail("只能查看自己班级的作答");
         }
         List<Question> questions = exercise == null ? List.of()
-                : teachingRepository.findQuestions(exercise.classId(), null, 1, MAX_SIZE).records().stream()
-                        .filter(question -> exercise.questionIds() != null
-                                && exercise.questionIds().contains(question.questionId()))
-                        .toList();
+                : teachingRepository.findExerciseQuestions(exercise.exerciseId());
         Map<String, Question> byId = new HashMap<>();
         for (Question question : questions) {
             byId.put(question.questionId(), question);
@@ -1516,7 +1510,7 @@ public class TeacherAppService {
             return null;
         }
         return teachingRepository.findQuestionVersion(questionId, questionVersion)
-                .map(QuestionVersion::standardAnswer)
+                .map(Question::standardJson)
                 .filter(answer -> answer != null && !answer.isBlank())
                 .orElse(null);
     }

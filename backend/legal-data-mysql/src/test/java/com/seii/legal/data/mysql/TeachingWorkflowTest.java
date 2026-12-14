@@ -38,11 +38,14 @@ class TeachingWorkflowTest {
         teaching.saveLearningRecord(reading);
         assertEquals(reading, teaching.findLearningRecord("student", mat).orElseThrow());
         String question = teaching.saveQuestion(new Question(null, "class", "teacher", "CHOICE", "题干", null, "简单",
-                List.of(id), "标准", List.of("A", "B"), "A", "guide", 1, "ACTIVE"));
-        teaching.saveQuestionVersion(question, 1, "旧标准", "guide", NOW);
-        teaching.saveQuestionVersion(question, 2, "新标准", "guide", NOW);
-        assertThrows(DataConflictException.class, () -> teaching.saveQuestionVersion(question, 1, "覆盖", "guide", NOW));
-        assertEquals("旧标准", teaching.findQuestionVersion(question, 1).orElseThrow().standardAnswer());
+                List.of(id), "标准", List.of("A", "B"), "A", "guide", 1, "PUBLISHED"));
+        teaching.saveQuestion(new Question(question, "class", "teacher", "CHOICE", "题干2", null, "简单",
+                List.of(id), "旧标准", List.of("A", "B"), "A", "guide", 2, "PUBLISHED"));
+        // 同一版本重复保存不覆盖已发布版本
+        teaching.saveQuestion(new Question(question, "class", "teacher", "CHOICE", "题干X", null, "简单",
+                List.of(id), "覆盖", List.of("A", "B"), "A", "guide", 1, "PUBLISHED"));
+        assertEquals("标准", teaching.findQuestionVersion(question, 1).orElseThrow().standardJson());
+        assertEquals(2, teaching.findQuestion(question).orElseThrow().version());
         assertEquals(1, teaching.findQuestions("class", id, 1, 5).total());
         teaching.deleteKnowledgePoint(id);
         assertTrue(teaching.findKnowledgePoint(id).isEmpty());
@@ -55,7 +58,9 @@ class TeachingWorkflowTest {
 
     @Test
     void submissionReplayDraftFeedbackAndStatistics() {
-        String exercise = teaching.saveExercise(new Exercise(null, "class2", "teacher", "练习", List.of("q"), NOW,
+        String q = teaching.saveQuestion(new Question(null, "class2", "teacher", "CHOICE", "题干", null, "简单",
+                List.of(), "标准", List.of("A", "B"), "A", "g1", 1, "PUBLISHED"));
+        String exercise = teaching.saveExercise(new Exercise(null, "class2", "teacher", "练习", List.of(q), NOW,
                 "DRAFT", NOW, "说明", true, "g1", null));
         teaching.updateExerciseStatus(exercise, "PUBLISHED", "teacher", NOW);
         assertEquals("PUBLISHED", teaching.findExercise(exercise).orElseThrow().status());
@@ -63,7 +68,7 @@ class TeachingWorkflowTest {
         assertTrue(teaching.findExercise(exercise).orElseThrow().allowRedo());
         assertEquals("g1", teaching.findExercise(exercise).orElseThrow().guideVersion());
         assertEquals(exercise, teaching.findExercises("class2", null, 1, 1).records().get(0).exerciseId());
-        var answer = new AnswerRecord(null, exercise, "student", "q", "选 A", NOW, 88, "SUBMITTED", null, null);
+        var answer = new AnswerRecord(null, exercise, "student", q, "选 A", NOW, 88, "SUBMITTED", null, null);
         teaching.saveAnswerDraft(answer);
         teaching.saveAnswerDraft(answer);
         assertEquals(answer, teaching.findAnswerDraft("student", exercise).orElseThrow());

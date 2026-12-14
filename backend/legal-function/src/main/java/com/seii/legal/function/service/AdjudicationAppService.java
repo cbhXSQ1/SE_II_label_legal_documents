@@ -2233,13 +2233,14 @@ public class AdjudicationAppService implements ConflictStatsProvider {
             return null;
         }
         Map<String, Integer> votes = new LinkedHashMap<>();
+        Map<String, String> annotatorNames = accountNames(taskAnnotatorIds(task));
         for (AdjudicationRecord decision : decisionsOf(round.roundId()).values()) {
             if (!effectiveDecision(decision) || isBlank(decision.method())) {
                 continue;
             }
             String method = decision.method();
             for (String annotatorId : taskAnnotatorIds(task)) {
-                String name = accountName(annotatorId);
+                String name = annotatorNames.getOrDefault(annotatorId, annotatorId);
                 if (!isBlank(name) && method.contains(name)) {
                     votes.merge(annotatorId, 1, Integer::sum);
                 }
@@ -3020,6 +3021,20 @@ public class AdjudicationAppService implements ConflictStatsProvider {
         } catch (RuntimeException ignored) {
             return null;
         }
+    }
+
+    private Map<String, String> accountNames(java.util.Collection<String> accountIds) {
+        if (accountIds == null || accountIds.isEmpty() || accountRepository == null) {
+            return Map.of();
+        }
+        Map<String, String> names = new HashMap<>();
+        for (var entry : accountRepository.findByIds(accountIds).entrySet()) {
+            String name = entry.getValue() == null ? null : entry.getValue().name();
+            if (!isBlank(name)) {
+                names.put(entry.getKey(), name);
+            }
+        }
+        return names;
     }
 
     private String accountName(String accountId) {

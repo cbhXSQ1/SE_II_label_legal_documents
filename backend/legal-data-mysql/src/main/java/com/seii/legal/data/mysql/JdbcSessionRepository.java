@@ -73,6 +73,11 @@ public class JdbcSessionRepository implements SessionRepository {
     }
 
     @Override
+    public int deleteByAccount(String accountId) {
+        return jdbc.update("DELETE FROM login_session WHERE account_id = ?", accountId);
+    }
+
+    @Override
     public int deleteExpired() {
         return jdbc.update("DELETE FROM login_session WHERE expires_at<=CURRENT_TIMESTAMP(6)");
     }

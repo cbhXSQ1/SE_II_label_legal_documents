@@ -144,6 +144,7 @@ async function copyLink() {
             </span>
             <template #dropdown>
               <el-dropdown-menu>
+                <el-dropdown-item @click="router.push('/profile')">个人资料</el-dropdown-item>
                 <el-dropdown-item @click="onReSelect">重新选择身份</el-dropdown-item>
                 <el-dropdown-item divided @click="onLogout">退出登录</el-dropdown-item>
               </el-dropdown-menu>

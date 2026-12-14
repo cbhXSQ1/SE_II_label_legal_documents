@@ -10,6 +10,12 @@ export const authApi = {
   options: () => request.get('/auth/options')
 }
 
+export const profileApi = {
+  get: () => request.get('/profile'),
+  update: (payload) => request.put('/profile', payload),
+  changePassword: (payload) => request.post('/profile/password', payload)
+}
+
 // ==================== 管理后台 ====================
 export const adminApi = {
   applications: (params) => request.get('/admin/applications', { params }),

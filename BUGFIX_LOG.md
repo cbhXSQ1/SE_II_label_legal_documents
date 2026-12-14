@@ -270,3 +270,16 @@
 | AUDIT2-23 | 指南 | 建任务/建题目不校验指南版本存在 | 创建/保存时校验版本目录 | 单测 |
 
 第二轮验证：后端 `478` 项、前端 `64` 项、生产构建通过；`legal_test` Flyway 升至 v021；全新库 20 个迁移全部成功；真实接口复核管理员申请拒绝、登录锁定、文书列表范围。
+
+## 题目版本模型与个人资料（2026-12-14 第三轮）
+
+| 编号 | 模块 | 问题 | 修复/实现 | 验证 |
+|---|---|---|---|---|
+| MODEL-01 | 题目模型 | 题库、题目内容、练习引用混在 `teaching_question` 与 `exercise.question_ids`，删除题库项会破坏已有练习 | V022：`teaching_question` 只保留归属/状态/当前版本；`teaching_question_version` PK(question_id, version) 存不可变内容；`exercise_question` 绑定练习→题目版本（PK exercise_id+sort_no，反查索引 question_id+version） | 全新库 21 个迁移通过；50 张表；真实数据回填 16 题、18 版本、19 条练习引用 |
+| MODEL-02 | 题目删除 | 上一版“从所有练习移除题目编号”会让已有练习丢题、历史作答失题面 | 删除只标记题库 `REMOVED`，不动 `exercise_question`；`purgeQuestionIfUnreferenced` 同时检查题库、练习引用、历史作答，全部无引用才物理删除版本/题目 | 真实接口：删除后练习仍返回该题；移除练习后再次删除，题目与版本都被清理 |
+| MODEL-03 | 题目版本 | 教师改题会影响已发布练习；同版本重复保存可覆盖历史 | 保存题目写入新版本并更新 latest_version；同一版本重复保存不覆盖；练习保存时绑定当前版本，题目集合未变则保留原版本 | 单测 + 校验 `teaching_question_current` 视图 |
+| PROFILE-01 | 个人资料 | 除重置学生密码外没有改密入口 | 新增 `/app/profile` GET/PUT 与 `/app/profile/password`；头像下拉进入个人资料页，可看账号/角色/当前身份，改显示名/单位 | 真实接口：资料读取正常 |
+| PROFILE-02 | 修改密码 | 改密后旧会话仍可用 | 原密码校验 + 新密码 8-64 位且含字母数字；改密成功撤销该账号全部 `login_session`；前端弹“请重新登录”并跳登录页 | 真实接口：改密后旧会话失效、旧密码登录失败、新密码登录成功；测试后已还原演示账号 |
+| PERF-01 | N+1 | 材料列表每行 `find(fileId)` 拉完整 LONGBLOB；裁定循环逐条查账号 | `StoredFileMeta` + `findMetaByIds` 一次取文件名/格式；`AccountRepository.findByIds` 批量取账号；材料列表和裁定投票改为 Map 查名 | 编译 + 单测；列表不再按行读文件正文 |
+
+第三轮验证：后端 `478` 项、前端 `64` 项、生产构建通过；`legal_test` 升至 v022；全新库 21 个迁移、50 张表；真实接口复核题目删除语义、个人资料、改密会话撤销。

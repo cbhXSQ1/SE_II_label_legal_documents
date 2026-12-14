@@ -16,6 +16,18 @@ public interface AccountRepository {
 
     Optional<Account> findByAccount(String account);
 
+    /** 批量读取账号，供列表/裁定循环一次解析姓名，避免 N+1。 */
+    default java.util.Map<String, Account> findByIds(java.util.Collection<String> accountIds) {
+        if (accountIds == null || accountIds.isEmpty()) {
+            return java.util.Map.of();
+        }
+        java.util.Map<String, Account> result = new java.util.HashMap<>();
+        for (String id : accountIds) {
+            findById(id).ifPresent(account -> result.put(id, account));
+        }
+        return result;
+    }
+
     PageResult<Account> search(String keyword, int page, int size);
 
     PageResult<Account> search(String keyword, IdentityType identity, int page, int size);
@@ -54,6 +66,11 @@ public interface AccountRepository {
     }
 
     String save(Account account);
+
+    /** 修改自己的显示名称与单位。 */
+    default void updateProfile(String accountId, String name, String unit,
+                               String operatorId, LocalDateTime time) {
+    }
 
     void updateStatus(String accountId, AccountStatus status, String operatorId, LocalDateTime time);
 

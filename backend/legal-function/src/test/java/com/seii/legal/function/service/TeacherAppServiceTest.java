@@ -772,9 +772,8 @@ class TeacherAppServiceTest {
         assertTrue(result.success());
         assertEquals(1, result.data().usageCount());
         assertEquals(List.of("e1"), result.data().exerciseIds());
-        assertEquals(3, teaching.questions.get("q1").version());
-        assertEquals("DELETED", teaching.questions.get("q1").status());
-        assertEquals(3, teaching.savedVersions.get(0).version());
+        assertEquals(2, teaching.questions.get("q1").version());
+        assertEquals("REMOVED", teaching.questions.get("q1").status());
     }
 
     @Test
@@ -1190,7 +1189,23 @@ class TeacherAppServiceTest {
                     question.standardJson(), question.options(), question.answer(), question.guideVersion(),
                     question.version(), question.status()));
             savedQuestions.add(questions.get(id));
+            savedVersions.add(new QuestionVersion(id, question.version(), question.standardJson(),
+                    question.guideVersion(), LocalDateTime.now()));
             return id;
+        }
+
+        @Override
+        public int removeQuestionFromBank(String questionId, String teacherId, LocalDateTime time) {
+            Question existing = questions.get(questionId);
+            if (existing == null || !teacherId.equals(existing.teacherId())) {
+                return 0;
+            }
+            questions.put(questionId, new Question(existing.questionId(), existing.classId(),
+                    existing.teacherId(), existing.type(), existing.stem(), existing.documentId(),
+                    existing.difficulty(), existing.pointIds(), existing.standardJson(),
+                    existing.options(), existing.answer(), existing.guideVersion(),
+                    existing.version(), "REMOVED"));
+            return 1;
         }
 
         @Override
@@ -1199,17 +1214,8 @@ class TeacherAppServiceTest {
         }
 
         @Override
-        public int saveQuestionVersion(String questionId, int version, String standardAnswer,
-                                       String guideVersion, LocalDateTime effectiveAt) {
-            savedVersions.add(new QuestionVersion(questionId, version, standardAnswer, guideVersion, effectiveAt));
-            return version;
-        }
-
-        @Override
-        public Optional<QuestionVersion> findQuestionVersion(String questionId, int version) {
-            return savedVersions.stream()
-                    .filter(v -> v.questionId().equals(questionId) && v.version() == version)
-                    .findFirst();
+        public Optional<Question> findQuestionVersion(String questionId, int version) {
+            return Optional.ofNullable(questions.get(questionId));
         }
 
         @Override
