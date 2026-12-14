@@ -290,6 +290,12 @@ async function onStatus(row, status) {
   } catch (e) { return }
   ElMessage.success(status === '已下架' ? '已下架，本班学生不再看到该材料' : '已发布，本班学生可以查看')
 }
+function onRowCommand(command, row) {
+  if (command === 'preview') return previewRow(row)
+  if (command === 'download') return downloadRow(row)
+  if (command === 'publish') return onStatus(row, '已发布')
+  if (command === 'unpublish') return onStatus(row, '已下架')
+}
 onMounted(load)
 </script>
 
@@ -325,7 +331,6 @@ onMounted(load)
             <div class="file-name">{{ attachmentOf(row).label }}</div>
             <div class="file-meta">
               {{ (attachmentOf(row).fileFormat || '未知格式').toUpperCase() }}
-              <span class="file-id">{{ attachmentOf(row).fileId }}</span>
             </div>
           </template>
           <span v-else class="file-meta">无附件</span>
@@ -336,23 +341,20 @@ onMounted(load)
           <el-tag :type="statusTag(row)" size="small">{{ statusText(row) }}</el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="操作" width="300">
+      <el-table-column label="操作" width="140" fixed="right">
         <template #default="{ row }">
           <el-button link type="primary" @click="openEdit(row)">修改</el-button>
-          <el-button
-            v-if="attachmentOf(row).fileId"
-            link
-            type="primary"
-            @click="previewRow(row)"
-          >预览</el-button>
-          <el-button
-            v-if="attachmentOf(row).fileId"
-            link
-            type="primary"
-            @click="downloadRow(row)"
-          >下载</el-button>
-          <el-button v-if="!isPublished(row)" link type="success" @click="onStatus(row, '已发布')">发布</el-button>
-          <el-button v-else link type="warning" @click="onStatus(row, '已下架')">下架</el-button>
+          <el-dropdown trigger="click" @command="(command) => onRowCommand(command, row)">
+            <el-button link type="primary">更多</el-button>
+            <template #dropdown>
+              <el-dropdown-menu>
+                <el-dropdown-item v-if="attachmentOf(row).fileId" command="preview">预览</el-dropdown-item>
+                <el-dropdown-item v-if="attachmentOf(row).fileId" command="download">下载</el-dropdown-item>
+                <el-dropdown-item v-if="!isPublished(row)" command="publish">发布</el-dropdown-item>
+                <el-dropdown-item v-else command="unpublish">下架</el-dropdown-item>
+              </el-dropdown-menu>
+            </template>
+          </el-dropdown>
         </template>
       </el-table-column>
     </el-table>

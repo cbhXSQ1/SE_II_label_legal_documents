@@ -54,6 +54,8 @@ const loading = ref(false)
 const loadError = ref('')
 const savingDraft = ref(false)
 const submitting = ref(false)
+const problemVisible = ref(false)
+const problemList = ref([])
 const doc = ref(null)
 const pieces = ref([])
 const segments = ref([])
@@ -76,9 +78,13 @@ const nonPropOptions = computed(() => guideContent.value.nonProps)
 const propOptions = computed(() => basePropTypes(guideContent.value))
 const relationOptions = computed(() => guideContent.value.relations)
 const diagramRules = computed(() => guideContent.value.diagramRules)
-const nonPropText = computed(() => guideContent.value.nonProps.map((t) => `${t.code} ${t.name}`).join('、'))
-const propText = computed(() => guideContent.value.props.map((t) => `${t.code} ${t.name}`).join('、'))
-const relationText = computed(() => guideContent.value.relations.map((t) => `${t.code} ${t.name}`).join('、'))
+const taskName = computed(() => taskInfo.value?.name || '')
+const taskDescription = computed(() => taskInfo.value?.description || '')
+const taskRoundLabel = computed(() => {
+  const type = effectiveRound.value === 'CUTTING' ? '切分' : '标注'
+  const sequence = Number(taskInfo.value?.currentRoundSequence)
+  return Number.isFinite(sequence) && sequence > 0 ? `${type}第 ${sequence} 轮` : `${type}轮`
+})
 
 // 未保存修改提醒：切分/要素/关系/图示任一变化都算脏数据。
 const cleanSnapshot = ref('')
@@ -231,6 +237,20 @@ const actionablePickerRows = computed(() => pickerRows.value.filter((row) => (
   && (row.status === 'REOPENED' || row.mySubmissionStatus !== MY_SUBMISSION.SUBMITTED)
 )))
 const historyPickerRows = computed(() => pickerRows.value.filter((row) => !actionablePickerRows.value.includes(row)))
+const pickerKeyword = ref('')
+const pickerPage = ref(1)
+const PICKER_PAGE_SIZE = 10
+const filteredPickerRows = computed(() => {
+  const keyword = pickerKeyword.value.trim().toLowerCase()
+  if (!keyword) return actionablePickerRows.value
+  return actionablePickerRows.value.filter((row) => [row.name, row.documentText, row.currentRoundLabel, row.statusLabel]
+    .filter(Boolean).join(' ').toLowerCase().includes(keyword))
+})
+const pagedPickerRows = computed(() => {
+  const start = (pickerPage.value - 1) * PICKER_PAGE_SIZE
+  return filteredPickerRows.value.slice(start, start + PICKER_PAGE_SIZE)
+})
+watch(pickerKeyword, () => { pickerPage.value = 1 })
 
 const PROP_CODES = computed(() => new Set(guideContent.value.props.map((item) => item.code)))
 const isProp = (t) => PROP_CODES.value.has(t)
@@ -838,22 +858,14 @@ function escapeHtml(text) {
   }[ch]))
 }
 
-async function showProblems(problems) {
-  const items = problems.map((item) => `<li>${escapeHtml(item)}</li>`).join('')
-  try {
-    await ElMessageBox.alert(
-      `<div>提交前检查未通过，请先处理以下未完成项：</div>`
-        + `<ul style="margin:8px 0 0; padding-left:18px; line-height:1.8;">${items}</ul>`,
-      '存在未完成项',
-      {
-        type: 'warning',
-        dangerouslyUseHTMLString: true,
-        confirmButtonText: '我知道了'
-      }
-    )
-  } catch (e) {
-    // 关闭弹窗即可
-  }
+function showProblems(problems) {
+  problemList.value = problems.slice()
+  problemVisible.value = true
+}
+
+function goProblemTab(tab) {
+  activeTab.value = tab
+  problemVisible.value = false
 }
 
 async function saveDraft() {
@@ -947,9 +959,18 @@ async function onConfirmGuide() {
         <div class="picker-title">待我标注</div>
         <div class="picker-sub">只显示现在可以进入的任务；已提交和已完成的任务在下方历史中查看。</div>
       </div>
-      <el-button link type="primary" @click="loadPicker">刷新</el-button>
+      <div class="picker-actions">
+        <el-input
+          v-model="pickerKeyword"
+          size="small"
+          clearable
+          placeholder="搜索任务名称 / 文书 / 轮次"
+          style="width: 240px;"
+        />
+        <el-button link type="primary" @click="loadPicker">刷新</el-button>
+      </div>
     </div>
-    <el-table :data="actionablePickerRows" :empty-text="pickerRows.length ? '当前没有待标注任务' : '没有分配给你的任务'">
+    <el-table :data="pagedPickerRows" :empty-text="pickerRows.length ? '当前没有待标注任务' : '没有分配给你的任务'">
       <el-table-column prop="name" label="任务名称" min-width="200" />
       <el-table-column prop="documentText" label="文书" min-width="160" show-overflow-tooltip />
       <el-table-column prop="currentRoundLabel" label="当前轮次" width="110" />
@@ -967,6 +988,15 @@ async function onConfirmGuide() {
         </template>
       </el-table-column>
     </el-table>
+    <div v-if="filteredPickerRows.length > PICKER_PAGE_SIZE" class="picker-pager">
+      <el-pagination
+        v-model:current-page="pickerPage"
+        background
+        layout="prev, pager, next, total"
+        :page-size="PICKER_PAGE_SIZE"
+        :total="filteredPickerRows.length"
+      />
+    </div>
 
     <div v-if="historyPickerRows.length" class="history-toggle">
       <el-switch v-model="showPickerHistory" size="small" />
@@ -1010,9 +1040,15 @@ async function onConfirmGuide() {
 
   <!-- 工作台 -->
   <div v-else class="workbench" v-loading="loading">
+    <div v-if="taskName" class="task-heading">
+      <div class="task-heading-main">
+        <span class="task-title">{{ taskName }}</span>
+        <el-tag size="small" type="info">{{ taskRoundLabel }}</el-tag>
+      </div>
+      <div v-if="taskDescription" class="task-desc">{{ taskDescription }}</div>
+    </div>
     <div class="topbar">
       <div class="doc-title">
-        <el-tag size="small" type="info">{{ effectiveRound === 'CUTTING' ? '切分轮' : (cuttingRequired ? '标注轮' : '标注轮（免切分）') }}</el-tag>
         <el-select
           v-if="multiDocument"
           :model-value="documentId"
@@ -1062,7 +1098,7 @@ async function onConfirmGuide() {
       <el-button link type="primary" @click="openGuide">阅读并确认指南</el-button>
     </el-alert>
 
-    <div class="three-col" :class="{ 'two-col': effectiveRound === 'CUTTING' }">
+    <div class="two-col">
       <!-- 左：原文 -->
       <div class="col left">
         <el-collapse v-model="activeCollapse">
@@ -1130,7 +1166,12 @@ async function onConfirmGuide() {
             <div class="tab-tip">按支持 → 组合 → 匹配，同时标同一与反对的顺序建立关系。</div>
             <div class="rel-form">
               <el-radio-group v-model="relForm.type" size="small" :disabled="!canEdit">
-                <el-radio-button v-for="r in relationOptions" :key="r.code" :value="r.code">{{ r.code }}</el-radio-button>
+                <el-radio-button
+                  v-for="r in relationOptions"
+                  :key="r.code"
+                  :value="r.code"
+                  :title="`${r.name}：${r.description || ''}${r.arrow ? '（有方向）' : '（无方向）'}`"
+                >{{ r.code }} {{ r.name }}</el-radio-button>
               </el-radio-group>
               <template v-if="['S', 'A', 'M'].includes(relForm.type)">
                 <el-select v-model="relForm.src" placeholder="命题一" size="small" style="width: 120px;" :disabled="!canEdit">
@@ -1165,11 +1206,6 @@ async function onConfirmGuide() {
         </el-tabs>
       </div>
 
-      <!-- 右：论证图示 -->
-      <div v-if="effectiveRound === 'STRUCTURED'" class="col right">
-        <div class="seg-title">论证图示</div>
-        <ArgumentDiagram :diagrams="diagram" :segments="segments" :rules="diagramRules" :readonly="!canEdit" />
-      </div>
     </div>
 
     <el-dialog v-model="splitDialogVisible" title="自由拆分段落" width="680px" top="6vh">
@@ -1197,16 +1233,64 @@ async function onConfirmGuide() {
       </template>
     </el-dialog>
 
-    <el-dialog v-model="guideVisible" :title="`标注指南（${guideInfo.version}）`" width="560px" @closed="guideChecked = !!guideInfo.confirmed">
+    <el-dialog v-model="guideVisible" :title="`标注指南（${guideInfo.version}）`" width="min(820px, 94vw)" @closed="guideChecked = !!guideInfo.confirmed">
       <p><b>适用范围：</b>{{ guideInfo.scope }}</p>
       <p><b>阅读确认：</b><el-tag size="small" :type="guideInfo.confirmed ? 'success' : 'warning'">{{ guideInfo.confirmed ? '已确认' : '未确认' }}</el-tag></p>
-      <p><b>非命题要素：</b>{{ nonPropText }}</p>
-      <p><b>命题要素：</b>{{ propText }}</p>
-      <p><b>关系：</b>{{ relationText }}</p>
+      <el-alert
+        type="info"
+        :closable="false"
+        show-icon
+        class="mb"
+        title="先看“说明”和“关系方向”再判断；指南未写清的，提交后可请仲裁员裁定。"
+      />
+      <el-tabs>
+        <el-tab-pane :label="`非命题要素（${guideContent.nonProps.length}）`">
+          <el-table :data="guideContent.nonProps" size="small" max-height="320">
+            <el-table-column prop="code" label="代码" width="90" />
+            <el-table-column prop="name" label="名称" width="130" />
+            <el-table-column prop="group" label="分组" width="110" />
+            <el-table-column prop="description" label="说明" min-width="300" />
+          </el-table>
+        </el-tab-pane>
+        <el-tab-pane :label="`命题要素（${guideContent.props.length}）`">
+          <el-table :data="guideContent.props" size="small" max-height="320">
+            <el-table-column prop="code" label="代码" width="90" />
+            <el-table-column prop="name" label="名称" width="150" />
+            <el-table-column prop="group" label="分组" width="110" />
+            <el-table-column prop="description" label="说明" min-width="300" />
+          </el-table>
+        </el-tab-pane>
+        <el-tab-pane :label="`关系（${guideContent.relations.length}）`">
+          <el-table :data="guideContent.relations" size="small" max-height="320">
+            <el-table-column prop="code" label="代码" width="70" />
+            <el-table-column prop="name" label="名称" width="110" />
+            <el-table-column prop="formal" label="形式" width="150" />
+            <el-table-column label="方向 / 说明" min-width="320">
+              <template #default="{ row }">{{ row.description }}（{{ row.arrow ? '箭头指向被作用命题' : '无箭头' }}）</template>
+            </el-table-column>
+          </el-table>
+        </el-tab-pane>
+      </el-tabs>
       <el-checkbox v-model="guideChecked">我已阅读并理解</el-checkbox>
       <template #footer>
         <el-button @click="guideVisible = false">取消</el-button>
         <el-button type="primary" :disabled="!guideChecked" @click="onConfirmGuide">确认理解</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="problemVisible" title="提交前检查" width="min(560px, 94vw)">
+      <p>提交前还有以下未完成项：</p>
+      <ul class="problem-list">
+        <li v-for="(item, index) in problemList" :key="index">{{ item }}</li>
+      </ul>
+      <template #footer>
+        <el-button v-if="effectiveRound === 'CUTTING'" @click="goProblemTab('cut')">去切分</el-button>
+        <template v-else>
+          <el-button @click="goProblemTab('elements')">去要素</el-button>
+          <el-button @click="goProblemTab('relations')">去关系</el-button>
+          <el-button @click="goProblemTab('diagram')">去图示</el-button>
+        </template>
+        <el-button type="primary" @click="problemVisible = false">知道了</el-button>
       </template>
     </el-dialog>
   </div>
@@ -1214,6 +1298,10 @@ async function onConfirmGuide() {
 
 <style scoped>
 .workbench { display: flex; flex-direction: column; height: 100%; min-width: 0; }
+.task-heading { background: #fff; border-radius: 8px; padding: 12px 16px 10px; margin-bottom: 10px; }
+.task-heading-main { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.task-title { font-family: var(--font-display); font-weight: 700; font-size: 18px; }
+.task-desc { margin-top: 4px; color: var(--muted); font-size: 13px; line-height: 1.6; }
 .topbar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; background: #fff; border-radius: 8px; padding: 10px 16px; margin-bottom: 12px; }
 .doc-title { font-weight: 600; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0; }
 .doc-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1221,13 +1309,14 @@ async function onConfirmGuide() {
 .actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .readonly-tip { margin-bottom: 12px; }
 .picker-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.picker-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.picker-pager { display: flex; justify-content: flex-end; margin-top: 12px; }
 .picker-title { font-weight: 600; font-size: 15px; }
 .picker-sub { color: var(--faint); font-size: 12px; margin-top: 3px; }
 .due-extra { color: var(--faint); font-size: 12px; margin-top: 2px; }
 .due-extra.overdue { color: #f56c6c; }
 .history-toggle { display: flex; align-items: center; gap: 8px; margin: 14px 0 8px; color: var(--muted); font-size: 13px; }
-.three-col { flex: 1; display: grid; grid-template-columns: 280px minmax(360px, 1fr) minmax(320px, 1.05fr); gap: 12px; min-height: 0; }
-.three-col.two-col { grid-template-columns: 300px minmax(0, 1fr); }
+.two-col { flex: 1; display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 12px; min-height: 0; }
 .col { background: #fff; border-radius: 8px; padding: 12px; overflow: hidden; display: flex; flex-direction: column; min-width: 0; }
 .seg-title { font-weight: 600; margin: 10px 0 8px; }
 .scroll { overflow: auto; }

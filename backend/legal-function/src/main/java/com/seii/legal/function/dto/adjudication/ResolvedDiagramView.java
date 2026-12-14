@@ -13,6 +13,7 @@ public record ResolvedDiagramView(
         int decidedConflicts,
         int pendingConflicts,
         List<Map<String, Object>> diagram,
-        List<Map<String, Object>> segments
+        List<Map<String, Object>> segments,
+        String diagramId
 ) {
 }

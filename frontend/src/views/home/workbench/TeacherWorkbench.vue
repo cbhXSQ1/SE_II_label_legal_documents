@@ -41,9 +41,9 @@ function classNameOf(row) {
   return found?.name || row?.className || id || '—'
 }
 
-const todos = computed(() => {
+const allTodos = computed(() => {
   const list = []
-  for (const row of pendingAnswers.value.slice(0, 5)) {
+  for (const row of pendingAnswers.value) {
     list.push({
       key: 'answer-' + (row.answerId || row.id),
       title: `批改：${row.student || '学生'} 的《${row.task || '练习'}》`,
@@ -54,7 +54,7 @@ const todos = computed(() => {
       tone: 'primary'
     })
   }
-  for (const row of draftExercises.value.slice(0, 3)) {
+  for (const row of draftExercises.value) {
     list.push({
       key: 'exercise-' + (row.id || row.exerciseId),
       title: '发布练习：' + (row.name || '未命名练习'),
@@ -64,19 +64,38 @@ const todos = computed(() => {
       to: '/teacher/exercises'
     })
   }
-  return list.slice(0, 6)
+  return list
 })
+const todos = computed(() => allTodos.value.slice(0, 6))
+const todoMoreText = computed(() => {
+  const hidden = allTodos.value.length - todos.value.length
+  return hidden > 0 ? `还有 ${hidden} 条待办，去批改/练习列表处理` : ''
+})
+
+async function fetchAllAnswers(silent) {
+  const records = []
+  let page = 1
+  let total = Infinity
+  while (records.length < total && page <= 50) {
+    const result = await teacherApi.answers({ page, size: 100 }, { silent })
+    const rows = result?.records || result?.answers || []
+    total = Number(result?.total ?? rows.length)
+    if (!rows.length) break
+    records.push(...rows)
+    page += 1
+  }
+  return records
+}
 
 function load() {
   return run(async ({ silent }) => {
     const [classesResult, exercisesResult, answersResult] = await Promise.allSettled([
       teacherApi.classes({ silent }),
       teacherApi.exercises({ page: 1, size: 100 }, { silent }),
-      teacherApi.answers({ page: 1, size: 100 }, { silent })
+      fetchAllAnswers(silent)
     ])
-    if ([classesResult, exercisesResult, answersResult].every((item) => item.status === 'rejected')) {
-      throw classesResult.reason
-    }
+    const failed = [classesResult, exercisesResult, answersResult].find((item) => item.status === 'rejected')
+    if (failed) throw failed.reason
     const normalizeList = (result, key) => {
       if (result.status !== 'fulfilled') return []
       const payload = result.value
@@ -103,6 +122,9 @@ onMounted(load)
 
       <WorkbenchPanel
         title="待我处理"
+        action-text="全部练习"
+        action-to="/teacher/exercises"
+        :more-text="todoMoreText"
         :loading="loading"
         :empty="todos.length === 0"
         empty-text="当前没有待批改或待发布的练习"

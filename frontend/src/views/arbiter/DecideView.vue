@@ -13,6 +13,7 @@ import { presentTasks } from '@/utils/taskPresentation'
 import { percent, fmtDateTime } from '@/utils/format'
 import IntervalDiffTable from '@/components/IntervalDiffTable.vue'
 import ArgumentDiagram from '@/components/ArgumentDiagram.vue'
+import GuideReferenceDialog from '@/components/GuideReferenceDialog.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -21,6 +22,7 @@ const documentId = computed(() => route.query.documentId || '')
 const hasParams = computed(() => !!taskId.value && !!documentId.value)
 const hasPartialParams = computed(() => !!taskId.value !== !!documentId.value)
 const needsPicker = computed(() => !taskId.value && !documentId.value)
+const guideVisible = ref(false)
 
 const pickerTasks = ref([])
 const showPickerHistory = ref(false)
@@ -730,6 +732,15 @@ watch([taskId, documentId], load)
   </el-card>
 
   <div v-else v-loading="loading">
+    <div v-if="taskInfo" class="task-banner">
+      <div class="task-banner-main">
+        <span class="task-name">{{ taskInfo.name }}</span>
+        <el-tag size="small" :type="readOnly ? 'info' : 'warning'">{{ readOnly ? '已确认，只读' : '裁定中' }}</el-tag>
+        <span class="task-meta">{{ round === 'CUTTING' ? '切分轮' : '标注轮' }} · 文书 {{ documentOptions.find((doc) => doc.id === documentId)?.title || documentId }}</span>
+        <el-button size="small" @click="guideVisible = true">查看标注指南</el-button>
+      </div>
+      <div v-if="taskInfo.description" class="task-desc">{{ taskInfo.description }}</div>
+    </div>
     <div v-if="data.warnings.length" class="warnings">
       <el-alert
         v-for="(warning, index) in data.warnings"
@@ -795,11 +806,11 @@ watch([taskId, documentId], load)
       </el-alert>
       <div class="stat-row">
         <div class="stat-block">
-          <div class="stat-label">平均一致度</div>
+          <div class="stat-label">整体一致度</div>
           <div class="stat-value green">{{ percent(data.agreement) }}</div>
         </div>
         <div class="stat-block">
-          <div class="stat-label">平均差异度</div>
+          <div class="stat-label">整体差异度</div>
           <div class="stat-value red">{{ percent(data.difference) }}</div>
         </div>
         <div class="stat-block annotators">
@@ -820,6 +831,9 @@ watch([taskId, documentId], load)
         >{{ pair.annotatorAName || pair.annotatorAId }} / {{ pair.annotatorBName || pair.annotatorBId }}：{{ percent(pair.agreement) }}</el-tag>
         <span class="pair-summary">最大 {{ percent(data.maxAgreement) }} · 平均 {{ percent(data.averageAgreement) }}</span>
         <el-tag v-if="data.allPairsAboveEighty" size="small" type="success">全部超过 80%，可直接确认统一切分</el-tag>
+      </div>
+      <div v-if="data.pairAgreements.length" class="agreement-hint">
+        整体一致度由区间差异引擎合并全部提交计算；逐对一致度是每两位标注员单独比较。两者口径不同，免裁定以“逐对都超过 80%”为准。
       </div>
     </el-card>
 
@@ -853,7 +867,7 @@ watch([taskId, documentId], load)
             要素 {{ resolvedMeta.elementCount }} · 关系 {{ resolvedMeta.relationCount }} ·
             已裁定 {{ resolvedMeta.decidedConflicts }} / 未裁定 {{ resolvedMeta.pendingConflicts }}
           </span>
-          <el-button size="small" type="primary" plain :loading="savingResolvedDiagram" @click="saveResolvedDiagram">
+          <el-button v-if="!readOnly" size="small" type="primary" plain :loading="savingResolvedDiagram" @click="saveResolvedDiagram">
             保存裁定图示
           </el-button>
         </div>
@@ -863,6 +877,7 @@ watch([taskId, documentId], load)
         :diagrams="resolvedDiagram"
         :segments="resolvedSegments"
         :rules="{}"
+        :readonly="readOnly"
       />
       <el-empty v-else description="当前没有可生成的裁定图示" :image-size="70" />
     </el-card>
@@ -903,7 +918,7 @@ watch([taskId, documentId], load)
         </el-table-column>
         <el-table-column label="文书 / 区间" min-width="150">
           <template #default="{ row }">
-            <div>{{ row.documentTitle || row.documentId || '—' }}</div>
+            <div>{{ row.documentTitle || '—' }}</div>
             <div class="muted">{{ row.start != null && row.end != null ? `[${row.start}, ${row.end})` : '—' }}</div>
           </template>
         </el-table-column>
@@ -1035,6 +1050,8 @@ watch([taskId, documentId], load)
       <el-button type="primary" :loading="submitting" :disabled="mode === 'expert' && currentWaiting" @click="onSubmit">{{ mode === 'expert' ? '提交专家' : '保存裁定' }}</el-button>
     </template>
   </el-dialog>
+
+  <GuideReferenceDialog v-model="guideVisible" :task-id="taskId" />
 </template>
 
 <style scoped>
@@ -1045,8 +1062,14 @@ watch([taskId, documentId], load)
 .history-toggle { display: flex; align-items: center; gap: 8px; margin: 14px 0 8px; color: var(--muted); font-size: 13px; }
 .head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
 .table-hint { color: var(--faint); font-size: 12px; }
+.task-banner { background: #fff; border-radius: 8px; padding: 12px 16px; margin-bottom: 12px; }
+.task-banner-main { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.task-name { font-family: var(--font-display); font-size: 17px; font-weight: 700; }
+.task-meta { color: var(--faint); font-size: 12px; }
+.task-desc { margin-top: 4px; color: var(--muted); font-size: 13px; }
 .pair-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
 .pair-summary { color: var(--faint); font-size: 12px; }
+.agreement-hint { margin-top: 8px; color: var(--faint); font-size: 12px; line-height: 1.6; }
 .mb { margin-bottom: 14px; }
 .round-group { margin-left: 12px; }
 .stat { color: var(--muted); }

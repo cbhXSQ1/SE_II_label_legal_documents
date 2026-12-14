@@ -27,10 +27,23 @@ const confirmedRows = computed(() => rows.value.filter((row) => row.status === '
 
 const stats = computed(() => [
   { key: 'todo', label: '待我标注', value: todoRows.value.length, hint: '进入工作台完成并提交', tone: 'warning', to: '/annotate' },
-  { key: 'submitted', label: '已提交待裁定', value: submittedRows.value.length, hint: '等待仲裁员处理', tone: 'primary', to: '/' },
-  { key: 'confirmed', label: '已完成', value: rows.value.filter((row) => row.status === 'CONFIRMED').length, hint: '可查看最终版本', tone: 'success', to: '/' },
-  { key: 'overdue', label: '已逾期', value: rows.value.filter((row) => row.overdue && row.status !== 'CONFIRMED').length, hint: '逾期后为只读', tone: 'danger', to: '/' }
+  { key: 'submitted', label: '已提交待裁定', value: submittedRows.value.length, hint: '等待仲裁员处理', tone: 'primary', to: '/task/progress' },
+  { key: 'confirmed', label: '已完成', value: rows.value.filter((row) => row.status === 'CONFIRMED').length, hint: '可查看最终版本', tone: 'success', to: '/task/progress' },
+  { key: 'overdue', label: '已逾期', value: rows.value.filter((row) => row.overdue && row.status !== 'CONFIRMED').length, hint: '逾期后为只读', tone: 'danger', to: '/task/progress' }
 ])
+
+const todoMoreText = computed(() => {
+  const hidden = todoRows.value.length - Math.min(todoRows.value.length, 8)
+  return hidden > 0 ? `还有 ${hidden} 条待标注任务，查看全部任务` : ''
+})
+const submittedMoreText = computed(() => {
+  const hidden = submittedRows.value.length - Math.min(submittedRows.value.length, 6)
+  return hidden > 0 ? `还有 ${hidden} 条已提交任务` : ''
+})
+const confirmedMoreText = computed(() => {
+  const hidden = rows.value.filter((row) => row.status === 'CONFIRMED').length - confirmedRows.value.length
+  return hidden > 0 ? `还有 ${hidden} 条已完成任务` : ''
+})
 
 const todos = computed(() => todoRows.value.slice(0, 8).map((row) => ({
   key: row.id,
@@ -64,11 +77,12 @@ onMounted(load)
         title="待我标注"
         action-text="打开标注工作台"
         action-to="/annotate"
+        :more-text="todoMoreText"
         :loading="loading"
         :empty="todos.length === 0"
         :empty-text="rows.length === 0 ? '还没有分配给你的任务，请联系任务管理者' : '当前没有待提交的标注任务'"
         empty-action-text="查看全部任务"
-        empty-action-to="/"
+        empty-action-to="/task/progress"
       >
         <WorkItemList :items="todos" />
       </WorkbenchPanel>
@@ -76,6 +90,9 @@ onMounted(load)
       <div class="two-col stagger">
         <WorkbenchPanel
           title="已提交，等待处理"
+          action-text="查看全部任务"
+          action-to="/task/progress"
+          :more-text="submittedMoreText"
           :loading="loading"
           :empty="submittedRows.length === 0"
           empty-text="没有等待裁定的提交"
@@ -95,6 +112,9 @@ onMounted(load)
 
         <WorkbenchPanel
           title="最近完成"
+          action-text="查看全部任务"
+          action-to="/task/progress"
+          :more-text="confirmedMoreText"
           :loading="loading"
           :empty="confirmedRows.length === 0"
           empty-text="还没有已完成的任务"

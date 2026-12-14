@@ -74,6 +74,15 @@ public class AdjudicationController {
                 new IntervalConflictQuery(taskId, documentId, round, splitIds(annotatorIds)));
     }
 
+    @GetMapping("/review-diagram")
+    public AppResult<com.seii.legal.function.dto.adjudication.ResolvedDiagramView> reviewDiagramData(
+            @RequestHeader("Authorization") String credential,
+            @RequestParam String taskId,
+            @RequestParam String documentId,
+            @RequestParam(required = false) RoundType round) {
+        return adjudicationAppService.reviewDiagramData(credential, taskId, documentId, round);
+    }
+
     @PostMapping("/arbiter-diagram")
     public AppResult<String> saveArbiterDiagram(
             @RequestHeader("Authorization") String credential,

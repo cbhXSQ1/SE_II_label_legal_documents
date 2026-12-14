@@ -68,31 +68,25 @@ onMounted(load)
       @retry="load"
     />
     <el-table v-if="!loadError" :data="list" empty-text="暂无练习任务">
-      <el-table-column prop="name" label="任务名称" min-width="200" />
-      <el-table-column label="截止时间" width="170">
-        <template #default="{ row }">{{ formatTime(row.deadline) }}</template>
-      </el-table-column>
-      <el-table-column label="剩余时间" width="130">
+      <el-table-column prop="name" label="任务名称" min-width="180" />
+      <el-table-column label="截止 / 剩余" min-width="180">
         <template #default="{ row }">
-          <span :class="{ 'text-danger': exerciseStatus(row).code === 'CLOSED' }">
-            {{ remainingText(row) }}
-          </span>
+          <div>{{ formatTime(row.deadline) }}</div>
+          <div class="sub" :class="{ 'text-danger': exerciseStatus(row).code === 'CLOSED' }">{{ remainingText(row) }}</div>
         </template>
       </el-table-column>
-      <el-table-column label="允许重做" width="90">
-        <template #default="{ row }">{{ row.allowRedo ? '是' : '否' }}</template>
-      </el-table-column>
-      <el-table-column label="任务状态" width="110">
+      <el-table-column label="任务状态" width="100">
         <template #default="{ row }">
           <el-tag :type="exerciseStatus(row).tag" size="small">{{ exerciseStatus(row).label }}</el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="学习状态" width="130">
+      <el-table-column label="学习状态" width="120">
         <template #default="{ row }">
           <el-tag :type="completionStatus(row).tag" size="small">{{ completionStatus(row).label }}</el-tag>
+          <div class="sub">重做：{{ row.allowRedo ? '允许' : '不允许' }}</div>
         </template>
       </el-table-column>
-      <el-table-column label="操作" width="130">
+      <el-table-column label="操作" width="120" fixed="right">
         <template #default="{ row }">
           <el-button size="small" :type="completionStatus(row).code === 'GRADED' ? 'default' : 'primary'" @click="enter(row)">
             {{ actionLabel(row) }}
@@ -105,5 +99,6 @@ onMounted(load)
 
 <style scoped>
 .title { font-weight: 600; }
+.sub { color: var(--faint); font-size: 12px; margin-top: 2px; }
 .text-danger { color: #f56c6c; }
 </style>

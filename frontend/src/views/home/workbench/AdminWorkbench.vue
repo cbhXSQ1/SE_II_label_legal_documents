@@ -57,22 +57,19 @@ function load() {
       adminApi.accounts({ page: 1, size: 1 }, { silent }),
       adminApi.guide()
     ])
-    if (applicationsResult.status !== 'fulfilled' && accountsResult.status !== 'fulfilled' && guideResult.status !== 'fulfilled') {
-      throw applicationsResult.reason
-    }
-    const appPayload = applicationsResult.status === 'fulfilled' ? (applicationsResult.value || {}) : {}
+    const failed = [applicationsResult, accountsResult, guideResult].find((item) => item.status === 'rejected')
+    if (failed) throw failed.reason
+    const appPayload = applicationsResult.value || {}
     return {
       applications: {
         records: appPayload.records || [],
         total: Number(appPayload.total ?? appPayload.records?.length ?? 0) || 0
       },
-      accountTotal: accountsResult.status === 'fulfilled' ? Number(accountsResult.value?.total || 0) : 0,
-      guide: guideResult.status === 'fulfilled'
-        ? {
-            versions: guideResult.value?.versions || [],
-            currentVersion: guideResult.value?.currentVersion || guideResult.value?.latest || ''
-          }
-        : { versions: [], currentVersion: '' }
+      accountTotal: Number(accountsResult.value?.total || 0),
+      guide: {
+        versions: guideResult.value?.versions || [],
+        currentVersion: guideResult.value?.currentVersion || guideResult.value?.latest || ''
+      }
     }
   })
 }

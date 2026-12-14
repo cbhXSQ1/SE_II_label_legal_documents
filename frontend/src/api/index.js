@@ -73,6 +73,7 @@ export const adjudicationApi = {
   intervalConflicts: (params, config) => request.get('/adjudication/interval-conflicts', { params, ...(config || {}) }),
   resolvedDiagram: (params, config) => request.get('/adjudication/resolved-diagram', { params, ...(config || {}) }),
   submissionDiagrams: (params, config) => request.get('/adjudication/submission-diagrams', { params, ...(config || {}) }),
+  reviewDiagram: (params, config) => request.get('/adjudication/review-diagram', { params, ...(config || {}) }),
   saveArbiterDiagram: (payload) => request.post('/adjudication/arbiter-diagram', payload),
   decide: (payload) => request.post('/adjudication/decide', payload),
   expertQuestion: (payload) => request.post('/adjudication/expert-question', payload),

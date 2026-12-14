@@ -181,8 +181,15 @@ public class JdbcAdjudicationRepository implements AdjudicationRepository {
     @Override
     public PageResult<ExpertQuestion> findExpertQuestions(String expertId, QuestionStatus status, int page, int size) {
         String filter = status == null ? null : status.name();
+        // 只把已经进入或完成裁定阶段的任务问题送到专家收件箱；草稿/未开始/已撤回任务的问题属于历史脏数据。
         return JdbcRows.page(jdbc, EXPERT_QUESTION,
-                "expert_question WHERE expert_id=? AND (? IS NULL OR status=?)",
+                """
+                expert_question WHERE expert_id=? AND (? IS NULL OR status=?)
+                  AND task_id IN (
+                    SELECT task_id FROM annotation_task
+                    WHERE status IN ('CUTTING_PENDING','CUTTING_CONFIRMED','STRUCTURED_PENDING','REOPENED','CONFIRMED')
+                  )
+                """,
                 "asked_at DESC, question_id", page, size, expertId, filter, filter);
     }
 

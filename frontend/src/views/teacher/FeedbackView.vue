@@ -2,6 +2,7 @@
 import { ref, reactive, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import { teacherApi } from '@/api'
+import { describeLoadError } from '@/composables/useLoadState'
 import {
   answerStatus,
   differencesOf,
@@ -21,8 +22,10 @@ const saving = ref(false)
 const page = ref(1)
 const size = ref(20)
 const total = ref(0)
+const loadError = ref('')
 const classes = ref([])
 const exerciseOptions = ref([])
+const students = ref([])
 const filters = reactive({ classId: '', exerciseId: '', studentId: '' })
 let loadSeq = 0
 
@@ -59,10 +62,12 @@ async function load() {
     if (filters.studentId.trim()) params.studentId = filters.studentId.trim()
     const result = await teacherApi.answers(params)
     if (seq !== loadSeq) return
+    loadError.value = ''
     list.value = result.records || result.answers || []
     total.value = Number(result.total) || list.value.length
   } catch (e) {
     if (seq === loadSeq) {
+      loadError.value = describeLoadError(e, '作答记录加载失败，请重试')
       list.value = []
       total.value = 0
     }
@@ -78,6 +83,24 @@ async function loadOptions() {
     exerciseOptions.value = (await teacherApi.exercises({ page: 1, size: 200 })).records || []
   } catch (e) { /* 拦截器已提示 */ }
 }
+async function loadStudents(classId) {
+  students.value = []
+  if (!classId) return
+  try {
+    const result = await teacherApi.classLearning({ classId })
+    students.value = (result?.students || []).map((row) => ({
+      id: row.studentId || row.id || row.accountId || '',
+      name: row.name || row.studentName || row.account || row.studentId || ''
+    })).filter((row) => row.id)
+  } catch (e) {
+    students.value = []
+  }
+}
+function onClassChange(classId) {
+  filters.studentId = ''
+  loadStudents(classId)
+  applyFilters()
+}
 function applyFilters() {
   page.value = 1
   load()
@@ -86,6 +109,7 @@ function resetFilters() {
   filters.classId = ''
   filters.exerciseId = ''
   filters.studentId = ''
+  students.value = []
   applyFilters()
 }
 function onSizeChange() {
@@ -168,6 +192,9 @@ onMounted(() => {
 <template>
   <el-card shadow="never" v-loading="loading">
     <template #header><span class="title">教师反馈（本班作答记录）</span></template>
+    <el-alert v-if="loadError" type="error" :closable="false" show-icon :title="loadError" class="mb">
+      <el-button link type="primary" @click="load">重试</el-button>
+    </el-alert>
     <el-form inline class="filters">
       <el-form-item label="班级">
         <el-select
@@ -175,7 +202,7 @@ onMounted(() => {
           clearable
           placeholder="全部班级"
           style="width: 170px;"
-          @change="applyFilters"
+          @change="onClassChange"
         >
           <el-option
             v-for="c in classes"
@@ -202,22 +229,25 @@ onMounted(() => {
           />
         </el-select>
       </el-form-item>
-      <el-form-item label="学生ID">
-        <el-input
+      <el-form-item label="学生">
+        <el-select
           v-model="filters.studentId"
           clearable
-          placeholder="可选"
-          style="width: 140px;"
-          @keyup.enter="applyFilters"
-          @clear="applyFilters"
-        />
+          filterable
+          :disabled="!filters.classId"
+          :placeholder="filters.classId ? '全部学生' : '先选择班级'"
+          style="width: 170px;"
+          @change="applyFilters"
+        >
+          <el-option v-for="s in students" :key="s.id" :label="s.name" :value="s.id" />
+        </el-select>
       </el-form-item>
       <el-form-item>
         <el-button type="primary" @click="applyFilters">查询</el-button>
         <el-button @click="resetFilters">重置</el-button>
       </el-form-item>
     </el-form>
-    <el-table :data="list" empty-text="暂无作答记录">
+    <el-table v-if="!loadError" :data="list" empty-text="暂无作答记录">
       <el-table-column prop="student" label="学生" width="100" />
       <el-table-column prop="task" label="任务" min-width="180" />
       <el-table-column label="提交时间" width="170">
@@ -237,7 +267,7 @@ onMounted(() => {
         </template>
       </el-table-column>
     </el-table>
-    <div class="pager">
+    <div v-if="!loadError" class="pager">
       <el-pagination
         v-model:current-page="page"
         v-model:page-size="size"
@@ -277,32 +307,33 @@ onMounted(() => {
           class="mb"
           max-height="45vh"
         >
-          <el-table-column prop="stem" label="题目" min-width="160" />
-          <el-table-column prop="type" label="题型" width="90" />
-          <el-table-column label="作答" width="140">
+          <el-table-column prop="stem" label="题目" min-width="150" />
+          <el-table-column prop="type" label="题型" width="80" />
+          <el-table-column label="作答" width="130">
             <template #default="{ row }">{{ formatAnswer(row.answer) }}</template>
           </el-table-column>
-          <el-table-column label="自动比对分" width="100">
+          <el-table-column label="自动比对分" width="90">
             <template #default="{ row }">{{ scoreText(row.score) }}</template>
           </el-table-column>
-          <el-table-column label="差异" min-width="240">
+          <el-table-column label="差异" min-width="260">
             <template #default="{ row }">
-              <el-table
-                v-if="differencesOf(row.differences).length"
-                :data="differencesOf(row.differences)"
-                size="small"
-                border
-              >
-                <el-table-column prop="type" label="类型" width="80" />
-                <el-table-column prop="object" label="对象" width="100" />
-                <el-table-column prop="standard" label="标准" min-width="110" />
-                <el-table-column prop="student" label="学生" min-width="110" />
-                <el-table-column prop="note" label="说明" min-width="120" />
-              </el-table>
-              <span v-else>无</span>
+              <div v-if="differencesOf(row.differences).length" class="diff-list">
+                <div v-for="(diff, index) in differencesOf(row.differences)" :key="index" class="diff-item">
+                  <div class="diff-head">
+                    <el-tag size="small" effect="plain">{{ diff.type || '差异' }}</el-tag>
+                    <span class="diff-object">{{ diff.object || '—' }}</span>
+                  </div>
+                  <div class="diff-values">
+                    <div><span class="diff-label">标准</span>{{ diff.standard || '—' }}</div>
+                    <div><span class="diff-label">学生</span>{{ diff.student || '—' }}</div>
+                  </div>
+                  <div v-if="diff.note" class="diff-note">说明：{{ diff.note }}</div>
+                </div>
+              </div>
+              <span v-else class="muted">无差异</span>
             </template>
           </el-table-column>
-          <el-table-column label="标准答案" min-width="120">
+          <el-table-column label="标准答案" min-width="110">
             <template #default="{ row }">{{ formatAnswer(row.standardAnswer) }}</template>
           </el-table-column>
         </el-table>
@@ -345,6 +376,14 @@ onMounted(() => {
 .mb { margin-bottom: 12px; }
 .filters { margin-bottom: 4px; }
 .pager { display: flex; justify-content: flex-end; margin-top: 14px; overflow-x: auto; }
+.diff-list { display: flex; flex-direction: column; gap: 6px; }
+.diff-item { padding: 6px 8px; background: #faf8f3; border: 1px solid var(--line); border-radius: 6px; font-size: 12px; line-height: 1.6; }
+.diff-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.diff-object { color: var(--muted); }
+.diff-values { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 3px; }
+.diff-label { color: var(--faint); margin-right: 4px; }
+.diff-note { margin-top: 3px; color: var(--muted); }
+.muted { color: var(--faint); }
 @media (max-width: 600px) {
   .pager { justify-content: center; }
 }

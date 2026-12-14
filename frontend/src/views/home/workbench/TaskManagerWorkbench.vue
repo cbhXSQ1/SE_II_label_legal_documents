@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { taskApi, documentApi } from '@/api'
@@ -21,23 +21,66 @@ const { loading, data, error: loadError, warning: refreshWarning, run } = useLoa
 })
 
 const rows = computed(() => presentTasks(data.value.tasks, { identity: 'TASK_MANAGER' }))
-const activeRows = computed(() => rows.value
+const activeAllRows = computed(() => rows.value
   .filter((row) => ACTIVE_STATUSES.includes(row.status))
-  .sort((a, b) => String(a.deadline || '').localeCompare(String(b.deadline || '')))
-  .slice(0, 6))
+  .sort((a, b) => String(a.deadline || '').localeCompare(String(b.deadline || ''))))
+const activeRows = computed(() => activeAllRows.value.slice(0, 6))
+const activeMoreText = computed(() => {
+  const hidden = activeAllRows.value.length - activeRows.value.length
+  return hidden > 0 ? `还有 ${hidden} 条进行中任务，查看全部任务` : ''
+})
 
 function countBy(statuses) {
   return rows.value.filter((row) => statuses.includes(row.status)).length
 }
 
+const progressById = ref({})
+const pendingTasks = computed(() => rows.value.filter((row) => PENDING_STATUSES.includes(row.status)))
+const pendingProgress = (row) => progressById.value[row.id] || null
+const conflictTasks = computed(() => pendingTasks.value.filter((row) => (pendingProgress(row)?.pendingConflicts || 0) > 0))
+const unsubmittedPendingTasks = computed(() => pendingTasks.value.filter((row) => {
+  const progress = pendingProgress(row)
+  return progress && Number(progress.pendingConflicts || 0) === 0 && Number(progress.unsubmitted || 0) > 0
+}))
+const readyPendingTasks = computed(() => pendingTasks.value.filter((row) => {
+  const progress = pendingProgress(row)
+  return progress && Number(progress.pendingConflicts || 0) === 0 && Number(progress.unsubmitted || 0) === 0
+}))
+const unknownPendingTasks = computed(() => pendingTasks.value.filter((row) => !pendingProgress(row)))
+
+async function loadProgress() {
+  const targets = pendingTasks.value
+  const results = await Promise.all(targets.map(async (row) => {
+    try {
+      const progress = await taskApi.progress(row.id, { silent: true })
+      return [row.id, {
+        pendingConflicts: Number(progress?.pendingConflicts ?? progress?.conflictCount ?? 0),
+        unsubmitted: Number(progress?.unsubmitted ?? 0)
+      }]
+    } catch (e) {
+      return [row.id, null]
+    }
+  }))
+  progressById.value = Object.fromEntries(results.filter(([, value]) => value))
+}
+
 const stats = computed(() => [
   { key: 'draft', label: '待发布', value: countBy(['DRAFT']), hint: '草稿任务需发布后生效', tone: 'warning', to: '/task/list' },
-  { key: 'active', label: '进行中', value: countBy(ACTIVE_STATUSES), hint: '已发布、尚未最终确认', tone: 'primary', to: '/task/progress' },
-  { key: 'pending', label: '待裁定', value: countBy(PENDING_STATUSES), hint: '等待仲裁员处理冲突', tone: 'warning', to: '/task/progress' },
-  { key: 'confirmed', label: '已确认', value: countBy(['CONFIRMED']), hint: '可导出标注结果', tone: 'success', to: '/export' }
+  {
+    key: 'active',
+    label: '等待标注',
+    value: countBy(['PUBLISHED', 'CUTTING_CONFIRMED']) + unsubmittedPendingTasks.value.length,
+    hint: '已发布/切分已统一，或重开轮仍有标注员未提交',
+    tone: 'primary',
+    to: '/task/progress'
+  },
+  { key: 'pending', label: '待裁定冲突', value: conflictTasks.value.length, hint: '确有未裁定冲突，等待仲裁员逐项裁定', tone: 'warning', to: '/task/progress' },
+  { key: 'ready', label: '待统一 / 确认', value: readyPendingTasks.value.length + unknownPendingTasks.value.length, hint: '无未裁定冲突，等待生成统一切分或最终确认（含状态待确认）', tone: 'primary', to: '/task/progress' },
+  { key: 'confirmed', label: '已确认', value: countBy(['CONFIRMED']), hint: '可导出标注结果', tone: 'success', to: '/export' },
+  { key: 'withdrawn', label: '已撤回', value: countBy(['WITHDRAWN']), hint: '可重新发布，旧提交保留为历史', tone: 'info', to: '/task/list' }
 ])
 
-const todos = computed(() => {
+const allTodos = computed(() => {
   const list = []
   for (const row of rows.value) {
     if (row.status === 'DRAFT') {
@@ -67,18 +110,38 @@ const todos = computed(() => {
       })
     }
   }
-  for (const row of rows.value) {
-    if (PENDING_STATUSES.includes(row.status)) {
-      list.push({
-        key: 'pending-' + row.id,
-        title: '等待裁定：' + row.name,
-        meta: `${row.currentRoundLabel} · ${row.documentText}`,
-        tag: { text: '待裁定', type: 'warning' },
-        actionLabel: '查看进度',
-        to: '/task/progress',
-        query: { taskId: row.id }
-      })
-    }
+  for (const row of conflictTasks.value) {
+    list.push({
+      key: 'conflict-' + row.id,
+      title: '待裁定冲突：' + row.name,
+      meta: `${row.currentRoundLabel} · ${row.documentText} · ${pendingProgress(row)?.pendingConflicts || 0} 条未裁定`,
+      tag: { text: '待裁定', type: 'warning' },
+      actionLabel: '查看进度',
+      to: '/task/progress',
+      query: { taskId: row.id }
+    })
+  }
+  for (const row of unsubmittedPendingTasks.value) {
+    list.push({
+      key: 'wait-submit-' + row.id,
+      title: '等待标注提交：' + row.name,
+      meta: `${row.currentRoundLabel} · 还有 ${pendingProgress(row)?.unsubmitted || 0} 份提交未完成`,
+      tag: { text: '待提交', type: 'primary' },
+      actionLabel: '查看进度',
+      to: '/task/progress',
+      query: { taskId: row.id }
+    })
+  }
+  for (const row of readyPendingTasks.value) {
+    list.push({
+      key: 'ready-' + row.id,
+      title: '待仲裁员统一/确认：' + row.name,
+      meta: `${row.currentRoundLabel} · 无未裁定冲突`,
+      tag: { text: '待确认', type: 'primary' },
+      actionLabel: '查看进度',
+      to: '/task/progress',
+      query: { taskId: row.id }
+    })
   }
   for (const row of rows.value) {
     if (row.status === 'WITHDRAWN') {
@@ -94,11 +157,16 @@ const todos = computed(() => {
       })
     }
   }
-  return list.slice(0, 6)
+  return list
+})
+const todos = computed(() => allTodos.value.slice(0, 6))
+const todoMoreText = computed(() => {
+  const hidden = allTodos.value.length - todos.value.length
+  return hidden > 0 ? `还有 ${hidden} 条待办，去任务列表处理` : ''
 })
 
-function load() {
-  return run(async ({ silent }) => {
+async function load() {
+  const result = await run(async ({ silent }) => {
     const [taskResult, documentResult] = await Promise.allSettled([
       fetchAllMyTasks({ silent }),
       documentApi.list({ page: 1, size: 1 }, { silent })
@@ -113,6 +181,8 @@ function load() {
       documentTotal: Number.isFinite(total) ? total : 0
     }
   })
+  if (result.ok) await loadProgress()
+  return result
 }
 
 onMounted(load)
@@ -150,6 +220,9 @@ function go(path) { router.push(path) }
       <div class="two-col stagger">
         <WorkbenchPanel
           title="待我处理"
+          action-text="全部任务"
+          action-to="/task/list"
+          :more-text="todoMoreText"
           :loading="loading"
           :empty="todos.length === 0"
           empty-text="当前没有需要你处理的事项"
@@ -163,6 +236,7 @@ function go(path) { router.push(path) }
           title="进行中的任务"
           action-text="全部任务"
           action-to="/task/list"
+          :more-text="activeMoreText"
           :loading="loading"
           :empty="activeRows.length === 0"
           empty-text="还没有进行中的任务"

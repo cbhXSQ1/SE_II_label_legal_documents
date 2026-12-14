@@ -474,7 +474,7 @@ watch(taskId, load)
       />
 
       <el-descriptions :column="2" border>
-        <el-descriptions-item label="任务">{{ readiness?.taskName || taskId }}</el-descriptions-item>
+        <el-descriptions-item label="任务">{{ readiness?.taskName || '—' }}</el-descriptions-item>
         <el-descriptions-item label="状态">
           <el-tag :type="TASK_STATUS_TAG[readiness?.status]" size="small">
             {{ TASK_STATUS[readiness?.status] || readiness?.status }}
@@ -521,8 +521,7 @@ watch(taskId, load)
         >
           <template #title>
             <div class="doc-title">
-              <span class="doc-name">{{ doc.documentTitle || docIdOf(doc) }}</span>
-              <span class="doc-id">{{ docIdOf(doc) }}</span>
+              <span class="doc-name">{{ doc.documentTitle || '未命名文书' }}</span>
               <el-tag
                 size="small"
                 :type="displayBlockers(doc).length === 0 ? 'success' : 'warning'"
@@ -568,7 +567,6 @@ watch(taskId, load)
               <span v-else class="muted">
                 <template v-if="doc.unifiedCutReady">
                   采用 {{ doc.unifiedCutSourceName || '已保存的统一切分' }}
-                  <template v-if="doc.unifiedCutVersionId">· 版本 {{ doc.unifiedCutVersionId }}</template>
                 </template>
                 <template v-else>—</template>
               </span>
@@ -695,8 +693,8 @@ watch(taskId, load)
     <el-dialog v-model="finalVisible" title="最终版本" width="560px">
       <div v-loading="finalLoading">
         <el-descriptions v-if="finalDetail" :column="2" border>
-          <el-descriptions-item label="任务">{{ readiness?.taskName || taskId }}</el-descriptions-item>
-          <el-descriptions-item label="文书">{{ finalDocument?.documentTitle || docIdOf(finalDocument) }}</el-descriptions-item>
+          <el-descriptions-item label="任务">{{ readiness?.taskName || '—' }}</el-descriptions-item>
+          <el-descriptions-item label="文书">{{ finalDocument?.documentTitle || '—' }}</el-descriptions-item>
           <el-descriptions-item label="指南版本">{{ finalDetail.guideVersion || '—' }}</el-descriptions-item>
           <el-descriptions-item label="状态">{{ finalDetail.status === 'CONFIRMED' ? '已确认' : '待确认' }}</el-descriptions-item>
           <el-descriptions-item label="确认人">{{ finalDetail.confirmedBy || '—' }}</el-descriptions-item>

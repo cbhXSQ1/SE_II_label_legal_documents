@@ -151,15 +151,17 @@ export function scoreText(value, digits = 1) {
   return String(Number(numeric.toFixed(digits)))
 }
 
-/** 用时展示（秒）。null 显示“—”。 */
+/** 用时展示（秒）。与标注域统一：超过一天先显示“天/小时”。 */
 export function durationText(seconds) {
   if (seconds === undefined || seconds === null || seconds === '') return '—'
   if (typeof seconds === 'string' && !/^\d+(\.\d+)?$/.test(seconds)) return seconds
   const total = Math.max(0, Math.round(Number(seconds) || 0))
-  const hours = Math.floor(total / 3600)
+  const days = Math.floor(total / 86400)
+  const hours = Math.floor((total % 86400) / 3600)
   const minutes = Math.floor((total % 3600) / 60)
   const rest = total % 60
-  if (hours > 0) return `${hours} 时 ${minutes} 分`
+  if (days > 0) return `${days} 天 ${hours} 小时`
+  if (hours > 0) return `${hours} 小时 ${minutes} 分`
   return minutes > 0 ? `${minutes} 分 ${rest} 秒` : `${rest} 秒`
 }
 

@@ -49,4 +49,6 @@ public interface ApplicationRepository {
     void updateStatus(String applicationId, ApplicationStatus status, String approverId, LocalDateTime time, String note);
 
     void saveApproval(ApprovalRecord record);
+
+    List<ApprovalRecord> findApprovals(String applicationId);
 }

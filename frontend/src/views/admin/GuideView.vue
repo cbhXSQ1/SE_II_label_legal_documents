@@ -4,8 +4,10 @@ import { ElMessage } from 'element-plus'
 import { adminApi, fileApi } from '@/api'
 import { validateUploadFile } from '@/utils/uploadRules'
 import { normalizeGuideContent, DEFAULT_PROP_TYPES, DEFAULT_RELATION_TYPES } from '@/utils/guide'
+import { describeLoadError } from '@/composables/useLoadState'
 
 const loading = ref(false)
+const loadError = ref('')
 const versions = ref([])
 const latest = ref('')
 const currentVersion = ref('')
@@ -89,10 +91,13 @@ async function load() {
   loading.value = true
   try {
     const r = await adminApi.guide()
+    loadError.value = ''
     versions.value = r.versions || []
     latest.value = r.latest || ''
     currentVersion.value = r.currentVersion || r.latest || ''
-  } catch (e) { /* ignore */ } finally { loading.value = false }
+  } catch (e) {
+    loadError.value = describeLoadError(e, '指南版本加载失败，请重试')
+  } finally { loading.value = false }
 }
 
 function openImport() {
@@ -224,11 +229,23 @@ onMounted(load)
         </div>
       </div>
     </template>
-    <el-table :data="versions" empty-text="暂无指南版本">
+    <el-alert v-if="loadError" type="error" :closable="false" show-icon :title="loadError" class="mb">
+      <el-button link type="primary" @click="load">重试</el-button>
+    </el-alert>
+    <el-table v-if="!loadError" :data="versions" empty-text="暂无指南版本">
       <el-table-column prop="version" label="版本号" width="100" />
       <el-table-column prop="scope" label="适用范围" min-width="160" />
       <el-table-column prop="operator" label="操作人" width="100" />
       <el-table-column prop="importedAt" label="导入时间" width="170" />
+      <el-table-column label="标签数" width="180">
+        <template #default="{ row }">
+          <div class="label-count">
+            <span>{{ Number(row.nonPropCount || 0) + Number(row.propCount || 0) + Number(row.relationCount || 0) }} 个</span>
+            <el-tag v-if="(Number(row.nonPropCount || 0) + Number(row.propCount || 0) + Number(row.relationCount || 0)) === 0" type="danger" size="small">零标签</el-tag>
+          </div>
+          <div class="sub">非命题 {{ row.nonPropCount || 0 }} · 命题 {{ row.propCount || 0 }} · 关系 {{ row.relationCount || 0 }}</div>
+        </template>
+      </el-table-column>
       <el-table-column label="状态" width="130">
         <template #default="{ row }">
           <el-tag v-if="row.current" type="success" size="small">当前生效</el-tag>
@@ -429,6 +446,9 @@ onMounted(load)
 
 <style scoped>
 .title { font-weight: 600; }
+.mb { margin-bottom: 12px; }
+.label-count { display: flex; align-items: center; gap: 6px; }
+.sub { color: var(--faint); font-size: 12px; margin-top: 2px; }
 .head { display: flex; justify-content: space-between; align-items: center; }
 .head-actions { display: flex; align-items: center; gap: 12px; }
 .current-tip { color: #67c23a; font-size: 13px; }

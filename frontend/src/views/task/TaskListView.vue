@@ -6,6 +6,8 @@ import { taskApi, documentApi, userApi, guideApi } from '@/api'
 import { useLoadState } from '@/composables/useLoadState'
 import LoadError from '@/components/LoadError.vue'
 import { presentTask, presentTasks } from '@/utils/taskPresentation'
+import { fetchAllMyTasks } from '@/utils/tasks'
+import { TASK_STATUS } from '@/utils/dict'
 import {
   WORKFLOW_TEMPLATES,
   DEFAULT_WORKFLOW_TEMPLATE,
@@ -32,13 +34,30 @@ const {
 } = useLoadState({ tasks: [], total: 0 })
 // 模板沿用 tasks/total；加载失败时保留上一次成功的数据
 const tasks = computed(() => data.value.tasks)
-const total = computed(() => data.value.total)
 const keyword = ref('')
+const statusFilter = ref('ALL')
 const page = ref(1)
 const size = ref(10)
 
 // 列表行统一由 presenter 输出：状态、阶段、当前轮次、我的提交、允许动作、倒计时。
-const rows = computed(() => presentTasks(tasks.value, { identity: 'TASK_MANAGER' }))
+const allRows = computed(() => presentTasks(tasks.value, { identity: 'TASK_MANAGER' }))
+const rows = computed(() => {
+  const search = keyword.value.trim().toLowerCase()
+  return allRows.value.filter((row) => {
+    if (statusFilter.value !== 'ALL' && row.status !== statusFilter.value) return false
+    if (!search) return true
+    return [row.name, row.description, row.documentText, row.currentRoundLabel]
+      .filter(Boolean).join(' ').toLowerCase().includes(search)
+  })
+})
+const total = computed(() => rows.value.length)
+const pagedRows = computed(() => {
+  const start = (page.value - 1) * size.value
+  return rows.value.slice(start, start + size.value)
+})
+const statusOptions = computed(() => Object.entries(TASK_STATUS)
+  .map(([value, label]) => ({ value, label })))
+const detailProgress = ref(null)
 
 const createVisible = ref(false)
 const createForm = reactive({
@@ -90,13 +109,8 @@ function isPastDeadline(value) {
 
 function load() {
   return run(async ({ silent }) => {
-    const r = await taskApi.myTasks({
-      keyword: keyword.value.trim() || undefined,
-      page: page.value,
-      size: size.value
-    }, { silent })
-    const list = r.tasks || []
-    return { tasks: list, total: r.total ?? list.length }
+    const result = await fetchAllMyTasks({ silent })
+    return { tasks: result.tasks || [], total: result.total || 0 }
   })
 }
 
@@ -107,8 +121,8 @@ function onSearch() {
 
 function onResetSearch() {
   keyword.value = ''
+  statusFilter.value = 'ALL'
   page.value = 1
-  load()
 }
 
 async function loadPeople() {
@@ -344,8 +358,14 @@ async function openTaskDetail(row) {
   detailVisible.value = true
   detailLoading.value = true
   taskDetail.value = null
+  detailProgress.value = null
   try {
-    taskDetail.value = await taskApi.detail(row.id)
+    const [detail, progress] = await Promise.all([
+      taskApi.detail(row.id),
+      taskApi.progress(row.id, { silent: true }).catch(() => null)
+    ])
+    taskDetail.value = detail
+    detailProgress.value = progress
   } catch (e) {
     detailVisible.value = false
   } finally {
@@ -369,10 +389,14 @@ onMounted(load)
         v-model="keyword"
         placeholder="按任务名称/说明搜索"
         clearable
-        style="width: 260px;"
+        style="width: 240px;"
         @keyup.enter="onSearch"
         @clear="onSearch"
       />
+      <el-select v-model="statusFilter" style="width: 160px;" @change="page = 1">
+        <el-option label="全部状态" value="ALL" />
+        <el-option v-for="item in statusOptions" :key="item.value" :label="item.label" :value="item.value" />
+      </el-select>
       <el-button type="primary" @click="onSearch">查询</el-button>
       <el-button @click="onResetSearch">重置</el-button>
     </div>
@@ -391,7 +415,7 @@ onMounted(load)
       retry-text="重新加载"
       @retry="load"
     />
-    <el-table v-if="!loadError" :data="rows" empty-text="暂无任务" style="width: 100%;">
+    <el-table v-if="!loadError" :data="pagedRows" empty-text="暂无任务" style="width: 100%;">
       <el-table-column label="任务名称" min-width="200">
         <template #default="{ row }">
           <div class="task-name">{{ row.name }}</div>
@@ -543,7 +567,9 @@ onMounted(load)
     </el-form>
     <template #footer>
       <el-button @click="createVisible = false">取消</el-button>
-      <el-button type="primary" :loading="creating" :disabled="creating" @click="onCreate">保存</el-button>
+      <el-button type="primary" :loading="creating" :disabled="creating" @click="onCreate">
+        {{ createForm.draft ? '保存草稿' : '创建并发布' }}
+      </el-button>
     </template>
   </el-dialog>
 
@@ -653,6 +679,13 @@ onMounted(load)
       <el-descriptions-item label="状态">
         <el-tag :type="detailView.statusTag" size="small">{{ detailView.statusLabel }}</el-tag>
       </el-descriptions-item>
+      <template v-if="detailProgress">
+        <el-descriptions-item label="提交进度">{{ detailProgress.submissionCount }} / {{ detailProgress.due }}</el-descriptions-item>
+        <el-descriptions-item label="未裁定冲突">{{ detailProgress.pendingConflicts }}</el-descriptions-item>
+        <el-descriptions-item label="最终版本">
+          {{ detailProgress.status === 'CONFIRMED' ? '已生成' : '未生成' }}
+        </el-descriptions-item>
+      </template>
       <el-descriptions-item label="标注员" :span="2">{{ (detailView.raw.annotators || []).join('、') || '—' }}</el-descriptions-item>
       <el-descriptions-item label="仲裁员">{{ detailView.raw.arbiter || '—' }}</el-descriptions-item>
       <el-descriptions-item label="创建人">{{ detailView.raw.publisher || '—' }}</el-descriptions-item>
@@ -708,16 +741,13 @@ onMounted(load)
   .config-tags { display: none; }
 }
 .mobile-status { display: flex; align-items: center; gap: 6px; margin: 4px 0; color: var(--faint); font-size: 12px; }
-@media (max-width: 1400px) {
-  :deep(.col-people) { display: none; }
-}
 @media (max-width: 1000px) {
   :deep(.col-document) { display: none; }
 }
 @media (max-width: 760px) {
   :deep(.col-deadline) { display: none; }
 }
-@media (min-width: 1001px) {
+@media (min-width: 1200px) {
   .mobile-hint { display: none; }
 }
 </style>

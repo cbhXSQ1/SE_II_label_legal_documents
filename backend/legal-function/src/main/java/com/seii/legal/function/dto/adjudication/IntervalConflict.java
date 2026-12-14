@@ -1,5 +1,6 @@
 package com.seii.legal.function.dto.adjudication;
 
+import java.time.LocalDateTime;
 import java.util.List;
 
 /**
@@ -24,7 +25,9 @@ public record IntervalConflict(
         String method,
         String reason,
         String expertStatus,
-        String expertQuestionId
+        String expertQuestionId,
+        LocalDateTime decidedAt,
+        String decidedByName
 ) {
     /** 兼容 K2 的十一字段调用（没有专家问题状态时视为 NONE）。 */
     public IntervalConflict(
@@ -40,6 +43,26 @@ public record IntervalConflict(
             String method,
             String reason) {
         this(conflictId, start, end, text, differenceType, values, decided,
-                selectedAnnotatorId, selectedValue, method, reason, "NONE", null);
+                selectedAnnotatorId, selectedValue, method, reason, "NONE", null, null, null);
+    }
+
+    /** 兼容加入专家状态的十三字段调用，历史裁定时间与裁定人留空。 */
+    public IntervalConflict(
+            String conflictId,
+            int start,
+            int end,
+            String text,
+            String differenceType,
+            List<IntervalValue> values,
+            boolean decided,
+            String selectedAnnotatorId,
+            String selectedValue,
+            String method,
+            String reason,
+            String expertStatus,
+            String expertQuestionId) {
+        this(conflictId, start, end, text, differenceType, values, decided,
+                selectedAnnotatorId, selectedValue, method, reason, expertStatus, expertQuestionId,
+                null, null);
     }
 }

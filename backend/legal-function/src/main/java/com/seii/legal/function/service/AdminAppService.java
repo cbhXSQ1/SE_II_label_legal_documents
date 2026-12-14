@@ -37,6 +37,7 @@ import com.seii.legal.function.dto.AdminDtos;
 import com.seii.legal.function.dto.teachingadmin.ProvisionedAccountResult;
 import com.seii.legal.function.event.DomainNotificationEvent;
 import com.seii.legal.function.support.AuthActionTemplate;
+import com.seii.legal.function.support.ConflictStatsProvider;
 import com.seii.legal.function.support.FunctionHelpers;
 import com.seii.legal.function.support.GuideVersionRegistry;
 import com.seii.legal.function.support.TimeFormats;
@@ -75,6 +76,8 @@ public class AdminAppService {
     private final AccountRule accountRule;
     private final GuideRule guideRule;
     private final ApplicationEventPublisher eventPublisher;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private ConflictStatsProvider conflictStatsProvider;
 
     public AdminAppService(
             AuthActionTemplate authTemplate,
@@ -113,19 +116,7 @@ public class AdminAppService {
             PageResult<AccountApplication> raw = applicationRepository.findApplications(
                     IdentityType.ADMIN, null, statusFilter, p, s);
             List<AdminDtos.ApplicationItem> items = raw.records().stream()
-                    .map(a -> new AdminDtos.ApplicationItem(
-                            a.applicationId(),
-                            a.account(),
-                            a.name(),
-                            a.unit(),
-                            a.system(),
-                            a.identity(),
-                            a.identity() == IdentityType.STUDENT ? a.account() : null,
-                            a.identity() == IdentityType.TEACHER ? a.account() : null,
-                            a.note(),
-                            TimeFormats.format(a.appliedAt()),
-                            a.status()
-                    ))
+                    .map(this::toApplicationItem)
                     .toList();
             return AppResult.ok(new PageResult<>(items, raw.total(), raw.page(), raw.size()));
         });
@@ -220,6 +211,25 @@ public class AdminAppService {
             }
             return AppResult.ok(provisioned, List.of("查看待审批申请"));
         });
+    }
+
+    private AdminDtos.ApplicationItem toApplicationItem(AccountApplication application) {
+        List<AdminDtos.ApprovalView> approvals = applicationRepository
+                .findApprovals(application.applicationId()).stream()
+                .map(record -> new AdminDtos.ApprovalView(
+                        record.action(),
+                        accountRepository.findById(record.operatorId())
+                                .map(Account::name).orElse(record.operatorId()),
+                        TimeFormats.format(record.time()),
+                        record.note()))
+                .toList();
+        return new AdminDtos.ApplicationItem(
+                application.applicationId(), application.account(), application.name(),
+                application.unit(), application.system(), application.identity(),
+                application.identity() == IdentityType.STUDENT ? application.account() : null,
+                application.identity() == IdentityType.TEACHER ? application.account() : null,
+                application.note(), TimeFormats.format(application.appliedAt()),
+                application.status(), approvals);
     }
 
     private static ApplicationStatus parseApplicationStatus(String status) {
@@ -490,7 +500,10 @@ public class AdminAppService {
                             resolveUserName(g.operatorId()),
                             g.scope(),
                             g.status(),
-                            g.version().equals(currentVersion)
+                            g.version().equals(currentVersion),
+                            g.nonPropositionTypes() == null ? 0 : g.nonPropositionTypes().size(),
+                            g.propositionTypes() == null ? 0 : g.propositionTypes().size(),
+                            g.relationTypes() == null ? 0 : g.relationTypes().size()
                     ))
                     .toList();
             return AppResult.ok(new AdminDtos.GuideListResponse(items, currentVersion, currentVersion));
@@ -522,6 +535,18 @@ public class AdminAppService {
                     int confirmedCount = progress != null ? progress.confirmedCount() : 0;
                     Double avgScore = progress != null ? progress.averageScore() : null;
                     int pendingConflicts = Math.max(0, pendingConflictCount(task) - conflictCount);
+                    if (conflictStatsProvider != null) {
+                        int decided = 0;
+                        int pending = 0;
+                        for (String documentId : task.documentIds() == null ? List.<String>of() : task.documentIds()) {
+                            ConflictStatsProvider.ConflictStats stats =
+                                    conflictStatsProvider.documentStats(task, documentId);
+                            decided += stats.decided();
+                            pending += stats.pending();
+                        }
+                        conflictCount = decided + pending;
+                        pendingConflicts = pending;
+                    }
                     totalConflicts += conflictCount;
                     totalPendingConflicts += pendingConflicts;
                     allItems.add(new AdminDtos.OverviewTaskItem(

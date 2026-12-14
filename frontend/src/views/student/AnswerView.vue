@@ -3,6 +3,7 @@ import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
 import { useRoute, useRouter, onBeforeRouteLeave } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { studentApi } from '@/api'
+import { normalizeGuideContent } from '@/utils/guide'
 import {
   answerStatus,
   answerText,
@@ -24,12 +25,24 @@ const savedAt = ref('')
 const startedAt = ref('')
 const startedAtMs = ref(Date.now())
 const submittedResult = ref(null)
+const guideVisible = ref(false)
+const guideContent = computed(() => normalizeGuideContent(null))
+const guideVersion = computed(() => exercise.value?.guideVersion || '')
 // 每秒刷新一次，用于截止倒计时
 const nowMs = ref(Date.now())
 // 记录一次“干净”作答快照：与当前作答不同即视为未保存修改
 const cleanSnapshot = ref(JSON.stringify({ answers: {}, annotationAnswers: {} }))
 
 const SECTION_LABELS = { cut: '切分', element: '要素', relation: '关系', diagram: '图示' }
+const SECTION_PLACEHOLDERS = {
+  cut: '每行一个切分点，例如 10 表示在第 10 个字符后切分',
+  element: '每行一个要素结果，例如 e1；具体编码以教师示例为准',
+  relation: '每行一个关系，例如 S(P1,P2)',
+  diagram: '每行一个图示关系，例如 S(P1,P2)'
+}
+function sectionPlaceholder(section) {
+  return SECTION_PLACEHOLDERS[section] || ('每行一个' + (SECTION_LABELS[section] || '结果'))
+}
 
 function localDateTime(date = new Date()) {
   const pad = (value) => String(value).padStart(2, '0')
@@ -195,6 +208,13 @@ const countdownText = computed(() => {
 })
 const closingSoon = computed(() => remainingMs.value !== null && remainingMs.value > 0 && remainingMs.value <= 10 * 60 * 1000)
 const pageTitle = computed(() => (exercise.value?.name ? `作答：${exercise.value.name}` : '作答'))
+const standardHint = computed(() => {
+  if (exercise.value?.answersPublished) return ''
+  if (submittedResult.value?.statusCode === 'GRADED') {
+    return '教师尚未发布标准答案；发布后可查看标准答案与差异。'
+  }
+  return '教师评分并发布答案后可查看标准答案与差异。'
+})
 const emptyDescription = computed(() => (exerciseId.value
   ? '练习任务不存在或加载失败，请从练习任务列表重新进入'
   : '请选择练习任务'))
@@ -408,7 +428,10 @@ onBeforeUnmount(() => {
   <el-card shadow="never" v-loading="loading">
     <template #header>
       <div class="head">
-        <span class="title">{{ pageTitle }}</span>
+        <div>
+          <span class="title">{{ pageTitle }}</span>
+          <div v-if="exercise?.description" class="task-desc">{{ exercise.description }}</div>
+        </div>
         <el-tag
           v-if="exercise && !submitted && remainingMs !== null"
           size="small"
@@ -436,13 +459,13 @@ onBeforeUnmount(() => {
       </div>
       <div v-for="(item, index) in submittedResult.items || []" :key="item.questionId || index" class="question-block">
         <div class="question-head">
-          <span class="question-title">{{ index + 1 }}. {{ item.stem || item.questionId }}</span>
+          <span class="question-title">{{ index + 1 }}. {{ item.stem || item.questionId || '题目' }}</span>
           <el-tag v-if="item.type" size="small" type="info">{{ item.type }}</el-tag>
-          <span class="question-score">自动比对：{{ scoreText(item.score) }}{{ item.score == null ? '' : ' 分' }}</span>
+          <span class="question-score">自动比对：{{ item.standardAnswer ? scoreText(item.score) + (item.score == null ? '' : ' 分') : '标准答案未发布，暂不可比对' }}</span>
         </div>
         <div class="question-line"><b>本次作答：</b>{{ answerText(item.answer) }}</div>
         <div class="question-line">
-          <b>标准答案：</b>{{ item.standardAnswer ? answerText(item.standardAnswer) : '截止或发布答案后显示' }}
+          <b>标准答案：</b>{{ item.standardAnswer ? answerText(item.standardAnswer) : standardHint }}
         </div>
         <el-table
           v-if="differencesOf(item.differences).length"
@@ -457,7 +480,7 @@ onBeforeUnmount(() => {
           <el-table-column prop="student" label="学生" min-width="140" />
           <el-table-column prop="note" label="说明" min-width="160" />
         </el-table>
-        <div v-else class="no-diff">{{ item.standardAnswer ? '无差异' : '截止或发布答案后可查看差异' }}</div>
+        <div v-else class="no-diff">{{ item.standardAnswer ? '无差异' : standardHint }}</div>
       </div>
     </div>
     <div v-else>
@@ -492,7 +515,11 @@ onBeforeUnmount(() => {
           <el-radio value="错误">错误</el-radio>
         </el-radio-group>
         <div v-else-if="isAnnotation(q)" class="anno-q">
-          <el-tag type="primary" size="small">{{ q.type }}（标注题）</el-tag>
+          <div class="anno-head">
+            <el-tag type="primary" size="small">{{ q.type }}（标注题）</el-tag>
+            <span class="guide-version">指南 {{ guideVersion || '未绑定' }}</span>
+            <el-button link type="primary" size="small" @click="guideVisible = true">查看要素类型说明</el-button>
+          </div>
           <div class="anno-layout">
             <div class="doc-panel">
               <div class="doc-title">{{ q.documentTitle || '裁判文书原文' }}</div>
@@ -509,7 +536,7 @@ onBeforeUnmount(() => {
                   type="textarea"
                   :rows="2"
                   :disabled="formDisabled"
-                  :placeholder="'每行一个' + SECTION_LABELS[section] + '结果'"
+                  :placeholder="sectionPlaceholder(section)"
                 />
               </div>
             </div>
@@ -540,16 +567,58 @@ onBeforeUnmount(() => {
       </div>
     </div>
   </el-card>
+
+  <el-dialog v-model="guideVisible" :title="`要素类型说明${guideVersion ? `（${guideVersion}）` : ''}`" width="min(760px, 94vw)">
+    <el-alert
+      type="info"
+      :closable="false"
+      show-icon
+      class="mb"
+      title="以下为命题/非命题要素的通用说明；若与教师发布的课程指南不一致，以课程指南为准。"
+    />
+    <el-tabs>
+      <el-tab-pane :label="`非命题要素（${guideContent.nonProps.length}）`">
+        <el-table :data="guideContent.nonProps" size="small" max-height="320">
+          <el-table-column prop="code" label="代码" width="90" />
+          <el-table-column prop="name" label="名称" width="130" />
+          <el-table-column prop="description" label="说明" min-width="280" />
+        </el-table>
+      </el-tab-pane>
+      <el-tab-pane :label="`命题要素（${guideContent.props.length}）`">
+        <el-table :data="guideContent.props" size="small" max-height="320">
+          <el-table-column prop="code" label="代码" width="90" />
+          <el-table-column prop="name" label="名称" width="150" />
+          <el-table-column prop="description" label="说明" min-width="280" />
+        </el-table>
+      </el-tab-pane>
+      <el-tab-pane :label="`关系（${guideContent.relations.length}）`">
+        <el-table :data="guideContent.relations" size="small" max-height="320">
+          <el-table-column prop="code" label="代码" width="70" />
+          <el-table-column prop="name" label="名称" width="110" />
+          <el-table-column label="方向 / 说明" min-width="320">
+            <template #default="{ row }">{{ row.description }}（{{ row.arrow ? '箭头指向被作用命题' : '无箭头' }}）</template>
+          </el-table-column>
+        </el-table>
+      </el-tab-pane>
+    </el-tabs>
+    <template #footer>
+      <el-button type="primary" @click="guideVisible = false">关闭</el-button>
+    </template>
+  </el-dialog>
 </template>
 
 <style scoped>
 .title { font-weight: 600; }
 .head { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.task-desc { color: var(--muted); font-size: 12px; line-height: 1.6; margin-top: 4px; max-width: 620px; }
 .q { padding: 12px 0; border-bottom: 1px dashed #f0f0f0; }
 .stem { font-weight: 600; margin-bottom: 8px; }
 .actions { display: flex; align-items: center; gap: 12px; }
 .saved-at { color: var(--faint); font-size: 12px; }
 .anno-q { display: flex; flex-direction: column; gap: 8px; }
+.anno-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.guide-version { color: var(--faint); font-size: 12px; }
+.mb { margin-bottom: 12px; }
 .anno-layout { display: flex; gap: 12px; align-items: stretch; }
 .doc-panel {
   flex: 1 1 46%;

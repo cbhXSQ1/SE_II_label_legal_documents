@@ -38,22 +38,30 @@ function rangeOf(row) {
 const todos = computed(() => data.value.pending.records.slice(0, 6).map((row) => ({
   key: row.questionId || row.id,
   title: summary(row.content || row.annotatorResults || row.guideClause || row.note),
-  meta: [row.taskName || row.taskId, row.documentTitle || row.documentId, rangeOf(row)].filter(Boolean).join(' · '),
+  meta: [row.taskName, row.documentTitle, rangeOf(row)].filter(Boolean).join(' · '),
   tag: { text: '待回复', type: 'warning' },
   actionLabel: '去回复',
   to: '/expert/questions',
   tone: 'primary'
 })))
+const todoMoreText = computed(() => {
+  const hidden = Number(data.value.pending.total || 0) - todos.value.length
+  return hidden > 0 ? `还有 ${hidden} 条待回复问题` : ''
+})
 
 const replied = computed(() => data.value.replied.records.slice(0, 6).map((row) => ({
   key: row.questionId || row.id,
   title: summary(row.content || row.annotatorResults || row.guideClause || row.note),
-  meta: [row.taskName || row.taskId, row.repliedAt ? '回复于 ' + String(row.repliedAt).replace('T', ' ').slice(0, 16) : ''].filter(Boolean).join(' · '),
+  meta: [row.taskName, row.documentTitle, row.repliedAt ? '回复于 ' + String(row.repliedAt).replace('T', ' ').slice(0, 16) : ''].filter(Boolean).join(' · '),
   tag: { text: '已回复', type: 'success' },
   actionLabel: '查看',
   to: '/expert/questions',
   plain: true
 })))
+const repliedMoreText = computed(() => {
+  const hidden = Number(data.value.replied.total || 0) - replied.value.length
+  return hidden > 0 ? `还有 ${hidden} 条已回复问题` : ''
+})
 
 function load() {
   return run(async ({ silent }) => {
@@ -83,6 +91,7 @@ onMounted(load)
         title="待回复问题"
         action-text="打开问题列表"
         action-to="/expert/questions"
+        :more-text="todoMoreText"
         :loading="loading"
         :empty="todos.length === 0"
         empty-text="当前没有待回复的问题"
@@ -94,6 +103,7 @@ onMounted(load)
         title="最近回复"
         action-text="全部问题"
         action-to="/expert/questions"
+        :more-text="repliedMoreText"
         :loading="loading"
         :empty="replied.length === 0"
         empty-text="还没有回复记录"

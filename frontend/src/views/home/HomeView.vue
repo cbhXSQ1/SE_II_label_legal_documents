@@ -81,7 +81,7 @@ const today = computed(() => {
 .eyebrow { font-size: 10px; letter-spacing: .18em; color: var(--accent); font-weight: 600; }
 .hello { margin-top: 8px; font-family: var(--font-display); font-size: 30px; line-height: 1.2; font-weight: 600; letter-spacing: .02em; color: var(--ink); }
 .sub { margin-top: 8px; font-size: 13px; color: var(--muted); letter-spacing: .02em; }
-.welcome-side { position: relative; z-index: 1; text-align: right; }
+.welcome-side { position: relative; z-index: 1; text-align: right; flex: none; white-space: nowrap; }
 .side-label { font-size: 11px; letter-spacing: .18em; color: var(--faint); }
 .side-date { margin-top: 6px; font-family: var(--font-display); font-size: 15px; color: var(--ink-2); letter-spacing: .03em; }
 

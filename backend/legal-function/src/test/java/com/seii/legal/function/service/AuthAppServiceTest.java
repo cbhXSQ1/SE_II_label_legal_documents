@@ -366,6 +366,11 @@ class AuthAppServiceTest {
         public void saveApproval(ApprovalRecord record) {
             throw new UnsupportedOperationException();
         }
+
+        @Override
+        public java.util.List<ApprovalRecord> findApprovals(String applicationId) {
+            return java.util.List.of();
+        }
     }
 
     private static final class FakeAccountRepository implements AccountRepository {

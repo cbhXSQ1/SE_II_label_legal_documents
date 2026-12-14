@@ -893,6 +893,11 @@ class TeachingAdminAppServiceTest {
         public void saveApproval(ApprovalRecord record) {
             savedApproval = record;
         }
+
+        @Override
+        public java.util.List<ApprovalRecord> findApprovals(String applicationId) {
+            return java.util.List.of();
+        }
     }
 
     private static final class FakeTeachingAdminRepository implements TeachingAdminRepository {

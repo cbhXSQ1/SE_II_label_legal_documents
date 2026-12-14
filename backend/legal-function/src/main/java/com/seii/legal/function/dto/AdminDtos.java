@@ -29,8 +29,19 @@ public final class AdminDtos {
             String teacherNo,
             String note,
             String submittedAt,
-            ApplicationStatus status
+            ApplicationStatus status,
+            List<ApprovalView> approvals
     ) {
+        public ApplicationItem(String id, String account, String name, String unit,
+                               SystemType system, IdentityType identity, String studentNo,
+                               String teacherNo, String note, String submittedAt,
+                               ApplicationStatus status) {
+            this(id, account, name, unit, system, identity, studentNo, teacherNo, note,
+                    submittedAt, status, List.of());
+        }
+    }
+
+    public record ApprovalView(String action, String operator, String time, String note) {
     }
 
     public record ReviewApplicationRequest(
@@ -122,8 +133,15 @@ public final class AdminDtos {
             String operator,
             String scope,
             String status,
-            boolean current
+            boolean current,
+            int nonPropCount,
+            int propCount,
+            int relationCount
     ) {
+        public GuideVersionItem(String version, String importedAt, String operator,
+                                String scope, String status, boolean current) {
+            this(version, importedAt, operator, scope, status, current, 0, 0, 0);
+        }
         /** 兼容旧调用方使用的 operatorName 字段。 */
         public String operatorName() {
             return operator;

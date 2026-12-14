@@ -579,9 +579,9 @@ public class TaskAppService {
             TaskRound currentRound = rounds.isEmpty() ? null : rounds.get(0);
             TaskProgressView view = new TaskProgressView(
                     due, submissionCount, Math.max(0, due - submissionCount),
-                    adjudicated, confirmed, annotators, adjudicated, pending,
+                    adjudicated + pending, confirmed, annotators, adjudicated, pending,
                     annotatorCount, documentCount, submissionCount,
-                    confirmed > 0 ? confirmed : confirmedDocumentCount,
+                    confirmedDocumentCount,
                     currentRound == null ? null : currentRound.type(),
                     currentRound == null ? null : currentRound.sequence(),
                     taskDocuments(task), task.status());

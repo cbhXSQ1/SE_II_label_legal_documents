@@ -1,7 +1,7 @@
 <script setup>
 import { ref, reactive, computed, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { teacherApi, guideApi } from '@/api'
+import { teacherApi, guideApi, documentApi } from '@/api'
 import { useLoadState } from '@/composables/useLoadState'
 import LoadError from '@/components/LoadError.vue'
 import { QUESTION_TYPES } from '@/utils/dict'
@@ -41,12 +41,13 @@ const {
   error: loadError,
   warning: refreshWarning,
   run
-} = useLoadState({ exercises: [], questions: [], classes: [], points: [] })
+} = useLoadState({ exercises: [], questions: [], classes: [], points: [], documents: [] })
 // 模板沿用 exercises/questions/classes/points，失败时保留上一次的数据
 const exercises = computed(() => lists.value.exercises)
 const questions = computed(() => lists.value.questions)
 const classes = computed(() => lists.value.classes)
 const points = computed(() => lists.value.points)
+const documents = computed(() => lists.value.documents || [])
 const activeTab = ref('exercises')
 const guideVersions = ref([])
 const currentGuideVersion = ref('')
@@ -61,7 +62,7 @@ const questionVisible = ref(false)
 const questionUsage = ref(null)
 const questionUsageLoading = ref(false)
 const questionForm = reactive({
-  id: '', type: '单选', stem: '', guideVersion: '', difficulty: '中', pointIds: [], options: ['', ''],
+  id: '', type: '单选', stem: '', documentId: '', guideVersion: '', difficulty: '中', pointIds: [], options: ['', ''],
   answer: '', standardCut: '', standardElement: '', standardRelation: '', standardDiagram: ''
 })
 
@@ -165,17 +166,19 @@ async function loadGuides() {
 
 async function load() {
   const result = await run(async ({ silent }) => {
-    const [e, q, c, p] = await Promise.all([
+    const [e, q, c, p, docs] = await Promise.all([
       teacherApi.exercises(undefined, { silent }),
       teacherApi.questions(undefined, { silent }),
       teacherApi.classes({ silent }).catch(() => []),
-      teacherApi.points({ page: 1, size: 200 }, { silent }).catch(() => ({ records: [] }))
+      teacherApi.points({ page: 1, size: 200 }, { silent }).catch(() => ({ records: [] })),
+      documentApi.list(undefined, { silent }).catch(() => ({ records: [] }))
     ])
     return {
       exercises: e.records || [],
       questions: q.records || [],
       classes: c || [],
-      points: p.records || []
+      points: p.records || [],
+      documents: docs.records || []
     }
   })
   // 指南版本是辅助数据：主列表成功后再补，失败不影响列表展示
@@ -342,6 +345,7 @@ async function openQuestion(row = null) {
     id,
     type: row?.type || '单选',
     stem: row?.stem || '',
+    documentId: row?.documentId || '',
     guideVersion: row?.guideVersion || currentGuideVersion.value,
     difficulty: row?.difficulty || '中',
     pointIds,
@@ -357,6 +361,10 @@ async function openQuestion(row = null) {
 
 async function onSaveQuestion() {
   if (!questionForm.stem || !questionForm.stem.trim()) { ElMessage.warning('请填写题干'); return }
+  if (!OBJECTIVE_TYPES.includes(questionForm.type) && !questionForm.documentId) {
+    ElMessage.warning('标注题必须关联一份裁判文书，学生才能看到原文和裁判理由')
+    return
+  }
   if (!questionForm.pointIds || questionForm.pointIds.length === 0) { ElMessage.warning('请至少关联一个知识点'); return }
   // 修改已被练习任务使用的题目时先确认：修改会生成新版本，影响已发布任务的作答判定。
   if (questionForm.id && (questionUsage.value?.usageCount || 0) > 0) {
@@ -393,6 +401,7 @@ async function onSaveQuestion() {
     id: questionForm.id,
     type: questionForm.type,
     stem: questionForm.stem.trim(),
+    documentId: questionForm.documentId || null,
     guideVersion: questionForm.guideVersion,
     difficulty: questionForm.difficulty,
     pointIds: questionForm.pointIds,
@@ -498,6 +507,11 @@ onMounted(load)
           <el-table-column label="题干" min-width="240">
             <template #default="{ row }">{{ row.stem }}</template>
           </el-table-column>
+          <el-table-column label="文书" min-width="150">
+            <template #default="{ row }">
+              {{ (documents.find((doc) => (doc.id || doc.documentId) === row.documentId) || {}).title || (row.documentId ? '已关联' : '未关联') }}
+            </template>
+          </el-table-column>
           <el-table-column label="题型" width="100">
             <template #default="{ row }">{{ (QUESTION_TYPES.find((t) => t.code === row.type) || {}).name || row.type }}</template>
           </el-table-column>
@@ -548,7 +562,7 @@ onMounted(load)
           <el-option
             v-for="q in questionOptions"
             :key="questionKey(q)"
-            :label="questionKey(q) + ' ' + q.stem"
+            :label="q.stem + (q.documentTitle ? `（${q.documentTitle}）` : '')"
             :value="questionKey(q)"
           />
         </el-select>
@@ -588,6 +602,17 @@ onMounted(load)
         </el-select>
       </el-form-item>
       <el-form-item label="题干"><el-input v-model="questionForm.stem" type="textarea" :rows="3" /></el-form-item>
+      <el-form-item label="关联文书" :required="!OBJECTIVE_TYPES.includes(questionForm.type)">
+        <el-select v-model="questionForm.documentId" filterable clearable style="width: 100%" placeholder="标注题请选择裁判文书">
+          <el-option
+            v-for="doc in documents"
+            :key="doc.id || doc.documentId"
+            :label="(doc.title || '未命名文书') + (doc.caseNo ? `（${doc.caseNo}）` : '')"
+            :value="doc.id || doc.documentId"
+          />
+        </el-select>
+        <div class="hint">标注题必须关联文书，学生作答时才能看到原文与裁判理由。</div>
+      </el-form-item>
       <el-form-item label="指南版本">
         <el-select v-model="questionForm.guideVersion" style="width: 100%;" placeholder="与练习任务的指南版本保持一致">
           <el-option v-for="g in guideVersions" :key="g.version"

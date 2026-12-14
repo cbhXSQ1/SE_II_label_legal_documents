@@ -4,9 +4,11 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { taskApi, annotationApi, adjudicationApi } from '@/api'
 import ArgumentDiagram from '@/components/ArgumentDiagram.vue'
+import GuideReferenceDialog from '@/components/GuideReferenceDialog.vue'
 import { normalizeGuideContent } from '@/utils/guide'
 import { presentTasks } from '@/utils/taskPresentation'
 import { useAuthStore } from '@/store/auth'
+import { TASK_STATUS } from '@/utils/dict'
 import { fmtDateTime } from '@/utils/format'
 import { fetchAllMyTasks } from '@/utils/tasks'
 
@@ -18,6 +20,7 @@ const taskId = computed(() => route.query.taskId || '')
 const documentId = computed(() => route.query.documentId || '')
 const needsPicker = computed(() => !taskId.value && !documentId.value)
 const hasPartialParams = computed(() => !!taskId.value !== !!documentId.value)
+const guideVisible = ref(false)
 
 function documentsOfTask(task) {
   const list = Array.isArray(task?.documents) ? task.documents : []
@@ -308,8 +311,29 @@ async function load() {
       relNodes: item.relNodes || [],
       edges: item.edges || []
     }))
+    if (isArbiter.value || !diagram.value.some((item) => (item.nodes || []).length || (item.relNodes || []).length)) {
+      // 仲裁员审查的对象是本轮权威图示；专家提交的图示也可能不属于某一标注员提交内容。
+      const authoritative = await adjudicationApi.reviewDiagram({
+        taskId: taskId.value,
+        documentId: documentId.value,
+        round: task.currentRoundType || 'STRUCTURED'
+      }, { silent: true }).catch(() => null)
+      const payload = authoritative?.diagram || authoritative?.data?.diagram || []
+      const authoritativeSegments = authoritative?.segments || authoritative?.data?.segments || []
+      if (Array.isArray(payload) && payload.length) {
+        const typeMap = Object.fromEntries(authoritativeSegments.map((s) => [s.id, s.type || '']))
+        if (authoritativeSegments.length) segments.value = authoritativeSegments
+        diagram.value = payload.filter(Boolean).map((item) => ({
+          ...item,
+          nodes: (item.nodes || []).map((node) => ({ ...node, type: node.type || typeMap[node.id] || '' })),
+          relNodes: item.relNodes || [],
+          edges: item.edges || []
+        }))
+      }
+      if (authoritative?.diagramId) persistedDiagramId.value = authoritative.diagramId
+    }
     reviews.value = extractReviews(ann, content)
-    persistedDiagramId.value = ann?.diagramId || ''
+    if (!persistedDiagramId.value) persistedDiagramId.value = ann?.diagramId || ''
     selectedDiagramId.value = diagram.value.length
       ? (diagram.value[0].id || diagram.value[0].diagramId || '')
       : ''
@@ -442,6 +466,15 @@ watch([taskId, documentId], load)
   </el-card>
 
   <div v-else v-loading="loading">
+    <div v-if="taskInfo" class="task-banner">
+      <div class="task-banner-main">
+        <span class="task-name">{{ taskInfo.name }}</span>
+        <el-tag size="small" type="info">{{ TASK_STATUS[taskInfo.status] || taskInfo.status }}</el-tag>
+        <span class="task-meta">文书 {{ documentOptions.find((doc) => doc.id === documentId)?.title || documentId }}</span>
+        <el-button size="small" @click="guideVisible = true">查看标注指南</el-button>
+      </div>
+      <div v-if="taskInfo.description" class="task-desc">{{ taskInfo.description }}</div>
+    </div>
     <el-card shadow="never" class="mb">
       <template #header>
         <div class="head">
@@ -456,7 +489,7 @@ watch([taskId, documentId], load)
           >
             <el-option v-for="doc in documentOptions" :key="doc.id" :label="doc.title" :value="doc.id" />
           </el-select>
-          <span>
+          <span v-if="isArbiter && !readOnly">
             <el-button type="danger" :disabled="!canReview || submitting" @click="openReturn">退回修改</el-button>
             <el-button type="success" :disabled="!canReview || submitting" :loading="submitting" @click="onPass">审查通过</el-button>
           </span>
@@ -504,7 +537,7 @@ watch([taskId, documentId], load)
           <b>结论：</b>{{ reviewPassed ? '通过' : '退回修改' }}
           <span class="muted">（通过/退回以最新一次审查为准，重新审查会覆盖该结论）</span>
         </p>
-        <p class="review-line"><b>图示：</b>{{ latestReview.diagramId || diagramId || '—' }}</p>
+        <p class="review-line"><b>审查对象：</b>当前权威图示</p>
         <p class="review-line"><b>审查时间：</b>{{ fmtDateTime(latestReview.reviewedAt) || '—' }}</p>
         <p class="review-line" v-if="latestReview.reviewer || latestReview.reviewedBy">
           <b>审查人：</b>{{ latestReview.reviewer || latestReview.reviewedBy }}
@@ -523,7 +556,7 @@ watch([taskId, documentId], load)
     <el-card shadow="never" class="mb">
       <template #header>
         <div class="head">
-          <span class="title">论证图示<template v-if="diagramId">（{{ diagramId }}）</template></span>
+          <span class="title">论证图示</span>
           <el-select
             v-if="multiDiagram"
             v-model="selectedDiagramId"
@@ -560,10 +593,17 @@ watch([taskId, documentId], load)
       </template>
     </el-dialog>
   </div>
+
+  <GuideReferenceDialog v-model="guideVisible" :task-id="taskId" />
 </template>
 
 <style scoped>
 .title { font-weight: 600; }
+.task-banner { background: #fff; border-radius: 8px; padding: 12px 16px; margin-bottom: 12px; }
+.task-banner-main { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.task-name { font-family: var(--font-display); font-size: 17px; font-weight: 700; }
+.task-meta { color: var(--faint); font-size: 12px; }
+.task-desc { margin-top: 4px; color: var(--muted); font-size: 13px; }
 .picker-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
 .picker-sub { color: var(--faint); font-size: 12px; font-weight: 400; }
 .history-toggle { display: flex; align-items: center; gap: 8px; margin: 14px 0 8px; color: var(--muted); font-size: 13px; }

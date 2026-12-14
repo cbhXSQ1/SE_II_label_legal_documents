@@ -2,10 +2,12 @@
 import { ref, reactive, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { teacherApi } from '@/api'
+import { describeLoadError } from '@/composables/useLoadState'
 
 // “关系”是历史/导入数据中的别名，与“关系类型”等价，保留在可选项中避免编辑时类别丢失
 const CATEGORIES = ['文本切割', '非命题要素', '命题要素', '关系类型', '关系', '嵌套结构', '论证图示']
 const loading = ref(false)
+const loadError = ref('')
 const list = ref([])
 const counts = ref({ materials: {}, questions: {} })
 const materialRows = ref([])
@@ -18,9 +20,10 @@ async function load() {
   try {
     const [p, m, q] = await Promise.all([
       teacherApi.points({ page: 1, size: 200 }),
-      teacherApi.materials().catch(() => ({ records: [] })),
-      teacherApi.questions().catch(() => ({ records: [] }))
+      teacherApi.materials({ page: 1, size: 200 }),
+      teacherApi.questions({ page: 1, size: 200 })
     ])
+    loadError.value = ''
     list.value = p.records || []
     materialRows.value = m.records || []
     questionRows.value = q.records || []
@@ -33,7 +36,9 @@ async function load() {
       for (const pointId of item.pointIds || []) questions[pointId] = (questions[pointId] || 0) + 1
     }
     counts.value = { materials, questions }
-  } catch (e) { /* ignore */ } finally { loading.value = false }
+  } catch (e) {
+    loadError.value = describeLoadError(e, '知识点加载失败，请重试')
+  } finally { loading.value = false }
 }
 function materialCount(row) { return counts.value.materials[row.pointId] || 0 }
 function questionCount(row) { return counts.value.questions[row.pointId] || 0 }
@@ -79,7 +84,10 @@ onMounted(load)
     <template #header>
       <div class="head"><span class="title">知识点</span><el-button type="primary" @click="openCreate">新建知识点</el-button></div>
     </template>
-    <el-table :data="list" empty-text="暂无知识点">
+    <el-alert v-if="loadError" type="error" :closable="false" show-icon :title="loadError" class="mb">
+      <el-button link type="primary" @click="load">重试</el-button>
+    </el-alert>
+    <el-table v-if="!loadError" :data="list" empty-text="暂无知识点">
       <el-table-column prop="name" label="名称" min-width="140" />
       <el-table-column prop="category" label="类别" width="120" />
       <el-table-column prop="difficulty" label="难度" width="80" />
@@ -120,4 +128,4 @@ onMounted(load)
   </el-dialog>
 </template>
 
-<style scoped>.title { font-weight: 600; } .head { display: flex; justify-content: space-between; align-items: center; }</style>
+<style scoped>.title { font-weight: 600; } .head { display: flex; justify-content: space-between; align-items: center; } .mb { margin-bottom: 12px; }</style>

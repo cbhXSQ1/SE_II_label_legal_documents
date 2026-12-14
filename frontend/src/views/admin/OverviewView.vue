@@ -53,7 +53,7 @@ onMounted(load)
     />
     <template v-if="!loadError">
     <div class="stat-row">
-      <div class="stat"><div class="num">{{ data.taskCount }}</div><div class="lbl">任务总数</div></div>
+      <div class="stat"><div class="num">{{ data.taskCount }}</div><div class="lbl">系统任务总数</div></div>
       <div class="stat">
         <div class="num red">{{ data.conflictCount }}</div>
         <div class="lbl">已裁定冲突总数</div>

@@ -17,10 +17,12 @@ const countsLoading = ref(false)
 const rows = computed(() => presentTasks(data.value.tasks, { identity: 'ARBITER' }))
 const decideRows = computed(() => rows.value.filter((row) => DECIDE_STATUSES.includes(row.status)))
 const confirmedRows = computed(() => rows.value.filter((row) => row.status === 'CONFIRMED').slice(0, 6))
-const waitingRows = computed(() => rows.value.filter((row) => row.status === 'CUTTING_CONFIRMED'))
+const waitingRows = computed(() => rows.value.filter((row) => ['PUBLISHED', 'CUTTING_CONFIRMED'].includes(row.status)))
 
 const pendingConflictRows = computed(() => decideRows.value.filter((row) => {
   const count = conflictCounts.value[row.id]
+  // 重开的任务需要仲裁员确认下一步，先归入待处理，避免统计卡漏项。
+  if (row.status === 'REOPENED') return true
   // 切分轮冲突已处理完但仍未生成统一切分：仍需仲裁员处理
   if (row.status === 'CUTTING_PENDING' && count === 0) return true
   // 结构化轮冲突已处理完：转入“最终确认”
@@ -33,13 +35,15 @@ const readyFinalRows = computed(() => decideRows.value.filter((row) => {
 }))
 
 const stats = computed(() => [
+  { key: 'total', label: '全部任务', value: rows.value.length, hint: '当前账号参与的全部任务', tone: 'default', to: '/arbiter/decide' },
   { key: 'decide', label: '待裁定', value: pendingConflictRows.value.length, hint: '待裁定冲突或生成统一切分', tone: 'warning', to: '/arbiter/decide' },
   { key: 'final', label: '待最终确认', value: readyFinalRows.value.length, hint: '冲突已处理，可审查确认', tone: 'primary', to: '/arbiter/final' },
-  { key: 'waiting', label: '等待标注', value: waitingRows.value.length, hint: '等待标注员提交标注和图示', tone: 'default', to: '/' },
-  { key: 'done', label: '已确认', value: rows.value.filter((row) => row.status === 'CONFIRMED').length, hint: '历史最终版本', tone: 'success', to: '/arbiter/final' }
+  { key: 'waiting', label: '等待标注', value: waitingRows.value.length, hint: '已发布或切分已统一，等待标注员提交', tone: 'default', to: '/arbiter/decide' },
+  { key: 'done', label: '已确认', value: rows.value.filter((row) => row.status === 'CONFIRMED').length, hint: '历史最终版本', tone: 'success', to: '/arbiter/final' },
+  { key: 'withdrawn', label: '已撤回', value: rows.value.filter((row) => row.status === 'WITHDRAWN').length, hint: '已停止提交，历史保留只读', tone: 'info', to: '/arbiter/decide' }
 ])
 
-const todos = computed(() => {
+const allTodos = computed(() => {
   const list = []
   for (const row of pendingConflictRows.value) {
     const count = conflictCounts.value[row.id]
@@ -66,11 +70,24 @@ const todos = computed(() => {
       query: { taskId: row.id, documentId: row.documents?.[0]?.id }
     })
   }
-  return list.slice(0, 8)
+  return list
+})
+const todos = computed(() => allTodos.value.slice(0, 8))
+const todoMoreText = computed(() => {
+  const hidden = allTodos.value.length - todos.value.length
+  return hidden > 0 ? `还有 ${hidden} 条待办，去裁定任务列表处理` : ''
+})
+const waitingMoreText = computed(() => {
+  const hidden = waitingRows.value.length - 6
+  return hidden > 0 ? `还有 ${hidden} 条等待标注，去任务选择页查看` : ''
+})
+const confirmedMoreText = computed(() => {
+  const hidden = rows.value.filter((row) => row.status === 'CONFIRMED').length - confirmedRows.value.length
+  return hidden > 0 ? `还有 ${hidden} 条已确认任务` : ''
 })
 
 async function loadConflictCounts() {
-  const targets = decideRows.value.slice(0, 8)
+  const targets = decideRows.value
   if (!targets.length) { conflictCounts.value = {}; return }
   countsLoading.value = true
   const results = await Promise.all(targets.map(async (row) => {
@@ -111,11 +128,14 @@ onMounted(load)
 
       <WorkbenchPanel
         title="待我处理"
+        action-text="全部裁定任务"
+        action-to="/arbiter/decide"
+        :more-text="todoMoreText"
         :loading="loading || countsLoading"
         :empty="todos.length === 0"
         empty-text="当前没有待裁定或待确认的任务"
         empty-action-text="查看全部任务"
-        empty-action-to="/"
+        empty-action-to="/arbiter/decide"
       >
         <WorkItemList :items="todos" />
       </WorkbenchPanel>
@@ -123,6 +143,9 @@ onMounted(load)
       <div class="two-col stagger">
         <WorkbenchPanel
           title="等待标注员提交"
+          action-text="全部任务"
+          action-to="/arbiter/decide"
+          :more-text="waitingMoreText"
           :loading="loading"
           :empty="waitingRows.length === 0"
           empty-text="没有等待标注提交的任务"
@@ -131,7 +154,7 @@ onMounted(load)
             :items="waitingRows.slice(0, 6).map((row) => ({
               key: row.id,
               title: row.name,
-              meta: `${row.currentRoundLabel} · ${row.documentText} · 切分已统一`,
+              meta: `${row.currentRoundLabel} · ${row.documentText} · ${row.status === 'PUBLISHED' ? '尚未开始标注' : '切分已统一'}`,
               tag: { text: row.statusLabel, type: row.statusTag },
               actionLabel: '查看进度',
               to: '/task/progress',
@@ -144,6 +167,7 @@ onMounted(load)
           title="已确认"
           action-text="查看最终版本"
           action-to="/arbiter/final"
+          :more-text="confirmedMoreText"
           :loading="loading"
           :empty="confirmedRows.length === 0"
           empty-text="还没有已确认的任务"

@@ -1,5 +1,6 @@
 <script setup>
-import { computed } from 'vue'
+import { computed, nextTick, ref } from 'vue'
+import { fmtDateTime } from '@/utils/format'
 
 // 按原文区间（start:end）对齐所有标注员的多人对照表。
 // 每一行是一个原文区间，每个标注员占一列，避免退化成两人两两比对。
@@ -13,6 +14,32 @@ const props = defineProps({
 })
 
 const emit = defineEmits(['decide', 'expert'])
+
+const contextVisible = ref(false)
+const contextRow = ref(null)
+const contextBody = ref(null)
+const contextParts = computed(() => {
+  const doc = String(props.documentText || '')
+  const row = contextRow.value
+  if (!doc || !row) return { before: '', hit: String(row?.text || ''), after: '' }
+  let start = Number(row.start)
+  let end = Number(row.end)
+  if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end > doc.length || end <= start) {
+    const index = doc.indexOf(String(row.text || ''))
+    if (index < 0) return { before: '', hit: String(row.text || ''), after: '' }
+    start = index
+    end = index + String(row.text || '').length
+  }
+  return { before: doc.slice(0, start), hit: doc.slice(start, end), after: doc.slice(end) }
+})
+
+async function openContext(row) {
+  contextRow.value = row
+  contextVisible.value = true
+  await nextTick()
+  const hit = contextBody.value?.querySelector('.hit')
+  if (hit) hit.scrollIntoView({ block: 'center' })
+}
 
 const columns = computed(() => (Array.isArray(props.annotators) ? props.annotators : []))
 
@@ -213,7 +240,10 @@ function expertReplied(row) {
 
     <el-table-column label="原文" min-width="200">
       <template #default="{ row }">
-        <span class="source-text" :title="row.text || ''">{{ row.text ? summaryText(row.text, row) : '（无原文）' }}</span>
+        <el-button v-if="row.text" link type="primary" class="source-text" :title="row.text || ''" @click="openContext(row)">
+          {{ summaryText(row.text, row) }}
+        </el-button>
+        <span v-else class="muted">（无原文）</span>
       </template>
     </el-table-column>
 
@@ -255,7 +285,6 @@ function expertReplied(row) {
         <div v-if="expertWaiting(row) || expertReplied(row)" class="expert-state">
           <el-tag v-if="expertWaiting(row)" size="small" type="warning">等待专家</el-tag>
           <el-tag v-else size="small" type="success">专家已回复</el-tag>
-          <span v-if="row.expertQuestionId" class="expert-question">{{ row.expertQuestionId }}</span>
         </div>
         <div v-if="row.decided" class="decided">
           <div class="decided-head">
@@ -263,6 +292,8 @@ function expertReplied(row) {
             <span class="decided-by">采用 {{ decidedBy(row) }}</span>
           </div>
           <div v-if="row.method" class="decided-meta">{{ row.method }}</div>
+          <div v-if="row.decidedByName" class="decided-meta">裁定人：{{ row.decidedByName }}</div>
+          <div v-if="row.decidedAt" class="decided-meta">裁定时间：{{ fmtDateTime(row.decidedAt) }}</div>
           <div v-if="row.reason" class="decided-reason" :title="row.reason">理由：{{ row.reason }}</div>
         </div>
         <template v-else>
@@ -292,6 +323,21 @@ function expertReplied(row) {
       </template>
     </el-table-column>
   </el-table>
+
+  <el-dialog v-model="contextVisible" title="文书上下文" width="min(760px, 94vw)">
+    <p v-if="contextRow" class="context-meta">
+      区间 [{{ contextRow.start }}, {{ contextRow.end }})
+      <span v-if="!contextParts.before && !contextParts.after" class="muted">· 未找到全文，仅显示冲突区间</span>
+    </p>
+    <div ref="contextBody" class="context-body">
+      <span v-if="contextParts.before" class="context-text">{{ contextParts.before }}</span>
+      <span class="hit">{{ contextParts.hit }}</span>
+      <span v-if="contextParts.after" class="context-text">{{ contextParts.after }}</span>
+    </div>
+    <template #footer>
+      <el-button type="primary" @click="contextVisible = false">关闭</el-button>
+    </template>
+  </el-dialog>
 </template>
 
 <style scoped>
@@ -313,4 +359,8 @@ function expertReplied(row) {
 .actions { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
 .expert-state { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; flex-wrap: wrap; }
 .expert-question { color: var(--faint); font-size: 11px; word-break: break-all; }
+.context-meta { color: var(--muted); font-size: 13px; margin: 0 0 10px; }
+.context-body { max-height: 56vh; overflow: auto; padding: 14px 16px; background: #faf8f3; border: 1px solid var(--line); border-radius: 8px; line-height: 1.9; font-size: 14px; white-space: pre-wrap; word-break: break-word; }
+.context-text { color: var(--ink-2); }
+.context-body .hit { background: #ffe8a3; box-shadow: 0 0 0 2px #ffe8a3; border-radius: 2px; }
 </style>

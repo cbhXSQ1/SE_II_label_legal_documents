@@ -10,7 +10,8 @@ const props = defineProps({
   empty: { type: Boolean, default: false },
   emptyText: { type: String, default: '暂无数据' },
   emptyActionText: { type: String, default: '' },
-  emptyActionTo: { type: String, default: '' }
+  emptyActionTo: { type: String, default: '' },
+  moreText: { type: String, default: '' }
 })
 const router = useRouter()
 
@@ -39,6 +40,10 @@ function goEmpty() {
       </el-button>
     </div>
     <slot v-else />
+    <div v-if="!props.empty && props.moreText" class="panel-more">
+      <el-button v-if="props.actionTo" link type="primary" @click="goAction">{{ props.moreText }}</el-button>
+      <span v-else>{{ props.moreText }}</span>
+    </div>
   </el-card>
 </template>
 
@@ -50,4 +55,5 @@ function goEmpty() {
 .panel-head :deep(.el-button) { transition: transform var(--dur) var(--ease-out), color var(--dur) ease; }
 .panel-head :deep(.el-button:hover) { transform: translateX(2px); }
 .panel-empty { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; color: var(--faint); font-size: 13px; padding: 8px 0; animation: fade-in var(--dur-slow) var(--ease-out) both; }
+.panel-more { margin-top: 10px; padding-top: 8px; border-top: 1px dashed var(--line); font-size: 12px; color: var(--faint); }
 </style>

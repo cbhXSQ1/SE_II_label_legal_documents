@@ -377,16 +377,19 @@ export function nextStepOf(task, identity = '') {
       return { text: '任务仍是草稿，发布后标注员才能看到', actionLabel: '去发布', path: '/task/list', query: { taskId: task.id } }
     }
     if (status === 'PUBLISHED') {
-      return { text: '任务已发布，等待标注员提交本轮标注', ...progress }
+      return { text: '任务已发布，等待标注员提交本轮标注' }
+    }
+    if (status === 'REOPENED') {
+      return { text: '任务已重开，请按当前轮次继续提交或等待仲裁员处理' }
     }
     if (status === 'CUTTING_PENDING') {
-      return { text: '标注员已提交切分，等待仲裁员裁定冲突', ...progress }
+      return { text: '标注员已提交切分，等待仲裁员处理冲突或生成统一切分' }
     }
     if (status === 'CUTTING_CONFIRMED') {
-      return { text: '切分已统一，等待标注员提交标注和图示', ...progress }
+      return { text: '切分已统一，等待标注员提交标注和图示' }
     }
     if (status === 'STRUCTURED_PENDING') {
-      return { text: '标注和图示已提交，等待仲裁员审查并最终确认', ...progress }
+      return { text: '标注和图示已提交，等待仲裁员审查并最终确认' }
     }
     if (status === 'CONFIRMED') {
       return { text: '任务已确认，可以导出标注结果', actionLabel: ACTION_LABELS.export, path: '/export', query: {} }

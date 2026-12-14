@@ -1141,8 +1141,6 @@ class AdjudicationAppServiceTest {
         assertTrue(notifications.content.contains("任务"));
         assertTrue(notifications.content.contains("测试文书"));
         assertTrue(notifications.content.contains("区间 [0, 4)"));
-        assertTrue(notifications.content.contains("i-0-4"));
-        assertTrue(notifications.content.contains("rep-1"));
         assertTrue(notifications.content.contains("应为SM"));
         assertTrue(notifications.content.contains("定位：/arbiter/decide?taskId=t1&documentId=d1"));
     }

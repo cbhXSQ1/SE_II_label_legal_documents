@@ -170,13 +170,13 @@ onMounted(load)
       <template v-if="detail.items?.length">
         <div v-for="(item, index) in detail.items" :key="item.questionId || index" class="question-block">
           <div class="question-head">
-            <span class="question-title">{{ index + 1 }}. {{ item.stem || item.questionId }}</span>
+            <span class="question-title">{{ index + 1 }}. {{ item.stem || item.questionId || '题目' }}</span>
             <el-tag v-if="item.type" size="small" type="info">{{ item.type }}</el-tag>
-            <span class="question-score">得分：{{ scoreText(item.score) }}</span>
+            <span class="question-score">自动比对：{{ item.standardAnswer ? scoreText(item.score) : '标准答案未发布' }}</span>
           </div>
           <div class="question-line"><b>作答：</b>{{ answerText(item.answer) }}</div>
           <div class="question-line">
-            <b>标准答案：</b>{{ item.standardAnswer ? answerText(item.standardAnswer) : '截止或发布答案后显示' }}
+            <b>标准答案：</b>{{ item.standardAnswer ? answerText(item.standardAnswer) : '教师尚未发布标准答案，可联系教师' }}
           </div>
           <el-table
             v-if="differencesOf(item.differences).length"
@@ -191,7 +191,7 @@ onMounted(load)
             <el-table-column prop="student" label="学生" min-width="140" />
             <el-table-column prop="note" label="说明" min-width="160" />
           </el-table>
-          <div v-else class="no-diff">无差异</div>
+          <div v-else class="no-diff">{{ item.standardAnswer ? '无差异' : '标准答案未发布，暂无法比对差异' }}</div>
         </div>
       </template>
 

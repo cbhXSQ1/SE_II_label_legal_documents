@@ -140,4 +140,16 @@ public class JdbcApplicationRepository implements ApplicationRepository {
                 JdbcRows.id(record.approvalId()), record.applicationId(), record.action(), record.operatorId(),
                 record.time(), record.note());
     }
+
+    @Override
+    public List<ApprovalRecord> findApprovals(String applicationId) {
+        return jdbc.query("""
+                SELECT approval_id, application_id, action, operator_id, changed_at, note
+                FROM approval_record WHERE application_id=? ORDER BY changed_at, approval_id
+                """, (rs, index) -> new ApprovalRecord(
+                rs.getString("approval_id"), rs.getString("application_id"),
+                rs.getString("action"), rs.getString("operator_id"),
+                rs.getObject("changed_at", LocalDateTime.class), rs.getString("note")),
+                applicationId);
+    }
 }

@@ -2,8 +2,11 @@
 import { ref, reactive, computed, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import { teacherApi, guideApi } from '@/api'
+import { describeLoadError } from '@/composables/useLoadState'
 
 const loading = ref(false)
+const loadError = ref('')
+const poolTotal = ref(0)
 const weakPoints = ref([])
 const questions = ref([])
 const classes = ref([])
@@ -56,12 +59,21 @@ async function load() {
   try {
     const params = {}
     if (form.classId) params.classId = form.classId
-    const r = await teacherApi.targeted(params)
+    const [r, pool] = await Promise.all([
+      teacherApi.targeted(params),
+      teacherApi.questions({ page: 1, size: 1 }).catch(() => null)
+    ])
+    loadError.value = ''
     weakPoints.value = normalizePoints(r.points)
     questions.value = r.questions || []
+    poolTotal.value = Number(pool?.total ?? pool?.records?.length ?? 0)
     threshold.value = Number(r.threshold ?? r.weakThreshold ?? r.scoreThreshold ?? 60)
     basis.value = r.basis || r.reason || r.recommendBasis || r.rule || ''
-  } catch (e) { /* 拦截器已提示 */ } finally { loading.value = false }
+  } catch (e) {
+    loadError.value = describeLoadError(e, '针对性练习加载失败，请重试')
+    weakPoints.value = []
+    questions.value = []
+  } finally { loading.value = false }
 }
 async function onPublish() {
   if (publishing.value) return
@@ -116,6 +128,17 @@ onMounted(async () => {
         </el-form-item>
       </el-form>
       <el-alert
+        v-if="loadError"
+        class="basis"
+        type="error"
+        :closable="false"
+        show-icon
+        :title="loadError"
+      >
+        <el-button link type="primary" @click="load">重试</el-button>
+      </el-alert>
+      <el-alert
+        v-if="!loadError"
         class="basis"
         type="info"
         :closable="false"
@@ -124,7 +147,7 @@ onMounted(async () => {
         description="推荐题目来自本班题目池；没有薄弱知识点时不推荐题目，也无法发布针对性练习。"
       />
       <el-alert
-        v-if="weakPoints.length === 0"
+        v-if="!loadError && weakPoints.length === 0"
         class="basis"
         type="warning"
         :closable="false"
@@ -142,7 +165,12 @@ onMounted(async () => {
 
     <el-card shadow="never">
       <template #header><span class="title">从本班题目池选择题目</span></template>
-      <div v-if="questions.length === 0" class="hint">该班题目池暂无题目，请先到“题库/练习”页面添加题目</div>
+      <div v-if="questions.length === 0" class="hint">
+        {{ loadError ? '题目推荐加载失败，请重试。'
+          : (weakPoints.length === 0 && poolTotal > 0
+            ? `本班题目池已有 ${poolTotal} 道题；当前没有低于薄弱阈值的知识点，所以未推荐题目。`
+            : '该班题目池暂无题目，请先到“题库/练习”页面添加题目') }}
+      </div>
       <el-checkbox-group v-model="form.questionIds" class="qlist">
         <el-checkbox v-for="q in questions" :key="q.questionId || q.id" :value="q.questionId || q.id">
           {{ q.stem }}

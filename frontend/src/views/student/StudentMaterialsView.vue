@@ -118,21 +118,22 @@ onMounted(load)
       @retry="load"
     />
     <el-table v-if="!loadError" :data="list" empty-text="暂无学习材料">
-      <el-table-column prop="title" label="标题" min-width="200" />
-      <el-table-column prop="type" label="类型" width="100" />
-      <el-table-column prop="guideVersion" label="指南版本" width="100" />
+      <el-table-column label="材料" min-width="240">
+        <template #default="{ row }">
+          <div class="primary">{{ row.title }}</div>
+          <div class="sub">
+            {{ row.type || '材料' }}
+            <template v-if="row.guideVersion"> · 指南 {{ row.guideVersion }}</template>
+            <template v-if="row.fileId"> · {{ row.fileName || ('附件.' + (row.fileFormat || 'bin')) }}</template>
+          </div>
+        </template>
+      </el-table-column>
       <el-table-column prop="status" label="发布状态" width="100" />
-      <el-table-column label="发布时间" width="170">
+      <el-table-column label="发布时间" width="160">
         <template #default="{ row }">{{ formatTime(row.publishedAt) }}</template>
       </el-table-column>
       <el-table-column prop="completionStatus" label="完成状态" width="100" />
-      <el-table-column label="附件" min-width="160">
-        <template #default="{ row }">
-          <span v-if="row.fileId">{{ row.fileName || ('附件.' + (row.fileFormat || 'bin')) }}</span>
-          <span v-else>无</span>
-        </template>
-      </el-table-column>
-      <el-table-column label="操作" width="120">
+      <el-table-column label="操作" width="110" fixed="right">
         <template #default="{ row }">
           <el-button type="primary" size="small" @click="openMaterial(row)">打开学习</el-button>
         </template>
@@ -167,6 +168,8 @@ onMounted(load)
 
 <style scoped>
 .title { font-weight: 600; }
+.primary { font-weight: 600; }
+.sub { color: var(--faint); font-size: 12px; margin-top: 2px; word-break: break-all; }
 .attachment { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .attachment-actions { display: flex; align-items: center; gap: 4px; }
 </style>

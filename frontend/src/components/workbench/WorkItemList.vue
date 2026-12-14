@@ -34,7 +34,7 @@ function run(item) {
           <span>{{ item.title }}</span>
           <el-tag v-if="item.tag?.text" size="small" :type="item.tag.type || 'info'">{{ item.tag.text }}</el-tag>
         </div>
-        <div v-if="item.meta" class="item-meta">{{ item.meta }}</div>
+        <div v-if="item.meta" class="item-meta" :title="item.meta">{{ item.meta }}</div>
       </div>
       <el-button v-if="item.actionLabel && (item.to || item.action)" size="small" :type="item.tone || 'primary'" :plain="item.plain !== false" @click.stop="run(item)">
         {{ item.actionLabel }}

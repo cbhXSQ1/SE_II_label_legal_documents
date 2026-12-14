@@ -3,10 +3,12 @@ import { ref, reactive, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { exportApi, fileApi } from '@/api'
+import { describeLoadError } from '@/composables/useLoadState'
 import { validateUploadFile } from '@/utils/uploadRules'
 
 const router = useRouter()
 const loading = ref(false)
+const loadError = ref('')
 const tasks = ref([])
 const taskKeyword = ref('')
 const page = ref(1)
@@ -36,8 +38,11 @@ async function load() {
   loading.value = true
   try {
     const r = await exportApi.tasks()
+    loadError.value = ''
     tasks.value = r.tasks || []
-  } catch (e) { /* 拦截器已提示 */ } finally { loading.value = false }
+  } catch (e) {
+    loadError.value = describeLoadError(e, '可导出任务加载失败，请重试')
+  } finally { loading.value = false }
 }
 
 const importWarnings = computed(() => importResult.value?.preview?.warnings || [])
@@ -83,7 +88,7 @@ function defaultExportName(task) {
   const base = String(task?.name || task?.id || '标注导出')
     .replace(/[\\/:*?"<>|\s]+/g, '_')
     .slice(0, 60)
-  return `${task?.id || 'task'}_${base}_${timestampText()}.zip`
+  return `${base}_${timestampText()}.zip`
 }
 
 function validateExportForm() {
@@ -264,7 +269,10 @@ onMounted(load)
       <el-button type="primary" @click="onSearchTasks">查询</el-button>
       <el-button @click="onResetSearch">重置</el-button>
     </div>
-    <el-table :data="pagedTasks" empty-text="没有可导出的任务（需先确认最终版本）">
+    <el-alert v-if="loadError" type="error" :closable="false" show-icon :title="loadError" class="mb">
+      <el-button link type="primary" @click="load">重试</el-button>
+    </el-alert>
+    <el-table v-if="!loadError" :data="pagedTasks" empty-text="没有可导出的任务（需先确认最终版本）">
       <el-table-column prop="name" label="任务名称" min-width="220" />
       <el-table-column prop="guideVersion" label="指南版本" width="100" />
       <el-table-column prop="confirmedAt" label="确认时间" width="170" />
@@ -275,7 +283,7 @@ onMounted(load)
         </template>
       </el-table-column>
     </el-table>
-    <div class="pager">
+    <div v-if="!loadError" class="pager">
       <el-pagination
         v-model:current-page="page"
         v-model:page-size="size"
@@ -366,7 +374,6 @@ onMounted(load)
         <el-descriptions-item v-if="importResult.preview?.taskName && importResult.preview.taskName !== importTaskName" label="源任务名称" :span="2">
           {{ importResult.preview.taskName }}
         </el-descriptions-item>
-        <el-descriptions-item label="草稿任务 ID">{{ importResult.taskId || '—' }}</el-descriptions-item>
         <el-descriptions-item label="指南版本校验">
           <el-tag :type="importResult.preview?.guideVersionMatch ? 'success' : 'warning'" size="small">
             {{ importResult.preview?.guideVersionMatch ? '通过' : '不一致' }}
@@ -375,7 +382,7 @@ onMounted(load)
         <el-descriptions-item label="导出指南版本">{{ importResult.preview?.guideVersion || '—' }}</el-descriptions-item>
         <el-descriptions-item label="当前指南版本">{{ importResult.preview?.currentGuideVersion || '—' }}</el-descriptions-item>
         <el-descriptions-item label="文书" :span="2">
-          {{ importResult.preview?.documentTitle || importResult.preview?.documentId || '—' }}
+          {{ importResult.preview?.documentTitle || '—' }}
         </el-descriptions-item>
         <el-descriptions-item label="文书数">{{ importResult.preview?.documentCount ?? '—' }}</el-descriptions-item>
         <el-descriptions-item label="提交数">{{ importResult.preview?.submissionCount ?? '—' }}</el-descriptions-item>
