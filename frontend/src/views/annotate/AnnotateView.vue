@@ -16,6 +16,7 @@ import { normalizeWorkflow } from '@/utils/workflow'
 import { MY_SUBMISSION, presentTasks } from '@/utils/taskPresentation'
 import { fetchAllMyTasks } from '@/utils/tasks'
 import ArgumentDiagram from '@/components/ArgumentDiagram.vue'
+import RelationExpression from '@/components/RelationExpression.vue'
 import GuideDiagramRulesPanel from '@/components/GuideDiagramRulesPanel.vue'
 import GuideDocumentPreview from '@/components/GuideDocumentPreview.vue'
 
@@ -788,6 +789,31 @@ function onBaseChange(seg, base) {
 const propositions = computed(() => segments.value.filter((s) => isProp(s.type)))
 const relForm = reactive({ type: 'S', src: '', dst: '', multi: [] })
 function pNum(id) { return parseInt(String(id).replace(/\D/g, ''), 10) || 0 }
+function briefSegmentText(text) {
+  const clean = String(text || '').replace(/\s+/g, ' ').trim()
+  if (!clean) return '（空）'
+  if (clean.length <= 18) return clean
+  return `${clean.slice(0, 10)}…${clean.slice(-7)}`
+}
+function propositionOptionLabel(proposition) {
+  return `${proposition.id}「${briefSegmentText(proposition.text)}」`
+}
+function relationTypeCode(relation) {
+  const raw = relation?.type || String(relation?.formal || '').match(/^\s*([A-Za-z]+)/)?.[1] || ''
+  return String(raw).trim().toUpperCase()
+}
+function relationWord(relation) {
+  return relationName(relationTypeCode(relation))
+}
+function relationMemberIds(relation) {
+  if (Array.isArray(relation?.members)) {
+    const list = relation.members.map((item) => String(item || '').trim()).filter(Boolean)
+    if (list.length) return list
+  }
+  const match = String(relation?.formal || '').match(/\(([^)]*)\)/)
+  if (!match) return []
+  return match[1].split(/[,，、\s]+/).map((item) => item.trim()).filter(Boolean)
+}
 function relationCategory(type) {
   const value = String(type || '').trim().toUpperCase()
   if (['SF', 'SM', 'SM-C'].includes(value)) return 'individual'
@@ -1371,16 +1397,24 @@ function isAiElementApplied(element) {
 
 function applyAiRelation(relation) {
   if (!canEdit.value) return
-  const type = String(relation?.type || '').trim()
-  const members = Array.isArray(relation?.members)
-    ? relation.members.map((item) => String(item || '').trim()).filter(Boolean)
-    : []
+  const type = relationTypeCode(relation)
+  const members = relationMemberIds(relation)
   if (!type || members.length < 2) {
     ElMessage.warning('AI 关系缺少类型或成员，无法应用')
     return
   }
+  const missing = members.filter((id) => !segments.value.some((segment) => segment.id === id))
+  if (missing.length) {
+    ElMessage.warning(`未找到对应段落 ${missing.join('、')}，请检查当前切分是否已变化`)
+    return
+  }
+  const nonProp = members.filter((id) => !isProp(segments.value.find((segment) => segment.id === id)?.type))
+  if (nonProp.length) {
+    ElMessage.warning(`请先在「要素」页把 ${nonProp.join('、')} 设为命题类型（SF/SM/GF/GM 等），再添加该关系`)
+    return
+  }
   const keyOf = (t, list) => `${String(t).toUpperCase()}:${[...list].sort((a, b) => pNum(a) - pNum(b)).join(',')}`
-  if (relations.value.some((item) => keyOf(item.type, item.members || []) === keyOf(type, members))) {
+  if (relations.value.some((item) => keyOf(relationTypeCode(item), relationMemberIds(item)) === keyOf(type, members))) {
     ElMessage.info('该 AI 关系已存在于人工关系中')
     return
   }
@@ -1941,7 +1975,8 @@ async function onConfirmGuide() {
                       :key="'air-' + index"
                       class="ai-relation-card"
                     >
-                      <div class="ai-relation-formal">{{ relation.formal || `${relation.type}(${(relation.members || []).join(', ')})` }}</div>
+                      <RelationExpression :relation="relation" :segments="segments" :word="relationWord(relation)" />
+                      <div class="ai-relation-formal">AI 关系：{{ relation.formal || relation.type }}</div>
                       <div class="ai-card-foot">
                         <el-button size="small" type="primary" plain :disabled="!canEdit" @click="applyAiRelation(relation)">添加关系</el-button>
                       </div>
@@ -1955,7 +1990,12 @@ async function onConfirmGuide() {
           <!-- 关系 -->
           <el-tab-pane v-if="effectiveRound === 'STRUCTURED'" label="关系" name="relations">
             <div class="tab-tip">按支持 → 组合 → 匹配，同时标同一与反对的顺序建立关系。</div>
-            <div class="rel-form">
+            <div v-if="propositions.length === 0" class="rel-empty-state">
+              <div class="rel-empty-title">暂无可用于建立关系的命题</div>
+              <div class="rel-empty-sub">关系只能建立在已标为命题类型的段落上：请先到「要素」页为段落选择 SF / SM / GF / GM 等命题类型。</div>
+              <el-button size="small" type="primary" plain @click="activeTab = 'elements'">去「要素」页设置命题类型</el-button>
+            </div>
+            <div v-else class="rel-form">
               <el-radio-group v-model="relForm.type" size="small" :disabled="!canEdit">
                 <el-radio-button
                   v-for="r in relationOptions"
@@ -1965,26 +2005,52 @@ async function onConfirmGuide() {
                 >{{ r.code }} {{ r.name }}</el-radio-button>
               </el-radio-group>
               <template v-if="['S', 'A', 'M'].includes(relForm.type)">
-                <el-select v-model="relForm.src" :placeholder="relForm.type === 'M' ? '个别判断' : '命题一'" size="small" style="width: 120px;" :disabled="!canEdit">
-                  <el-option v-for="p in propositions" :key="p.id" :label="p.id" :value="p.id" />
+                <el-select
+                  v-model="relForm.src"
+                  class="rel-operand-select"
+                  :placeholder="relForm.type === 'M' ? '个别判断' : '命题一'"
+                  size="small"
+                  :fit-input-width="false"
+                  :disabled="!canEdit"
+                >
+                  <el-option v-for="p in propositions" :key="p.id" :label="propositionOptionLabel(p)" :value="p.id" />
                 </el-select>
-                <el-select v-model="relForm.dst" :placeholder="relForm.type === 'M' ? '一般判断' : '命题二'" size="small" style="width: 120px;" :disabled="!canEdit">
-                  <el-option v-for="p in propositions" :key="p.id" :label="p.id" :value="p.id" />
+                <el-select
+                  v-model="relForm.dst"
+                  class="rel-operand-select"
+                  :placeholder="relForm.type === 'M' ? '一般判断' : '命题二'"
+                  size="small"
+                  :fit-input-width="false"
+                  :disabled="!canEdit"
+                >
+                  <el-option v-for="p in propositions" :key="p.id" :label="propositionOptionLabel(p)" :value="p.id" />
                 </el-select>
               </template>
-              <el-select v-else v-model="relForm.multi" multiple collapse-tags placeholder="选择命题（≥2）" size="small" style="width: 260px;" :disabled="!canEdit">
-                <el-option v-for="p in propositions" :key="p.id" :label="p.id" :value="p.id" />
+              <el-select
+                v-else
+                v-model="relForm.multi"
+                class="rel-operand-select rel-operand-select-multi"
+                multiple
+                collapse-tags
+                placeholder="选择命题（≥2）"
+                size="small"
+                :fit-input-width="false"
+                :disabled="!canEdit"
+              >
+                <el-option v-for="p in propositions" :key="p.id" :label="propositionOptionLabel(p)" :value="p.id" />
               </el-select>
               <el-button type="primary" size="small" :disabled="!canEdit" @click="addRelation">添加关系</el-button>
             </div>
-            <div v-if="propositions.length === 0" class="hint">暂无命题：请先在「要素」页把段落标为命题类型。</div>
             <div class="rel-list panel-scroll">
               <div v-for="r in relations" :key="r.id" class="rel-row">
                 <span class="rid">{{ r.id }}</span>
-                <code>{{ r.formal }}</code>
-                <el-tag size="small">{{ r.type }} {{ relationName(r.type) }}</el-tag>
+                <div class="rel-row-main">
+                  <RelationExpression :relation="r" :segments="segments" :word="relationWord(r)" />
+                  <div class="rel-formal-code"><code>{{ r.formal }}</code></div>
+                </div>
                 <el-button link type="danger" size="small" :disabled="!canEdit" @click="deleteRelation(r.id)">删除</el-button>
               </div>
+              <div v-if="relations.length === 0" class="rel-list-empty">尚未建立关系</div>
             </div>
             <div v-if="aiColumn.relations.length" class="ai-panel ai-relations-panel">
               <div class="ai-panel-head">
@@ -1996,7 +2062,7 @@ async function onConfirmGuide() {
                   :key="'air2-' + index"
                   class="ai-relation-card"
                 >
-                  <div class="ai-relation-formal">{{ relation.formal || `${relation.type}(${(relation.members || []).join(', ')})` }}</div>
+                  <RelationExpression :relation="relation" :segments="segments" :word="relationWord(relation)" />
                   <div class="ai-card-foot">
                     <el-button size="small" type="primary" plain :disabled="!canEdit" @click="applyAiRelation(relation)">添加关系</el-button>
                   </div>
@@ -2134,8 +2200,20 @@ async function onConfirmGuide() {
 .bar { display: flex; gap: 8px; margin-top: 10px; }
 .empty-cut { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 12px; margin-bottom: 10px; border: 1px dashed var(--line-strong); border-radius: 6px; color: var(--faint); font-size: 13px; }
 .rel-form { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 10px; }
-.rel-row { display: flex; align-items: center; gap: 8px; padding: 4px 0; border-bottom: 1px dashed #f0f0f0; }
-.rid { font-weight: 700; color: #e6a23c; }
+.rel-row { display: flex; align-items: flex-start; gap: 10px; padding: 10px 2px; border-bottom: 1px dashed #f0f0f0; }
+.rel-row:last-child { border-bottom: none; }
+.rid { font-weight: 700; color: #e6a23c; padding-top: 2px; flex: none; }
+.rel-row-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.rel-formal-code { color: var(--faint); font-size: 11.5px; }
+.rel-formal-code code { font-family: ui-monospace, Consolas, monospace; }
+.rel-row > .el-button { flex: none; margin-left: 0; }
+.rel-form :deep(.el-radio-group) { flex: 1 1 100%; }
+.rel-operand-select { flex: 1 1 220px; min-width: 180px; max-width: 330px; }
+.rel-operand-select-multi { flex: 1 1 320px; max-width: 460px; }
+.rel-empty-state { flex: none; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 14px; border: 1px dashed var(--line-strong); border-radius: 10px; background: #fffdf9; }
+.rel-empty-title { font-weight: 600; color: var(--ink); font-size: 13px; }
+.rel-empty-sub { color: var(--muted); font-size: 12px; line-height: 1.65; }
+.rel-list-empty { padding: 18px 8px; text-align: center; color: var(--faint); font-size: 12px; }
 .hint { color: #e6a23c; font-size: 12px; padding: 8px 0; }
 .split-tip { color: var(--muted); font-size: 13px; margin-bottom: 8px; line-height: 1.6; }
 .split-meta { color: var(--faint); font-size: 12px; margin-top: 6px; }
@@ -2266,6 +2344,7 @@ async function onConfirmGuide() {
 .ai-card-foot .el-button { margin-left: 0; }
 .ai-applied-tag { font-size: 11.5px; color: #3f6b4f; background: #e9f0ea; border-radius: 999px; padding: 2px 8px; line-height: 1.5; }
 .ai-relation-formal { word-break: break-word; }
+.ai-relation-card :deep(.rel-expression) { margin-bottom: 2px; }
 .cut-empty { border: 1px dashed var(--line-strong); border-radius: 10px; padding: 18px; display: flex; flex-direction: column; gap: 10px; align-items: flex-start; background: #fffdf9; }
 .cut-empty-title { font-size: 14px; font-weight: 600; color: var(--ink); }
 .cut-empty-sub { font-size: 12.5px; color: var(--muted); line-height: 1.75; }
