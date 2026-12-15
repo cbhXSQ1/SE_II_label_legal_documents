@@ -217,8 +217,8 @@ async function onSubmitApply() {
 
     <main class="form-panel" :class="{ 'mobile-login-open': mobileLoginOpen }">
       <div class="mobile-actions">
-        <el-button type="primary" size="large" class="mobile-action-btn" @click="mobileLoginOpen = true">登录</el-button>
-        <el-button size="large" class="mobile-action-btn" @click="openApply">注册</el-button>
+        <el-button type="primary" size="large" class="mobile-action-btn mobile-login-btn" @click="mobileLoginOpen = true">登录</el-button>
+        <el-button size="large" class="mobile-action-btn mobile-register-btn" @click="openApply">注册</el-button>
       </div>
       <div class="form-wrap reveal" style="--i: 1">
         <div class="form-head">
@@ -396,33 +396,68 @@ async function onSubmitApply() {
 .result-line { line-height: 1.9; word-break: break-all; }
 
 @media (max-width: 900px) {
-  .login-page { grid-template-columns: 1fr; min-height: 100vh; grid-template-rows: auto 1fr; }
-  .brand-panel { padding: 24px 24px 20px; }
-  .brand-copy { padding: 26px 0 20px; margin: 0; }
-  .brand-title { font-size: 30px; margin: 14px 0 16px; }
-  .brand-desc { font-size: 13px; }
-  .brand-foot { display: none; }
-  .form-panel { align-items: center; padding: 22px 24px 34px; }
-  .form-panel:not(.mobile-login-open) .form-wrap { display: none; }
-  .form-panel.mobile-login-open .mobile-actions { display: none; }
-  .mobile-actions {
+  .login-page { position: relative; display: block; height: 100vh; min-height: 100vh; overflow: hidden; background: #151412; }
+
+  .brand-panel { position: absolute; inset: 0; height: 100%; padding: 24px; justify-content: center; }
+  .brand-top { position: absolute; top: 24px; left: 24px; right: 24px; }
+  .brand-copy {
+    margin: 0;
+    padding: 0;
+    max-width: none;
+    text-align: center;
     display: flex;
     flex-direction: column;
+    align-items: center;
+  }
+  .brand-title { font-size: clamp(30px, 6.4vw, 42px); margin: 16px 0 18px; }
+  .brand-desc { font-size: 13px; line-height: 1.8; }
+  .brand-foot { display: none; }
+
+  .form-panel {
+    position: absolute;
+    inset: 0;
+    z-index: 2;
+    background: transparent;
+    padding: 24px 24px 36px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-end;
+  }
+  .form-panel.mobile-login-open { justify-content: center; background: #151412; }
+  .form-panel:not(.mobile-login-open) .form-wrap { display: none; }
+  .form-panel.mobile-login-open .mobile-actions { display: none; }
+
+  .mobile-actions {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
     gap: 12px;
-    width: min(420px, 100%);
+    width: min(360px, 100%);
     margin: 0 auto;
   }
-  .mobile-action-btn { width: 100%; height: 48px; font-size: 15px; letter-spacing: .08em; }
-  .mobile-back { display: inline-flex; margin-bottom: 10px; font-size: 13px; }
-  .form-wrap { width: min(420px, 100%); margin: 0 auto; }
-  .orb-a { width: 260px; height: 260px; }
-  .orb-b { width: 220px; height: 220px; }
+  .mobile-action-btn { flex: 1; width: auto; height: 46px; margin: 0 !important; font-size: 15px; letter-spacing: .12em; }
+  .mobile-login-btn { background: #f4f2ec; border-color: #f4f2ec; color: #151412; }
+  .mobile-login-btn:hover, .mobile-login-btn:focus { background: #fff; border-color: #fff; color: #151412; }
+  .mobile-register-btn { background: transparent; border-color: rgba(255, 255, 255, .28); color: #f4f2ec; }
+  .mobile-register-btn:hover, .mobile-register-btn:focus { background: rgba(255, 255, 255, .08); border-color: rgba(255, 255, 255, .45); color: #fff; }
+
+  .mobile-back { display: inline-flex; margin-bottom: 10px; font-size: 13px; color: #d6b08c; }
+  .form-wrap { width: min(380px, 100%); margin: 0 auto; }
+  .login-btn { background: #f4f2ec; border-color: #f4f2ec; color: #151412; }
+  .login-btn:hover, .login-btn:focus { background: #fff; border-color: #fff; color: #151412; }
+  .form-title { color: #faf8f2; font-size: 28px; }
+  .form-sub { color: #a49e94; margin-bottom: 22px; }
+  .form-panel :deep(.el-form-item__label) { color: #cfc9bf; }
+  .foot :deep(.el-link) { color: #d6b08c; }
+  .hint { color: #8d887f; }
+
+  .orb-a { width: 280px; height: 280px; }
+  .orb-b { width: 240px; height: 240px; }
 }
 
-@media (max-width: 900px) and (max-height: 700px) {
-  .brand-copy { padding: 14px 0 12px; }
-  .brand-title { font-size: 25px; margin: 10px 0 10px; }
-  .brand-desc { line-height: 1.7; }
-  .form-panel { padding: 18px 24px 26px; }
+@media (max-width: 900px) and (max-height: 600px) {
+  .brand-title { font-size: 26px; margin: 10px 0 12px; }
+  .brand-desc { line-height: 1.65; }
 }
 </style>
