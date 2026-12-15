@@ -202,7 +202,7 @@ async function onSubmitApply() {
 
       <div class="brand-copy">
         <div class="brand-eyebrow reveal" style="--i: 1">LEGAL ARGUMENTATION</div>
-        <h1 class="brand-title reveal" style="--i: 2">把裁判理由<br />拆成可验证的论证。</h1>
+        <h1 class="brand-title reveal" style="--i: 2">把裁判理由<br />拆成可验证的论证</h1>
         <p class="brand-desc reveal" style="--i: 3">
           切分 · 要素 · 关系 · 图示<br />
           一条从文书标注到教学反馈的完整链路。
