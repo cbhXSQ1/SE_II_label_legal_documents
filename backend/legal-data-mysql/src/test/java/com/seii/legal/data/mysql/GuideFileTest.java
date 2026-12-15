@@ -102,6 +102,12 @@ class GuideFileTest {
     }
 
     @Test
+    void referenceCountQueryUsesCurrentQuestionVersionSchema() {
+        // 题目内容已拆分到 teaching_question_version；查询必须仍可执行并返回 0。
+        assertEquals(0, guides.countReferences("no-such-guide"));
+    }
+
+    @Test
     void referencesAndReadingsAreScopedByTheirCompositeKeys() {
         guides.saveVersion(guide("ref-a", "ACTIVE", TIME, null));
         guides.saveVersion(guide("ref-b", "ACTIVE", TIME, null));

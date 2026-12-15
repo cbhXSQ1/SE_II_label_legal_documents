@@ -15,6 +15,7 @@ import { normalizeWorkflow } from '@/utils/workflow'
 import { MY_SUBMISSION, presentTasks } from '@/utils/taskPresentation'
 import { fetchAllMyTasks } from '@/utils/tasks'
 import ArgumentDiagram from '@/components/ArgumentDiagram.vue'
+import GuideDiagramRulesPanel from '@/components/GuideDiagramRulesPanel.vue'
 
 const auth = useAuthStore()
 const route = useRoute()
@@ -1269,6 +1270,11 @@ async function onConfirmGuide() {
               <template #default="{ row }">{{ row.description }}（{{ row.arrow ? '箭头指向被作用命题' : '无箭头' }}）</template>
             </el-table-column>
           </el-table>
+        </el-tab-pane>
+        <el-tab-pane label="图示规则">
+          <div class="scroll" style="max-height: 360px; overflow: auto;">
+            <GuideDiagramRulesPanel :rules="guideContent.diagramRules" />
+          </div>
         </el-tab-pane>
       </el-tabs>
       <el-checkbox v-model="guideChecked">我已阅读并理解</el-checkbox>

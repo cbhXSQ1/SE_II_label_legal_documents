@@ -2,7 +2,8 @@
 import { ref, reactive, computed, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { taskApi, adjudicationApi, userApi } from '@/api'
+import { annotationApi, taskApi, adjudicationApi, userApi } from '@/api'
+import { normalizeGuideContent } from '@/utils/guide'
 import {
   CONFLICT_STAGE_STATUSES,
   defaultRound,
@@ -23,6 +24,7 @@ const hasParams = computed(() => !!taskId.value && !!documentId.value)
 const hasPartialParams = computed(() => !!taskId.value !== !!documentId.value)
 const needsPicker = computed(() => !taskId.value && !documentId.value)
 const guideVisible = ref(false)
+const guideContent = ref(normalizeGuideContent(null))
 
 const pickerTasks = ref([])
 const showPickerHistory = ref(false)
@@ -360,6 +362,8 @@ async function load() {
       return
     }
     taskInfo.value = task
+    const guideRes = await annotationApi.guide(taskId.value, { silent: true }).catch(() => null)
+    guideContent.value = normalizeGuideContent(guideRes)
     // 根据任务状态选中真实存在的轮次，避免默认值触发“当前轮次不存在”。
     const preferred = route.query.round
     round.value = availableRounds.value.includes(preferred) ? preferred : defaultRound(task.status)
@@ -854,7 +858,7 @@ watch([taskId, documentId], load)
         v-if="activeSubmissionDiagramData"
         :diagrams="activeSubmissionDiagramData.diagram"
         :segments="resolvedSegments"
-        :rules="{}"
+        :rules="guideContent.diagramRules"
         readonly
       />
     </el-card>
@@ -876,7 +880,7 @@ watch([taskId, documentId], load)
         v-if="resolvedDiagram.length"
         :diagrams="resolvedDiagram"
         :segments="resolvedSegments"
-        :rules="{}"
+        :rules="guideContent.diagramRules"
         :readonly="readOnly"
       />
       <el-empty v-else description="当前没有可生成的裁定图示" :image-size="70" />

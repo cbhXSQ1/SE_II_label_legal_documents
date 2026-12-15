@@ -4,6 +4,7 @@ import { useRoute, useRouter, onBeforeRouteLeave } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { studentApi, guideApi } from '@/api'
 import { normalizeGuideContent } from '@/utils/guide'
+import GuideDiagramRulesPanel from '@/components/GuideDiagramRulesPanel.vue'
 import {
   answerStatus,
   answerText,
@@ -625,6 +626,11 @@ onBeforeUnmount(() => {
             <template #default="{ row }">{{ row.description }}（{{ row.arrow ? '箭头指向被作用命题' : '无箭头' }}）</template>
           </el-table-column>
         </el-table>
+      </el-tab-pane>
+      <el-tab-pane label="图示规则">
+        <div style="max-height: 340px; overflow: auto;">
+          <GuideDiagramRulesPanel :rules="guideContent.diagramRules" />
+        </div>
       </el-tab-pane>
     </el-tabs>
     <template #footer>

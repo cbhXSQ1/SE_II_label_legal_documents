@@ -447,6 +447,12 @@ onMounted(load)
               <el-table-column prop="formal" label="形式化" width="150" />
               <el-table-column label="连线" width="80"><template #default="{ row }">{{ lineStyleName(row.lineStyle) }}</template></el-table-column>
               <el-table-column label="箭头" width="70"><template #default="{ row }">{{ row.arrow ? '有' : '无' }}</template></el-table-column>
+              <el-table-column label="颜色" width="110">
+                <template #default="{ row }">
+                  <span :style="{ display: 'inline-block', width: '12px', height: '12px', borderRadius: '3px', marginRight: '6px', verticalAlign: '-1px', background: row.color || '#303133' }" />
+                  {{ row.color || '—' }}
+                </template>
+              </el-table-column>
               <el-table-column prop="description" label="说明" />
             </el-table>
           </el-tab-pane>
@@ -457,6 +463,12 @@ onMounted(load)
               <el-table-column label="图例名"><template #default="{ row }">{{ detail.diagramRules?.nodes?.[row.code]?.label }}</template></el-table-column>
               <el-table-column label="形状" width="80"><template #default="{ row }">{{ shapeName(detail.diagramRules?.nodes?.[row.code]?.shape) }}</template></el-table-column>
               <el-table-column label="填充" width="80"><template #default="{ row }">{{ fillName(detail.diagramRules?.nodes?.[row.code]?.fill) }}</template></el-table-column>
+              <el-table-column label="颜色" width="120">
+                <template #default="{ row }">
+                  <span :style="{ display: 'inline-block', width: '12px', height: '12px', borderRadius: '3px', marginRight: '6px', verticalAlign: '-1px', background: detail.diagramRules?.nodes?.[row.code]?.color || '#409eff' }" />
+                  {{ detail.diagramRules?.nodes?.[row.code]?.color || '—' }}
+                </template>
+              </el-table-column>
             </el-table>
             <div class="sub-title">关系节点与连线</div>
             <el-table :data="detailEdgeRows" size="small" max-height="200">
@@ -465,6 +477,12 @@ onMounted(load)
               <el-table-column label="节点" width="120"><template #default="{ row }">{{ shapeName(detail.diagramRules?.edges?.[row.code]?.nodeShape) }} / {{ fillName(detail.diagramRules?.edges?.[row.code]?.nodeFill) }}</template></el-table-column>
               <el-table-column label="连线" width="80"><template #default="{ row }">{{ lineStyleName(detail.diagramRules?.edges?.[row.code]?.lineStyle) }}</template></el-table-column>
               <el-table-column label="箭头" width="70"><template #default="{ row }">{{ detail.diagramRules?.edges?.[row.code]?.arrow ? '有' : '无' }}</template></el-table-column>
+              <el-table-column label="颜色" width="120">
+                <template #default="{ row }">
+                  <span :style="{ display: 'inline-block', width: '12px', height: '12px', borderRadius: '3px', marginRight: '6px', verticalAlign: '-1px', background: detail.diagramRules?.edges?.[row.code]?.color || '#303133' }" />
+                  {{ detail.diagramRules?.edges?.[row.code]?.color || '—' }}
+                </template>
+              </el-table-column>
             </el-table>
             <div class="sub-title">图例</div>
             <div v-for="(line, i) in detail.diagramRules?.legend || []" :key="i" class="legend-line">{{ line }}</div>

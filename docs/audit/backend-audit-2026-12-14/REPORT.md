@@ -131,3 +131,16 @@
 - V023 将 `annotation_task.document_ids` JSON 改为单列 `document_id`，任务/导出/导入统一单文书，前端创建任务改为单选文书。
 
 至此审计遗留的 `average_score`、旧裁定通道、多文书功能全部关闭。
+
+## 9. 第五轮：对照指南 v1.2 实测补齐（2026-12-15）
+
+按指南 v1.2 的要素/关系/图示规则逐项真实执行，发现并关闭：
+
+- 管理员指南目录 `GET /app/admin/guide` 因引用计数仍查已删除的 `teaching_question.guide_version` 而 500；改查 `teaching_question_version.guide_version`，真实页面列表/详情/导入/删除恢复，MySQL `GuideFileTest` 7 项通过；
+- `ArgumentDiagram` 硬编码棕/黑主题覆盖指南 `diagramRules`，图示颜色、填充、关系节点、箭头与图例不符合 v1.2；改为按指南规则渲染，真实浏览器核对节点矩形/浅色/`#409eff`，S/A `#303133`，J/M `#409eff`，I `#606266`；
+- 标注员、仲裁员、学生指南弹窗缺少“图示规则”页；统一补 `GuideDiagramRulesPanel`，管理员指南详情补颜色列；
+- `GuideCatalog` 兜底 I 关系 `lineStyle` 从 `none` 改回 `solid`；`DecideView` 图示改为读取任务绑定指南规则。
+
+仍可继续关注：指南定义 M（匹配关系）为“个别判断与一般判断之间的有序对”，当前前后端只校验操作数个数与嵌套，未按判断类型做强制校验；专家端图示复用前端 v1.2 默认规则（专家无任务指南读取权限）。
+
+第五轮验证：后端 `464` 项、前端 `64` 项、生产构建通过；MySQL `GuideFileTest` 7 项通过；真实页面复核管理员指南页、标注指南弹窗与五类关系图示。

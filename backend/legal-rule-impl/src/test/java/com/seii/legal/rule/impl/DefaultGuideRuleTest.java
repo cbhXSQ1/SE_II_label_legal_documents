@@ -184,6 +184,31 @@ class DefaultGuideRuleTest {
     }
 
     @Test
+    void defaultCatalogMatchesGuideV12DiagramRules() {
+        GuideDiagramRules rules = GuideCatalog.diagramRules();
+        assertEquals(10, rules.nodes().size());
+        for (var node : rules.nodes().values()) {
+            assertEquals("rect", node.shape());
+            assertEquals("light", node.fill());
+            assertEquals("#409eff", node.color());
+        }
+        assertEquals(5, rules.edges().size());
+        assertTrue(rules.edges().keySet().containsAll(List.of("S", "A", "J", "M", "I")));
+        assertEquals("solid", rules.edges().get("S").lineStyle());
+        assertEquals("solid", rules.edges().get("A").lineStyle());
+        assertEquals("solid", rules.edges().get("J").lineStyle());
+        assertEquals("solid", rules.edges().get("M").lineStyle());
+        assertEquals("solid", rules.edges().get("I").lineStyle());
+        assertEquals("#303133", rules.edges().get("S").color());
+        assertEquals("#303133", rules.edges().get("A").color());
+        assertEquals("#409eff", rules.edges().get("J").color());
+        assertEquals("#409eff", rules.edges().get("M").color());
+        assertEquals("#606266", rules.edges().get("I").color());
+        assertEquals("square", rules.edges().get("I").nodeShape());
+        assertEquals("slash", rules.edges().get("I").nodeFill());
+    }
+
+    @Test
     void readLabelsRejectsInvalidDocx() {
         BusinessException broken = assertThrows(BusinessException.class,
                 () -> rule.readLabels("不是压缩包".getBytes(StandardCharsets.UTF_8), "docx"));

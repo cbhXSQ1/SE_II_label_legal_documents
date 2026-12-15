@@ -83,7 +83,7 @@ public final class GuideCatalog {
         edges.put("A", new GuideEdgeRule("solid", true, "#303133", "circle", "hollow", "反对关系"));
         edges.put("J", new GuideEdgeRule("solid", false, "#409eff", "circle", "plus", "组合关系"));
         edges.put("M", new GuideEdgeRule("solid", true, "#409eff", "circle", "plus", "匹配关系"));
-        edges.put("I", new GuideEdgeRule("none", false, "#606266", "square", "slash", "同一关系"));
+        edges.put("I", new GuideEdgeRule("solid", false, "#606266", "square", "slash", "同一关系"));
         DIAGRAM_RULES = new GuideDiagramRules(Map.copyOf(nodes), Map.copyOf(edges), List.of(
                 "实心圆：支持关系节点，箭头指向被支持命题",
                 "空心圆：反对关系节点，箭头指向被反对命题",

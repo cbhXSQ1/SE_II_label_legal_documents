@@ -2,6 +2,7 @@
 import { ref, watch } from 'vue'
 import { annotationApi } from '@/api'
 import { normalizeGuideContent } from '@/utils/guide'
+import GuideDiagramRulesPanel from '@/components/GuideDiagramRulesPanel.vue'
 
 const props = defineProps({
   modelValue: { type: Boolean, default: false },
@@ -83,6 +84,11 @@ watch(() => props.taskId, () => {
               <template #default="{ row }">{{ row.description }}（{{ row.arrow ? '箭头指向被作用命题' : '无箭头' }}）</template>
             </el-table-column>
           </el-table>
+        </el-tab-pane>
+        <el-tab-pane label="图示规则">
+          <div style="max-height: 360px; overflow: auto;">
+            <GuideDiagramRulesPanel :rules="content.diagramRules" />
+          </div>
         </el-tab-pane>
       </el-tabs>
     </template>

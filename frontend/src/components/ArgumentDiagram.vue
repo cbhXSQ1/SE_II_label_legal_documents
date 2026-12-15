@@ -66,37 +66,51 @@ function segmentText(id) {
   return String(segmentMap.value[id]?.text || '').replace(/\s+/g, ' ').trim()
 }
 
-// 主题色优先于指南里的旧蓝色，保证图示和整站视觉一致。
-function themeInk() { return '#1b1a17' }
-function themeAccent() { return '#8a5a3b' }
+// 图示样式严格读取指南的 diagramRules（节点形状/填充/颜色、关系节点与连线颜色/方向）。
+function mixWithWhite(color, weight = 0.12) {
+  const match = /^#([0-9a-f]{6})$/i.exec(String(color || ''))
+  if (!match) return '#ecf5ff'
+  const value = parseInt(match[1], 16)
+  const channel = (shift) => Math.round(((value >> shift) & 255) * weight + 255 * (1 - weight))
+  return '#' + [channel(16), channel(8), channel(0)]
+    .map((v) => v.toString(16).padStart(2, '0')).join('')
+}
 
 function nodeStyle(node) {
   const rule = rules.value.nodes[node.type] || {}
   return {
     shape: rule.shape || 'rect',
     fill: rule.fill || 'light',
-    color: rule.fill === 'solid' ? themeInk() : themeInk()
+    color: rule.color || '#409eff',
+    label: rule.label || node.type || '命题'
   }
 }
 
 function relStyle(rel) {
   const rule = rules.value.edges[rel.type] || {}
-  const fill = rule.nodeFill || (rel.kind === 'support' ? 'solid' : rel.kind === 'attack' ? 'hollow' : 'plus')
-  const plus = fill === 'plus' || fill === 'slash'
+  const fallbackFill = rel.kind === 'support' ? 'solid' : rel.kind === 'attack' ? 'hollow' : 'plus'
   return {
     shape: rule.nodeShape || 'circle',
-    fill,
-    color: plus ? themeAccent() : themeInk()
+    fill: rule.nodeFill || fallbackFill,
+    color: rule.color || '#303133'
   }
 }
 
 function fillColor(style) {
   if (style.fill === 'solid') return style.color
-  if (style.fill === 'light') return '#f3eee4'
+  if (style.fill === 'light') return mixWithWhite(style.color, 0.12)
   return '#fff'
 }
 function textColor(style) {
-  return style.fill === 'solid' ? '#fff' : '#1b1a17'
+  return style.fill === 'solid' ? '#fff' : style.color
+}
+
+function legendColor(index) {
+  const edges = rules.value.edges || {}
+  if (index === 0) return edges.S?.color || '#303133'
+  if (index === 1) return edges.A?.color || '#303133'
+  if (index === 2) return edges.J?.color || edges.M?.color || '#409eff'
+  return edges.I?.color || '#606266'
 }
 function dashArray(style) {
   if (style === 'dashed') return '6 4'
@@ -134,11 +148,10 @@ function edgeStyle(e, diagram) {
   const rel = diagram.relNodes.find((r) => r.id === relId)
   const type = e.type || rel?.type
   const rule = rules.value.edges[type] || {}
-  const plus = ['J', 'M', 'I'].includes(type)
   return {
-    color: plus ? themeAccent() : '#3b3833',
+    color: rule.color || '#303133',
     lineStyle: rule.lineStyle || 'solid',
-    arrow: rule.arrow !== false && ['S', 'A', 'M'].includes(type)
+    arrow: rule.arrow != null ? !!rule.arrow : ['S', 'A', 'M'].includes(type)
   }
 }
 
@@ -241,10 +254,10 @@ function onUp() {
     <div class="toolbar">
       <span class="legend">
         <span v-for="(item, index) in rules.legend" :key="index" class="lg">
-          <i v-if="index === 0" class="dot solid" />
-          <i v-else-if="index === 1" class="dot hollow" />
-          <i v-else-if="index === 2" class="dot plus">+</i>
-          <i v-else class="dot rect">/</i>
+          <i v-if="index === 0" class="dot solid" :style="{ background: legendColor(0), color: '#fff' }" />
+          <i v-else-if="index === 1" class="dot hollow" :style="{ borderColor: legendColor(1) }" />
+          <i v-else-if="index === 2" class="dot plus" :style="{ color: legendColor(2), borderColor: legendColor(2) }">+</i>
+          <i v-else class="dot rect" :style="{ color: legendColor(index), borderColor: legendColor(index) }">/</i>
           {{ item }}
         </span>
       </span>
@@ -295,9 +308,9 @@ function onUp() {
             </template>
             <template v-else>
               <rect :x="n.x - NODE_W / 2" :y="n.y - NODE_H / 2" :width="NODE_W" :height="NODE_H" rx="10"
-                    fill="#fffdfa" stroke="#1b1a17" stroke-width="1.2" />
+                    :fill="fillColor(nodeStyle(n))" :stroke="nodeStyle(n).color" stroke-width="1.5" />
               <text :x="n.x - NODE_W / 2 + 12" :y="n.y - NODE_H / 2 + 15" font-size="10" font-weight="600"
-                    letter-spacing=".08em" fill="#8a5a3b">{{ n.id }} · {{ n.type || '命题' }}</text>
+                    letter-spacing=".08em" :fill="nodeStyle(n).color">{{ n.id }} · {{ nodeStyle(n).label }}</text>
               <text v-for="(line, li) in nodeLines(n)" :key="li" :x="n.x - NODE_W / 2 + 12" :y="n.y - NODE_H / 2 + 34 + li * 15"
                     font-size="11" fill="#1b1a17">{{ line }}</text>
               <text v-if="nodeLines(n).length === 0" :x="n.x - NODE_W / 2 + 12" :y="n.y - NODE_H / 2 + 36"
@@ -326,10 +339,10 @@ function onUp() {
 .legend { display: inline-flex; gap: 12px; align-items: center; flex-wrap: wrap; min-width: 0; }
 .lg { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--muted); }
 .dot { display: inline-block; width: 16px; height: 16px; border-radius: 50%; text-align: center; line-height: 16px; font-size: 11px; font-weight: 600; }
-.dot.solid { background: #1b1a17; color: #fff; }
-.dot.hollow { background: #fff; border: 2px solid #1b1a17; }
-.dot.plus { background: #fff; border: 2px solid #8a5a3b; color: #8a5a3b; }
-.dot.rect { background: #fff; border: 1.5px solid #8a5a3b; border-radius: 4px; color: #8a5a3b; }
+.dot.solid { background: #303133; color: #fff; }
+.dot.hollow { background: #fff; border: 2px solid #303133; }
+.dot.plus { background: #fff; border: 2px solid #409eff; color: #409eff; }
+.dot.rect { background: #fff; border: 1.5px solid #606266; border-radius: 4px; color: #606266; }
 .zoom { flex: none; margin-left: auto; }
 .diagram-wrap { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px; margin-bottom: 12px; }
 .dg-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
