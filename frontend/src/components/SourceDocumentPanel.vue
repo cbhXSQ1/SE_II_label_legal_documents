@@ -146,6 +146,7 @@ function segmentedParts(source) {
   }
   const sorted = [...points].sort((a, b) => a - b)
   const orderIndex = new Map(annotatorOrder.value.map((item, index) => [item.id, index]))
+  const annotatorCount = new Set(normalizedSegments.value.map((seg) => seg.id)).size
   const result = []
   for (let i = 0; i < sorted.length - 1; i++) {
     const start = sorted[i]
@@ -179,8 +180,27 @@ function segmentedParts(source) {
       }
       continue
     }
+    // 所有标注员都覆盖且区间完全一致时属于“划分一致”，不着色；
+    // 只有边界/覆盖不一致的冲突区间才按标注员颜色标出。
+    const agreed = covering.length === annotatorCount
+      && covering.every((seg) => seg.start === covering[0].start && seg.end === covering[0].end)
+    if (agreed) {
+      if (active) {
+        result.push({
+          key: `seg-active-${start}`,
+          text,
+          style: '',
+          title: '',
+          classes: ['paper-seg', 'conflict-active'],
+          isSegment: true
+        })
+      } else {
+        result.push({ key: `plain-${start}`, text, highlight: null })
+      }
+      continue
+    }
     const colors = covering.map((seg) => colorById.value.get(seg.id) || PALETTE[0])
-    // 用纯色色条表示划分，不给正文铺底纹；多人共同覆盖时在文字下方叠放多条色条。
+    // 冲突区间用纯色色条表示各标注员的划分，不铺底纹；多人覆盖时在文字下方叠放多条色条。
     const shadows = colors
       .map((color, index) => `inset 0 -${(index + 1) * 3}px 0 ${color.hex}`)
       .join(', ')
@@ -231,7 +251,7 @@ function expand() {
               <i class="legend-swatch" :style="{ backgroundColor: item.hex }"></i>
               {{ item.name }}
             </span>
-            <span v-if="legendItems.length > 1" class="legend-note">（文字下方色条为划分，多条叠加表示共同覆盖）</span>
+            <span v-if="legendItems.length > 1" class="legend-note">（仅标出划分不一致的位置，多条色条表示多位标注员在该冲突区间重叠）</span>
           </div>
         </div>
         <button v-if="collapsible" type="button" class="collapse-btn" @click="collapsed = true">« 收起</button>
