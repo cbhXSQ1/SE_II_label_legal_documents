@@ -12,6 +12,7 @@ const route = useRoute()
 
 const form = reactive({ account: '', password: '' })
 const loading = ref(false)
+const mobileLoginOpen = ref(false)
 
 async function onLogin() {
   if (!form.account || !form.password) {
@@ -214,9 +215,14 @@ async function onSubmitApply() {
       </div>
     </aside>
 
-    <main class="form-panel">
+    <main class="form-panel" :class="{ 'mobile-login-open': mobileLoginOpen }">
+      <div class="mobile-actions">
+        <el-button type="primary" size="large" class="mobile-action-btn" @click="mobileLoginOpen = true">登录</el-button>
+        <el-button size="large" class="mobile-action-btn" @click="openApply">注册</el-button>
+      </div>
       <div class="form-wrap reveal" style="--i: 1">
         <div class="form-head">
+          <el-link class="mobile-back" type="primary" underline="never" @click="mobileLoginOpen = false">← 返回</el-link>
           <div class="form-title">登录</div>
           <div class="form-sub">使用系统分配的账号进入工作台</div>
         </div>
@@ -372,6 +378,8 @@ async function onSubmitApply() {
 
 .form-panel { display: flex; align-items: center; justify-content: center; padding: 40px; background: var(--paper); }
 .form-wrap { width: min(380px, 100%); }
+.mobile-actions { display: none; }
+.mobile-back { display: none; }
 .w-full { width: 100%; }
 .form-title { font-family: var(--font-display); font-size: 32px; font-weight: 600; letter-spacing: .04em; color: var(--ink); }
 .form-sub { margin: 8px 0 28px; font-size: 13px; color: var(--muted); }
@@ -388,15 +396,33 @@ async function onSubmitApply() {
 .result-line { line-height: 1.9; word-break: break-all; }
 
 @media (max-width: 900px) {
-  .login-page { grid-template-columns: 1fr; min-height: 100%; }
-  .brand-panel { padding: 26px 26px 22px; }
-  .brand-copy { padding: 34px 0 30px; margin: 0; }
-  .brand-title { font-size: 30px; }
+  .login-page { grid-template-columns: 1fr; min-height: 100vh; grid-template-rows: auto 1fr; }
+  .brand-panel { padding: 24px 24px 20px; }
+  .brand-copy { padding: 26px 0 20px; margin: 0; }
+  .brand-title { font-size: 30px; margin: 14px 0 16px; }
   .brand-desc { font-size: 13px; }
   .brand-foot { display: none; }
-  .form-panel { align-items: flex-start; padding: 28px 24px 48px; }
+  .form-panel { align-items: center; padding: 22px 24px 34px; }
+  .form-panel:not(.mobile-login-open) .form-wrap { display: none; }
+  .form-panel.mobile-login-open .mobile-actions { display: none; }
+  .mobile-actions {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    width: min(420px, 100%);
+    margin: 0 auto;
+  }
+  .mobile-action-btn { width: 100%; height: 48px; font-size: 15px; letter-spacing: .08em; }
+  .mobile-back { display: inline-flex; margin-bottom: 10px; font-size: 13px; }
   .form-wrap { width: min(420px, 100%); margin: 0 auto; }
   .orb-a { width: 260px; height: 260px; }
   .orb-b { width: 220px; height: 220px; }
+}
+
+@media (max-width: 900px) and (max-height: 700px) {
+  .brand-copy { padding: 14px 0 12px; }
+  .brand-title { font-size: 25px; margin: 10px 0 10px; }
+  .brand-desc { line-height: 1.7; }
+  .form-panel { padding: 18px 24px 26px; }
 }
 </style>
