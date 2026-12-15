@@ -231,14 +231,14 @@ function expertReplied(row) {
     empty-text="暂无可对照的区间"
     class="interval-table"
   >
-    <el-table-column label="区间" width="104" fixed="left">
+    <el-table-column label="区间" width="96">
       <template #default="{ row }">
         <div class="range">[{{ row.start }}, {{ row.end }})</div>
         <div class="range-length">长度 {{ Math.max(0, Number(row.end) - Number(row.start) || 0) }}</div>
       </template>
     </el-table-column>
 
-    <el-table-column label="原文" min-width="200">
+    <el-table-column label="原文" min-width="210">
       <template #default="{ row }">
         <el-button v-if="row.text" link type="primary" class="source-text" :title="row.text || ''" @click="openContext(row)">
           {{ summaryText(row.text, row) }}
@@ -251,7 +251,7 @@ function expertReplied(row) {
       v-for="annotator in columns"
       :key="annotator.id"
       :label="annotator.name || annotator.id"
-      min-width="132"
+      min-width="140"
     >
       <template #default="{ row }">
         <template v-if="valueOf(row, annotator.id)">
@@ -274,13 +274,13 @@ function expertReplied(row) {
       </template>
     </el-table-column>
 
-    <el-table-column label="情况" width="112" align="center">
+    <el-table-column label="情况" width="126" align="center">
       <template #default="{ row }">
-        <el-tag size="small" :type="situationType(row)">{{ situation(row) }}</el-tag>
+        <el-tag size="small" :type="situationType(row)" class="situation-tag">{{ situation(row) }}</el-tag>
       </template>
     </el-table-column>
 
-    <el-table-column label="裁定结果 / 操作" min-width="180" fixed="right">
+    <el-table-column label="裁定结果 / 操作" min-width="210">
       <template #default="{ row }">
         <div v-if="expertWaiting(row) || expertReplied(row)" class="expert-state">
           <el-tag v-if="expertWaiting(row)" size="small" type="warning">等待专家</el-tag>
@@ -342,9 +342,12 @@ function expertReplied(row) {
 
 <style scoped>
 .interval-table { width: 100%; }
+.interval-table :deep(.el-table__cell) { vertical-align: top; }
+.interval-table :deep(.cell) { white-space: normal; overflow-wrap: anywhere; line-height: 1.6; }
 .range { font-family: Consolas, Monaco, monospace; color: var(--ink-2); }
 .range-length { color: var(--faint); font-size: 12px; margin-top: 2px; }
-.source-text { line-height: 1.7; word-break: break-all; white-space: pre-wrap; }
+.source-text { height: auto; padding: 0; line-height: 1.7; word-break: break-all; white-space: pre-wrap; text-align: left; align-items: flex-start; }
+.situation-tag { height: auto; white-space: normal; line-height: 1.5; padding: 2px 7px; }
 .value-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .value-head :deep(.el-tag) { max-width: 100%; height: auto; white-space: normal; line-height: 1.5; padding: 2px 6px; }
 .value-extra { color: var(--muted); font-size: 12px; word-break: break-all; }

@@ -85,6 +85,7 @@ const submissionDiagrams = ref([])
 const activeSubmissionDiagram = ref('')
 const savingResolvedDiagram = ref(false)
 const resolvedLoading = ref(false)
+const resolvedError = ref('')
 const resolvedMeta = ref({ elementCount: 0, relationCount: 0, decidedConflicts: 0, pendingConflicts: 0 })
 const activeSubmissionDiagramData = computed(() =>
   submissionDiagrams.value.find((item) => item.annotatorId === activeSubmissionDiagram.value) || null)
@@ -413,6 +414,7 @@ async function loadSubmissionDiagrams(epoch = taskEpoch) {
 }
 
 async function loadResolvedDiagram(epoch = taskEpoch) {
+  resolvedError.value = ''
   if (!hasParams.value || round.value !== 'STRUCTURED') {
     resolvedDiagram.value = []
     resolvedSegments.value = []
@@ -435,10 +437,14 @@ async function loadResolvedDiagram(epoch = taskEpoch) {
       decidedConflicts: res?.decidedConflicts ?? 0,
       pendingConflicts: res?.pendingConflicts ?? 0
     }
+    if (!resolvedDiagram.value.length) {
+      resolvedError.value = '当前轮次暂无标注员提交的图示数据'
+    }
   } catch (e) {
     if (epoch === taskEpoch) {
       resolvedDiagram.value = []
       resolvedSegments.value = []
+      resolvedError.value = e?.message || '裁定图示加载失败'
     }
   } finally {
     if (epoch === taskEpoch) resolvedLoading.value = false
@@ -505,6 +511,8 @@ function onRoundChange() {
   // 先清空旧轮次的行，再发请求，避免旧行短暂出现在新轮次下。
   data.value = emptyData()
   loadConflicts()
+  loadResolvedDiagram()
+  loadSubmissionDiagrams()
 }
 
 function openRow(row, nextMode, options = {}) {
@@ -932,7 +940,7 @@ watch([taskId, documentId], load)
       />
     </el-card>
 
-    <el-card shadow="never" v-loading="resolvedLoading" class="mb">
+    <el-card v-if="round === 'STRUCTURED'" shadow="never" v-loading="resolvedLoading" class="mb">
       <template #header>
         <div class="head">
           <span class="title">裁定图示（按已裁定要素 / 关系实时生成）</span>
@@ -940,11 +948,14 @@ watch([taskId, documentId], load)
             要素 {{ resolvedMeta.elementCount }} · 关系 {{ resolvedMeta.relationCount }} ·
             已裁定 {{ resolvedMeta.decidedConflicts }} / 未裁定 {{ resolvedMeta.pendingConflicts }}
           </span>
-          <el-button v-if="!readOnly" size="small" type="primary" plain :loading="savingResolvedDiagram" @click="saveResolvedDiagram">
+          <el-button v-if="!readOnly && resolvedDiagram.length" size="small" type="primary" plain :loading="savingResolvedDiagram" @click="saveResolvedDiagram">
             保存裁定图示
           </el-button>
         </div>
       </template>
+      <div class="table-hint diagram-explain">
+        根据本任务标注员提交的要素、关系和你的裁定结果实时合成；保存后最终确认将采用该图示。切分轮只裁定切分边界，不生成图示。
+      </div>
       <ArgumentDiagram
         v-if="resolvedDiagram.length"
         :diagrams="resolvedDiagram"
@@ -953,7 +964,7 @@ watch([taskId, documentId], load)
         :readonly="readOnly"
         @change="onResolvedDiagramChange"
       />
-      <el-empty v-else description="当前没有可生成的裁定图示" :image-size="70" />
+      <el-empty v-else :description="resolvedError || '当前没有可生成的裁定图示'" :image-size="70" />
     </el-card>
 
     <el-card shadow="never">
@@ -1185,4 +1196,5 @@ watch([taskId, documentId], load)
 .muted-text { color: var(--muted); }
 .expert-answer { margin-top: 6px; color: var(--ink-2); font-size: 13px; line-height: 1.7; word-break: break-all; }
 .mb { margin-bottom: 12px; }
+.diagram-explain { line-height: 1.6; margin-bottom: 10px; }
 </style>
