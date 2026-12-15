@@ -16,6 +16,7 @@ import { MY_SUBMISSION, presentTasks } from '@/utils/taskPresentation'
 import { fetchAllMyTasks } from '@/utils/tasks'
 import ArgumentDiagram from '@/components/ArgumentDiagram.vue'
 import GuideDiagramRulesPanel from '@/components/GuideDiagramRulesPanel.vue'
+import GuideDocumentPreview from '@/components/GuideDocumentPreview.vue'
 
 const auth = useAuthStore()
 const route = useRoute()
@@ -1262,6 +1263,11 @@ async function onConfirmGuide() {
         title="先看“说明”和“关系方向”再判断；指南未写清的，提交后可请仲裁员裁定。"
       />
       <el-tabs>
+        <el-tab-pane label="完整指南" lazy>
+          <div class="scroll" style="max-height: 420px; overflow: auto;">
+            <GuideDocumentPreview :version="guideInfo.version" />
+          </div>
+        </el-tab-pane>
         <el-tab-pane :label="`非命题要素（${guideContent.nonProps.length}）`">
           <el-table :data="guideContent.nonProps" size="small" max-height="320">
             <el-table-column prop="code" label="代码" width="90" />

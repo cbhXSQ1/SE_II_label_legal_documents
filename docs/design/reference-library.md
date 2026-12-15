@@ -7,14 +7,40 @@
 
 侧边栏在每种身份的导航末尾统一追加两个入口：`资料阅读`（`/library/guides`）与 `疑难问题文档`（`/library/faqs`）。
 
-## 2. 指南阅读
+## 2. 指南文档阅读
 
-复用现有指南版本目录与只读内容接口，不新增“全局当前版本”或默认版本概念：
+指南不再只以“要素/关系/图示规则”四页的形式展示：系统保存指南原文，并提供完整文档的网页预览，不假设未来指南的章节结构。
+
+### 2.1 存储模型
+
+迁移 V025 新增 `guide_document`：
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `version` | VARCHAR(128) PK | 关联 `guide_version(version)`，随版本级联删除 |
+| `file_name` | VARCHAR(255) NULL | 原始文件名 |
+| `format` | VARCHAR(32) NULL | 原件格式（docx/html/md/txt/pdf 等） |
+| `html_content` | LONGTEXT NULL | 服务端转换后的完整文档 HTML（网页预览缓存） |
+| `updated_at` | DATETIME(6) NOT NULL | 生成/更新时间 |
+
+原始文件仍保存在 `stored_file`，由 `guide_version.file_id` 指向；V025 同时为旧 v1.2 补齐已存在原件的 `file_id`。导入新指南时同步生成并保存 `html_content`；历史版本首次访问时自动从原件转换并缓存。
+
+### 2.2 网页预览与格式兼容
+
+- DOCX：按文档顺序解析标题层级、段落、表格、图片（内嵌为 data URL）与加粗/斜体/下划线/上下标，转成安全 HTML；
+- HTML：清洗脚本与事件属性后直接预览；
+- TXT / Markdown：转成段落与标题；
+- PDF / 图片：前端按原始文件流内嵌预览；
+- 其他暂不支持转换的格式：保留原件并降级为下载。
+
+### 2.3 接口
 
 - `GET /app/guide/list`：全部指南版本（版本号、适用范围、导入时间）
-- `GET /app/guide/{version}`：按版本读取结构化内容与 `diagramRules`
+- `GET /app/guide/{version}`：结构化内容与 `diagramRules`（供标注、裁定、练习使用）
+- `GET /app/guide/{version}/document`：完整文档预览 `{ version, fileName, format, html, hasFile }`
+- `GET /app/guide/{version}/document/file`：下载/预览原始文件（任意已登录身份）
 
-任务、练习、题目仍按自身绑定的 `guideVersion` 读取指南。专家处理专家问题时，通过 `GET /app/annotation/guide?taskId=...` 自动获取该任务绑定的指南版本与图示规则（`EXPERT` 已加入只读角色），页面内提供“查看本任务指南”入口。
+资料阅读页默认展示“指南全文”，同时保留“非命题要素 / 命题要素 / 关系 / 图示规则”速查页；标注、专家、学生、管理员的指南弹窗也增加“完整指南”页。任务、练习、题目仍按自身绑定的 `guideVersion` 读取指南。专家处理专家问题时，通过 `GET /app/annotation/guide?taskId=...` 自动获取该任务绑定的指南版本与图示规则（`EXPERT` 已加入只读角色），页面内提供“查看本任务指南”入口。
 
 ## 3. 疑难问题文档数据模型
 

@@ -7,6 +7,7 @@ import { normalizeGuideContent } from '@/utils/guide'
 import { fmtDateTime } from '@/utils/format'
 import { useAuthStore } from '@/store/auth'
 import GuideDiagramRulesPanel from '@/components/GuideDiagramRulesPanel.vue'
+import GuideDocumentPreview from '@/components/GuideDocumentPreview.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -22,6 +23,7 @@ const selectedMeta = ref(null)
 const contentLoading = ref(false)
 const contentError = ref('')
 const content = ref(normalizeGuideContent(null))
+const activeTab = ref('doc')
 
 const filteredVersions = computed(() => {
   const q = keyword.value.trim().toLowerCase()
@@ -39,6 +41,7 @@ async function selectVersion(version) {
   if (!version) return
   selectedVersion.value = version
   selectedMeta.value = versions.value.find((item) => item.version === version) || { version }
+  activeTab.value = 'doc'
   contentLoading.value = true
   contentError.value = ''
   try {
@@ -145,7 +148,10 @@ onMounted(load)
               </div>
             </div>
           </div>
-          <el-tabs>
+          <el-tabs v-model="activeTab">
+            <el-tab-pane label="指南全文" name="doc">
+              <GuideDocumentPreview :version="selectedVersion" />
+            </el-tab-pane>
             <el-tab-pane :label="`非命题要素（${content.nonProps.length}）`">
               <el-table :data="content.nonProps" size="small" max-height="380" empty-text="暂无内容">
                 <el-table-column prop="code" label="代码" width="90" />

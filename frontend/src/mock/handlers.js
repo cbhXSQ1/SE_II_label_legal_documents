@@ -1500,6 +1500,31 @@ function guideVersionContent(ctx, path) {
   return ok({ ...found, ...guideParsedOf(ctx.db, version) })
 }
 
+function mockGuideEscape(value) {
+  return String(value == null ? '' : value)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;')
+}
+function guideDocument(ctx, path) {
+  const r = requireSession(ctx)
+  if (r.fail) return fail(r.message)
+  const version = (path || {}).version || (ctx.params || {}).version
+  const found = findGuideVersion(ctx.db, version)
+  if (!found) return fail('指南版本不存在')
+  const parsed = guideParsedOf(ctx.db, version) || {}
+  const nonProps = Array.isArray(parsed.nonProps) ? parsed.nonProps : []
+  const props = Array.isArray(parsed.props) ? parsed.props : []
+  const relations = Array.isArray(parsed.relations) ? parsed.relations : []
+  const rows = (items) => items.map((x) =>
+    `<tr><td>${mockGuideEscape(x.code)}</td><td>${mockGuideEscape(x.name)}</td><td>${mockGuideEscape(x.description)}</td></tr>`).join('')
+  const html = `<h1>标注指南（${mockGuideEscape(version)}）</h1>`
+    + `<p>适用范围：${mockGuideEscape(found.scope || '全部任务')}</p>`
+    + `<h2>非命题要素</h2><table><tbody><tr><th>代码</th><th>名称</th><th>说明</th></tr>${rows(nonProps)}</tbody></table>`
+    + `<h2>命题要素</h2><table><tbody><tr><th>代码</th><th>名称</th><th>说明</th></tr>${rows(props)}</tbody></table>`
+    + `<h2>关系</h2><table><tbody><tr><th>代码</th><th>名称</th><th>说明</th></tr>${rows(relations)}</tbody></table>`
+  return ok({ version, fileName: `mock-guide-${version}.html`, format: 'html', html, hasFile: false })
+}
+
 function faqRowsOf(ctx) {
   if (!Array.isArray(ctx.db.referenceFaqs)) ctx.db.referenceFaqs = []
   return ctx.db.referenceFaqs
@@ -4582,6 +4607,7 @@ const routes = [
   ['get', '/auth/application', applicationStatusLookup],
   ['get', '/user/list', userList],
   ['get', '/guide/list', guideList],
+  ['get', '/guide/:version/document', guideDocument],
   ['get', '/guide/:version', guideVersionContent],
   ['get', '/reference/faqs', referenceFaqList],
   ['get', '/reference/faqs/:faqId', referenceFaqDetail],

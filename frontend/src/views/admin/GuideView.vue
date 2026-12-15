@@ -4,6 +4,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { adminApi, fileApi } from '@/api'
 import { validateUploadFile } from '@/utils/uploadRules'
 import { normalizeGuideContent, DEFAULT_PROP_TYPES, DEFAULT_RELATION_TYPES } from '@/utils/guide'
+import GuideDocumentPreview from '@/components/GuideDocumentPreview.vue'
 import { describeLoadError } from '@/composables/useLoadState'
 
 const loading = ref(false)
@@ -429,6 +430,11 @@ onMounted(load)
           <el-descriptions-item label="指南文件">{{ detail.fileName || '未保存原件' }}</el-descriptions-item>
         </el-descriptions>
         <el-tabs style="margin-top: 12px;">
+          <el-tab-pane label="文档预览" lazy>
+            <div style="max-height: 420px; overflow: auto;">
+              <GuideDocumentPreview :version="detail.version" />
+            </div>
+          </el-tab-pane>
           <el-tab-pane label="非命题要素">
             <el-table :data="detail.nonProps" size="small" max-height="300">
               <el-table-column prop="code" label="代码" width="90" /><el-table-column prop="name" label="中文名" width="150" />

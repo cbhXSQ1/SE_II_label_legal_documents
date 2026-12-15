@@ -1,6 +1,7 @@
 package com.seii.legal.data.mysql;
 
 import com.seii.legal.data.entity.GuideCatalog;
+import com.seii.legal.data.entity.GuideDocument;
 import com.seii.legal.data.entity.GuideFaqDocument;
 import com.seii.legal.data.entity.GuideTypeItem;
 import com.seii.legal.data.entity.GuideVersion;
@@ -109,6 +110,23 @@ class GuideFileTest {
     void referenceCountQueryUsesCurrentQuestionVersionSchema() {
         // 题目内容已拆分到 teaching_question_version；查询必须仍可执行并返回 0。
         assertEquals(0, guides.countReferences("no-such-guide"));
+    }
+
+    @Test
+    void guideDocumentPreviewCacheRoundTripsAndCascadesWithVersion() {
+        guides.saveVersion(guide("doc-guide", "AVAILABLE", TIME, null));
+        GuideDocument document = new GuideDocument("doc-guide", "指南.docx", "docx",
+                "<h1>完整指南</h1><p>正文</p>", TIME);
+        guides.saveDocument(document);
+        assertEquals("<h1>完整指南</h1><p>正文</p>",
+                guides.findDocument("doc-guide").orElseThrow().htmlContent());
+        GuideDocument updated = new GuideDocument("doc-guide", "指南.docx", "docx",
+                "<h1>完整指南</h1><p>更新</p>", TIME.plusHours(1));
+        guides.saveDocument(updated);
+        assertTrue(guides.findDocument("doc-guide").orElseThrow().htmlContent().contains("更新"));
+
+        guides.deleteVersion("doc-guide");
+        assertTrue(guides.findDocument("doc-guide").isEmpty());
     }
 
     @Test

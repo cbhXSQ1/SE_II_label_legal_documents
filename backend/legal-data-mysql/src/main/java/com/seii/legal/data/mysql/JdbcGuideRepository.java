@@ -1,5 +1,6 @@
 package com.seii.legal.data.mysql;
 
+import com.seii.legal.data.entity.GuideDocument;
 import com.seii.legal.data.entity.GuideVersion;
 import com.seii.legal.data.entity.ReadingRecord;
 import com.seii.legal.data.repository.DataConflictException;
@@ -140,5 +141,38 @@ public class JdbcGuideRepository implements GuideRepository {
                 rs.getObject("read_at", LocalDateTime.class),
                 rs.getObject("confirmed_at", LocalDateTime.class), rs.getBoolean("confirmed")),
                 userId, version).stream().findFirst();
+    }
+
+    @Override
+    public Optional<GuideDocument> findDocument(String version) {
+        return jdbc.query("""
+                SELECT version, file_name, format, html_content, updated_at
+                FROM guide_document WHERE version = ?
+                """,
+                (rs, index) -> new GuideDocument(
+                        rs.getString("version"),
+                        rs.getString("file_name"),
+                        rs.getString("format"),
+                        rs.getString("html_content"),
+                        rs.getObject("updated_at", LocalDateTime.class)),
+                version).stream().findFirst();
+    }
+
+    @Override
+    public void saveDocument(GuideDocument document) {
+        jdbc.update("""
+                INSERT INTO guide_document(version, file_name, format, html_content, updated_at)
+                VALUES (?, ?, ?, ?, ?)
+                ON DUPLICATE KEY UPDATE
+                    file_name = VALUES(file_name),
+                    format = VALUES(format),
+                    html_content = VALUES(html_content),
+                    updated_at = VALUES(updated_at)
+                """,
+                document.version(),
+                document.fileName(),
+                document.format(),
+                document.htmlContent(),
+                document.updatedAt());
     }
 }

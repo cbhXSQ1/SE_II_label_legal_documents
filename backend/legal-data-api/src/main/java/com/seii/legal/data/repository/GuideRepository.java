@@ -1,5 +1,6 @@
 package com.seii.legal.data.repository;
 
+import com.seii.legal.data.entity.GuideDocument;
 import com.seii.legal.data.entity.GuideVersion;
 import com.seii.legal.data.entity.ReadingRecord;
 import java.util.List;
@@ -33,4 +34,13 @@ public interface GuideRepository {
     void saveReadingRecord(ReadingRecord record);
 
     Optional<ReadingRecord> findReadingRecord(String userId, String version);
+
+    /** 指南完整文档（网页预览 HTML 缓存）。 */
+    default Optional<GuideDocument> findDocument(String version) {
+        return Optional.empty();
+    }
+
+    default void saveDocument(GuideDocument document) {
+        // 测试替身默认忽略文档缓存
+    }
 }

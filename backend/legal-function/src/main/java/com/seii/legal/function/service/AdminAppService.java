@@ -6,6 +6,7 @@ import com.seii.legal.common.enums.IdentityType;
 import com.seii.legal.common.enums.RoundType;
 import com.seii.legal.common.enums.SubmissionStatus;
 import com.seii.legal.common.enums.SystemType;
+import com.seii.legal.common.doc.GuideDocumentRenderer;
 import com.seii.legal.common.exception.BusinessException;
 import com.seii.legal.common.page.PageResult;
 import com.seii.legal.common.result.AppResult;
@@ -16,6 +17,7 @@ import com.seii.legal.data.entity.AccountChangeLog;
 import com.seii.legal.data.entity.AnnotationTask;
 import com.seii.legal.data.entity.ApprovalRecord;
 import com.seii.legal.data.entity.GuideDiagramRules;
+import com.seii.legal.data.entity.GuideDocument;
 import com.seii.legal.data.entity.GuideEdgeRule;
 import com.seii.legal.data.entity.GuideNodeRule;
 import com.seii.legal.data.entity.GuideRelationItem;
@@ -404,9 +406,31 @@ public class AdminAppService {
             );
             guideRule.ensureReadOnly(version);
             String savedVersion = guideRepository.saveVersion(version);
+            saveGuideDocument(savedVersion == null || savedVersion.isBlank()
+                    ? version.version() : savedVersion, request.fileId());
             return AppResult.ok(new AdminDtos.ImportGuideResponse(savedVersion, parseWarnings),
                     List.of("查看指南版本列表"));
         });
+    }
+
+    /** 导入时同步生成完整文档的网页预览并缓存；转换失败不阻断导入，资料阅读会降级为原件下载。 */
+    private void saveGuideDocument(String version, String fileId) {
+        if (version == null || version.isBlank() || fileId == null || fileId.isBlank()) {
+            return;
+        }
+        StoredFile file = fileRepository.find(fileId).orElse(null);
+        if (file == null || file.content() == null || file.content().length == 0) {
+            return;
+        }
+        String format = GuideDocumentRenderer.normalizeFormat(file.format(), file.fileName());
+        String html = null;
+        try {
+            html = GuideDocumentRenderer.renderHtml(file.content(), format, file.fileName());
+        } catch (RuntimeException ignored) {
+            // 保留原件，预览降级为下载
+        }
+        guideRepository.saveDocument(new GuideDocument(
+                version, file.fileName(), format, html, TimeFormats.now()));
     }
 
     /** 三类标签缺一不可，且代码不能重复；返回可读的错误列表。 */

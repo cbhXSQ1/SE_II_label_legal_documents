@@ -5,6 +5,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { studentApi, guideApi } from '@/api'
 import { normalizeGuideContent } from '@/utils/guide'
 import GuideDiagramRulesPanel from '@/components/GuideDiagramRulesPanel.vue'
+import GuideDocumentPreview from '@/components/GuideDocumentPreview.vue'
 import {
   answerStatus,
   answerText,
@@ -604,6 +605,11 @@ onBeforeUnmount(() => {
       <b>适用范围：</b>{{ guideScope || '—' }}
     </p>
     <el-tabs>
+      <el-tab-pane label="完整指南" lazy>
+        <div style="max-height: 360px; overflow: auto;">
+          <GuideDocumentPreview :version="guideVersion" />
+        </div>
+      </el-tab-pane>
       <el-tab-pane :label="`非命题要素（${guideContent.nonProps.length}）`">
         <el-table :data="guideContent.nonProps" size="small" max-height="320">
           <el-table-column prop="code" label="代码" width="90" />

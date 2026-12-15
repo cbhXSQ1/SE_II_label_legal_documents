@@ -3,6 +3,7 @@ import { ref, watch } from 'vue'
 import { annotationApi } from '@/api'
 import { normalizeGuideContent } from '@/utils/guide'
 import GuideDiagramRulesPanel from '@/components/GuideDiagramRulesPanel.vue'
+import GuideDocumentPreview from '@/components/GuideDocumentPreview.vue'
 
 const props = defineProps({
   modelValue: { type: Boolean, default: false },
@@ -59,6 +60,11 @@ watch(() => props.taskId, () => {
         title="先看“说明”和“关系方向”再判断；指南未写清的，提交后可请仲裁员裁定。"
       />
       <el-tabs>
+        <el-tab-pane label="完整指南" lazy>
+          <div style="max-height: 420px; overflow: auto;">
+            <GuideDocumentPreview :version="info.version" />
+          </div>
+        </el-tab-pane>
         <el-tab-pane :label="`非命题要素（${content.nonProps.length}）`">
           <el-table :data="content.nonProps" size="small" max-height="340">
             <el-table-column prop="code" label="代码" width="90" />
