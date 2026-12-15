@@ -101,7 +101,7 @@ async function load() {
 async function deleteGuide(row) {
   if (!row?.version || actionLoading.value) return
   if (Number(row.referenceCount || 0) > 0) {
-    ElMessage.warning(`该版本已被 ${row.referenceCount} 个任务/材料/练习/题目引用，不能删除`)
+    ElMessage.warning(`该版本已被 ${row.referenceCount} 个任务/材料/练习/题目/疑难问题文档引用，不能删除`)
     return
   }
   try {

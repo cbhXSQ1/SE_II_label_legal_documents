@@ -391,6 +391,39 @@ class AnnotationAppServiceTest {
     }
 
     @Test
+    void submitStructuredRoundRejectsMatchingRelationWithWrongOperandTypes() {
+        useStructuredRound();
+        List<Map<String, Object>> generalSegments = List.of(
+                Map.of("id", "P1", "text", "依法成立的合同，", "type", "GF"),
+                Map.of("id", "P2", "text", "自成立时生效。", "type", "GM-L"));
+        List<Map<String, Object>> relation = List.of(
+                Map.of("id", "R1", "type", "M", "members", List.of("P1", "P2"), "formal", "M(P1, P2)"));
+
+        AppResult<SubmitView> result = service.submit("cred-1",
+                new SubmitCommand("t1", "d1", null, null, pieces(), generalSegments,
+                        relation, diagramPayload(), "req-m-invalid"));
+
+        assertFalse(result.success());
+        assertTrue(result.message().contains("匹配关系 M 需要连接“个别判断 → 一般判断”：R1"), result.message());
+        assertNull(annotations.savedSubmission);
+    }
+
+    @Test
+    void submitStructuredRoundAcceptsMatchingRelationFromIndividualToGeneral() {
+        useStructuredRound();
+        taskRuleFake.nextStatus = TaskStatus.STRUCTURED_PENDING;
+        List<Map<String, Object>> relation = List.of(
+                Map.of("id", "R1", "type", "M", "members", List.of("P1", "P2"), "formal", "M(P1, P2)"));
+
+        AppResult<SubmitView> result = service.submit("cred-1",
+                new SubmitCommand("t1", "d1", null, null, pieces(), segments(),
+                        relation, diagramPayload(), "req-m-valid"));
+
+        assertTrue(result.success());
+        assertEquals(1, annotations.savedRelations.get(result.data().relationVersionId()).size());
+    }
+
+    @Test
     void submitStructuredRoundRejectsIsolatedPropositions() {
         useStructuredRound();
         relationRuleFake.isolated = List.of("P3");

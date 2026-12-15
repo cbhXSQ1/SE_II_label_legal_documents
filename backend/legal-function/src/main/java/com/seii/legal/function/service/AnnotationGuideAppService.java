@@ -24,7 +24,7 @@ public class AnnotationGuideAppService {
 
     private static final String TASK_REFERENCE = "TASK";
     private static final Set<IdentityType> READ_ROLES = Set.of(
-            IdentityType.ANNOTATOR, IdentityType.ARBITER,
+            IdentityType.ANNOTATOR, IdentityType.ARBITER, IdentityType.EXPERT,
             IdentityType.TASK_MANAGER, IdentityType.ADMIN);
     private static final Set<IdentityType> ANNOTATOR_ONLY = Set.of(IdentityType.ANNOTATOR);
 

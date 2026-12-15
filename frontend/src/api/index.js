@@ -48,6 +48,15 @@ export const guideApi = {
   list: () => request.get('/guide/list'),
   content: (version, config = {}) => request.get(`/guide/${encodeURIComponent(version)}`, { silent: true, ...config })
 }
+export const referenceApi = {
+  guides: () => request.get('/guide/list'),
+  guide: (version, config = {}) => request.get(`/guide/${encodeURIComponent(version)}`, { silent: true, ...config }),
+  faqs: (params, config = {}) => request.get('/reference/faqs', { params, ...config }),
+  faq: (faqId, config = {}) => request.get(`/reference/faqs/${encodeURIComponent(faqId)}`, config),
+  createFaq: (payload) => request.post('/reference/admin/faqs', payload),
+  updateFaq: (faqId, payload) => request.put(`/reference/admin/faqs/${encodeURIComponent(faqId)}`, payload),
+  deleteFaq: (faqId) => request.delete(`/reference/admin/faqs/${encodeURIComponent(faqId)}`)
+}
 
 // ==================== 任务 ====================
 export const taskApi = {

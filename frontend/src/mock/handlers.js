@@ -1500,6 +1500,105 @@ function guideVersionContent(ctx, path) {
   return ok({ ...found, ...guideParsedOf(ctx.db, version) })
 }
 
+function faqRowsOf(ctx) {
+  if (!Array.isArray(ctx.db.referenceFaqs)) ctx.db.referenceFaqs = []
+  return ctx.db.referenceFaqs
+}
+function faqNow() {
+  return new Date().toISOString().slice(0, 19).replace('T', ' ')
+}
+function referenceFaqList(ctx) {
+  const r = requireSession(ctx)
+  if (r.fail) return fail(r.message)
+  const q = ctx.query || {}
+  const keyword = String(q.keyword || '').trim().toLowerCase()
+  const guideVersion = String(q.guideVersion || '').trim()
+  const page = Math.max(1, Number(q.page) || 1)
+  const size = Math.min(100, Math.max(1, Number(q.size) || 10))
+  const isAdmin = r.session.identity === 'ADMIN'
+  let list = faqRowsOf(ctx).filter((item) => isAdmin || item.status === 'PUBLISHED')
+  if (guideVersion) list = list.filter((item) => item.guideVersion === guideVersion)
+  if (keyword) {
+    list = list.filter((item) => [item.title, item.problem, item.resolution, ...(item.tags || [])]
+      .some((text) => String(text || '').toLowerCase().includes(keyword)))
+  }
+  list = [...list].sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')))
+  return ok({ records: list.slice((page - 1) * size, page * size), total: list.length, page, size })
+}
+function referenceFaqDetail(ctx, path) {
+  const r = requireSession(ctx)
+  if (r.fail) return fail(r.message)
+  const id = (path || {}).faqId || (ctx.params || {}).faqId
+  const found = faqRowsOf(ctx).find((item) => item.faqId === id)
+  if (!found || (found.status !== 'PUBLISHED' && r.session.identity !== 'ADMIN')) {
+    return fail('文档不存在或未发布')
+  }
+  return ok(found)
+}
+function referenceFaqPayload(ctx) {
+  const body = ctx.body || {}
+  const title = String(body.title || '').trim()
+  const problem = String(body.problem || '').trim()
+  const resolution = String(body.resolution || '').trim()
+  if (!title) return { error: '请填写文档标题' }
+  if (!problem) return { error: '请填写遇到的问题或分歧' }
+  if (!resolution) return { error: '请填写处理办法或结论' }
+  const guideVersion = String(body.guideVersion || '').trim()
+  if (guideVersion && !findGuideVersion(ctx.db, guideVersion)) return { error: '关联的指南版本不存在' }
+  const status = String(body.status || 'PUBLISHED').trim().toUpperCase()
+  if (!['DRAFT', 'PUBLISHED'].includes(status)) return { error: '文档状态只能是草稿或已发布' }
+  return {
+    value: {
+      title,
+      guideVersion: guideVersion || null,
+      problem,
+      resolution,
+      tags: Array.isArray(body.tags) ? body.tags.map((x) => String(x).trim()).filter(Boolean) : [],
+      status
+    }
+  }
+}
+function referenceFaqCreate(ctx) {
+  const r = requireSession(ctx)
+  if (r.fail) return fail(r.message)
+  if (r.session.identity !== 'ADMIN') return fail('仅管理员可维护疑难问题文档')
+  const parsed = referenceFaqPayload(ctx)
+  if (parsed.error) return fail(parsed.error)
+  const time = faqNow()
+  const doc = {
+    faqId: 'faq-' + Date.now().toString(36) + '-' + (faqRowsOf(ctx).length + 1),
+    ...parsed.value,
+    authorName: r.session.name,
+    updatedByName: r.session.name,
+    createdAt: time,
+    updatedAt: time
+  }
+  faqRowsOf(ctx).push(doc)
+  return ok(doc)
+}
+function referenceFaqUpdate(ctx, path) {
+  const r = requireSession(ctx)
+  if (r.fail) return fail(r.message)
+  if (r.session.identity !== 'ADMIN') return fail('仅管理员可维护疑难问题文档')
+  const id = (path || {}).faqId || (ctx.params || {}).faqId
+  const found = faqRowsOf(ctx).find((item) => item.faqId === id)
+  if (!found) return fail('文档不存在或已被删除')
+  const parsed = referenceFaqPayload(ctx)
+  if (parsed.error) return fail(parsed.error)
+  Object.assign(found, parsed.value, { updatedByName: r.session.name, updatedAt: faqNow() })
+  return ok(found)
+}
+function referenceFaqDelete(ctx, path) {
+  const r = requireSession(ctx)
+  if (r.fail) return fail(r.message)
+  if (r.session.identity !== 'ADMIN') return fail('仅管理员可维护疑难问题文档')
+  const id = (path || {}).faqId || (ctx.params || {}).faqId
+  const index = faqRowsOf(ctx).findIndex((item) => item.faqId === id)
+  if (index < 0) return fail('文档不存在或已被删除')
+  faqRowsOf(ctx).splice(index, 1)
+  return ok(null)
+}
+
 function uploadDocument(ctx) {
   const r = requireSession(ctx)
   if (r.fail) return fail(r.message)
@@ -4484,6 +4583,11 @@ const routes = [
   ['get', '/user/list', userList],
   ['get', '/guide/list', guideList],
   ['get', '/guide/:version', guideVersionContent],
+  ['get', '/reference/faqs', referenceFaqList],
+  ['get', '/reference/faqs/:faqId', referenceFaqDetail],
+  ['post', '/reference/admin/faqs', referenceFaqCreate],
+  ['put', '/reference/admin/faqs/:faqId', referenceFaqUpdate],
+  ['delete', '/reference/admin/faqs/:faqId', referenceFaqDelete],
   ['get', '/task/my', myTasks],
   ['get', '/task/:id/progress', taskProgress],
   ['get', '/task/:id', taskDetail],
@@ -4616,8 +4720,10 @@ const ROLE_MAP = {
   '/document/:id': ['TASK_MANAGER', 'TEACHER', 'ANNOTATOR', 'ARBITER'],
   '/document/:id/case-info': ['TASK_MANAGER', 'TEACHER', 'ADMIN'],
   '/document/:id/delete': ['TASK_MANAGER', 'TEACHER'],
+  // 公共资料
+  '/reference/admin/faqs': ['ADMIN'], '/reference/admin/faqs/:faqId': ['ADMIN'],
   // 标注
-  '/annotation/guide': ['ANNOTATOR', 'TASK_MANAGER', 'ARBITER', 'ADMIN'], '/annotation/confirm-guide': ['ANNOTATOR'],
+  '/annotation/guide': ['ANNOTATOR', 'TASK_MANAGER', 'ARBITER', 'ADMIN', 'EXPERT'], '/annotation/confirm-guide': ['ANNOTATOR'],
   '/annotation/load': ['ANNOTATOR', 'ARBITER', 'TASK_MANAGER', 'ADMIN'], '/annotation/draft': ['ANNOTATOR'], '/annotation/submit': ['ANNOTATOR'],
   // 裁定
   '/adjudication/interval-conflicts': ['ARBITER'], '/adjudication/decide': ['ARBITER'],

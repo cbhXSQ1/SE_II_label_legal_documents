@@ -576,7 +576,7 @@ watch([taskId, documentId], load)
         title="该文书包含多张图示，请切换选择后逐一审查"
         class="mb-sm"
       />
-      <ArgumentDiagram :diagrams="visibleDiagrams" :segments="segments" :rules="guideContent.diagramRules" />
+      <ArgumentDiagram :diagrams="visibleDiagrams" :segments="segments" :rules="guideContent.diagramRules" readonly />
     </el-card>
 
     <el-card shadow="never">

@@ -1,12 +1,14 @@
 package com.seii.legal.data.mysql;
 
 import com.seii.legal.data.entity.GuideCatalog;
+import com.seii.legal.data.entity.GuideFaqDocument;
 import com.seii.legal.data.entity.GuideTypeItem;
 import com.seii.legal.data.entity.GuideVersion;
 import com.seii.legal.data.entity.ReadingRecord;
 import com.seii.legal.data.entity.StoredFile;
 import com.seii.legal.data.repository.DataConflictException;
 import com.seii.legal.data.repository.FileRepository;
+import com.seii.legal.data.repository.GuideFaqRepository;
 import com.seii.legal.data.repository.GuideRepository;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -25,6 +27,7 @@ class GuideFileTest {
     private static final LocalDateTime TIME = LocalDateTime.of(2026, 11, 28, 16, 0, 5, 123456000);
     private static FileRepository files;
     private static GuideRepository guides;
+    private static GuideFaqRepository faqs;
     private static TransactionTemplate transaction;
 
     @BeforeAll
@@ -33,6 +36,7 @@ class GuideFileTest {
         JdbcTemplate jdbc = new JdbcTemplate(source);
         files = new JdbcFileRepository(jdbc);
         guides = new JdbcGuideRepository(jdbc);
+        faqs = new JdbcGuideFaqRepository(jdbc);
         transaction = new TransactionTemplate(new DataSourceTransactionManager(source));
     }
 
@@ -105,6 +109,33 @@ class GuideFileTest {
     void referenceCountQueryUsesCurrentQuestionVersionSchema() {
         // 题目内容已拆分到 teaching_question_version；查询必须仍可执行并返回 0。
         assertEquals(0, guides.countReferences("no-such-guide"));
+    }
+
+    @Test
+    void faqDocumentsRespectDraftVisibilitySearchAndGuideReference() {
+        guides.saveVersion(guide("faq-guide", "AVAILABLE", TIME, null));
+        GuideFaqDocument published = new GuideFaqDocument(null, "匹配关系处理", "faq-guide",
+                "M 关系如何校验？", "个别判断指向一般判断", List.of("匹配关系", "校验"),
+                GuideFaqDocument.STATUS_PUBLISHED, "u1", "u1", TIME, TIME);
+        GuideFaqDocument draft = new GuideFaqDocument(null, "草稿说明", "faq-guide",
+                "草稿问题", "草稿处理", List.of(), GuideFaqDocument.STATUS_DRAFT,
+                "u1", "u1", TIME.plusHours(1), TIME.plusHours(1));
+        String publishedId = faqs.save(published);
+        faqs.save(draft);
+
+        assertEquals(1, faqs.search("匹配关系", null, false, 1, 20).total());
+        assertEquals(2, faqs.search(null, "faq-guide", true, 1, 20).total());
+        assertEquals(1, faqs.search(null, "faq-guide", false, 1, 20).total());
+        assertEquals(List.of("匹配关系", "校验"), faqs.findById(publishedId).orElseThrow().tags());
+        assertTrue(guides.countReferences("faq-guide") >= 1);
+
+        GuideFaqDocument updated = new GuideFaqDocument(publishedId, "匹配关系处理（更新）", "faq-guide",
+                "M 关系如何校验？", "按个别判断→一般判断校验", List.of("匹配关系"),
+                GuideFaqDocument.STATUS_PUBLISHED, "u1", "u2", TIME, TIME.plusDays(1));
+        faqs.update(updated);
+        assertEquals("按个别判断→一般判断校验", faqs.findById(publishedId).orElseThrow().resolution());
+        assertTrue(faqs.delete(publishedId));
+        assertTrue(faqs.findById(publishedId).isEmpty());
     }
 
     @Test

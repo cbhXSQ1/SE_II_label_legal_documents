@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed } from 'vue'
+import { ref, computed, watch, onBeforeUnmount } from 'vue'
 import { DEFAULT_DIAGRAM_RULES } from '@/utils/guide'
 
 // diagrams: 数组，每个 { id, title, nodes:[{id,type,x,y}], relNodes:[{id,type,kind,x,y}], edges:[{from,to,type,arrow}] }
@@ -10,7 +10,9 @@ const props = defineProps({
   rules: { type: Object, default: null },
   readonly: { type: Boolean, default: false }
 })
+const emit = defineEmits(['change'])
 
+const localDiagrams = ref([])
 const zoom = ref(1)
 const W = 900
 const H = 720
@@ -126,10 +128,6 @@ function pos(diagram, id) {
   return null
 }
 
-function findNode(diagram, id) {
-  return diagram.nodes.find((item) => item.id === id) || diagram.relNodes.find((item) => item.id === id)
-}
-
 // 从中心沿 (ux,uy) 到节点边界的距离；矩形要按半宽/半高裁切，否则线会钻进框里。
 function nodeExtent(diagram, id, ux, uy) {
   const node = diagram.nodes.find((item) => item.id === id)
@@ -195,7 +193,12 @@ function edgesOf(diagram) {
   })
 }
 
-const rendered = computed(() => asArray(props.diagrams).map((dg, index) => {
+// 本地保留一份可编辑的图示数据；拖动时修改它并触发重绘，松手后把完整布局回传给父页面保存。
+watch(() => props.diagrams, (value) => {
+  localDiagrams.value = asArray(value).map((dg, index) => normalizeDiagram(dg, index))
+}, { immediate: true, deep: true })
+
+const rendered = computed(() => localDiagrams.value.map((dg, index) => {
   const normalized = normalizeDiagram(dg, index)
   return { ...normalized, edges: edgesOf(normalized) }
 }))
@@ -230,23 +233,41 @@ function svgPoint(e, svg) {
   const y = ((e.clientY - rect.top) / rect.height) * H
   return { x, y }
 }
-function onNodeDown(e, diagram, id) {
+function onNodeDown(e, diagramIndex, kind, id) {
   if (props.readonly) return
-  dragging = { diagram, id, svg: e.currentTarget.ownerSVGElement }
+  const diagram = localDiagrams.value[diagramIndex]
+  if (!diagram) return
+  e.preventDefault()
+  dragging = { diagramIndex, kind, id, svg: e.currentTarget.ownerSVGElement, moved: false }
   window.addEventListener('mousemove', onMove)
   window.addEventListener('mouseup', onUp)
 }
 function onMove(e) {
   if (!dragging) return
+  const diagram = localDiagrams.value[dragging.diagramIndex]
+  if (!diagram) return
   const p = svgPoint(e, dragging.svg)
-  const node = findNode(dragging.diagram, dragging.id)
-  if (node) { node.x = Math.round(p.x); node.y = Math.round(p.y) }
+  const list = dragging.kind === 'rel' ? diagram.relNodes : diagram.nodes
+  const node = list.find((item) => item.id === dragging.id)
+  if (!node) return
+  const pad = dragging.kind === 'rel' ? REL_R + 4 : 20
+  node.x = Math.round(Math.min(W - pad, Math.max(pad, p.x)))
+  node.y = Math.round(Math.min(H - pad, Math.max(pad, p.y)))
+  dragging.moved = true
 }
 function onUp() {
+  const active = dragging
   dragging = null
   window.removeEventListener('mousemove', onMove)
   window.removeEventListener('mouseup', onUp)
+  if (active?.moved) {
+    emit('change', JSON.parse(JSON.stringify(localDiagrams.value)))
+  }
 }
+onBeforeUnmount(() => {
+  window.removeEventListener('mousemove', onMove)
+  window.removeEventListener('mouseup', onUp)
+})
 </script>
 
 <template>
@@ -272,7 +293,7 @@ function onUp() {
       <el-empty description="暂无图示，请先在「关系」页建立关系后生成" />
     </div>
 
-    <div v-for="dg in rendered" :key="dg.id" class="diagram-wrap">
+    <div v-for="(dg, di) in rendered" :key="dg.id" class="diagram-wrap">
       <div class="dg-head">
         <div class="dg-title">{{ dg.title }}</div>
         <div class="dg-hint">拖动节点可微调布局；节点内显示命题摘要</div>
@@ -285,7 +306,7 @@ function onUp() {
             <polygon v-if="e.head" :points="e.head" :fill="e.style.color" />
           </g>
 
-          <g v-for="r in dg.relNodes" :key="r.id" :style="{ cursor: readonly ? 'default' : 'move' }" @mousedown="onNodeDown($event, dg, r.id)">
+          <g v-for="r in dg.relNodes" :key="r.id" :style="{ cursor: readonly ? 'default' : 'move' }" @mousedown="onNodeDown($event, di, 'rel', r.id)">
             <title>{{ r.id }} · {{ r.type }}</title>
             <template v-if="relStyle(r).shape === 'square'">
               <rect :x="r.x - 13" :y="r.y - 13" width="26" height="26" rx="4" :fill="fillColor(relStyle(r))"
@@ -300,7 +321,7 @@ function onUp() {
                   font-weight="600" :fill="relStyle(r).fill === 'solid' ? '#fff' : relStyle(r).color">{{ relationSymbol(r) }}</text>
           </g>
 
-          <g v-for="n in dg.nodes" :key="n.id" :style="{ cursor: readonly ? 'default' : 'move' }" @mousedown="onNodeDown($event, dg, n.id)">
+          <g v-for="n in dg.nodes" :key="n.id" :style="{ cursor: readonly ? 'default' : 'move' }" @mousedown="onNodeDown($event, di, 'node', n.id)">
             <title>{{ n.id }} · {{ n.type }} {{ segmentText(n.id) }}</title>
             <template v-if="nodeStyle(n).shape === 'circle'">
               <circle :cx="n.x" :cy="n.y" r="16" :fill="fillColor(nodeStyle(n))" :stroke="nodeStyle(n).color" stroke-width="1.5" />

@@ -48,7 +48,8 @@ const ICONS = {
   上传文书: 'Upload', 知识点: 'Collection', 学习材料: 'Reading', 练习任务: 'Tickets',
   班级学习情况: 'PieChart', 针对性练习: 'Aim', 教师反馈: 'ChatDotRound',
   作答记录: 'DocumentChecked', 学习情况: 'PieChart',
-  导入班级名单: 'UploadFilled', 班级管理: 'School', 账号管理: 'Management'
+  导入班级名单: 'UploadFilled', 班级管理: 'School', 账号管理: 'Management',
+  资料阅读: 'Reading', 疑难问题文档: 'Notebook'
 }
 function iconFor(item) {
   return ICONS[item.title] || 'Document'

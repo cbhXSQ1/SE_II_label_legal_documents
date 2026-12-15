@@ -41,6 +41,7 @@ import com.seii.legal.rule.task.TaskRule;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -59,6 +60,9 @@ public class AnnotationAppService {
     private static final String ACCOUNT_MISSING = "账号不存在";
     private static final String ANNOTATOR_FORBIDDEN = "只有本任务标注员可以标注";
     private static final String TASK_NOT_PUBLISHED = "任务尚未发布";
+    private static final Set<String> INDIVIDUAL_PROPOSITION_TYPES = Set.of("SF", "SM", "SM-C");
+    private static final Set<String> GENERAL_PROPOSITION_TYPES = Set.of(
+            "GF", "GM", "GM-L", "GM-I", "GM-U", "GM-M", "GM-O");
     private static final AllowedActionResolver ACTIONS = new AllowedActionResolver();
 
     private final AuthActionTemplate authTemplate;
@@ -653,7 +657,13 @@ public class AnnotationAppService {
                 problems.add("关系不能引用同一个段落：" + relation.relationId());
             }
         }
-        relationStructureProblems(relations, problems);
+        Map<String, Element> elementsById = new HashMap<>();
+        for (Element element : elements) {
+            if (element != null && element.elementId() != null) {
+                elementsById.put(element.elementId(), element);
+            }
+        }
+        relationStructureProblems(relations, elementsById, problems);
         List<String> propositionIds = elements.stream()
                 .filter(Element::proposition)
                 .map(Element::elementId)
@@ -676,7 +686,8 @@ public class AnnotationAppService {
      * FR-REL-01/08/09：关系操作数个数、嵌套类型和括号层级必须与指南一致。
      * 表达式存在时按表达式校验；结构化关系同时按成员关系校验，避免前端绕过表达式。
      */
-    private void relationStructureProblems(List<Relation> relations, List<String> problems) {
+    private void relationStructureProblems(
+            List<Relation> relations, Map<String, Element> elementsById, List<String> problems) {
         if (relations == null || relations.isEmpty()) {
             return;
         }
@@ -705,6 +716,16 @@ public class AnnotationAppService {
             }
             if (("J".equals(type) || "I".equals(type)) && size < 2) {
                 addProblem(problems, "关系 " + type + " 至少需要 2 个操作数：" + id);
+            }
+            if ("M".equals(type) && size == 2
+                    && !byId.containsKey(members.get(0)) && !byId.containsKey(members.get(1))) {
+                Element left = elementsById.get(members.get(0));
+                Element right = elementsById.get(members.get(1));
+                if (left != null && right != null
+                        && (!INDIVIDUAL_PROPOSITION_TYPES.contains(typeCodeOf(left))
+                        || !GENERAL_PROPOSITION_TYPES.contains(typeCodeOf(right)))) {
+                    addProblem(problems, "匹配关系 M 需要连接“个别判断 → 一般判断”：" + id);
+                }
             }
             for (int index = 0; index < members.size(); index++) {
                 String member = members.get(index);
@@ -735,6 +756,11 @@ public class AnnotationAppService {
                 addProblem(problems, "括号层级与逻辑层级不一致：" + formal);
             }
         }
+    }
+
+    private static String typeCodeOf(Element element) {
+        return element == null || element.typeCode() == null
+                ? "" : element.typeCode().trim().toUpperCase();
     }
 
     private static void addProblem(List<String> problems, String problem) {

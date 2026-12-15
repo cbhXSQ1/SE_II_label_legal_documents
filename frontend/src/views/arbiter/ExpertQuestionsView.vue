@@ -1,9 +1,11 @@
 <script setup>
 import { ref, computed, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
-import { adjudicationApi } from '@/api'
+import { annotationApi, adjudicationApi } from '@/api'
+import { normalizeGuideContent } from '@/utils/guide'
 import { fmtDateTime } from '@/utils/format'
 import ArgumentDiagram from '@/components/ArgumentDiagram.vue'
+import GuideReferenceDialog from '@/components/GuideReferenceDialog.vue'
 
 const loading = ref(false)
 const replying = ref(false)
@@ -20,6 +22,9 @@ const current = ref(null)
 const replyForm = ref({ conclusion: '', reason: '', kind: '结论' })
 const replyDiagram = ref([])
 const replySegments = ref([])
+const guideContent = ref(normalizeGuideContent(null))
+const guideInfo = ref({ version: '', scope: '' })
+const guideVisible = ref(false)
 
 const STATUS_LABEL = {
   PENDING: '待回复',
@@ -106,7 +111,24 @@ function openDetail(row) {
   loadDiagramContext(row)
 }
 
+async function loadTaskGuide(row) {
+  if (!row?.taskId) {
+    guideContent.value = normalizeGuideContent(null)
+    guideInfo.value = { version: '', scope: '' }
+    return
+  }
+  try {
+    const data = await annotationApi.guide(row.taskId, { silent: true })
+    guideContent.value = normalizeGuideContent(data)
+    guideInfo.value = { version: data?.version || '', scope: data?.scope || '' }
+  } catch (e) {
+    guideContent.value = normalizeGuideContent(null)
+    guideInfo.value = { version: '', scope: '' }
+  }
+}
+
 async function loadDiagramContext(row) {
+  await loadTaskGuide(row)
   if (!row?.taskId || !row?.documentId) return
   try {
     const data = await adjudicationApi.reviewDiagram({
@@ -122,6 +144,10 @@ async function loadDiagramContext(row) {
   } catch (e) {
     // 图示只是辅助信息，读取失败仍允许回复/查看
   }
+}
+
+function onReplyDiagramChange(value) {
+  replyDiagram.value = value
 }
 
 async function load() {
@@ -295,9 +321,13 @@ onMounted(load)
       <p><b>仲裁员的问题说明：</b>{{ reasonText(current) }}</p>
       <p><b>各标注员结果：</b>{{ resultText(current) }}</p>
       <p><b>指南条款：</b>{{ guideText(current) }}</p>
+      <p v-if="guideInfo.version">
+        <b>本任务指南：</b>{{ guideInfo.version }}
+        <el-button link type="primary" size="small" @click="guideVisible = true">查看本任务指南</el-button>
+      </p>
       <div v-if="replyDiagram.length" class="diagram-block">
         <div class="diagram-title">仲裁员提交的裁定图示（可拖动节点微调，随回复保存）</div>
-        <ArgumentDiagram :diagrams="replyDiagram" :segments="replySegments" :rules="{}" />
+        <ArgumentDiagram :diagrams="replyDiagram" :segments="replySegments" :rules="guideContent.diagramRules" @change="onReplyDiagramChange" />
       </div>
       <el-empty v-else description="该问题没有附图" :image-size="50" />
       <el-form label-width="90px">
@@ -330,16 +360,21 @@ onMounted(load)
       <p><b>仲裁员的问题说明：</b>{{ reasonText(current) }}</p>
       <p><b>各标注员结果：</b>{{ resultText(current) }}</p>
       <p><b>指南条款：</b>{{ guideText(current) }}</p>
+      <p v-if="guideInfo.version">
+        <b>本任务指南：</b>{{ guideInfo.version }}
+        <el-button link type="primary" size="small" @click="guideVisible = true">查看本任务指南</el-button>
+      </p>
       <p><b>专家回复：</b>{{ replyText(current) }}</p>
       <div v-if="replyDiagram.length" class="diagram-block">
         <div class="diagram-title">裁定图示</div>
-        <ArgumentDiagram :diagrams="replyDiagram" :segments="replySegments" :rules="{}" readonly />
+        <ArgumentDiagram :diagrams="replyDiagram" :segments="replySegments" :rules="guideContent.diagramRules" readonly />
       </div>
     </template>
     <template #footer>
       <el-button type="primary" @click="detailVisible = false">关闭</el-button>
     </template>
   </el-dialog>
+  <GuideReferenceDialog v-model="guideVisible" :task-id="current?.taskId || ''" />
 </template>
 
 <style scoped>

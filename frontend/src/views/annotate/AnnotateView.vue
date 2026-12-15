@@ -758,6 +758,12 @@ function onBaseChange(seg, base) {
 const propositions = computed(() => segments.value.filter((s) => isProp(s.type)))
 const relForm = reactive({ type: 'S', src: '', dst: '', multi: [] })
 function pNum(id) { return parseInt(String(id).replace(/\D/g, ''), 10) || 0 }
+function relationCategory(type) {
+  const value = String(type || '').trim().toUpperCase()
+  if (['SF', 'SM', 'SM-C'].includes(value)) return 'individual'
+  if (value === 'GF' || value === 'GM' || value.startsWith('GM-')) return 'general'
+  return ''
+}
 function buildFormal() {
   const f = relForm
   if (['S', 'A', 'M'].includes(f.type)) return `${f.type}(${f.src}, ${f.dst})`
@@ -769,6 +775,14 @@ function addRelation() {
   const f = relForm
   if (['S', 'A', 'M'].includes(f.type) && (!f.src || !f.dst)) { ElMessage.warning('请选择两个命题'); return }
   if (['S', 'A', 'M'].includes(f.type) && f.src === f.dst) { ElMessage.warning('不能选择同一个段落'); return }
+  if (f.type === 'M') {
+    const src = segments.value.find((s) => s.id === f.src)
+    const dst = segments.value.find((s) => s.id === f.dst)
+    if (relationCategory(src?.type) !== 'individual' || relationCategory(dst?.type) !== 'general') {
+      ElMessage.warning('匹配关系 M 需要“个别判断 → 一般判断”，请检查两个命题的类型与顺序')
+      return
+    }
+  }
   if (['J', 'I'].includes(f.type) && f.multi.length < 2) { ElMessage.warning('请至少选择两个命题'); return }
   const members = ['J', 'I'].includes(f.type) ? [...f.multi].sort((a, b) => pNum(a) - pNum(b)) : [f.src, f.dst]
   relations.value.push({ id: 'R' + (relations.value.length + 1), type: f.type, members, formal: buildFormal() })
@@ -825,6 +839,9 @@ async function regenerate() {
   } catch (e) { return }
   diagram.value = autoLayout(relations.value, segments.value)
   ElMessage.success('已重新生成')
+}
+function onDiagramChange(value) {
+  diagram.value = value
 }
 
 // —— 提交 / 保存 ——
@@ -1175,10 +1192,10 @@ async function onConfirmGuide() {
                 >{{ r.code }} {{ r.name }}</el-radio-button>
               </el-radio-group>
               <template v-if="['S', 'A', 'M'].includes(relForm.type)">
-                <el-select v-model="relForm.src" placeholder="命题一" size="small" style="width: 120px;" :disabled="!canEdit">
+                <el-select v-model="relForm.src" :placeholder="relForm.type === 'M' ? '个别判断' : '命题一'" size="small" style="width: 120px;" :disabled="!canEdit">
                   <el-option v-for="p in propositions" :key="p.id" :label="p.id" :value="p.id" />
                 </el-select>
-                <el-select v-model="relForm.dst" placeholder="命题二" size="small" style="width: 120px;" :disabled="!canEdit">
+                <el-select v-model="relForm.dst" :placeholder="relForm.type === 'M' ? '一般判断' : '命题二'" size="small" style="width: 120px;" :disabled="!canEdit">
                   <el-option v-for="p in propositions" :key="p.id" :label="p.id" :value="p.id" />
                 </el-select>
               </template>
@@ -1202,7 +1219,7 @@ async function onConfirmGuide() {
           <el-tab-pane v-if="effectiveRound === 'STRUCTURED'" label="图示" name="diagram">
             <div class="tab-tip">按关系区生成论证图示，支持拖动节点与缩放。</div>
             <el-button size="small" type="primary" style="margin-bottom:8px;" :disabled="!canEdit" @click="regenerate">重新生成</el-button>
-            <ArgumentDiagram :diagrams="diagram" :segments="segments" :rules="diagramRules" :readonly="!canEdit" />
+            <ArgumentDiagram :diagrams="diagram" :segments="segments" :rules="diagramRules" :readonly="!canEdit" @change="onDiagramChange" />
           </el-tab-pane>
         </el-tabs>
       </div>

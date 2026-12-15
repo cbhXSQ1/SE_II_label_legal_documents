@@ -442,6 +442,9 @@ async function loadResolvedDiagram(epoch = taskEpoch) {
   }
 }
 
+function onResolvedDiagramChange(value) {
+  resolvedDiagram.value = value
+}
 async function saveResolvedDiagram() {
   if (savingResolvedDiagram.value || !resolvedDiagram.value.length) return
   savingResolvedDiagram.value = true
@@ -882,6 +885,7 @@ watch([taskId, documentId], load)
         :segments="resolvedSegments"
         :rules="guideContent.diagramRules"
         :readonly="readOnly"
+        @change="onResolvedDiagramChange"
       />
       <el-empty v-else description="当前没有可生成的裁定图示" :image-size="70" />
     </el-card>

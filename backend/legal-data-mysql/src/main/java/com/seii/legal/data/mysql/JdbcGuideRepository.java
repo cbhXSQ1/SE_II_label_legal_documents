@@ -76,8 +76,9 @@ public class JdbcGuideRepository implements GuideRepository {
                     (SELECT COUNT(*) FROM annotation_task WHERE guide_version = ?) +
                     (SELECT COUNT(*) FROM learning_material WHERE guide_version = ?) +
                     (SELECT COUNT(*) FROM exercise WHERE guide_version = ?) +
-                    (SELECT COUNT(*) FROM teaching_question_version WHERE guide_version = ?)
-                """, Integer.class, version, version, version, version);
+                    (SELECT COUNT(*) FROM teaching_question_version WHERE guide_version = ?) +
+                    (SELECT COUNT(*) FROM guide_faq_document WHERE guide_version = ?)
+                """, Integer.class, version, version, version, version, version);
         return count == null ? 0 : count;
     }
 

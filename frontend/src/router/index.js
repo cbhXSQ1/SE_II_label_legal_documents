@@ -25,6 +25,10 @@ const routes = [
       { path: '', name: 'home', component: () => import('@/views/home/HomeView.vue'), meta: { title: '工作台' } },
       { path: 'notifications', name: 'notifications', component: () => import('@/views/notification/NotificationsView.vue'), meta: { title: '我的通知' } },
       { path: 'profile', name: 'profile', component: () => import('@/views/profile/ProfileView.vue'), meta: { title: '个人资料' } },
+      // —— 公共资料（所有身份可读） ——
+      { path: 'library', redirect: '/library/guides' },
+      { path: 'library/guides', name: 'library-guides', component: () => import('@/views/library/GuideLibraryView.vue'), meta: { title: '资料阅读' } },
+      { path: 'library/faqs', name: 'library-faqs', component: () => import('@/views/library/FaqDocumentsView.vue'), meta: { title: '疑难问题文档' } },
       { path: 'annotate', name: 'annotate', component: () => import('@/views/annotate/AnnotateView.vue'), meta: { title: '标注工作台' } },
 
       // —— 管理后台 ——

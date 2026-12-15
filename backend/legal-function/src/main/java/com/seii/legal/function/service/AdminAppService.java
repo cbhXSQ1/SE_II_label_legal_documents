@@ -515,7 +515,7 @@ public class AdminAppService {
             int references = guideRepository.countReferences(target.version());
             if (references > 0) {
                 return AppResult.fail("该指南版本已被 " + references
-                        + " 个任务/材料/练习/题目引用，不能删除");
+                        + " 个任务/材料/练习/题目/疑难问题文档引用，不能删除");
             }
             guideRepository.deleteVersion(target.version());
             return AppResult.ok(null, java.util.List.of("查看指南版本列表"));
