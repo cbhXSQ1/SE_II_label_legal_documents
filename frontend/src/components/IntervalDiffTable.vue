@@ -11,7 +11,8 @@ const props = defineProps({
   readonly: { type: Boolean, default: false },
   showAction: { type: Boolean, default: true },
   showExpert: { type: Boolean, default: false },
-  activeId: { type: String, default: '' }
+  activeId: { type: String, default: '' },
+  cuttingRound: { type: Boolean, default: false }
 })
 
 const emit = defineEmits(['decide', 'expert', 'focus'])
@@ -102,6 +103,25 @@ function elementBound(value) {
   const end = Number(value.elementEnd)
   if (!Number.isFinite(start) || !Number.isFinite(end)) return null
   return { start, end }
+}
+
+// 切分轮：直接展示该标注员自己划分出的区间与原文片段。
+function cuttingRangeText(value, row) {
+  const bound = elementBound(value)
+  if (bound) return `[${bound.start}, ${bound.end})`
+  const matched = String(value?.value || '').match(/\[(\d+)\s*,\s*(\d+)\)/)
+  if (matched) return `[${matched[1]}, ${matched[2]})`
+  return `[${row.start}, ${row.end})`
+}
+
+function cuttingText(value, row) {
+  const detail = String(value?.detail || '').trim()
+  if (detail) return detail
+  const bound = elementBound(value)
+  if (bound && props.documentText) {
+    return String(props.documentText).slice(bound.start, bound.end)
+  }
+  return String(row?.text || '')
 }
 
 // 标注段与行区间不一致时给出提示；跨行元素明确标“覆盖更大区间”。
@@ -265,7 +285,7 @@ function expertReplied(row) {
       </template>
     </el-table-column>
 
-    <el-table-column label="原文" min-width="210">
+    <el-table-column v-if="!cuttingRound" label="原文" min-width="210">
       <template #default="{ row }">
         <el-button v-if="row.text" link type="primary" class="source-text" :title="row.text || ''" @click="openContext(row)">
           {{ summaryText(row.text, row) }}
@@ -278,25 +298,37 @@ function expertReplied(row) {
       v-for="annotator in columns"
       :key="annotator.id"
       :label="annotator.name || annotator.id"
-      min-width="140"
+      :min-width="cuttingRound ? 180 : 140"
     >
       <template #default="{ row }">
         <template v-if="valueOf(row, annotator.id)">
-          <div class="value-head">
+          <template v-if="cuttingRound">
             <template v-if="isCovered(valueOf(row, annotator.id))">
-              <el-tag size="small" effect="plain">{{ valueLabel(valueOf(row, annotator.id)) }}</el-tag>
-              <span v-if="valueOf(row, annotator.id).value && valueOf(row, annotator.id).value !== valueOf(row, annotator.id).type && !isCuttingValue(valueOf(row, annotator.id))" class="value-extra">
-                {{ valueOf(row, annotator.id).value }}
-              </span>
+              <div class="value-head">
+                <el-tag size="small" effect="plain">{{ cuttingRangeText(valueOf(row, annotator.id), row) }}</el-tag>
+                <el-tag v-if="valueOf(row, annotator.id).crossRow" size="small" type="warning" effect="plain">跨区间</el-tag>
+              </div>
+              <div class="cut-text">{{ cuttingText(valueOf(row, annotator.id), row) }}</div>
             </template>
-            <el-tag v-else size="small" type="warning" effect="plain">不同切分/未覆盖</el-tag>
-          </div>
-          <div v-if="extraElementHint(valueOf(row, annotator.id), row)" class="value-element">
-            {{ extraElementHint(valueOf(row, annotator.id), row) }}
-          </div>
-          <div v-if="cellDetail(valueOf(row, annotator.id), row)" class="value-detail">
-            {{ cellDetail(valueOf(row, annotator.id), row) }}
-          </div>
+            <el-tag v-else size="small" type="warning" effect="plain">该区间无划分</el-tag>
+          </template>
+          <template v-else>
+            <div class="value-head">
+              <template v-if="isCovered(valueOf(row, annotator.id))">
+                <el-tag size="small" effect="plain">{{ valueLabel(valueOf(row, annotator.id)) }}</el-tag>
+                <span v-if="valueOf(row, annotator.id).value && valueOf(row, annotator.id).value !== valueOf(row, annotator.id).type && !isCuttingValue(valueOf(row, annotator.id))" class="value-extra">
+                  {{ valueOf(row, annotator.id).value }}
+                </span>
+              </template>
+              <el-tag v-else size="small" type="warning" effect="plain">不同切分/未覆盖</el-tag>
+            </div>
+            <div v-if="extraElementHint(valueOf(row, annotator.id), row)" class="value-element">
+              {{ extraElementHint(valueOf(row, annotator.id), row) }}
+            </div>
+            <div v-if="cellDetail(valueOf(row, annotator.id), row)" class="value-detail">
+              {{ cellDetail(valueOf(row, annotator.id), row) }}
+            </div>
+          </template>
         </template>
         <span v-else class="muted">未提交</span>
       </template>
@@ -383,6 +415,7 @@ function expertReplied(row) {
 .value-extra { color: var(--muted); font-size: 12px; word-break: break-all; }
 .value-element { color: #e6a23c; font-size: 12px; line-height: 1.6; margin-top: 3px; }
 .value-detail { color: var(--faint); font-size: 12px; line-height: 1.6; margin-top: 4px; word-break: break-all; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.cut-text { margin-top: 6px; font-size: 13px; line-height: 1.75; color: var(--ink); white-space: pre-wrap; word-break: break-word; }
 .muted { color: var(--faint); font-size: 12px; }
 .decided { display: flex; flex-direction: column; gap: 3px; }
 .decided-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }

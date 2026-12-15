@@ -76,7 +76,7 @@ function emptyData() {
   return {
     annotators: [], agreement: null, difference: null, documentText: '',
     conflicts: [], warnings: [], pairAgreements: [], maxAgreement: null,
-    averageAgreement: null, allPairsAboveEighty: false
+    averageAgreement: null, allPairsAboveEighty: false, annotatorSegments: []
   }
 }
 const data = ref(emptyData())
@@ -566,7 +566,8 @@ async function loadConflicts(epoch = taskEpoch) {
       pairAgreements: Array.isArray(res?.pairAgreements) ? res.pairAgreements : [],
       maxAgreement: res?.maxAgreement ?? null,
       averageAgreement: res?.averageAgreement ?? null,
-      allPairsAboveEighty: !!res?.allPairsAboveEighty
+      allPairsAboveEighty: !!res?.allPairsAboveEighty,
+      annotatorSegments: Array.isArray(res?.annotatorSegments) ? res.annotatorSegments : []
     }
   } catch (e) {
     if (seq !== conflictSeq || epoch !== taskEpoch) return
@@ -888,6 +889,8 @@ watch([taskId, documentId], load)
       :case-no="documentMeta?.caseNo || ''"
       subtitle="裁判理由原文"
       :highlights="conflictHighlights"
+      :segments="round === 'CUTTING' ? data.annotatorSegments : []"
+      :annotators="tableAnnotators"
       :active-id="activeConflictId"
     />
     <div class="decide-main">
@@ -1050,7 +1053,11 @@ watch([taskId, documentId], load)
       <template #header>
         <div class="head">
           <span class="title">区间对照（按原文位置对齐）</span>
-          <span class="table-hint">点击任意行可在左侧原文高亮定位；表格较宽时可左右滑动查看</span>
+          <span class="table-hint">
+            {{ round === 'CUTTING'
+              ? '各标注员列直接展示其划分出的原文；左侧原文按标注员着色，点击任意行可定位当前冲突'
+              : '点击任意行可在左侧原文高亮定位；表格较宽时可左右滑动查看' }}
+          </span>
         </div>
       </template>
       <IntervalDiffTable
@@ -1061,6 +1068,7 @@ watch([taskId, documentId], load)
         :show-action="true"
         :show-expert="true"
         :active-id="activeConflictId"
+        :cutting-round="round === 'CUTTING'"
         @decide="openDecide"
         @expert="openExpert"
         @focus="focusConflict"

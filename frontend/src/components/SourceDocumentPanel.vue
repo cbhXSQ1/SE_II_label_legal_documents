@@ -7,6 +7,8 @@ const props = defineProps({
   caseNo: { type: String, default: '' },
   subtitle: { type: String, default: '裁判理由原文' },
   highlights: { type: Array, default: () => [] },
+  segments: { type: Array, default: () => [] },
+  annotators: { type: Array, default: () => [] },
   activeId: { type: String, default: '' },
   collapsible: { type: Boolean, default: true },
   embedded: { type: Boolean, default: false }
@@ -15,9 +17,82 @@ const props = defineProps({
 const collapsed = ref(false)
 const scrollRef = ref(null)
 
+const PALETTE = [
+  { hex: '#2f7f7a', rgb: '47, 127, 122' },
+  { hex: '#c26a2b', rgb: '194, 106, 43' },
+  { hex: '#6b5bb0', rgb: '107, 91, 176' },
+  { hex: '#4f7d3f', rgb: '79, 125, 63' },
+  { hex: '#b04f6b', rgb: '176, 79, 107' },
+  { hex: '#3c6fa8', rgb: '60, 111, 168' }
+]
+
+const normalizedSegments = computed(() => {
+  const source = String(props.text || '')
+  if (!source) return []
+  return (props.segments || [])
+    .map((item, index) => ({
+      id: String(item?.annotatorId ?? item?.id ?? index),
+      name: String(item?.annotatorName || item?.name || item?.annotatorId || '标注员'),
+      start: Math.max(0, Number(item?.start)),
+      end: Math.min(source.length, Number(item?.end))
+    }))
+    .filter((item) => Number.isFinite(item.start) && Number.isFinite(item.end)
+      && item.end > item.start && item.start < source.length)
+})
+
+const annotatorOrder = computed(() => {
+  const order = []
+  const seen = new Set()
+  for (const item of (props.annotators || [])) {
+    const id = String(item?.id ?? item?.annotatorId ?? '')
+    if (!id || seen.has(id)) continue
+    seen.add(id)
+    order.push({ id, name: String(item?.name || item?.annotatorName || id) })
+  }
+  for (const seg of normalizedSegments.value) {
+    if (seen.has(seg.id)) continue
+    seen.add(seg.id)
+    order.push({ id: seg.id, name: seg.name })
+  }
+  return order
+})
+
+const colorById = computed(() => {
+  const map = new Map()
+  annotatorOrder.value.forEach((item, index) => {
+    map.set(item.id, PALETTE[index % PALETTE.length])
+  })
+  return map
+})
+
+const legendItems = computed(() => {
+  if (!normalizedSegments.value.length) return []
+  const used = new Set(normalizedSegments.value.map((item) => item.id))
+  return annotatorOrder.value
+    .filter((item) => used.has(item.id))
+    .map((item) => {
+      const color = colorById.value.get(item.id) || PALETTE[0]
+      return { ...item, hex: color.hex, rgb: color.rgb }
+    })
+})
+
+const activeRange = computed(() => {
+  const list = props.highlights || []
+  if (!props.activeId) return null
+  const hit = list.find((item) => String(item?.id ?? '') === props.activeId)
+  if (!hit) return null
+  const start = Math.max(0, Number(hit.start))
+  const end = Math.min(String(props.text || '').length, Number(hit.end))
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return null
+  return { start, end }
+})
+
 const parts = computed(() => {
   const source = String(props.text || '')
   if (!source) return []
+  if (normalizedSegments.value.length) {
+    return segmentedParts(source)
+  }
   const ranges = (props.highlights || [])
     .map((item, index) => ({
       id: String(item?.id ?? index),
@@ -50,11 +125,84 @@ const parts = computed(() => {
   return result
 })
 
+function segmentedParts(source) {
+  const points = new Set([0, source.length])
+  for (const seg of normalizedSegments.value) {
+    const start = Math.max(0, Math.min(source.length, seg.start))
+    const end = Math.max(0, Math.min(source.length, seg.end))
+    if (end > start) {
+      points.add(start)
+      points.add(end)
+    }
+  }
+  for (const item of (props.highlights || [])) {
+    const start = Math.max(0, Number(item?.start))
+    const end = Math.min(source.length, Number(item?.end))
+    if (Number.isFinite(start) && Number.isFinite(end) && end > start) {
+      points.add(start)
+      points.add(end)
+    }
+  }
+  const sorted = [...points].sort((a, b) => a - b)
+  const orderIndex = new Map(annotatorOrder.value.map((item, index) => [item.id, index]))
+  const result = []
+  for (let i = 0; i < sorted.length - 1; i++) {
+    const start = sorted[i]
+    const end = sorted[i + 1]
+    if (end <= start) continue
+    const covering = []
+    const seen = new Set()
+    for (const seg of normalizedSegments.value) {
+      if (seg.start <= start && seg.end >= end && !seen.has(seg.id)) {
+        seen.add(seg.id)
+        covering.push(seg)
+      }
+    }
+    covering.sort((a, b) => (orderIndex.get(a.id) ?? 0) - (orderIndex.get(b.id) ?? 0))
+    const active = activeRange.value
+      ? start >= activeRange.value.start && end <= activeRange.value.end
+      : false
+    const text = source.slice(start, end)
+    if (!covering.length) {
+      if (active) {
+        result.push({
+          key: `seg-active-${start}`,
+          text,
+          style: '',
+          title: '',
+          classes: ['paper-seg', 'conflict-active'],
+          isSegment: true
+        })
+      } else {
+        result.push({ key: `plain-${start}`, text, highlight: null })
+      }
+      continue
+    }
+    const colors = covering.map((seg) => colorById.value.get(seg.id) || PALETTE[0])
+    const bandStops = colors
+      .map((color, index) => `rgba(${color.rgb}, .30) ${index * 8}px ${(index + 1) * 8}px`)
+      .join(', ')
+    const style = colors.length === 1
+      ? `background-color: rgba(${colors[0].rgb}, .22); border-bottom: 2px solid rgba(${colors[0].rgb}, .72);`
+      : `background-image: repeating-linear-gradient(135deg, ${bandStops});`
+        + ` border-bottom: 2px solid rgba(${colors[0].rgb}, .72);`
+    result.push({
+      key: `seg-${start}-${covering.map((seg) => seg.id).join('-')}`,
+      text,
+      style,
+      title: `标注员：${covering.map((seg) => seg.name).join(' / ')}`,
+      classes: ['paper-seg', { 'seg-multi': covering.length > 1, 'conflict-active': active }],
+      isSegment: true
+    })
+  }
+  return result
+}
+
 async function scrollToActive() {
   if (!props.activeId) return
   await nextTick()
   const container = scrollRef.value
-  const target = container?.querySelector('.paper-hit.active')
+  const target = container?.querySelector('.paper-hit.active, .paper-seg.conflict-active')
   if (!container || !target) return
   const cRect = container.getBoundingClientRect()
   const tRect = target.getBoundingClientRect()
@@ -78,6 +226,16 @@ function expand() {
         <div class="source-head-titles">
           <div class="source-title">裁判理由原文</div>
           <div class="source-sub">{{ subtitle || '文书原文' }}</div>
+          <div v-if="legendItems.length" class="seg-legend">
+            <span class="legend-title">标注员划分</span>
+            <span v-for="item in legendItems" :key="item.id" class="legend-item">
+              <i
+                class="legend-swatch"
+                :style="{ backgroundColor: `rgba(${item.rgb}, .26)`, borderColor: item.hex }"
+              ></i>
+              {{ item.name }}
+            </span>
+          </div>
         </div>
         <button v-if="collapsible" type="button" class="collapse-btn" @click="collapsed = true">« 收起</button>
       </div>
@@ -92,7 +250,14 @@ function expand() {
           <div class="paper-body">
             <template v-for="part in parts" :key="part.key">
               <span
-                v-if="part.highlight"
+                v-if="part.isSegment"
+                class="paper-seg"
+                :class="part.classes"
+                :style="part.style"
+                :title="part.title || ''"
+              >{{ part.text }}</span>
+              <span
+                v-else-if="part.highlight"
                 class="paper-hit"
                 :class="{ active: part.highlight.id === activeId }"
                 :title="part.highlight.label || ''"
@@ -167,8 +332,13 @@ function expand() {
   border-bottom: 1px solid var(--line);
   background: #fffdf9;
 }
+.source-head-titles { min-width: 0; }
 .source-title { font-weight: 600; font-size: 14px; color: var(--ink); }
 .source-sub { font-size: 12px; color: var(--faint); margin-top: 2px; line-height: 1.5; }
+.seg-legend { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; margin-top: 7px; }
+.legend-title { font-size: 11px; color: var(--faint); }
+.legend-item { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--ink-2); }
+.legend-swatch { display: inline-block; width: 14px; height: 10px; border-radius: 3px; border: 1.5px solid; box-sizing: border-box; }
 .collapse-btn {
   flex: none;
   border: none;
@@ -227,6 +397,19 @@ function expand() {
 .paper-hit.active {
   background: #e7c88e;
   box-shadow: 0 0 0 1px rgba(160, 110, 55, .45);
+}
+.paper-seg {
+  border-radius: 3px;
+  padding: 1px 0;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+  transition: box-shadow .2s ease;
+}
+.paper-seg.conflict-active {
+  border-radius: 4px;
+  box-shadow: 0 0 0 2px rgba(190, 120, 20, .6);
+  position: relative;
+  z-index: 1;
 }
 .paper-empty { color: var(--faint); font-family: var(--font-sans); font-size: 13px; }
 .paper-foot { margin-top: auto; padding-top: 24px; text-align: center; font-size: 11.5px; color: #a29a8d; letter-spacing: .14em; }

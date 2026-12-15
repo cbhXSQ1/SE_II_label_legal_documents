@@ -30,7 +30,7 @@ const result = ref(emptyResult())
 const activeConflictId = ref('')
 
 function emptyResult() {
-  return { annotators: [], agreement: null, difference: null, documentText: '', conflicts: [], warnings: [] }
+  return { annotators: [], agreement: null, difference: null, documentText: '', conflicts: [], warnings: [], annotatorSegments: [] }
 }
 
 // 当前任务实际存在的轮次：切分任务只查看切分轮，进入结构化后只看结构化轮。
@@ -173,7 +173,8 @@ async function onCompare(silent = false) {
       difference: res?.difference ?? null,
       documentText: res?.documentText || '',
       conflicts: res?.conflicts || [],
-      warnings: Array.isArray(res?.warnings) ? res.warnings : []
+      warnings: Array.isArray(res?.warnings) ? res.warnings : [],
+      annotatorSegments: Array.isArray(res?.annotatorSegments) ? res.annotatorSegments : []
     }
     hasResult.value = true
   } catch (e) {
@@ -243,6 +244,8 @@ watch([taskId, documentId], load)
       :title="documentTitle"
       subtitle="裁判理由原文"
       :highlights="conflictHighlights"
+      :segments="round === 'CUTTING' ? result.annotatorSegments : []"
+      :annotators="tableAnnotators"
       :active-id="activeConflictId"
     />
     <div class="compare-main">
@@ -322,6 +325,7 @@ watch([taskId, documentId], load)
         :readonly="true"
         :show-action="false"
         :active-id="activeConflictId"
+        :cutting-round="round === 'CUTTING'"
         @focus="focusConflict"
       />
     </el-card>

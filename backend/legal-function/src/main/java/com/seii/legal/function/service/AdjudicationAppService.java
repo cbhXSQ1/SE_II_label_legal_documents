@@ -52,6 +52,7 @@ import com.seii.legal.function.dto.adjudication.FinalReadinessView;
 import com.seii.legal.function.dto.adjudication.FinalVersionView;
 import com.seii.legal.function.dto.adjudication.UnifiedCutCommand;
 import com.seii.legal.function.dto.adjudication.UnifiedCutView;
+import com.seii.legal.function.dto.adjudication.AnnotatorSegment;
 import com.seii.legal.function.dto.adjudication.AnnotatorSummary;
 import com.seii.legal.function.dto.adjudication.IntervalConflict;
 import com.seii.legal.function.dto.adjudication.IntervalConflictList;
@@ -310,6 +311,18 @@ public class AdjudicationAppService implements ConflictStatsProvider {
                 : pairs.stream().mapToDouble(PairAgreement::agreement).average().orElse(0);
         boolean allAboveEighty = !pairs.isEmpty()
                 && pairs.stream().allMatch(pair -> pair.agreement() > 80.0);
+        List<AnnotatorSegment> annotatorSegments =
+                annotations.stream()
+                        .flatMap(item -> item.elements() == null ? java.util.stream.Stream.empty()
+                                : item.elements().stream()
+                                .filter(element -> element.start() != null && element.end() != null)
+                                .map(element -> new AnnotatorSegment(
+                                        item.annotatorId(),
+                                        item.annotatorName(),
+                                        element.start(),
+                                        element.end(),
+                                        element.text())))
+                        .toList();
         return AppResult.ok(new IntervalConflictList(
                         annotators,
                         result.agreement(),
@@ -321,7 +334,8 @@ public class AdjudicationAppService implements ConflictStatsProvider {
                         pairs,
                         round1(maxAgreement),
                         round1(averageAgreement),
-                        allAboveEighty),
+                        allAboveEighty,
+                        annotatorSegments),
                 List.of("裁定区间冲突", "提交领域专家"));
     }
 
