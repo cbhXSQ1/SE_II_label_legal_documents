@@ -449,6 +449,7 @@ async function load() {
       }
     }
     syncSegmentRanges()
+    renumberParts()
     relations.value = asArray(content.relations)
     diagram.value = normalizeDiagramList(content.diagram)
     origDiagram.value = JSON.parse(JSON.stringify(diagram.value))
@@ -897,6 +898,23 @@ function collectProblems(target) {
     .map((s) => s.id)
   if (blank.length) problems.push(`存在空段落：${blank.join('、')}，请先合并或拆分调整`)
   if (target === 'CUTTING') {
+    const source = cutSourceText.value || ''
+    if (source) {
+      const ranges = segments.value
+        .map((segment) => ({ start: Number(segment.start), end: Number(segment.end) }))
+        .filter((range) => Number.isFinite(range.start) && Number.isFinite(range.end) && range.end > range.start)
+        .sort((a, b) => a.start - b.start)
+      let cursor = 0
+      let gapCount = 0
+      for (const range of ranges) {
+        if (range.start > cursor && source.slice(cursor, range.start).trim()) gapCount++
+        cursor = Math.max(cursor, range.end)
+      }
+      if (cursor < source.length && source.slice(cursor).trim()) gapCount++
+      if (gapCount > 0) {
+        problems.push(`尚有 ${gapCount} 处原文尚未切分，请在原文中拖选后点击「确认切分」，或点击原文上方「按句号 / 分号切分」`)
+      }
+    }
     const uncut = segments.value.filter((s) => hasUncutSentence(s.text)).map((s) => s.id)
     if (uncut.length) problems.push(`以下段落内部还有句号或分号，必须继续拆分：${uncut.join('、')}`)
     return problems
@@ -1084,41 +1102,28 @@ function applySelectionRange(start, end) {
   syncSegmentRanges()
   if (segments.value.some((segment) => Number(segment.start) === start && Number(segment.end) === end)) {
     clearPaperSelection()
+    ElMessage.info('该片段已经切分')
     return
   }
-  const existing = segments.value.length
-    ? segments.value.map((segment) => ({
-      start: Number(segment.start) || 0,
-      end: Number(segment.end) || 0,
-      reason: String(segment.cutReason || '')
-    })).filter((range) => range.end > range.start)
-    : [{ start: 0, end: source.length, reason: '' }]
-  const outside = []
-  const selectedReasons = []
-  for (const range of existing) {
-    if (range.end <= start || range.start >= end) {
-      outside.push({ ...range })
-      continue
-    }
-    if (range.reason.trim()) selectedReasons.push(range.reason.trim())
-    if (range.start < start) outside.push({ start: range.start, end: start, reason: range.reason })
-    if (range.end > end) outside.push({ start: end, end: range.end, reason: range.reason })
-  }
-  const mergedReason = [...new Set(selectedReasons)].join('\n')
-  outside.push({ start, end, reason: mergedReason })
-  outside.sort((a, b) => a.start - b.start)
-  segments.value = outside
-    .filter((range) => range.end > range.start)
-    .map((range) => ({
-      id: '',
-      text: source.slice(range.start, range.end),
-      type: '',
-      cutReason: range.reason || '',
-      start: range.start,
-      end: range.end
-    }))
-    .filter((segment) => segment.text.trim().length > 0)
+  // 只新增用户选中的片段；前后未选中的原文保持原样，不自动生成段落。
+  // 若选区与已有切分重叠，说明用户要重切该区域：移除被覆盖的旧切分，仅保留本次选区。
+  const kept = segments.value.filter((segment) => {
+    const segStart = Number(segment.start)
+    const segEnd = Number(segment.end)
+    if (!Number.isFinite(segStart) || !Number.isFinite(segEnd)) return true
+    return segEnd <= start || segStart >= end
+  })
+  kept.push({
+    id: '',
+    text: source.slice(start, end),
+    type: '',
+    cutReason: '',
+    start,
+    end
+  })
+  segments.value = kept
   renumberParts()
+  syncSegmentRanges()
   selected.value = []
   clearPaperSelection()
   const newIndex = segments.value.findIndex((segment) => Number(segment.start) === start && Number(segment.end) === end)
@@ -1163,32 +1168,12 @@ function deleteSegment(id) {
   if (!canEdit.value) return
   const idx = segments.value.findIndex((segment) => segment.id === id)
   if (idx < 0) return
-  if (segments.value.length === 1) {
-    segments.value = []
-    selected.value = []
-    clearPaperSelection()
-    ElMessage.success('已删除切分，可在原文中重新选择片段切分')
-    return
-  }
-  if (idx > 0) {
-    const prev = segments.value[idx - 1]
-    const cur = segments.value[idx]
-    prev.text = String(prev.text || '') + String(cur.text || '')
-    prev.start = undefined
-    prev.end = undefined
-  } else {
-    const cur = segments.value[idx]
-    const next = segments.value[idx + 1]
-    next.text = String(cur.text || '') + String(next.text || '')
-    next.start = undefined
-    next.end = undefined
-  }
   segments.value.splice(idx, 1)
   renumberParts()
   syncSegmentRanges()
   selected.value = []
   clearPaperSelection()
-  ElMessage.success('已删除该切分，可在原文中重新选择片段切分')
+  ElMessage.success('已删除该切分，可重新选择原文片段切分')
 }
 
 function onPaperSegmentClick(segment) {
@@ -1203,6 +1188,20 @@ function onPaperSegmentClick(segment) {
 }
 
 function renumberParts() {
+  // 按要素在原文中的起始位置排序后统一分配 P1、P2…
+  const indexed = segments.value.map((segment, index) => ({
+    segment,
+    index,
+    start: Number(segment.start)
+  }))
+  indexed.sort((a, b) => {
+    const aValid = Number.isFinite(a.start)
+    const bValid = Number.isFinite(b.start)
+    if (aValid && bValid && a.start !== b.start) return a.start - b.start
+    if (aValid !== bValid) return aValid ? -1 : 1
+    return a.index - b.index
+  })
+  segments.value = indexed.map((item) => item.segment)
   segments.value.forEach((segment, index) => { segment.id = 'P' + (index + 1) })
 }
 
@@ -1298,11 +1297,20 @@ function mergeSelectedParts() {
   }
   const chosen = indexes.map((index) => segments.value[index])
   const reasons = chosen.map((segment) => String(segment.cutReason || '').trim()).filter(Boolean)
+  const source = cutSourceText.value || ''
+  const firstStart = Number(chosen[0].start)
+  const lastEnd = Number(chosen[chosen.length - 1].end)
+  const mergedText = Number.isFinite(firstStart) && Number.isFinite(lastEnd)
+    && lastEnd > firstStart && source.slice(firstStart, lastEnd)
+    ? source.slice(firstStart, lastEnd)
+    : chosen.map((segment) => segment.text).join('')
   const merged = {
     id: '',
-    text: chosen.map((segment) => segment.text).join(''),
+    text: mergedText,
     type: '',
-    cutReason: reasons.join('\n')
+    cutReason: reasons.join('\n'),
+    start: Number.isFinite(firstStart) ? firstStart : undefined,
+    end: Number.isFinite(lastEnd) ? lastEnd : undefined
   }
   segments.value.splice(indexes[0], indexes.length, merged)
   renumberParts()
@@ -1700,7 +1708,7 @@ async function onConfirmGuide() {
           <div class="doc-pane-titles">
             <div class="doc-pane-title">裁判理由原文</div>
             <div class="doc-pane-sub">
-              {{ effectiveRound === 'CUTTING' ? '拖选文字直接切分' : '文书原文阅读' }}
+              {{ effectiveRound === 'CUTTING' ? '拖选文字，确认切分' : '文书原文阅读' }}
             </div>
           </div>
           <div class="doc-pane-actions">
@@ -1773,7 +1781,7 @@ async function onConfirmGuide() {
               <div class="human-pane">
                 <div v-if="!segments.length" class="cut-empty">
                   <div class="cut-empty-title">尚未切分</div>
-                  <div class="cut-empty-sub">在左侧原文中拖选文字直接切分，或点击原文上方的「按句号 / 分号切分」。</div>
+                  <div class="cut-empty-sub">在左侧原文中拖选文字后点击「确认切分」，或点击原文上方的「按句号 / 分号切分」。</div>
                 </div>
                 <div v-else class="seg-list cut-list panel-scroll" @dragover.prevent @drop="onDropAiCuts">
                   <div v-for="s in segments" :key="s.id" class="cut-row">
@@ -2190,9 +2198,17 @@ async function onConfirmGuide() {
 .paper-body { font-family: "Songti SC", "STSong", "SimSun", "Noto Serif SC", serif; font-size: 17px; line-height: 2.08; color: #1f1c18; white-space: pre-wrap; word-break: break-word; letter-spacing: .01em; text-align: justify; }
 .paper-body.selectable { cursor: text; }
 .paper-body ::selection { background: #ecd5ac; color: #171512; }
-.paper-seg { border-radius: 3px; transition: background .15s ease, box-shadow .15s ease; cursor: pointer; }
-.paper-seg:hover { background: rgba(181, 141, 94, .13); }
-.paper-seg.selected { background: #f0ddbe; box-shadow: inset 0 -2px 0 #b08251; }
+.paper-seg {
+  background: #f6e8d2;
+  border-radius: 6px;
+  padding: 1px 2px;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+  transition: background .15s ease, box-shadow .15s ease;
+  cursor: pointer;
+}
+.paper-seg:hover { background: #f1dfc3; }
+.paper-seg.selected { background: #e9d2ab; box-shadow: 0 0 0 1px rgba(176, 130, 81, .28); }
 .paper-empty { color: var(--faint); font-family: var(--font-sans); font-size: 13px; }
 .paper-foot { margin-top: auto; padding-top: 28px; text-align: center; font-family: var(--font-sans); font-size: 11.5px; color: #a29a8d; letter-spacing: .14em; }
 .paper-selection-bar { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 8px 12px; border-top: 1px solid var(--line); background: #fffdf9; }
