@@ -1,5 +1,5 @@
 <script setup>
-import { ref, reactive, computed, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { useAuthStore } from '@/store/auth'
@@ -106,12 +106,17 @@ async function onQueryApplication() {
   }
 }
 onMounted(() => {
+  // 登录页固定为视口大小，禁止外层页面随滚轮/触控板滚动或回弹
+  document.body.classList.add('login-lock')
   if (route.query.expired) {
     ElMessage.error('登录已失效，请重新登录')
     // 提示一次后清掉 expired 参数，避免刷新页面时重复弹出
     const { expired, ...rest } = route.query
     router.replace({ path: route.path, query: rest })
   }
+})
+onBeforeUnmount(() => {
+  document.body.classList.remove('login-lock')
 })
 
 function openApply() {
@@ -338,7 +343,16 @@ async function onSubmitApply() {
 </template>
 
 <style scoped>
-.login-page { min-height: 100%; display: grid; grid-template-columns: 1.05fr .95fr; background: var(--paper); }
+.login-page {
+  height: 100%;
+  height: 100dvh;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 1.05fr .95fr;
+  background: var(--paper);
+  overflow: hidden;
+  overscroll-behavior: none;
+}
 
 .brand-panel {
   position: relative;
@@ -383,7 +397,7 @@ async function onSubmitApply() {
   font-size: 11.5px; color: #8d887f; letter-spacing: .04em;
 }
 
-.form-panel { display: flex; align-items: center; justify-content: center; padding: 40px; background: var(--paper); }
+.form-panel { display: flex; align-items: center; justify-content: center; padding: 40px; background: var(--paper); overflow-y: auto; overscroll-behavior: contain; }
 .form-wrap { width: min(380px, 100%); }
 .mobile-entry { display: none; }
 .mobile-actions { display: none; }
@@ -409,9 +423,9 @@ async function onSubmitApply() {
 .result-line { line-height: 1.9; word-break: break-all; }
 
 @media (max-width: 900px) {
-  .login-page { position: relative; display: block; height: 100vh; min-height: 100vh; overflow: hidden; background: #151412; }
+  .login-page { position: fixed; inset: 0; display: block; height: 100dvh; min-height: 0; overflow: hidden; overscroll-behavior: none; background: #151412; }
 
-  .brand-panel { position: absolute; inset: 0; height: 100%; padding: 24px; justify-content: center; }
+  .brand-panel { position: absolute; inset: 0; height: 100%; padding: 24px; justify-content: center; overscroll-behavior: none; }
   .brand-top { position: absolute; top: 24px; left: 24px; right: 24px; }
   .brand-copy {
     margin: 0;
@@ -436,9 +450,18 @@ async function onSubmitApply() {
     flex-direction: column;
     align-items: center;
     justify-content: flex-end;
+    overflow: hidden;
+    overscroll-behavior: none;
   }
-  .form-panel.mobile-login-open { justify-content: center; background: #151412; padding-bottom: 24px; }
+  .form-panel.mobile-login-open {
+    justify-content: flex-start;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    background: #151412;
+    padding-bottom: 24px;
+  }
   .form-panel:not(.mobile-login-open) .form-wrap { display: none; }
+  .form-panel.mobile-login-open .form-wrap { margin: auto; }
   .form-panel.mobile-login-open .mobile-entry { display: none; }
   .form-panel.mobile-login-open .form-query { display: none; }
 
