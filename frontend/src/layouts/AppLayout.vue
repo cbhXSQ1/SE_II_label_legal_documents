@@ -168,9 +168,9 @@ async function copyLink() {
 </template>
 
 <style scoped>
-.shell { background: var(--paper); }
+.shell { background: var(--paper); height: 100vh; overflow: hidden; }
 
-.aside { background: #151412; color: #fff; position: relative; overflow: hidden; transition: width var(--dur-slow) var(--ease-out); }
+.aside { height: 100%; min-height: 0; background: #151412; color: #fff; position: relative; overflow: hidden; flex: none; transition: width var(--dur-slow) var(--ease-out); }
 .sidebar-backdrop { display: none; }
 .aside::before {
   content: "";
@@ -181,7 +181,7 @@ async function copyLink() {
   background: radial-gradient(circle, rgba(255, 255, 255, .07), transparent 68%);
   pointer-events: none;
 }
-.aside-inner { position: relative; height: 100%; display: flex; flex-direction: column; }
+.aside-inner { position: relative; height: 100%; min-height: 0; display: flex; flex-direction: column; }
 
 .brand { display: flex; align-items: center; gap: 12px; padding: 22px 18px 20px; }
 .brand-mark {
@@ -212,7 +212,16 @@ async function copyLink() {
 
 .menu-label { padding: 6px 26px 8px; font-size: 10px; letter-spacing: .18em; color: #6f6a62; }
 
-.menu { border-right: none; background: transparent; padding: 0 10px; }
+.menu {
+  border-right: none;
+  background: transparent;
+  padding: 0 10px;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  overscroll-behavior-y: contain;
+}
 .menu :deep(.el-menu-item) {
   height: 44px;
   line-height: 44px;
@@ -257,10 +266,11 @@ async function copyLink() {
 .aside.collapsed .menu :deep(.el-menu-item .el-icon) { margin: 0; }
 .aside.collapsed .aside-foot { justify-content: center; padding: 18px 8px 22px; }
 
-.content { min-width: 0; }
+.content { min-width: 0; height: 100%; min-height: 0; overflow: hidden; display: flex; flex-direction: column; }
 
 .header {
   height: 64px;
+  flex: none;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -310,7 +320,16 @@ async function copyLink() {
 .chev { color: var(--faint); font-size: 12px; transition: transform var(--dur) var(--ease-out); }
 .user-chip:hover .chev { transform: translateY(1px); }
 
-.main { background: var(--paper); padding: 26px 30px 40px; overflow: auto; }
+.main {
+  background: var(--paper);
+  padding: 26px 30px 40px;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  overscroll-behavior-y: contain;
+  scrollbar-gutter: stable;
+}
 
 @media (max-width: 1200px) {
   .header { padding: 0 18px; }

@@ -93,13 +93,23 @@ function onKeydown(event) {
 
 <style scoped>
 .ai-fab { position: fixed; right: 22px; bottom: 26px; z-index: 2200; width: 46px; height: 46px; font-weight: 700; box-shadow: 0 6px 20px rgba(0, 0, 0, .18); }
-.ai-panel { height: 100%; display: flex; flex-direction: column; gap: 10px; }
+:deep(.el-drawer__body) { padding: 0; overflow: hidden; overscroll-behavior: contain; }
+.ai-panel { height: 100%; min-height: 0; display: flex; flex-direction: column; gap: 10px; padding: 18px; overflow: hidden; }
 .ai-head { display: flex; justify-content: space-between; align-items: flex-start; }
 .ai-title { font-family: var(--font-display); font-size: 18px; font-weight: 600; }
 .ai-sub { margin-top: 3px; color: var(--faint); font-size: 12px; }
 .ai-scope { display: flex; gap: 6px; align-items: center; }
 .ai-action { font-size: 12px; color: var(--accent); background: #f7f1e7; border-radius: 6px; padding: 5px 8px; }
-.ai-messages { flex: 1; overflow: auto; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); padding: 10px 2px; }
+.ai-messages {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  overscroll-behavior-y: contain;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  padding: 10px 2px;
+}
 .ai-message { margin-bottom: 12px; }
 .ai-role { font-size: 11px; color: var(--faint); margin-bottom: 4px; }
 .ai-content { white-space: pre-wrap; line-height: 1.7; font-size: 13px; background: #faf8f3; border-radius: 8px; padding: 9px 11px; color: var(--ink); }
