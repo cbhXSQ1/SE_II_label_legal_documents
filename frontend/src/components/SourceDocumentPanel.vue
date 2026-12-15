@@ -1,5 +1,5 @@
 <script setup>
-import { computed, ref, watch, nextTick, onMounted } from 'vue'
+import { computed, ref, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
 
 const props = defineProps({
   text: { type: String, default: '' },
@@ -16,8 +16,13 @@ const props = defineProps({
 
 const collapsed = ref(false)
 const scrollRef = ref(null)
+const sheetRef = ref(null)
+const segHostRef = ref(null)
+const textRef = ref(null)
+const boxes = ref([])
+let resizeObserver = null
 
-// 高对比度、彼此区分明显的纯色，用于原文下方的标注员色条。
+// 高对比度、彼此区分明显的纯色，用于原文区域标注员的圆角框。
 const PALETTE = [
   { hex: '#2563eb', rgb: '37, 99, 235' },
   { hex: '#dc2626', rgb: '220, 38, 38' },
@@ -40,6 +45,8 @@ const normalizedSegments = computed(() => {
     .filter((item) => Number.isFinite(item.start) && Number.isFinite(item.end)
       && item.end > item.start && item.start < source.length)
 })
+
+const segmented = computed(() => normalizedSegments.value.length > 0)
 
 const annotatorOrder = computed(() => {
   const order = []
@@ -77,6 +84,16 @@ const legendItems = computed(() => {
     })
 })
 
+function normalizeConflictRanges() {
+  const source = String(props.text || '')
+  return (props.highlights || [])
+    .map((item) => ({
+      start: Math.max(0, Number(item?.start)),
+      end: Math.min(source.length, Number(item?.end))
+    }))
+    .filter((item) => Number.isFinite(item.start) && Number.isFinite(item.end) && item.end > item.start)
+}
+
 const activeRange = computed(() => {
   const list = props.highlights || []
   if (!props.activeId) return null
@@ -90,10 +107,7 @@ const activeRange = computed(() => {
 
 const parts = computed(() => {
   const source = String(props.text || '')
-  if (!source) return []
-  if (normalizedSegments.value.length) {
-    return segmentedParts(source)
-  }
+  if (!source || segmented.value) return []
   const ranges = (props.highlights || [])
     .map((item, index) => ({
       id: String(item?.id ?? index),
@@ -126,112 +140,128 @@ const parts = computed(() => {
   return result
 })
 
-function segmentedParts(source) {
-  const points = new Set([0, source.length])
-  for (const seg of normalizedSegments.value) {
-    const start = Math.max(0, Math.min(source.length, seg.start))
-    const end = Math.max(0, Math.min(source.length, seg.end))
-    if (end > start) {
-      points.add(start)
-      points.add(end)
-    }
+function locateOffset(root, offset) {
+  if (!root) return null
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+  let remaining = Math.max(0, offset)
+  let last = null
+  let node = walker.nextNode()
+  while (node) {
+    const length = (node.nodeValue || '').length
+    if (remaining <= length) return { node, offset: remaining }
+    remaining -= length
+    last = { node, offset: length }
+    node = walker.nextNode()
   }
-  for (const item of (props.highlights || [])) {
-    const start = Math.max(0, Number(item?.start))
-    const end = Math.min(source.length, Number(item?.end))
-    if (Number.isFinite(start) && Number.isFinite(end) && end > start) {
-      points.add(start)
-      points.add(end)
-    }
+  return last
+}
+
+function measureBoxes() {
+  const host = segHostRef.value
+  const textEl = textRef.value
+  if (!host || !textEl || !segmented.value) {
+    boxes.value = []
+    return
   }
-  const sorted = [...points].sort((a, b) => a - b)
+  const conflicts = normalizeConflictRanges()
+  const hasConflictRanges = conflicts.length > 0
   const orderIndex = new Map(annotatorOrder.value.map((item, index) => [item.id, index]))
-  const annotatorCount = new Set(normalizedSegments.value.map((seg) => seg.id)).size
-  const result = []
-  for (let i = 0; i < sorted.length - 1; i++) {
-    const start = sorted[i]
-    const end = sorted[i + 1]
-    if (end <= start) continue
-    const covering = []
-    const seen = new Set()
-    for (const seg of normalizedSegments.value) {
-      if (seg.start <= start && seg.end >= end && !seen.has(seg.id)) {
-        seen.add(seg.id)
-        covering.push(seg)
-      }
+  const hostRect = host.getBoundingClientRect()
+  const next = []
+  let seq = 0
+  for (const seg of normalizedSegments.value) {
+    // 只绘制差异区间涉及的标注段；共同一致的部分保持纯正文。
+    const involved = !hasConflictRanges
+      || conflicts.some((range) => seg.start < range.end && seg.end > range.start)
+    if (!involved) continue
+    const from = locateOffset(textEl, seg.start)
+    const to = locateOffset(textEl, seg.end)
+    if (!from || !to) continue
+    const range = document.createRange()
+    range.setStart(from.node, from.offset)
+    range.setEnd(to.node, to.offset)
+    const rects = Array.from(range.getClientRects())
+      .filter((rect) => rect.width > 0.5 && rect.height > 0.5)
+    const idx = orderIndex.get(seg.id) ?? 0
+    const color = colorById.value.get(seg.id) || PALETTE[0]
+    const extra = idx * 4
+    for (const rect of rects) {
+      seq += 1
+      next.push({
+        key: `${seg.id}-${seg.start}-${seg.end}-${seq}`,
+        annotatorId: seg.id,
+        rangeStart: seg.start,
+        rangeEnd: seg.end,
+        style: {
+          left: `${rect.left - hostRect.left - 2 - extra}px`,
+          top: `${rect.top - hostRect.top - 1 - extra}px`,
+          width: `${rect.width + 4 + extra * 2}px`,
+          height: `${rect.height + 2 + extra * 2}px`,
+          '--seg-rgb': color.rgb,
+          '--seg-hex': color.hex
+        }
+      })
     }
-    covering.sort((a, b) => (orderIndex.get(a.id) ?? 0) - (orderIndex.get(b.id) ?? 0))
-    const active = activeRange.value
-      ? start >= activeRange.value.start && end <= activeRange.value.end
-      : false
-    const text = source.slice(start, end)
-    if (!covering.length) {
-      if (active) {
-        result.push({
-          key: `seg-active-${start}`,
-          text,
-          style: '',
-          title: '',
-          classes: ['paper-seg', 'conflict-active'],
-          isSegment: true
-        })
-      } else {
-        result.push({ key: `plain-${start}`, text, highlight: null })
-      }
-      continue
-    }
-    // 所有标注员都覆盖且区间完全一致时属于“划分一致”，不着色；
-    // 只有边界/覆盖不一致的冲突区间才按标注员颜色标出。
-    const agreed = covering.length === annotatorCount
-      && covering.every((seg) => seg.start === covering[0].start && seg.end === covering[0].end)
-    if (agreed) {
-      if (active) {
-        result.push({
-          key: `seg-active-${start}`,
-          text,
-          style: '',
-          title: '',
-          classes: ['paper-seg', 'conflict-active'],
-          isSegment: true
-        })
-      } else {
-        result.push({ key: `plain-${start}`, text, highlight: null })
-      }
-      continue
-    }
-    const colors = covering.map((seg) => colorById.value.get(seg.id) || PALETTE[0])
-    // 冲突区间用纯色色条表示各标注员的划分，不铺底纹；多人覆盖时在文字下方叠放多条色条。
-    const shadows = colors
-      .map((color, index) => `inset 0 -${(index + 1) * 3}px 0 ${color.hex}`)
-      .join(', ')
-    const style = `box-shadow: ${shadows};`
-    result.push({
-      key: `seg-${start}-${covering.map((seg) => seg.id).join('-')}`,
-      text,
-      style,
-      title: `标注员：${covering.map((seg) => seg.name).join(' / ')}`,
-      classes: ['paper-seg', { 'seg-multi': covering.length > 1, 'conflict-active': active }],
-      isSegment: true
-    })
   }
-  return result
+  boxes.value = next
+}
+
+function isBoxActive(box) {
+  const range = activeRange.value
+  if (!range) return false
+  return box.rangeStart < range.end && box.rangeEnd > range.start
 }
 
 async function scrollToActive() {
   if (!props.activeId) return
   await nextTick()
+  if (segmented.value) measureBoxes()
+  await nextTick()
   const container = scrollRef.value
-  const target = container?.querySelector('.paper-hit.active, .paper-seg.conflict-active')
-  if (!container || !target) return
-  const cRect = container.getBoundingClientRect()
-  const tRect = target.getBoundingClientRect()
-  const top = container.scrollTop + (tRect.top - cRect.top) - container.clientHeight / 2 + tRect.height / 2
-  container.scrollTo({ top: Math.max(0, top), behavior: 'smooth' })
+  if (!container) return
+  const target = container.querySelector('.seg-rect.active, .paper-hit.active')
+  if (target) {
+    const cRect = container.getBoundingClientRect()
+    const tRect = target.getBoundingClientRect()
+    const top = container.scrollTop + (tRect.top - cRect.top) - container.clientHeight / 2 + tRect.height / 2
+    container.scrollTo({ top: Math.max(0, top), behavior: 'smooth' })
+    return
+  }
+  if (segmented.value && activeRange.value && textRef.value) {
+    const from = locateOffset(textRef.value, activeRange.value.start)
+    const to = locateOffset(textRef.value, activeRange.value.end)
+    if (!from || !to) return
+    const range = document.createRange()
+    range.setStart(from.node, from.offset)
+    range.setEnd(to.node, to.offset)
+    const rect = range.getClientRects()[0]
+    if (!rect) return
+    const cRect = container.getBoundingClientRect()
+    const top = container.scrollTop + (rect.top - cRect.top) - container.clientHeight / 2 + rect.height / 2
+    container.scrollTo({ top: Math.max(0, top), behavior: 'smooth' })
+  }
 }
 
 watch(() => props.activeId, () => { scrollToActive() })
 watch(() => props.text, () => { collapsed.value = false })
-onMounted(() => { scrollToActive() })
+watch(
+  () => [props.text, props.segments, props.highlights, props.annotators],
+  () => { nextTick(() => measureBoxes()) }
+)
+onMounted(() => {
+  nextTick(() => measureBoxes())
+  if (document.fonts && document.fonts.ready) {
+    document.fonts.ready.then(() => measureBoxes())
+  }
+  if (typeof ResizeObserver !== 'undefined' && sheetRef.value) {
+    resizeObserver = new ResizeObserver(() => measureBoxes())
+    resizeObserver.observe(sheetRef.value)
+  }
+  scrollToActive()
+})
+onBeforeUnmount(() => {
+  if (resizeObserver) resizeObserver.disconnect()
+})
 
 function expand() {
   if (props.collapsible) collapsed.value = false
@@ -251,13 +281,13 @@ function expand() {
               <i class="legend-swatch" :style="{ backgroundColor: item.hex }"></i>
               {{ item.name }}
             </span>
-            <span v-if="legendItems.length > 1" class="legend-note">（仅标出划分不一致的位置，多条色条表示多位标注员在该冲突区间重叠）</span>
+            <span v-if="legendItems.length > 1" class="legend-note">（仅标出划分不一致的位置，点击差异高亮相关标注框）</span>
           </div>
         </div>
         <button v-if="collapsible" type="button" class="collapse-btn" @click="collapsed = true">« 收起</button>
       </div>
       <div ref="scrollRef" class="pdf-scroll">
-        <article class="paper-sheet">
+        <article ref="sheetRef" class="paper-sheet">
           <header class="paper-head">
             <div v-if="caseNo" class="paper-case">{{ caseNo }}</div>
             <h1 class="paper-title">{{ title || '裁判文书' }}</h1>
@@ -265,23 +295,28 @@ function expand() {
           </header>
           <div class="paper-rule"></div>
           <div class="paper-body">
-            <template v-for="part in parts" :key="part.key">
-              <span
-                v-if="part.isSegment"
-                class="paper-seg"
-                :class="part.classes"
-                :style="part.style"
-                :title="part.title || ''"
-              >{{ part.text }}</span>
-              <span
-                v-else-if="part.highlight"
-                class="paper-hit"
-                :class="{ active: part.highlight.id === activeId }"
-                :title="part.highlight.label || ''"
-              >{{ part.text }}</span>
-              <template v-else>{{ part.text }}</template>
+            <div v-if="segmented" ref="segHostRef" class="seg-body">
+              <div
+                v-for="box in boxes"
+                :key="box.key"
+                class="seg-rect"
+                :class="{ active: isBoxActive(box) }"
+                :style="box.style"
+              ></div>
+              <span ref="textRef" class="paper-text">{{ text }}</span>
+            </div>
+            <template v-else>
+              <template v-for="part in parts" :key="part.key">
+                <span
+                  v-if="part.highlight"
+                  class="paper-hit"
+                  :class="{ active: part.highlight.id === activeId }"
+                  :title="part.highlight.label || ''"
+                >{{ part.text }}</span>
+                <template v-else>{{ part.text }}</template>
+              </template>
+              <span v-if="!parts.length" class="paper-empty">（原文为空）</span>
             </template>
-            <span v-if="!parts.length" class="paper-empty">（原文为空）</span>
           </div>
           <footer class="paper-foot">— 裁判理由原文 —</footer>
         </article>
@@ -403,6 +438,25 @@ function expand() {
   letter-spacing: .01em;
   text-align: justify;
 }
+.seg-body { position: relative; }
+.paper-text { position: relative; z-index: 5; display: inline; }
+.seg-rect {
+  position: absolute;
+  box-sizing: border-box;
+  z-index: 1;
+  border: 1.5px solid rgba(var(--seg-rgb), .48);
+  background-color: rgba(var(--seg-rgb), .06);
+  border-radius: 9px;
+  pointer-events: none;
+  transition: background-color .18s ease, border-color .18s ease, box-shadow .18s ease;
+}
+.seg-rect.active {
+  z-index: 2;
+  border-width: 2px;
+  border-color: rgb(var(--seg-rgb));
+  background-color: rgba(var(--seg-rgb), .15);
+  box-shadow: 0 0 0 1.5px rgba(var(--seg-rgb), .20);
+}
 .paper-hit {
   background: #f6e8d2;
   border-radius: 7px;
@@ -415,21 +469,6 @@ function expand() {
 .paper-hit.active {
   background: #e7c88e;
   box-shadow: 0 0 0 1px rgba(160, 110, 55, .45);
-}
-.paper-seg {
-  border-radius: 2px;
-  padding: 0 1px 2px;
-  box-decoration-break: clone;
-  -webkit-box-decoration-break: clone;
-  background-color: transparent;
-}
-.paper-seg.conflict-active {
-  background-color: #fde68a;
-  outline: 2px solid #b45309;
-  outline-offset: 1px;
-  border-radius: 3px;
-  position: relative;
-  z-index: 1;
 }
 .paper-empty { color: var(--faint); font-family: var(--font-sans); font-size: 13px; }
 .paper-foot { margin-top: auto; padding-top: 24px; text-align: center; font-size: 11.5px; color: #a29a8d; letter-spacing: .14em; }
