@@ -77,7 +77,8 @@ public class ExpertQuestionReadModel {
                 range == null ? null : range[1],
                 conflictText,
                 statusLabel(question.status()),
-                diagramJson(question));
+                diagramJson(question),
+                documentFullText(question));
     }
 
     /** 每个冲突只保留最新一条问题（按 askedAt，其次 questionId），用于冲突表与裁定弹窗。 */
@@ -176,12 +177,25 @@ public class ExpertQuestionReadModel {
                 .orElse(null);
     }
 
+    private String documentFullText(ExpertQuestion question) {
+        if (question == null || isBlank(question.documentId())) {
+            return null;
+        }
+        return documentRepository.findById(question.documentId())
+                .map(document -> !isBlank(document.reasonText()) ? document.reasonText() : document.content())
+                .orElse(null);
+    }
+
     private String documentText(ExpertQuestion question, int[] range) {
         if (range == null || isBlank(question.documentId())) {
             return null;
         }
         return documentRepository.findById(question.documentId())
-                .map(document -> substring(document.content(), range[0], range[1]))
+                .map(document -> {
+                    String source = !isBlank(document.reasonText())
+                            ? document.reasonText() : document.content();
+                    return substring(source, range[0], range[1]);
+                })
                 .orElse(null);
     }
 

@@ -5,6 +5,7 @@ import { annotationApi, adjudicationApi } from '@/api'
 import { normalizeGuideContent } from '@/utils/guide'
 import { fmtDateTime } from '@/utils/format'
 import ArgumentDiagram from '@/components/ArgumentDiagram.vue'
+import SourceDocumentPanel from '@/components/SourceDocumentPanel.vue'
 import GuideReferenceDialog from '@/components/GuideReferenceDialog.vue'
 
 const loading = ref(false)
@@ -97,6 +98,25 @@ function resultText(row) {
   return row?.annotatorResults || contentPart(row?.content, '标注结果') || '—'
 }
 const emptyText = computed(() => (status.value === 'PENDING' ? '暂无待回复问题' : '暂无符合条件的专家问题'))
+const currentFocusId = computed(() => {
+  const row = current.value
+  if (!row?.documentText || row.start == null || row.end == null) return ''
+  return `conflict-${row.questionId || row.id || row.conflictId || ''}`
+})
+const currentHighlights = computed(() => {
+  const row = current.value
+  if (!currentFocusId.value) return []
+  const start = Number(row.start)
+  const end = Number(row.end)
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return []
+  return [{
+    id: currentFocusId.value,
+    start,
+    end,
+    label: `${row.conflictLabel || '冲突区间'} [${start}, ${end})`
+  }]
+})
+const currentSourceText = computed(() => current.value?.documentText || current.value?.conflictText || '')
 
 function openDetail(row) {
   current.value = row
@@ -313,63 +333,111 @@ onMounted(load)
     </div>
   </el-card>
 
-  <el-dialog v-model="replyVisible" title="回复问题" width="min(640px, 94vw)">
-    <template v-if="current">
-      <p><b>任务：</b>{{ taskText(current) }}　<b>文书：</b>{{ documentText(current) }}</p>
-      <p><b>区间：</b>{{ rangeText(current) }}</p>
-      <p><b>原文：</b>{{ current.conflictText || '-' }}</p>
-      <p><b>仲裁员的问题说明：</b>{{ reasonText(current) }}</p>
-      <p><b>各标注员结果：</b>{{ resultText(current) }}</p>
-      <p><b>指南条款：</b>{{ guideText(current) }}</p>
-      <p v-if="guideInfo.version">
-        <b>本任务指南：</b>{{ guideInfo.version }}
-        <el-button link type="primary" size="small" @click="guideVisible = true">查看本任务指南</el-button>
-      </p>
-      <div v-if="replyDiagram.length" class="diagram-block">
-        <div class="diagram-title">仲裁员提交的裁定图示（可拖动节点微调，随回复保存）</div>
-        <ArgumentDiagram :diagrams="replyDiagram" :segments="replySegments" :rules="guideContent.diagramRules" @change="onReplyDiagramChange" />
+  <el-dialog v-model="replyVisible" title="回复问题" width="min(1120px, 96vw)" top="5vh" destroy-on-close>
+    <div v-if="current" class="question-layout">
+      <SourceDocumentPanel
+        :text="currentSourceText"
+        :title="current.documentTitle || '裁判文书'"
+        subtitle="裁判理由原文"
+        :highlights="currentHighlights"
+        :active-id="currentFocusId"
+      />
+      <div class="question-main">
+        <div class="meta-grid">
+          <div class="meta-item"><span>任务</span><b>{{ taskText(current) }}</b></div>
+          <div class="meta-item"><span>文书</span><b>{{ documentText(current) }}</b></div>
+          <div class="meta-item"><span>冲突区间</span><b class="mono">{{ rangeText(current) }}</b></div>
+          <div class="meta-item"><span>问题状态</span><el-tag :type="statusTag(current)" size="small">{{ statusText(current) }}</el-tag></div>
+        </div>
+        <div class="context-block">
+          <div class="context-label">仲裁员的问题说明</div>
+          <div class="context-text">{{ reasonText(current) }}</div>
+        </div>
+        <div class="context-block">
+          <div class="context-label">各标注员结果</div>
+          <div class="context-text">{{ resultText(current) }}</div>
+        </div>
+        <div class="context-block">
+          <div class="context-label">指南条款</div>
+          <div class="context-text">
+            {{ guideText(current) }}
+            <template v-if="guideInfo.version">
+              <span class="guide-version">（本任务指南：{{ guideInfo.version }}）</span>
+              <el-button link type="primary" size="small" @click="guideVisible = true">查看本任务指南</el-button>
+            </template>
+          </div>
+        </div>
+        <div v-if="replyDiagram.length" class="diagram-block">
+          <div class="diagram-title">仲裁员提交的裁定图示（可拖动节点微调，随回复保存）</div>
+          <ArgumentDiagram :diagrams="replyDiagram" :segments="replySegments" :rules="guideContent.diagramRules" @change="onReplyDiagramChange" />
+        </div>
+        <el-form label-width="88px" class="reply-form">
+          <el-form-item label="回复类型">
+            <el-radio-group v-model="replyForm.kind">
+              <el-radio value="结论">结论</el-radio>
+              <el-radio value="补充">需要补充信息</el-radio>
+              <el-radio value="无法判断">无法判断</el-radio>
+            </el-radio-group>
+          </el-form-item>
+          <el-form-item v-if="replyForm.kind === '结论'" label="结论" required>
+            <el-input v-model="replyForm.conclusion" placeholder="请填写明确结论" />
+          </el-form-item>
+          <el-form-item label="理由" :required="replyForm.kind !== '结论'">
+            <el-input v-model="replyForm.reason" type="textarea" :rows="3" placeholder="请说明依据或需要补充的信息" />
+          </el-form-item>
+        </el-form>
       </div>
-      <el-empty v-else description="该问题没有附图" :image-size="50" />
-      <el-form label-width="90px">
-        <el-form-item label="回复类型">
-          <el-radio-group v-model="replyForm.kind">
-            <el-radio value="结论">结论</el-radio>
-            <el-radio value="补充">需要补充信息</el-radio>
-            <el-radio value="无法判断">无法判断</el-radio>
-          </el-radio-group>
-        </el-form-item>
-        <el-form-item v-if="replyForm.kind === '结论'" label="结论" required>
-          <el-input v-model="replyForm.conclusion" placeholder="请填写明确结论" />
-        </el-form-item>
-        <el-form-item label="理由" :required="replyForm.kind !== '结论'">
-          <el-input v-model="replyForm.reason" type="textarea" :rows="3" placeholder="请说明依据或需要补充的信息" />
-        </el-form-item>
-      </el-form>
-    </template>
+    </div>
     <template #footer>
       <el-button :disabled="replying" @click="replyVisible = false">取消</el-button>
       <el-button type="primary" :loading="replying" @click="onReply">回复</el-button>
     </template>
   </el-dialog>
 
-  <el-dialog v-model="detailVisible" title="问题与回复" width="min(640px, 94vw)">
-    <template v-if="current">
-      <p><b>任务：</b>{{ taskText(current) }}　<b>文书：</b>{{ documentText(current) }}</p>
-      <p><b>区间：</b>{{ rangeText(current) }}　<b>状态：</b>{{ statusText(current) }}</p>
-      <p><b>原文：</b>{{ current.conflictText || '-' }}</p>
-      <p><b>仲裁员的问题说明：</b>{{ reasonText(current) }}</p>
-      <p><b>各标注员结果：</b>{{ resultText(current) }}</p>
-      <p><b>指南条款：</b>{{ guideText(current) }}</p>
-      <p v-if="guideInfo.version">
-        <b>本任务指南：</b>{{ guideInfo.version }}
-        <el-button link type="primary" size="small" @click="guideVisible = true">查看本任务指南</el-button>
-      </p>
-      <p><b>专家回复：</b>{{ replyText(current) }}</p>
-      <div v-if="replyDiagram.length" class="diagram-block">
-        <div class="diagram-title">裁定图示</div>
-        <ArgumentDiagram :diagrams="replyDiagram" :segments="replySegments" :rules="guideContent.diagramRules" readonly />
+  <el-dialog v-model="detailVisible" title="问题与回复" width="min(1120px, 96vw)" top="5vh" destroy-on-close>
+    <div v-if="current" class="question-layout">
+      <SourceDocumentPanel
+        :text="currentSourceText"
+        :title="current.documentTitle || '裁判文书'"
+        subtitle="裁判理由原文"
+        :highlights="currentHighlights"
+        :active-id="currentFocusId"
+      />
+      <div class="question-main">
+        <div class="meta-grid">
+          <div class="meta-item"><span>任务</span><b>{{ taskText(current) }}</b></div>
+          <div class="meta-item"><span>文书</span><b>{{ documentText(current) }}</b></div>
+          <div class="meta-item"><span>冲突区间</span><b class="mono">{{ rangeText(current) }}</b></div>
+          <div class="meta-item"><span>问题状态</span><el-tag :type="statusTag(current)" size="small">{{ statusText(current) }}</el-tag></div>
+        </div>
+        <div class="context-block">
+          <div class="context-label">仲裁员的问题说明</div>
+          <div class="context-text">{{ reasonText(current) }}</div>
+        </div>
+        <div class="context-block">
+          <div class="context-label">各标注员结果</div>
+          <div class="context-text">{{ resultText(current) }}</div>
+        </div>
+        <div class="context-block">
+          <div class="context-label">指南条款</div>
+          <div class="context-text">
+            {{ guideText(current) }}
+            <template v-if="guideInfo.version">
+              <span class="guide-version">（本任务指南：{{ guideInfo.version }}）</span>
+              <el-button link type="primary" size="small" @click="guideVisible = true">查看本任务指南</el-button>
+            </template>
+          </div>
+        </div>
+        <div class="context-block answer-block">
+          <div class="context-label">专家回复</div>
+          <div class="context-text">{{ replyText(current) }}</div>
+        </div>
+        <div v-if="replyDiagram.length" class="diagram-block">
+          <div class="diagram-title">裁定图示</div>
+          <ArgumentDiagram :diagrams="replyDiagram" :segments="replySegments" :rules="guideContent.diagramRules" readonly />
+        </div>
       </div>
-    </template>
+    </div>
     <template #footer>
       <el-button type="primary" @click="detailVisible = false">关闭</el-button>
     </template>
@@ -378,8 +446,27 @@ onMounted(load)
 </template>
 
 <style scoped>
+.question-layout { display: flex; gap: 14px; align-items: stretch; min-height: 460px; }
+.question-layout :deep(.source-shell) { --source-expanded: clamp(300px, 34vw, 430px); height: min(66vh, 640px); min-height: 420px; }
+.question-main { flex: 1; min-width: 0; max-height: min(66vh, 640px); overflow: auto; overscroll-behavior: contain; padding-right: 4px; }
+.meta-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 14px; margin-bottom: 12px; }
+.meta-item { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 13px; }
+.meta-item > span { flex: none; color: var(--faint); }
+.meta-item > b { font-weight: 500; color: var(--ink); word-break: break-word; }
+.context-block { margin-bottom: 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: #fdfbf7; }
+.context-label { font-size: 12px; color: var(--faint); margin-bottom: 5px; }
+.context-text { font-size: 13.5px; line-height: 1.75; color: var(--ink); white-space: pre-wrap; word-break: break-word; }
+.answer-block { background: #f4f9f1; border-color: #d5e7cc; }
+.guide-version { color: var(--muted); font-size: 12px; }
+.reply-form { margin-top: 6px; }
 .diagram-block { margin: 10px 0 14px; padding: 10px; background: #faf8f3; border: 1px solid var(--line); border-radius: 8px; }
 .diagram-title { font-weight: 600; margin-bottom: 8px; color: var(--ink-2); }
+@media (max-width: 900px) {
+  .question-layout { flex-direction: column; }
+  .question-layout :deep(.source-shell) { width: 100%; height: 320px; min-height: 260px; }
+  .question-main { max-height: none; overflow: visible; }
+  .meta-grid { grid-template-columns: 1fr; }
+}
 .title { font-weight: 600; }
 .head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
 .head-actions { display: flex; align-items: center; gap: 8px; }

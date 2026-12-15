@@ -10,10 +10,11 @@ const props = defineProps({
   documentText: { type: String, default: '' },
   readonly: { type: Boolean, default: false },
   showAction: { type: Boolean, default: true },
-  showExpert: { type: Boolean, default: false }
+  showExpert: { type: Boolean, default: false },
+  activeId: { type: String, default: '' }
 })
 
-const emit = defineEmits(['decide', 'expert'])
+const emit = defineEmits(['decide', 'expert', 'focus'])
 
 const contextVisible = ref(false)
 const contextRow = ref(null)
@@ -68,6 +69,30 @@ function valueLabel(value) {
 
 function isCovered(value) {
   return !!value && value.covered !== false
+}
+
+// 仅在信息不重复时展示补充说明，避免与主标签/原文列重复。
+function extraElementHint(value, row) {
+  if (!isCovered(value) || isCuttingValue(value)) return ''
+  return elementHint(value, row)
+}
+
+function cellDetail(value, row) {
+  if (!isCovered(value)) return ''
+  const detail = String(value?.detail || '').trim()
+  if (!detail) return ''
+  const rowText = String(row?.text || '').trim()
+  if (detail === rowText || detail === valueLabel(value)) return ''
+  if (isCuttingValue(value) && detail === String(value?.value || '').trim()) return ''
+  return detail
+}
+
+function rowClassName({ row }) {
+  return row?.conflictId && row.conflictId === props.activeId ? 'active-row' : ''
+}
+
+function onRowClick(row) {
+  if (row?.conflictId) emit('focus', row)
 }
 
 // 兼容旧数据：没有 elementStart/elementEnd 时返回 null，不展示边界。
@@ -230,6 +255,8 @@ function expertReplied(row) {
     size="small"
     empty-text="暂无可对照的区间"
     class="interval-table"
+    :row-class-name="rowClassName"
+    @row-click="onRowClick"
   >
     <el-table-column label="区间" width="96">
       <template #default="{ row }">
@@ -264,10 +291,11 @@ function expertReplied(row) {
             </template>
             <el-tag v-else size="small" type="warning" effect="plain">不同切分/未覆盖</el-tag>
           </div>
-          <div v-if="elementHint(valueOf(row, annotator.id), row)" class="value-element">
-            {{ elementHint(valueOf(row, annotator.id), row) }}
-          </div>          <div v-if="isCovered(valueOf(row, annotator.id)) && valueOf(row, annotator.id).detail" class="value-detail">
-            {{ valueOf(row, annotator.id).detail }}
+          <div v-if="extraElementHint(valueOf(row, annotator.id), row)" class="value-element">
+            {{ extraElementHint(valueOf(row, annotator.id), row) }}
+          </div>
+          <div v-if="cellDetail(valueOf(row, annotator.id), row)" class="value-detail">
+            {{ cellDetail(valueOf(row, annotator.id), row) }}
           </div>
         </template>
         <span v-else class="muted">未提交</span>
@@ -343,6 +371,8 @@ function expertReplied(row) {
 <style scoped>
 .interval-table { width: 100%; }
 .interval-table :deep(.el-table__cell) { vertical-align: top; }
+.interval-table :deep(.el-table__row) { cursor: pointer; }
+.interval-table :deep(.el-table__row.active-row td.el-table__cell) { background: #fdf7ec; }
 .interval-table :deep(.cell) { white-space: normal; overflow-wrap: anywhere; line-height: 1.6; }
 .range { font-family: Consolas, Monaco, monospace; color: var(--ink-2); }
 .range-length { color: var(--faint); font-size: 12px; margin-top: 2px; }

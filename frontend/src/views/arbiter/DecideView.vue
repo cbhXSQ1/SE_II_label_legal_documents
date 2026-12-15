@@ -2,7 +2,7 @@
 import { ref, reactive, computed, onMounted, onBeforeUnmount, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { annotationApi, taskApi, adjudicationApi, userApi } from '@/api'
+import { annotationApi, taskApi, adjudicationApi, userApi, documentApi } from '@/api'
 import { normalizeGuideContent } from '@/utils/guide'
 import {
   CONFLICT_STAGE_STATUSES,
@@ -14,6 +14,7 @@ import { presentTasks } from '@/utils/taskPresentation'
 import { percent, fmtDateTime } from '@/utils/format'
 import IntervalDiffTable from '@/components/IntervalDiffTable.vue'
 import ArgumentDiagram from '@/components/ArgumentDiagram.vue'
+import SourceDocumentPanel from '@/components/SourceDocumentPanel.vue'
 import GuideReferenceDialog from '@/components/GuideReferenceDialog.vue'
 import { useAiStore } from '@/store/ai'
 
@@ -86,7 +87,12 @@ const activeSubmissionDiagram = ref('')
 const savingResolvedDiagram = ref(false)
 const resolvedLoading = ref(false)
 const resolvedError = ref('')
-const resolvedMeta = ref({ elementCount: 0, relationCount: 0, decidedConflicts: 0, pendingConflicts: 0 })
+const resolvedMeta = ref({
+  elementCount: 0, relationCount: 0, decidedConflicts: 0, pendingConflicts: 0,
+  baseAnnotatorId: '', relationAnnotatorId: ''
+})
+const documentMeta = ref(null)
+const activeConflictId = ref('')
 const activeSubmissionDiagramData = computed(() =>
   submissionDiagrams.value.find((item) => item.annotatorId === activeSubmissionDiagram.value) || null)
 
@@ -194,6 +200,39 @@ const tableAnnotators = computed(() => {
 const decidedCount = computed(() => (data.value.conflicts || []).filter((item) => item.decided).length)
 const undecidedCount = computed(() => (data.value.conflicts || []).filter((item) => !item.decided).length)
 
+const documentFullText = computed(() => data.value.documentText
+  || documentMeta.value?.reasonText || '')
+const documentTitle = computed(() => documentMeta.value?.title
+  || documentOptions.value.find((doc) => doc.id === documentId.value)?.title || '裁判文书')
+const conflictHighlights = computed(() => (data.value.conflicts || [])
+  .filter((row) => Number.isFinite(Number(row.start)) && Number.isFinite(Number(row.end))
+    && Number(row.end) > Number(row.start))
+  .map((row) => ({
+    id: String(row.conflictId),
+    start: Number(row.start),
+    end: Number(row.end),
+    label: `${row.differenceType || '冲突'} [${row.start}, ${row.end})`
+  })))
+
+const resolvedBaseText = computed(() => {
+  const baseId = resolvedMeta.value.baseAnnotatorId
+  if (!baseId) return ''
+  const base = annotatorName(baseId)
+  const relationId = resolvedMeta.value.relationAnnotatorId
+  const relationNameText = relationId && relationId !== baseId ? annotatorName(relationId) : ''
+  const pending = Number(resolvedMeta.value.pendingConflicts || 0)
+  const suffix = pending > 0
+    ? `（当前仍有 ${pending} 项冲突未裁定，未裁定部分暂沿用该基准作为预览，最终以逐项裁定为准）`
+    : '（所有冲突均已裁定，图示按裁定结果合成）'
+  return relationNameText
+    ? `要素/结构基准：${base}；关系基准：${relationNameText}。${suffix}`
+    : `基准标注员：${base}。${suffix}`
+})
+
+function focusConflict(row) {
+  if (row?.conflictId) activeConflictId.value = row.conflictId
+}
+
 const selectedValue = computed(() => {
   if (!current.value) return null
   return (current.value.values || []).find((item) => item.annotatorId === selectedAnnotatorId.value) || null
@@ -223,6 +262,16 @@ function annotatorName(id) {
   if (byTask) return byTask
   const hit = (current.value?.values || []).find((item) => item.annotatorId === id)
   return hit?.annotatorName || id || '—'
+}
+
+// 裁定弹窗中避免重复展示区块原文或值标签本身已包含的内容。
+function detailForDecide(item) {
+  if (!item || item.covered === false) return ''
+  const detail = String(item.detail || '').trim()
+  if (!detail) return ''
+  if (detail === String(current.value?.text || '').trim()) return ''
+  if (detail === adoptValue(item)) return ''
+  return detail
 }
 
 // 深链校验：参数缺失/任务不存在/文书不匹配时给出明确提示，而不是空白页。
@@ -279,7 +328,10 @@ function annotatorResultsText(row) {
   return (row?.values || []).map((item) => {
     const name = item.annotatorName || annotatorName(item.annotatorId)
     const text = item.covered === false ? '不同切分/未覆盖' : valueText(item)
-    return `${name}：${text}${item.detail ? `（${item.detail}）` : ''}`
+    const detail = String(item.detail || '').trim()
+    const detailText = detail && detail !== text && detail !== String(row?.text || '').trim()
+      ? `（${detail}）` : ''
+    return `${name}：${text}${detailText}`
   }).join('；')
 }
 
@@ -375,14 +427,28 @@ async function load() {
       round.value = availableRounds.value[0] || 'CUTTING'
     }
     data.value = emptyData()
+    activeConflictId.value = ''
     loading.value = false
-    await Promise.all([loadConflicts(epoch), loadExpertQuestions(), loadResolvedDiagram(epoch),
-      loadSubmissionDiagrams(epoch)])
+    await Promise.all([loadDocumentMeta(epoch), loadConflicts(epoch), loadExpertQuestions(),
+      loadResolvedDiagram(epoch), loadSubmissionDiagrams(epoch)])
   } catch (e) {
     if (epoch !== taskEpoch) return
     invalid('任务或文书不存在，请重新选择')
   } finally {
     if (epoch === taskEpoch) loading.value = false
+  }
+}
+
+async function loadDocumentMeta(epoch = taskEpoch) {
+  if (!hasParams.value || !documentId.value) {
+    documentMeta.value = null
+    return
+  }
+  try {
+    const res = await documentApi.detail(documentId.value, { silent: true })
+    if (epoch === taskEpoch) documentMeta.value = res || null
+  } catch (e) {
+    if (epoch === taskEpoch) documentMeta.value = null
   }
 }
 
@@ -435,7 +501,9 @@ async function loadResolvedDiagram(epoch = taskEpoch) {
       elementCount: res?.elementCount ?? 0,
       relationCount: res?.relationCount ?? 0,
       decidedConflicts: res?.decidedConflicts ?? 0,
-      pendingConflicts: res?.pendingConflicts ?? 0
+      pendingConflicts: res?.pendingConflicts ?? 0,
+      baseAnnotatorId: res?.baseAnnotatorId || '',
+      relationAnnotatorId: res?.relationAnnotatorId || ''
     }
     if (!resolvedDiagram.value.length) {
       resolvedError.value = '当前轮次暂无标注员提交的图示数据'
@@ -520,6 +588,7 @@ function openRow(row, nextMode, options = {}) {
     ElMessage.warning(readOnly.value ? '任务已确认，当前为只读状态，不能继续裁定冲突' : '任务尚未进入裁定阶段')
     return
   }
+  focusConflict(row)
   current.value = row
   mode.value = nextMode
   reason.value = ''
@@ -812,7 +881,16 @@ watch([taskId, documentId], load)
     </el-result>
   </el-card>
 
-  <div v-else v-loading="loading">
+  <div v-else v-loading="loading" class="decide-layout">
+    <SourceDocumentPanel
+      :text="documentFullText"
+      :title="documentTitle"
+      :case-no="documentMeta?.caseNo || ''"
+      subtitle="裁判理由原文"
+      :highlights="conflictHighlights"
+      :active-id="activeConflictId"
+    />
+    <div class="decide-main">
     <div v-if="taskInfo" class="task-banner">
       <div class="task-banner-main">
         <span class="task-name">{{ taskInfo.name }}</span>
@@ -918,7 +996,7 @@ watch([taskId, documentId], load)
       </div>
     </el-card>
 
-    <el-card v-if="submissionDiagrams.length" shadow="never" class="mb">
+    <el-card v-if="round === 'STRUCTURED' && submissionDiagrams.length" shadow="never" class="mb">
       <template #header>
         <div class="head">
           <span class="title">标注员提交的图示</span>
@@ -954,8 +1032,9 @@ watch([taskId, documentId], load)
         </div>
       </template>
       <div class="table-hint diagram-explain">
-        根据本任务标注员提交的要素、关系和你的裁定结果实时合成；保存后最终确认将采用该图示。切分轮只裁定切分边界，不生成图示。
+        根据本任务全部标注员提交的要素、关系，按你的逐项裁定结果实时合成；保存后最终确认将采用该图示。
       </div>
+      <div v-if="resolvedBaseText" class="base-note">{{ resolvedBaseText }}</div>
       <ArgumentDiagram
         v-if="resolvedDiagram.length"
         :diagrams="resolvedDiagram"
@@ -971,7 +1050,7 @@ watch([taskId, documentId], load)
       <template #header>
         <div class="head">
           <span class="title">区间对照（按原文位置对齐）</span>
-          <span class="table-hint">表格较宽，可左右滑动查看完整裁定项</span>
+          <span class="table-hint">点击任意行可在左侧原文高亮定位；表格较宽时可左右滑动查看</span>
         </div>
       </template>
       <IntervalDiffTable
@@ -981,8 +1060,10 @@ watch([taskId, documentId], load)
         :readonly="readOnly || !stageReady"
         :show-action="true"
         :show-expert="true"
+        :active-id="activeConflictId"
         @decide="openDecide"
         @expert="openExpert"
+        @focus="focusConflict"
       />
     </el-card>
 
@@ -1041,9 +1122,10 @@ watch([taskId, documentId], load)
         </el-table-column>
       </el-table>
     </el-card>
+    </div>
   </div>
 
-  <el-dialog v-model="decideVisible" title="裁定区间差异" width="620px" top="6vh">
+  <el-dialog v-model="decideVisible" title="裁定区间差异" width="min(660px, 94vw)" top="6vh">
     <template v-if="current">
       <div class="dialog-block">
         <div class="dialog-label">区间</div>
@@ -1087,7 +1169,7 @@ watch([taskId, documentId], load)
                 <template v-if="item.covered !== false">
                   <el-tag size="small" effect="plain">{{ valueText(item) }}</el-tag>
                   <el-tag v-if="item.crossRow" size="small" type="warning" effect="plain">覆盖更大区间，不建议直接采用</el-tag>
-                  <span v-if="item.detail" class="radio-detail">{{ item.detail }}</span>
+                  <span v-if="detailForDecide(item)" class="radio-detail">{{ detailForDecide(item) }}</span>
                 </template>
                 <el-tag v-else size="small" type="warning" effect="plain">不同切分/未覆盖</el-tag>
               </el-radio>
@@ -1196,5 +1278,13 @@ watch([taskId, documentId], load)
 .muted-text { color: var(--muted); }
 .expert-answer { margin-top: 6px; color: var(--ink-2); font-size: 13px; line-height: 1.7; word-break: break-all; }
 .mb { margin-bottom: 12px; }
-.diagram-explain { line-height: 1.6; margin-bottom: 10px; }
+.diagram-explain { line-height: 1.6; margin-bottom: 6px; }
+.base-note { margin-bottom: 10px; padding: 7px 10px; border-radius: 7px; background: #faf5ea; color: #8a6a3d; font-size: 12px; line-height: 1.6; }
+.decide-layout { display: flex; gap: 12px; align-items: flex-start; min-width: 0; }
+.decide-main { flex: 1; min-width: 0; }
+.decide-layout :deep(.source-shell) { position: sticky; top: 0; height: calc(100vh - 168px); min-height: 460px; }
+@media (max-width: 1150px) {
+  .decide-layout { flex-direction: column; }
+  .decide-layout :deep(.source-shell) { position: relative; height: auto; width: 100%; }
+}
 </style>

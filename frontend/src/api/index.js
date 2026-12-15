@@ -49,7 +49,7 @@ export const governanceApi = {
 export const documentApi = {
   list: (params, config) => request.get('/document/list', { params, ...(config || {}) }),
   upload: (payload) => request.post('/document/upload', payload),
-  detail: (documentId) => request.get(`/document/${documentId}`),
+  detail: (documentId, config) => request.get(`/document/${documentId}`, config || {}),
   saveCaseInfo: (documentId, payload) => request.post(`/document/${documentId}/case-info`, payload),
   updateReasonText: (documentId, payload) => request.post(`/document/${documentId}/reason-text`, payload),
   // 统一删除：未引用文书物理删除，已引用文书由后端归档并保留历史

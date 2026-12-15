@@ -6,6 +6,7 @@ import { taskApi, adjudicationApi } from '@/api'
 import { percent } from '@/utils/format'
 import { TASK_STATUS } from '@/utils/dict'
 import IntervalDiffTable from '@/components/IntervalDiffTable.vue'
+import SourceDocumentPanel from '@/components/SourceDocumentPanel.vue'
 import { actionableTasks, defaultRound, fetchAllMyTasks, isActionableTask, matchesDocument, STRUCTURED_STATUSES } from '@/utils/tasks'
 
 const route = useRoute()
@@ -26,6 +27,7 @@ const invalidMessage = ref('')
 const compareError = ref('')
 const hasResult = ref(false)
 const result = ref(emptyResult())
+const activeConflictId = ref('')
 
 function emptyResult() {
   return { annotators: [], agreement: null, difference: null, documentText: '', conflicts: [], warnings: [] }
@@ -45,6 +47,26 @@ const tableAnnotators = computed(() => {
 
 const decidedCount = computed(() => (result.value.conflicts || []).filter((item) => item.decided).length)
 
+const conflictHighlights = computed(() => (result.value.conflicts || [])
+  .filter((row) => Number.isFinite(Number(row.start)) && Number.isFinite(Number(row.end))
+    && Number(row.end) > Number(row.start))
+  .map((row) => ({
+    id: String(row.conflictId),
+    start: Number(row.start),
+    end: Number(row.end),
+    label: `${row.differenceType || '冲突'} [${row.start}, ${row.end})`
+  })))
+
+const documentTitle = computed(() => {
+  const docs = Array.isArray(taskInfo.value?.documents) ? taskInfo.value.documents : []
+  const hit = docs.find((doc) => (doc?.id || doc?.documentId) === documentId.value)
+  return hit?.title || hit?.name || taskInfo.value?.documentName || '裁判文书'
+})
+
+function focusConflict(row) {
+  if (row?.conflictId) activeConflictId.value = row.conflictId
+}
+
 let taskEpoch = 0
 let compareSeq = 0
 
@@ -54,6 +76,7 @@ function invalidateResult() {
   comparing.value = false
   result.value = emptyResult()
   hasResult.value = false
+  activeConflictId.value = ''
 }
 
 function invalid(message) {
@@ -214,7 +237,15 @@ watch([taskId, documentId], load)
     </el-result>
   </el-card>
 
-  <div v-else v-loading="loading">
+  <div v-else v-loading="loading" class="compare-layout">
+    <SourceDocumentPanel
+      :text="result.documentText"
+      :title="documentTitle"
+      subtitle="裁判理由原文"
+      :highlights="conflictHighlights"
+      :active-id="activeConflictId"
+    />
+    <div class="compare-main">
     <div v-if="result.warnings.length" class="warnings">
       <el-alert
         v-for="(warning, index) in result.warnings"
@@ -278,20 +309,36 @@ watch([taskId, documentId], load)
     </el-card>
 
     <el-card v-if="hasResult" shadow="never">
-      <template #header><span class="title">区间对照（按原文位置对齐）</span></template>
+      <template #header>
+        <div class="head">
+          <span class="title">区间对照（按原文位置对齐）</span>
+          <span class="table-hint">点击任意行可在左侧原文高亮定位</span>
+        </div>
+      </template>
       <IntervalDiffTable
         :annotators="tableAnnotators"
         :conflicts="result.conflicts"
         :document-text="result.documentText"
         :readonly="true"
         :show-action="false"
+        :active-id="activeConflictId"
+        @focus="focusConflict"
       />
     </el-card>
+    </div>
   </div>
 </template>
 
 <style scoped>
 .title { font-weight: 600; }
+.table-hint { color: var(--faint); font-size: 12px; }
+.compare-layout { display: flex; gap: 12px; align-items: flex-start; min-width: 0; }
+.compare-main { flex: 1; min-width: 0; }
+.compare-layout :deep(.source-shell) { position: sticky; top: 0; height: calc(100vh - 168px); min-height: 460px; }
+@media (max-width: 1150px) {
+  .compare-layout { flex-direction: column; }
+  .compare-layout :deep(.source-shell) { position: relative; height: auto; width: 100%; }
+}
 .mb { margin-bottom: 14px; }
 .controls { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .compare-error { margin-top: 12px; }
