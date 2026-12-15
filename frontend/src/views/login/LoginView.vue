@@ -109,6 +109,9 @@ async function onQueryApplication() {
 onMounted(() => {
   if (route.query.expired) {
     ElMessage.error('登录已失效，请重新登录')
+    // 提示一次后清掉 expired 参数，避免刷新页面时重复弹出
+    const { expired, ...rest } = route.query
+    router.replace({ path: route.path, query: rest })
   }
 })
 
