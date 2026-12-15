@@ -17,13 +17,14 @@ const props = defineProps({
 const collapsed = ref(false)
 const scrollRef = ref(null)
 
+// 高对比度、彼此区分明显的纯色，用于原文下方的标注员色条。
 const PALETTE = [
-  { hex: '#2f7f7a', rgb: '47, 127, 122' },
-  { hex: '#c26a2b', rgb: '194, 106, 43' },
-  { hex: '#6b5bb0', rgb: '107, 91, 176' },
-  { hex: '#4f7d3f', rgb: '79, 125, 63' },
-  { hex: '#b04f6b', rgb: '176, 79, 107' },
-  { hex: '#3c6fa8', rgb: '60, 111, 168' }
+  { hex: '#2563eb', rgb: '37, 99, 235' },
+  { hex: '#dc2626', rgb: '220, 38, 38' },
+  { hex: '#7c3aed', rgb: '124, 58, 237' },
+  { hex: '#15803d', rgb: '21, 128, 61' },
+  { hex: '#c2410c', rgb: '194, 65, 12' },
+  { hex: '#0f766e', rgb: '15, 118, 110' }
 ]
 
 const normalizedSegments = computed(() => {
@@ -179,13 +180,11 @@ function segmentedParts(source) {
       continue
     }
     const colors = covering.map((seg) => colorById.value.get(seg.id) || PALETTE[0])
-    const bandStops = colors
-      .map((color, index) => `rgba(${color.rgb}, .30) ${index * 8}px ${(index + 1) * 8}px`)
+    // 用纯色色条表示划分，不给正文铺底纹；多人共同覆盖时在文字下方叠放多条色条。
+    const shadows = colors
+      .map((color, index) => `inset 0 -${(index + 1) * 3}px 0 ${color.hex}`)
       .join(', ')
-    const style = colors.length === 1
-      ? `background-color: rgba(${colors[0].rgb}, .22); border-bottom: 2px solid rgba(${colors[0].rgb}, .72);`
-      : `background-image: repeating-linear-gradient(135deg, ${bandStops});`
-        + ` border-bottom: 2px solid rgba(${colors[0].rgb}, .72);`
+    const style = `box-shadow: ${shadows};`
     result.push({
       key: `seg-${start}-${covering.map((seg) => seg.id).join('-')}`,
       text,
@@ -229,12 +228,10 @@ function expand() {
           <div v-if="legendItems.length" class="seg-legend">
             <span class="legend-title">标注员划分</span>
             <span v-for="item in legendItems" :key="item.id" class="legend-item">
-              <i
-                class="legend-swatch"
-                :style="{ backgroundColor: `rgba(${item.rgb}, .26)`, borderColor: item.hex }"
-              ></i>
+              <i class="legend-swatch" :style="{ backgroundColor: item.hex }"></i>
               {{ item.name }}
             </span>
+            <span v-if="legendItems.length > 1" class="legend-note">（文字下方色条为划分，多条叠加表示共同覆盖）</span>
           </div>
         </div>
         <button v-if="collapsible" type="button" class="collapse-btn" @click="collapsed = true">« 收起</button>
@@ -337,8 +334,9 @@ function expand() {
 .source-sub { font-size: 12px; color: var(--faint); margin-top: 2px; line-height: 1.5; }
 .seg-legend { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; margin-top: 7px; }
 .legend-title { font-size: 11px; color: var(--faint); }
-.legend-item { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--ink-2); }
-.legend-swatch { display: inline-block; width: 14px; height: 10px; border-radius: 3px; border: 1.5px solid; box-sizing: border-box; }
+.legend-item { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 600; color: var(--ink); }
+.legend-swatch { display: inline-block; width: 16px; height: 4px; border-radius: 2px; }
+.legend-note { font-size: 11px; color: var(--faint); }
 .collapse-btn {
   flex: none;
   border: none;
@@ -399,15 +397,17 @@ function expand() {
   box-shadow: 0 0 0 1px rgba(160, 110, 55, .45);
 }
 .paper-seg {
-  border-radius: 3px;
-  padding: 1px 0;
+  border-radius: 2px;
+  padding: 0 1px 2px;
   box-decoration-break: clone;
   -webkit-box-decoration-break: clone;
-  transition: box-shadow .2s ease;
+  background-color: transparent;
 }
 .paper-seg.conflict-active {
-  border-radius: 4px;
-  box-shadow: 0 0 0 2px rgba(190, 120, 20, .6);
+  background-color: #fde68a;
+  outline: 2px solid #b45309;
+  outline-offset: 1px;
+  border-radius: 3px;
   position: relative;
   z-index: 1;
 }
