@@ -33,10 +33,6 @@ import com.seii.legal.data.repository.DataConflictException;
 import com.seii.legal.data.repository.DocumentRepository;
 import com.seii.legal.data.repository.SessionRepository;
 import com.seii.legal.data.repository.TaskRepository;
-import com.seii.legal.function.dto.adjudication.CompareCommand;
-import com.seii.legal.function.dto.adjudication.CompareResult;
-import com.seii.legal.function.dto.adjudication.ConflictListView;
-import com.seii.legal.function.dto.adjudication.ConflictQuery;
 import com.seii.legal.function.dto.adjudication.ConflictView;
 import com.seii.legal.function.dto.adjudication.DecideCommand;
 import com.seii.legal.function.dto.adjudication.DiagramError;
@@ -181,134 +177,6 @@ public class AdjudicationAppService implements ConflictStatsProvider {
         this.expertQuestionReadModel = expertQuestionReadModel;
         this.expertQuestionDraftFactory = expertQuestionDraftFactory;
         this.eventPublisher = eventPublisher;
-    }
-
-    @Transactional(readOnly = true)
-    public AppResult<CompareResult> compare(String credential, CompareCommand command) {
-        AuthAttempt auth = authenticate(credential, IdentityType.ARBITER, ARBITER_FORBIDDEN);
-        if (auth.error() != null) {
-            return AppResult.fail(auth.error());
-        }
-        TaskAccess access = arbiterTask(command.taskId(), auth.actor().user().accountId());
-        if (access.error() != null) {
-            return AppResult.fail(access.error());
-        }
-        if (!inArbitrationStage(access.task().status())) {
-            return AppResult.fail("任务尚未进入裁定阶段");
-        }
-        if (isBlank(command.annotatorA()) || isBlank(command.annotatorB())) {
-            return AppResult.fail("请选择两个标注员");
-        }
-        if (command.annotatorA().equals(command.annotatorB())) {
-            return AppResult.fail("请选择两个不同的标注员");
-        }
-        TaskRound round = currentRound(access.task(), command.documentId(), command.round());
-        if (round == null) {
-            return AppResult.fail("当前轮次不存在");
-        }
-        List<Submission> submissions = annotationRepository.findSubmissionsByRound(round.roundId(), null);
-        Submission a = findByAnnotator(submissions, command.annotatorA());
-        if (a == null) {
-            return AppResult.fail("甲的提交不存在");
-        }
-        Submission b = findByAnnotator(submissions, command.annotatorB());
-        if (b == null) {
-            return AppResult.fail("乙的提交不存在");
-        }
-        Agreement agreement = adjudicationRule.difference(a.content(), b.content(), round.type());
-        Map<String, String> textsA = segmentTexts(a);
-        Map<String, String> textsB = segmentTexts(b);
-        List<DifferenceItemView> items = new ArrayList<>();
-        if (agreement.items() != null) {
-            for (int i = 0; i < agreement.items().size(); i++) {
-                DiffItem item = agreement.items().get(i);
-                items.add(new DifferenceItemView("d" + (i + 1), item.type(), item.object(),
-                        item.valueA(), item.valueB(), item.note(),
-                        detailOf(item.valueA(), textsA), detailOf(item.valueB(), textsB)));
-            }
-        }
-        CompareResult result = new CompareResult(
-                round1(agreement.agreement()),
-                round1(agreement.difference()),
-                a.submissionId(),
-                b.submissionId(),
-                accountName(a.annotatorId()),
-                accountName(b.annotatorId()),
-                items,
-                adjudicationRule.aboveEighty(agreement),
-                documentText(command.documentId()),
-                segments(a),
-                segments(b));
-        return AppResult.ok(result, List.of("进入裁定冲突", "切换标注员对"));
-    }
-
-    @Transactional(readOnly = true)
-    public AppResult<ConflictListView> conflicts(String credential, ConflictQuery query) {
-        AuthAttempt auth = authenticate(credential, IdentityType.ARBITER, ARBITER_FORBIDDEN);
-        if (auth.error() != null) {
-            return AppResult.fail(auth.error());
-        }
-        TaskAccess access = arbiterTask(query.taskId(), auth.actor().user().accountId());
-        if (access.error() != null) {
-            return AppResult.fail(access.error());
-        }
-        TaskRound round = currentRound(access.task(), query.documentId(), query.round());
-        if (round == null) {
-            return AppResult.fail("当前轮次不存在");
-        }
-        List<AdjudicationRecord> decisions = adjudicationRepository.findDecisionsByRound(round.roundId());
-        List<Submission> allSubmissions = annotationRepository.findSubmissionsByRound(round.roundId(), null);
-        Submission first = isBlank(query.annotatorA())
-                ? (allSubmissions.isEmpty() ? null : allSubmissions.get(0))
-                : findByAnnotator(allSubmissions, query.annotatorA());
-        Submission second = isBlank(query.annotatorB())
-                ? (allSubmissions.size() > 1 ? allSubmissions.get(1) : null)
-                : findByAnnotator(allSubmissions, query.annotatorB());
-        List<Submission> submissions = first == null || second == null
-                || first.annotatorId().equals(second.annotatorId())
-                ? List.of()
-                : List.of(first, second);
-        Map<String, String> textsA = submissions.size() > 0
-                ? segmentTexts(submissions.get(0)) : Map.of();
-        Map<String, String> textsB = submissions.size() > 1
-                ? segmentTexts(submissions.get(1)) : Map.of();
-        List<ConflictView> conflicts = new ArrayList<>();
-        Set<String> decidedIds = decisions.stream()
-                .map(AdjudicationRecord::conflictId)
-                .collect(Collectors.toSet());
-        for (AdjudicationRecord decision : decisions) {
-            conflicts.add(new ConflictView(decision.conflictId(), decision.differenceType(),
-                    decision.differenceObject(), decision.valueA(), decision.valueB(),
-                    decision.method(), decision.result(), decision.reason(), true,
-                    detailOf(decision.valueA(), textsA), detailOf(decision.valueB(), textsB)));
-        }
-        int undecided = 0;
-        if (submissions.size() >= 2) {
-            List<DiffItem> diffs = adjudicationRule.classify(
-                    submissions.get(0).content(), submissions.get(1).content(), round.type());
-            if (diffs != null) {
-                for (int i = 0; i < diffs.size(); i++) {
-                    String conflictId = "d" + (i + 1);
-                    if (decidedIds.contains(conflictId)) {
-                        continue;
-                    }
-                    DiffItem item = diffs.get(i);
-                    conflicts.add(new ConflictView(conflictId, item.type(), item.object(),
-                            item.valueA(), item.valueB(), null, null, null, false,
-                            detailOf(item.valueA(), textsA), detailOf(item.valueB(), textsB)));
-                    undecided++;
-                }
-            }
-        }
-        return AppResult.ok(new ConflictListView(conflicts, conflicts.size() - undecided, undecided,
-                        submissions.size() > 0 ? accountName(submissions.get(0).annotatorId())
-                                : accountName(query.annotatorA()),
-                        submissions.size() > 1 ? accountName(submissions.get(1).annotatorId())
-                                : accountName(query.annotatorB()),
-                        documentText(query.documentId()),
-                        submissions.size() > 0 ? segments(submissions.get(0)) : List.of(),
-                        submissions.size() > 1 ? segments(submissions.get(1)) : List.of()),
-                List.of("裁定冲突", "提交领域专家"));
     }
 
     @Transactional(readOnly = true)
@@ -2406,13 +2274,10 @@ public class AdjudicationAppService implements ConflictStatsProvider {
     }
 
     private static List<String> taskDocumentIds(AnnotationTask task) {
-        if (task == null || task.documentIds() == null) {
+        if (task == null || isBlank(task.documentId())) {
             return List.of();
         }
-        return task.documentIds().stream()
-                .filter(documentId -> !isBlank(documentId))
-                .distinct()
-                .toList();
+        return List.of(task.documentId());
     }
 
     private static List<Submission> validSubmissions(List<Submission> submissions) {

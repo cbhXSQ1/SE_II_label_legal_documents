@@ -46,7 +46,7 @@ final class MysqlTestSchema {
                     "V015__document_archive.sql", "V016__expert_question_lifecycle.sql",
                     "V017__structured_adjudication.sql", "V019__round_diagram_roles.sql",
                     "V020__audit_indexes.sql", "V021__diagram_review_round.sql",
-                    "V022__question_version_model.sql"}) {
+                    "V022__question_version_model.sql", "V023__single_document_task.sql"}) {
                 scripts.addScript(new ClassPathResource("db/mysql/" + script));
             }
             scripts.execute(db);

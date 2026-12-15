@@ -171,7 +171,7 @@ public class TaskAppService {
                     }
 
                     AnnotationTask draft = new AnnotationTask(null, system, command.name(),
-                            command.description(), deadline, command.guideVersion(), documentIds,
+                            command.description(), deadline, command.guideVersion(), documentIds.get(0),
                             annotatorIds, command.arbiterId(), TaskStatus.DRAFT, true,
                             user.accountId(), null, null, workflow);
                     List<String> missing = taskRule.checkPublish(draft);
@@ -190,7 +190,7 @@ public class TaskAppService {
                         publishedAt = LocalDateTime.now();
                     }
                     AnnotationTask task = new AnnotationTask(null, system, command.name(),
-                            command.description(), deadline, command.guideVersion(), documentIds,
+                            command.description(), deadline, command.guideVersion(), documentIds.get(0),
                             annotatorIds, command.arbiterId(), status, true, user.accountId(),
                             publishedAt, null, workflow);
                     String taskId = taskRepository.save(task);
@@ -342,7 +342,7 @@ public class TaskAppService {
                     }
                     AnnotationTask changes = new AnnotationTask(task.taskId(), task.system(),
                             name, description, deadline, task.guideVersion(),
-                            documentIds, annotatorIds, arbiterId, next, draftAllowed,
+                            documentIds.get(0), annotatorIds, arbiterId, next, draftAllowed,
                             task.publisherId(), task.publishedAt(), task.withdrawReason(), workflow);
                     LocalDateTime now = LocalDateTime.now();
                     taskRepository.update(taskId, changes, ctx.user().accountId(), now);
@@ -387,7 +387,7 @@ public class TaskAppService {
                     String reason = command != null ? command.reason() : null;
                     AnnotationTask changes = new AnnotationTask(task.taskId(), task.system(),
                             task.name(), task.description(), task.deadline(),
-                            task.guideVersion(), task.documentIds(), task.annotatorIds(),
+                            task.guideVersion(), task.documentId(), task.annotatorIds(),
                             task.arbiterId(), next, task.draftAllowed(), task.publisherId(),
                             task.publishedAt(), reason, task.workflow());
                     LocalDateTime now = LocalDateTime.now();

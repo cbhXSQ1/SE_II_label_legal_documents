@@ -162,18 +162,12 @@ public class RoundPolicy {
                 || submission.status() == SubmissionStatus.LOCKED);
     }
 
-    /** 任务包含的文书；旧任务只有 documentId 时回退为该单文书。 */
+    /** 任务包含的文书：单文书模型。 */
     public List<String> documents(AnnotationTask task) {
-        if (task == null) {
+        if (task == null || task.documentId() == null || task.documentId().isBlank()) {
             return List.of();
         }
-        if (task.documentIds() != null && !task.documentIds().isEmpty()) {
-            return task.documentIds().stream()
-                    .filter(documentId -> documentId != null && !documentId.isBlank())
-                    .distinct()
-                    .toList();
-        }
-        return List.of();
+        return List.of(task.documentId());
     }
 
     public TaskRound openRound(String roundId, String taskId, String documentId,

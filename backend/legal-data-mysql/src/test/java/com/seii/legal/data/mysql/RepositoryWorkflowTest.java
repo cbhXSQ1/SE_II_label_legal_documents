@@ -177,7 +177,7 @@ class RepositoryWorkflowTest {
         var judge = context.getBean(AdjudicationRepository.class);
         var tasks = context.getBean(TaskRepository.class);
         String task = tasks.save(new AnnotationTask(null, SystemType.ANNOTATION, "专家任务", "", NOW, "g",
-                List.of("adoc", "bdoc"), List.of("one", "two"), "arb3", TaskStatus.STRUCTURED_PENDING,
+                "adoc", List.of("one", "two"), "arb3", TaskStatus.STRUCTURED_PENDING,
                 true, "manager3", NOW, null));
         String first = tasks.saveRound(new TaskRound(null, task, "adoc", RoundType.STRUCTURED, 1, "OPEN", NOW, null));
         String second = tasks.saveRound(new TaskRound(null, task, "bdoc", RoundType.STRUCTURED, 1, "OPEN", NOW, null));
@@ -220,7 +220,7 @@ class RepositoryWorkflowTest {
         var tasks = context.getBean(TaskRepository.class);
         var annotations = context.getBean(AnnotationRepository.class);
         String task = tasks.save(new AnnotationTask(null, SystemType.ANNOTATION, "裁定任务", "", NOW, "g",
-                List.of("adoc"), List.of("one","two"), "arb2", TaskStatus.STRUCTURED_PENDING, true, "manager2", NOW, null));
+                "adoc", List.of("one","two"), "arb2", TaskStatus.STRUCTURED_PENDING, true, "manager2", NOW, null));
         String round = tasks.saveRound(new TaskRound(null, task, "adoc", RoundType.STRUCTURED, 1, "OPEN", NOW, null));
         annotations.saveSubmission(new Submission(null, task, "adoc", RoundType.STRUCTURED, round, "one", NOW, "g", "{}",
                 SubmissionStatus.SUBMITTED, null), "submit");
@@ -261,7 +261,7 @@ class RepositoryWorkflowTest {
         assertEquals(finalId, judge.findFinalVersion(task, "adoc", VersionType.FINAL).orElseThrow().finalVersionId());
         judge.confirmTask(task, "arb2", NOW);
         assertEquals(TaskStatus.CONFIRMED, tasks.findById(task).orElseThrow().status());
-        assertEquals(new TaskProgress(2, 1, 1, 1, 1, 0), tasks.findProgress(task));
+        assertEquals(new TaskProgress(2, 1, 1, 1, 1), tasks.findProgress(task));
         tasks.closeRound(round, NOW);
         assertTrue(judge.findDecisions(task, "adoc", RoundType.STRUCTURED).isEmpty());
         assertTrue(judge.findFinalVersion(task, "adoc").isEmpty());
@@ -273,7 +273,7 @@ class RepositoryWorkflowTest {
     void draftTaskDeleteRemovesRoundsAndMultiDocumentRoundsCoexist() {
         var tasks = context.getBean(TaskRepository.class);
         String taskId = tasks.save(new AnnotationTask(null, SystemType.ANNOTATION, "草稿任务", "", NOW,
-                "g", List.of("doc-a", "doc-b"), List.of("one"), "arb", TaskStatus.DRAFT, true,
+                "g", "doc-a", List.of("one"), "arb", TaskStatus.DRAFT, true,
                 "manager", null, null));
         tasks.saveRound(new TaskRound(null, taskId, "doc-a", RoundType.CUTTING, 1, "OPEN", NOW, null));
         tasks.saveRound(new TaskRound(null, taskId, "doc-b", RoundType.CUTTING, 1, "OPEN", NOW, null));
@@ -293,7 +293,7 @@ class RepositoryWorkflowTest {
         var jdbc = context.getBean(JdbcTemplate.class);
         TaskWorkflow workflow = TaskWorkflow.preset(TaskWorkflow.DIRECT_STRUCTURED, false);
         String taskId = tasks.save(new AnnotationTask(null, SystemType.ANNOTATION, "流程任务", "", NOW,
-                "g", List.of("wdoc"), List.of("one"), "arb-w", TaskStatus.DRAFT, true,
+                "g", "wdoc", List.of("one"), "arb-w", TaskStatus.DRAFT, true,
                 "mgr-w", null, null, workflow));
         assertEquals(workflow, tasks.findById(taskId).orElseThrow().workflow());
 
@@ -302,7 +302,7 @@ class RepositoryWorkflowTest {
 
         TaskWorkflow light = TaskWorkflow.preset(TaskWorkflow.LIGHT, true);
         tasks.update(taskId, new AnnotationTask(taskId, SystemType.ANNOTATION, "流程任务", "",
-                NOW, "g", List.of("wdoc"), List.of("one"), "arb-w", TaskStatus.DRAFT, true,
+                NOW, "g", "wdoc", List.of("one"), "arb-w", TaskStatus.DRAFT, true,
                 "mgr-w", null, null, light), "mgr-w", NOW);
         assertEquals(light, tasks.findById(taskId).orElseThrow().workflow());
     }

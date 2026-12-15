@@ -660,7 +660,7 @@ class TaskAppServiceTest {
         tasks.put(task("t1", TaskStatus.STRUCTURED_PENDING));
         tasks.rounds.put("r1", new TaskRound("r1", "t1", "d1", RoundType.CUTTING, 1, "OPEN",
                 LocalDateTime.of(2026, 9, 1, 9, 0), null));
-        tasks.progress = new TaskProgress(2, 1, 1, 3, 0, 0.0);
+        tasks.progress = new TaskProgress(2, 1, 1, 3, 0);
         tasks.assignments.put("t1", new TaskAssignment("t1", List.of("a1", "a2"), "arb",
                 LocalDateTime.of(2026, 1, 1, 9, 0)));
         LocalDateTime submittedAt = LocalDateTime.of(2026, 9, 28, 14, 20, 0);
@@ -861,7 +861,7 @@ class TaskAppServiceTest {
         tasks.put(task("t1", TaskStatus.CUTTING_PENDING));
         tasks.rounds.put("r1", new TaskRound("r1", "t1", "d1", RoundType.CUTTING, 1, "OPEN",
                 LocalDateTime.of(2026, 9, 1, 9, 0), null));
-        tasks.progress = new TaskProgress(2, 2, 0, 1, 0, 0.0);
+        tasks.progress = new TaskProgress(2, 2, 0, 1, 0);
         tasks.assignments.put("t1", new TaskAssignment("t1", List.of("a1", "a2"), "arb",
                 LocalDateTime.of(2026, 1, 1, 9, 0)));
         annotations.submissions.add(new Submission("s1", "t1", "d1", RoundType.CUTTING, "r1",
@@ -885,7 +885,7 @@ class TaskAppServiceTest {
         tasks.put(task("t1", TaskStatus.CUTTING_PENDING));
         tasks.rounds.put("r1", new TaskRound("r1", "t1", "d1", RoundType.CUTTING, 1, "OPEN",
                 LocalDateTime.of(2026, 9, 1, 9, 0), null));
-        tasks.progress = new TaskProgress(2, 2, 0, 0, 0, 0.0);
+        tasks.progress = new TaskProgress(2, 2, 0, 0, 0);
         tasks.assignments.put("t1", new TaskAssignment("t1", List.of("a1", "a2"), "arb",
                 LocalDateTime.of(2026, 1, 1, 9, 0)));
         annotations.submissions.add(new Submission("s1", "t1", "d1", RoundType.CUTTING, "r1",
@@ -927,59 +927,6 @@ class TaskAppServiceTest {
         assertFalse(created.success());
         assertEquals("普通标注任务只能包含一份文书", created.message());
         assertTrue(tasks.rounds.isEmpty());
-    }
-
-    @Test
-    void publishCreatesRoundsForLegacyDraftWithoutRounds() {
-        tasks.put(multiDocumentTask("t1", TaskStatus.DRAFT));
-
-        AppResult<Void> result = service.publish("cred-mgr", "t1");
-
-        assertTrue(result.success());
-        assertEquals(2, tasks.rounds.size());
-        assertTrue(tasks.findCurrentRound("t1", "d1", RoundType.CUTTING).isPresent());
-        assertTrue(tasks.findCurrentRound("t1", "d2", RoundType.CUTTING).isPresent());
-    }
-
-    @Test
-    void listShowsMySubmissionPerCurrentRoundWithoutAdvancingStatus() {
-        tasks.put(multiDocumentTask("t1", TaskStatus.PUBLISHED));
-        tasks.rounds.put("r1", openRound("r1", "t1", "d1", RoundType.CUTTING, 1));
-        tasks.rounds.put("r2", openRound("r2", "t1", "d2", RoundType.CUTTING, 1));
-        // liu 只提交了 D1，chen 尚未提交。
-        annotations.submissions.add(submission("t1", "d1", "r1", "liu",
-                "{\"d1\":1}", LocalDateTime.of(2026, 9, 28, 14, 20)));
-
-        AppResult<TaskListView> liu = service.myTasks("cred-liu", SystemType.ANNOTATION, 1, 20);
-        assertTrue(liu.success());
-        TaskListItem liuItem = liu.data().tasks().get(0);
-        assertEquals("未提交", liuItem.mySubmissionStatus());
-        assertEquals("2026-09-28 14:20:00", liuItem.mySubmissionAt());
-        assertEquals(RoundType.CUTTING, liuItem.currentRoundType());
-        assertEquals(1, liuItem.currentRoundSequence());
-        assertEquals(TaskStatus.PUBLISHED, tasks.tasks.get("t1").status());
-
-        AppResult<TaskListView> chen = service.myTasks("cred-chen", SystemType.ANNOTATION, 1, 20);
-        assertTrue(chen.success());
-        assertEquals("未提交", chen.data().tasks().get(0).mySubmissionStatus());
-        assertEquals(null, chen.data().tasks().get(0).mySubmissionAt());
-    }
-
-    @Test
-    void listMarksSubmittedWhenEveryDocumentRoundSubmitted() {
-        tasks.put(multiDocumentTask("t1", TaskStatus.PUBLISHED));
-        tasks.rounds.put("r1", openRound("r1", "t1", "d1", RoundType.CUTTING, 1));
-        tasks.rounds.put("r2", openRound("r2", "t1", "d2", RoundType.CUTTING, 1));
-        annotations.submissions.add(submission("t1", "d1", "r1", "liu",
-                "{\"d1\":1}", LocalDateTime.of(2026, 9, 28, 14, 20)));
-        annotations.submissions.add(submission("t1", "d2", "r2", "liu",
-                "{\"d2\":1}", LocalDateTime.of(2026, 9, 28, 14, 25)));
-
-        AppResult<TaskListView> liu = service.myTasks("cred-liu", SystemType.ANNOTATION, 1, 20);
-
-        assertTrue(liu.success());
-        assertEquals("已提交", liu.data().tasks().get(0).mySubmissionStatus());
-        assertEquals("2026-09-28 14:25:00", liu.data().tasks().get(0).mySubmissionAt());
     }
 
     @Test
@@ -1044,53 +991,6 @@ class TaskAppServiceTest {
         assertFalse(result.success());
         assertEquals("文书不属于该任务", result.message());
         assertNull(tasks.rounds.get("r1").closedAt());
-    }
-
-    @Test
-    void listDetailProgressShareRoundSubmissionAndDocumentModel() {
-        tasks.put(multiDocumentTask("t1", TaskStatus.PUBLISHED));
-        tasks.rounds.put("r1", openRound("r1", "t1", "d1", RoundType.CUTTING, 1));
-        tasks.rounds.put("r2", openRound("r2", "t1", "d2", RoundType.CUTTING, 1));
-        annotations.submissions.add(submission("t1", "d1", "r1", "liu",
-                "{\"a\":1}", LocalDateTime.of(2026, 9, 28, 14, 20)));
-        annotations.submissions.add(submission("t1", "d1", "r1", "chen",
-                "{\"a\":1}", LocalDateTime.of(2026, 9, 28, 14, 21)));
-        annotations.submissions.add(submission("t1", "d2", "r2", "liu",
-                "{\"a\":1}", LocalDateTime.of(2026, 9, 28, 14, 22)));
-
-        AppResult<TaskListView> list = service.myTasks("cred-mgr", SystemType.ANNOTATION, 1, 20);
-        AppResult<TaskDetailView> detail = service.detail("cred-mgr", "t1");
-        AppResult<TaskProgressView> progress = service.progress("cred-mgr", "t1");
-        assertTrue(list.success());
-        assertTrue(detail.success());
-        assertTrue(progress.success());
-
-        TaskListItem item = list.data().tasks().get(0);
-        assertEquals(RoundType.CUTTING, item.currentRoundType());
-        assertEquals(1, item.currentRoundSequence());
-        assertEquals("r1", item.currentRoundId());
-        assertEquals(2, item.documents().size());
-        assertEquals("借款合同判决书", item.documents().get(0).title());
-        assertEquals("（2026）京0101民初1号", item.documents().get(0).caseNo());
-
-        TaskDetailView view = detail.data();
-        assertEquals(List.of("d1", "d2"), view.documentIds());
-        assertEquals(2, view.documents().size());
-        assertEquals("买卖合同判决书", view.documents().get(1).title());
-        assertEquals(RoundType.CUTTING, view.currentRoundType());
-        assertEquals(1, view.currentRoundSequence());
-
-        TaskProgressView stats = progress.data();
-        assertEquals(2, stats.annotatorCount());
-        assertEquals(2, stats.documentCount());
-        assertEquals(4, stats.due());
-        assertEquals(3, stats.submissionCount());
-        assertEquals(1, stats.unsubmitted());
-        assertEquals(1, stats.confirmedDocumentCount());
-        assertEquals(RoundType.CUTTING, stats.currentRoundType());
-        assertEquals(1, stats.currentRoundSequence());
-        assertEquals("已提交", stats.annotators().get(0).status());
-        assertEquals("未提交", stats.annotators().get(1).status());
     }
 
     private static TaskRound openRound(String roundId, String taskId, String documentId,
@@ -1246,7 +1146,7 @@ class TaskAppServiceTest {
         private final Map<String, TaskRound> rounds = new LinkedHashMap<>();
         private final List<String> closedRounds = new ArrayList<>();
         private final List<TaskChangeLog> changeLogs = new ArrayList<>();
-        private TaskProgress progress = new TaskProgress(0, 0, 0, 0, 0, 0);
+        private TaskProgress progress = new TaskProgress(0, 0, 0, 0, 0);
         private TaskStatus lastStatusUpdate;
         private boolean managerQueried;
         private boolean annotatorQueried;

@@ -55,7 +55,8 @@ class BackendFlowIntegrationTest {
             "V019__round_diagram_roles.sql",
             "V020__audit_indexes.sql",
             "V021__diagram_review_round.sql",
-            "V022__question_version_model.sql"
+            "V022__question_version_model.sql",
+            "V023__single_document_task.sql"
     };
 
     @Autowired

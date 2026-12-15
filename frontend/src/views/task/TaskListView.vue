@@ -61,7 +61,7 @@ const detailProgress = ref(null)
 
 const createVisible = ref(false)
 const createForm = reactive({
-  name: '', description: '', deadline: '', guideVersion: '', documentIds: [],
+  name: '', description: '', deadline: '', guideVersion: '', documentId: '',
   annotatorIds: [], arbiterId: '', draft: false,
   workflowTemplate: DEFAULT_WORKFLOW_TEMPLATE, arbitrationRequired: true
 })
@@ -144,7 +144,7 @@ async function openCreate() {
   Object.assign(createForm, {
     name: '', description: '', deadline: '',
     guideVersion: '',
-    documentIds: [], annotatorIds: [], arbiterId: '', draft: false,
+    documentId: '', annotatorIds: [], arbiterId: '', draft: false,
     workflowTemplate: DEFAULT_WORKFLOW_TEMPLATE, arbitrationRequired: true
   })
   createVisible.value = true
@@ -153,7 +153,7 @@ async function openCreate() {
 async function onCreate() {
   if (creating.value) return
   const min = createMinAnnotators.value
-  if (!createForm.name || !createForm.guideVersion || !createForm.documentIds.length || createForm.annotatorIds.length < min || !createForm.arbiterId) {
+  if (!createForm.name || !createForm.guideVersion || !createForm.documentId || createForm.annotatorIds.length < min || !createForm.arbiterId) {
     ElMessage.warning(`请填写任务名称，并选择指南版本、至少一份文书、至少 ${min} 名标注员和一名仲裁员`)
     return
   }
@@ -167,12 +167,9 @@ async function onCreate() {
   }
   creating.value = true
   try {
-    const { workflowTemplate, arbitrationRequired, documentIds, ...rest } = createForm
+    const { workflowTemplate, arbitrationRequired, ...rest } = createForm
     await taskApi.create({
       ...rest,
-      // 新契约使用 documentIds 支持多文书；documentId 作为单文书/旧后端的兼容字段
-      documentId: documentIds[0],
-      documentIds,
       workflow: buildWorkflow(workflowTemplate, arbitrationRequired)
     })
     ElMessage.success(createForm.draft ? '草稿已保存' : '任务已发布')
@@ -538,18 +535,13 @@ onMounted(load)
       </el-form-item>
       <el-form-item label="文书" required>
         <el-select
-          v-model="createForm.documentIds"
-          multiple
+          v-model="createForm.documentId"
           filterable
-          :multiple-limit="1"
-          collapse-tags
-          collapse-tags-tooltip
           style="width: 100%;"
           placeholder="选择一份文书"
         >
           <el-option v-for="d in documents" :key="d.id" :label="d.title" :value="d.id" />
         </el-select>
-        <div class="form-hint">普通标注任务只能选择 1 份文书；已选 {{ createForm.documentIds.length }} 份</div>
       </el-form-item>
       <el-form-item label="标注员" required>
         <el-select v-model="createForm.annotatorIds" multiple collapse-tags style="width: 100%;" :placeholder="`至少选择 ${createMinAnnotators} 名标注员`">

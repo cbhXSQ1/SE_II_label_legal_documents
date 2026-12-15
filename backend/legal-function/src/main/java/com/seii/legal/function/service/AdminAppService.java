@@ -545,12 +545,11 @@ public class AdminAppService {
                     int unsubmitted = progress != null ? progress.unsubmittedCount() : Math.max(0, due - submitted);
                     int conflictCount = progress != null ? progress.conflictCount() : 0;
                     int confirmedCount = progress != null ? progress.confirmedCount() : 0;
-                    Double avgScore = progress != null ? progress.averageScore() : null;
                     int pendingConflicts = Math.max(0, pendingConflictCount(task) - conflictCount);
                     if (conflictStatsProvider != null) {
                         int decided = 0;
                         int pending = 0;
-                        for (String documentId : task.documentIds() == null ? List.<String>of() : task.documentIds()) {
+                        for (String documentId : task.documentId() == null ? List.<String>of() : List.of(task.documentId())) {
                             ConflictStatsProvider.ConflictStats stats =
                                     conflictStatsProvider.documentStats(task, documentId);
                             decided += stats.decided();
@@ -572,7 +571,6 @@ public class AdminAppService {
                             unsubmitted,
                             conflictCount,
                             confirmedCount,
-                            avgScore,
                             pendingConflicts
                     ));
                 }
@@ -594,7 +592,7 @@ public class AdminAppService {
 
     private int pendingConflictCount(AnnotationTask task) {
         Map<String, Set<String>> contentsByRound = new LinkedHashMap<>();
-        for (String documentId : task.documentIds() == null ? List.<String>of() : task.documentIds()) {
+        for (String documentId : task.documentId() == null ? List.<String>of() : List.of(task.documentId())) {
             TaskRound round = latestRound(task.taskId(), documentId);
             if (round == null) {
                 continue;

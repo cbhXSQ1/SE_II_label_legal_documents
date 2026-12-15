@@ -37,10 +37,6 @@ import com.seii.legal.data.repository.DataConflictException;
 import com.seii.legal.data.repository.DocumentRepository;
 import com.seii.legal.data.repository.SessionRepository;
 import com.seii.legal.data.repository.TaskRepository;
-import com.seii.legal.function.dto.adjudication.CompareCommand;
-import com.seii.legal.function.dto.adjudication.CompareResult;
-import com.seii.legal.function.dto.adjudication.ConflictListView;
-import com.seii.legal.function.dto.adjudication.ConflictQuery;
 import com.seii.legal.function.dto.adjudication.DecideCommand;
 import com.seii.legal.function.dto.adjudication.DiagramError;
 import com.seii.legal.function.dto.adjudication.DiagramReviewCommand;
@@ -113,111 +109,6 @@ class AdjudicationAppServiceTest {
             intervalRule, notifications,
             roundPolicy, new TaskLifecycleService(tasks, roundPolicy),
             expertQuestionReadModel, new ExpertQuestionDraftFactory(documents), event -> { });
-
-    @Test
-    void compareUsesCurrentRoundAndReportsDifferences() {
-        login("u-arb", IdentityType.ARBITER);
-        task("t1", "u-arb", TaskStatus.STRUCTURED_PENDING, "d1");
-        round("r1", "t1", "d1", RoundType.STRUCTURED);
-        annotations.submissions = List.of(
-                submission("s1", "t1", "d1", RoundType.STRUCTURED, "r1", "a1", "A"),
-                submission("s2", "t1", "d1", RoundType.STRUCTURED, "r1", "a2", "B"));
-        rule.agreement = new Agreement(97.0, 3.0, List.of(new DiffItem("标签选择", "P4", "SM", "SF", "判定")));
-
-        AppResult<CompareResult> result = service.compare("cred",
-                new CompareCommand("t1", "d1", RoundType.STRUCTURED, "a1", "a2"));
-
-        assertTrue(result.success());
-        assertEquals(97.0, result.data().agreement());
-        assertEquals(3.0, result.data().difference());
-        assertEquals("s1", result.data().versionA());
-        assertEquals("s2", result.data().versionB());
-        assertEquals("d1", result.data().items().get(0).id());
-        assertEquals("标签选择", result.data().items().get(0).type());
-        assertTrue(result.data().aboveEighty());
-        assertEquals("r1", annotations.lastSubmissionRoundId);
-        assertEquals(1, rule.differenceCalls);
-        assertEquals(1, rule.aboveCalls);
-    }
-
-    @Test
-    void compareRejectsNonArbiterOfTask() {
-        login("u-arb", IdentityType.ARBITER);
-        task("t1", "u-other", TaskStatus.STRUCTURED_PENDING, "d1");
-        round("r1", "t1", "d1", RoundType.STRUCTURED);
-
-        AppResult<CompareResult> result = service.compare("cred",
-                new CompareCommand("t1", "d1", RoundType.STRUCTURED, "a1", "a2"));
-
-        assertFalse(result.success());
-        assertEquals("只有本任务仲裁员可以裁定", result.message());
-        assertEquals(0, rule.differenceCalls);
-    }
-
-    @Test
-    void compareRejectsSameAnnotator() {
-        login("u-arb", IdentityType.ARBITER);
-        task("t1", "u-arb", TaskStatus.STRUCTURED_PENDING, "d1");
-        round("r1", "t1", "d1", RoundType.STRUCTURED);
-
-        AppResult<CompareResult> result = service.compare("cred",
-                new CompareCommand("t1", "d1", RoundType.STRUCTURED, "a1", "a1"));
-
-        assertFalse(result.success());
-        assertEquals("请选择两个不同的标注员", result.message());
-    }
-
-    @Test
-    void compareRequiresCurrentRound() {
-        login("u-arb", IdentityType.ARBITER);
-        task("t1", "u-arb", TaskStatus.STRUCTURED_PENDING, "d1");
-
-        AppResult<CompareResult> result = service.compare("cred",
-                new CompareCommand("t1", "d1", RoundType.STRUCTURED, "a1", "a2"));
-
-        assertFalse(result.success());
-        assertEquals("当前轮次不存在", result.message());
-    }
-
-    @Test
-    void compareRequiresBothSubmissions() {
-        login("u-arb", IdentityType.ARBITER);
-        task("t1", "u-arb", TaskStatus.STRUCTURED_PENDING, "d1");
-        round("r1", "t1", "d1", RoundType.STRUCTURED);
-        annotations.submissions = List.of(
-                submission("s1", "t1", "d1", RoundType.STRUCTURED, "r1", "a1", "A"));
-
-        AppResult<CompareResult> result = service.compare("cred",
-                new CompareCommand("t1", "d1", RoundType.STRUCTURED, "a1", "a2"));
-
-        assertFalse(result.success());
-        assertEquals("乙的提交不存在", result.message());
-    }
-
-    @Test
-    void conflictsCombinesDecisionsAndOutstandingDifferences() {
-        login("u-arb", IdentityType.ARBITER);
-        task("t1", "u-arb", TaskStatus.STRUCTURED_PENDING, "d1");
-        round("r1", "t1", "d1", RoundType.STRUCTURED);
-        annotations.submissions = List.of(
-                submission("s1", "t1", "d1", RoundType.STRUCTURED, "r1", "a1", "A"),
-                submission("s2", "t1", "d1", RoundType.STRUCTURED, "r1", "a2", "B"));
-        rule.classify = List.of(
-                new DiffItem("标签选择", "P4", "SM", "SF", "x"),
-                new DiffItem("标注边界", "P5", "1", "2", "y"));
-        adjudications.decisionsByRound = List.of(decision("d1", "t1", "d1", "r1", "u-arb"));
-
-        AppResult<ConflictListView> result = service.conflicts("cred",
-                new ConflictQuery("t1", "d1", RoundType.STRUCTURED));
-
-        assertTrue(result.success());
-        assertEquals(2, result.data().conflicts().size());
-        assertTrue(result.data().conflicts().get(0).decided());
-        assertFalse(result.data().conflicts().get(1).decided());
-        assertEquals(1, result.data().decidedCount());
-        assertEquals(1, result.data().undecidedCount());
-        assertEquals("r1", annotations.lastSubmissionRoundId);
-    }
 
     @Test
     void intervalConflictsMapsBlocksValuesAndRealNames() {
@@ -792,27 +683,6 @@ class AdjudicationAppServiceTest {
     }
 
     @Test
-    void askExpertUsesRequestedDocumentForMultiDocumentTask() {
-        login("u-arb", IdentityType.ARBITER);
-        workflowTask("t1", "u-arb", TaskStatus.STRUCTURED_PENDING, List.of("d1", "d2"),
-                TaskWorkflow.full());
-        documents.documentsById.put("d2", new Document("d2", "第二篇文书", "（2026）测2号", "判决书",
-                "戊己庚辛", null, "u1", NOW, "PRIVATE", SystemType.ANNOTATION, "戊己庚辛", "0:4"));
-        round("r2", "t1", "d2", RoundType.STRUCTURED);
-
-        AppResult<ExpertQuestionCreated> result = service.askExpert("cred",
-                new ExpertQuestionCommand("t1", "i-0-2", "3.2", "标签选择", "甲SM/乙SF", "u-exp", "疑难",
-                        "d2", RoundType.STRUCTURED, 0, 2, "戊己"));
-
-        assertTrue(result.success());
-        ExpertQuestion saved = adjudications.lastQuestion;
-        assertEquals("d2", saved.documentId());
-        assertEquals("r2", saved.roundId());
-        assertEquals("第二篇文书", saved.documentTitleSnapshot());
-        assertEquals("戊己", saved.conflictText());
-    }
-
-    @Test
     void expertInboxDefaultsToPendingAndSupportsAll() {
         login("u-exp", IdentityType.EXPERT);
         adjudications.expertQuestions = new PageResult<>(List.of(question("q1", "u-exp")), 1, 1, 20);
@@ -1331,10 +1201,6 @@ class AdjudicationAppServiceTest {
         assertTrue(tasks.findCurrentRound("t1", "d1", RoundType.CUTTING).isEmpty());
         assertTrue(tasks.findCurrentRound("t1", "d1", RoundType.STRUCTURED).isPresent());
 
-        // 前端仍可能带着已关闭的切分轮请求；必须回退到当前结构化轮而不是报“当前轮次不存在”。
-        AppResult<ConflictListView> reload = service.conflicts("cred",
-                new ConflictQuery("t1", "d1", RoundType.CUTTING));
-        assertTrue(reload.success());
     }
 
     @Test
@@ -1509,28 +1375,6 @@ class AdjudicationAppServiceTest {
         assertTrue(result.message().startsWith("存在未完成项："));
         assertTrue(result.message().contains("本轮没有提交"));
         assertNull(adjudications.lastFinalVersion);
-        assertNull(adjudications.confirmedTaskId);
-    }
-
-    @Test
-    void finalConfirmDoesNotBypassTaskGateWhenAnotherDocumentIsIncomplete() {
-        login("u-arb", IdentityType.ARBITER);
-        workflowTask("t1", "u-arb", TaskStatus.STRUCTURED_PENDING, List.of("d1", "d2"),
-                new TaskWorkflow("DIRECT_STRUCTURED", false, true, false, false));
-        round("r1", "t1", "d1", RoundType.STRUCTURED);
-        annotations.submissions = List.of(
-                submission("s1", "t1", "d1", RoundType.STRUCTURED, "r1", "a1", "A"),
-                submission("s2", "t1", "d1", RoundType.STRUCTURED, "r1", "a2", "B"));
-        adjudications.decisionsByRoundMap.put("r1", List.of());
-        rule.classify = List.of(diff("P1"));
-
-        AppResult<Void> result = service.finalConfirm("cred", new FinalConfirmCommand("t1", "d1"));
-
-        assertFalse(result.success());
-        assertTrue(result.message().startsWith("存在未完成项："));
-        assertTrue(result.message().contains("d2"));
-        assertTrue(adjudications.savedFinalVersions.isEmpty());
-        assertEquals(0, adjudications.confirmCalls);
         assertNull(adjudications.confirmedTaskId);
     }
 
@@ -1888,88 +1732,9 @@ class AdjudicationAppServiceTest {
     }
 
     @Test
-    void finalConfirmTaskSavesEveryDocumentAndConfirmsOnce() {
-        login("u-arb", IdentityType.ARBITER);
-        workflowTask("t1", "u-arb", TaskStatus.STRUCTURED_PENDING, List.of("d1", "d2"),
-                new TaskWorkflow("FULL", true, true, true, true));
-        round("r1", "t1", "d1", RoundType.STRUCTURED);
-        round("r2", "t1", "d2", RoundType.STRUCTURED);
-        annotations.submissions = List.of(
-                submission("s1", "t1", "d1", RoundType.STRUCTURED, "r1", "a1", "A"),
-                submission("s2", "t1", "d1", RoundType.STRUCTURED, "r1", "a2", "B"),
-                submission("s3", "t1", "d2", RoundType.STRUCTURED, "r2", "a1", "A"),
-                submission("s4", "t1", "d2", RoundType.STRUCTURED, "r2", "a2", "B"));
-        annotations.unifiedCutsByRound.put("r1", unifiedCut("c1", "d1", "r1"));
-        annotations.unifiedCutsByRound.put("r2", unifiedCut("c2", "d2", "r2"));
-        adjudications.decisionsByRoundMap.put("r1",
-                List.of(decision("d1", "t1", "d1", "r1", "u-arb")));
-        adjudications.decisionsByRoundMap.put("r2",
-                List.of(decision("d1", "t1", "d2", "r2", "u-arb")));
-        adjudications.reviewsByDocument.put("t1:d1",
-                List.of(new DiagramReview("rv1", "t1", "d1", "dg1", "u-arb", NOW, "通过", List.of())));
-        adjudications.reviewsByDocument.put("t1:d2",
-                List.of(new DiagramReview("rv2", "t1", "d2", "dg2", "u-arb", NOW, "通过", List.of())));
-        rule.classify = List.of(diff("P1"));
-
-        FinalReadinessView before = service.finalReadiness("cred", "t1").data();
-        assertTrue(before.ready());
-        assertFalse(before.documents().get(0).finalVersionReady());
-        assertFalse(before.documents().get(1).finalVersionReady());
-
-        AppResult<Void> result = service.finalConfirmTask("cred",
-                new FinalConfirmTaskCommand("t1"));
-
-        assertTrue(result.success());
-        assertEquals(2, adjudications.savedFinalVersions.size());
-        assertEquals("d1", adjudications.savedFinalVersions.get(0).documentId());
-        assertEquals("d2", adjudications.savedFinalVersions.get(1).documentId());
-        assertEquals("c1", adjudications.savedFinalVersions.get(0).cutVersionId());
-        assertEquals("c2", adjudications.savedFinalVersions.get(1).cutVersionId());
-        assertEquals(1, adjudications.confirmCalls);
-        assertEquals("t1", adjudications.confirmedTaskId);
-        assertTrue(service.finalReadiness("cred", "t1").data().ready());
-    }
-
-    @Test
-    void finalConfirmTaskRejectsWhenOneDocumentIncomplete() {
-        login("u-arb", IdentityType.ARBITER);
-        workflowTask("t1", "u-arb", TaskStatus.STRUCTURED_PENDING, List.of("d1", "d2"),
-                new TaskWorkflow("FULL", true, true, true, true));
-        round("r1", "t1", "d1", RoundType.STRUCTURED);
-        round("r2", "t1", "d2", RoundType.STRUCTURED);
-        annotations.submissions = List.of(
-                submission("s1", "t1", "d1", RoundType.STRUCTURED, "r1", "a1", "A"),
-                submission("s2", "t1", "d1", RoundType.STRUCTURED, "r1", "a2", "B"),
-                submission("s3", "t1", "d2", RoundType.STRUCTURED, "r2", "a1", "A"),
-                submission("s4", "t1", "d2", RoundType.STRUCTURED, "r2", "a2", "B"));
-        annotations.unifiedCutsByRound.put("r1", unifiedCut("c1", "d1", "r1"));
-        annotations.unifiedCutsByRound.put("r2", unifiedCut("c2", "d2", "r2"));
-        adjudications.decisionsByRoundMap.put("r1",
-                List.of(decision("d1", "t1", "d1", "r1", "u-arb")));
-        adjudications.decisionsByRoundMap.put("r2", List.of());
-        adjudications.reviewsByDocument.put("t1:d1",
-                List.of(new DiagramReview("rv1", "t1", "d1", "dg1", "u-arb", NOW, "通过", List.of())));
-        adjudications.reviewsByDocument.put("t1:d2",
-                List.of(new DiagramReview("rv2", "t1", "d2", "dg2", "u-arb", NOW, "通过", List.of())));
-        rule.classify = List.of(diff("P1"));
-        intervalRule.result = new IntervalResult(0.0, 100.0,
-                List.of(new IntervalBlock(0, 1, "A", List.of())));
-
-        AppResult<Void> result = service.finalConfirmTask("cred",
-                new FinalConfirmTaskCommand("t1"));
-
-        assertFalse(result.success());
-        assertTrue(result.message().startsWith("存在未完成项："));
-        assertTrue(result.message().contains("d2：存在未裁定冲突"));
-        assertTrue(adjudications.savedFinalVersions.isEmpty());
-        assertEquals(0, adjudications.confirmCalls);
-        assertNull(adjudications.confirmedTaskId);
-    }
-
-    @Test
     void expiredCredentialFails() {
-        AppResult<CompareResult> result = service.compare("missing",
-                new CompareCommand("t1", "d1", RoundType.STRUCTURED, "a1", "a2"));
+        AppResult<IntervalConflictList> result = service.intervalConflicts("missing",
+                new IntervalConflictQuery("t1", "d1", RoundType.STRUCTURED, List.of()));
 
         assertFalse(result.success());
         assertEquals("登录已失效，请重新登录", result.message());

@@ -121,3 +121,13 @@
 - **N+1**：材料列表改为一次批量读取文件元数据，不再逐行加载 LONGBLOB；裁定/进度循环账号名改为 `findByIds` 批量查询。
 
 第三轮后，N+1 与“自助改密”两项已关闭；仍剩 `average_score`、旧 `compare/conflicts` 通道、多文书导出合并。
+
+## 8. 第四轮清理（2026-12-15）
+
+核对指南 v1.2 无多文书要求，按单文书模型清理：
+
+- 删除无意义的 `TaskProgress.averageScore` 与管理员 `avgScore`；
+- 删除旧 `compare`/`conflicts` 接口、服务、前端 API、mock 与测试，V023 清理 4 条 `d*` 孤儿裁定；
+- V023 将 `annotation_task.document_ids` JSON 改为单列 `document_id`，任务/导出/导入统一单文书，前端创建任务改为单选文书。
+
+至此审计遗留的 `average_score`、旧裁定通道、多文书功能全部关闭。

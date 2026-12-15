@@ -1079,7 +1079,7 @@ class AnnotationAppServiceTest {
 
         @Override
         public TaskProgress progress(String taskId, List<Submission> submissions) {
-            return new TaskProgress(1, 1, 0, 0, 0, 0);
+            return new TaskProgress(1, 1, 0, 0, 0);
         }
 
         @Override

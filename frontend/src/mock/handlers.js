@@ -4503,9 +4503,7 @@ const routes = [
   ['get', '/annotation/load', loadAnnotation],
   ['post', '/annotation/draft', saveDraft],
   ['post', '/annotation/submit', submit],
-  ['post', '/adjudication/compare', compare],
   ['post', '/adjudication/decide', decide],
-  ['get', '/adjudication/conflicts', conflicts],
   ['get', '/adjudication/interval-conflicts', intervalConflicts],
   ['get', '/adjudication/submission-diagrams', submissionDiagrams],
   ['get', '/adjudication/resolved-diagram', resolvedDiagram],
@@ -4622,7 +4620,7 @@ const ROLE_MAP = {
   '/annotation/guide': ['ANNOTATOR', 'TASK_MANAGER', 'ARBITER', 'ADMIN'], '/annotation/confirm-guide': ['ANNOTATOR'],
   '/annotation/load': ['ANNOTATOR', 'ARBITER', 'TASK_MANAGER', 'ADMIN'], '/annotation/draft': ['ANNOTATOR'], '/annotation/submit': ['ANNOTATOR'],
   // 裁定
-  '/adjudication/compare': ['ARBITER'], '/adjudication/conflicts': ['ARBITER'], '/adjudication/interval-conflicts': ['ARBITER'], '/adjudication/decide': ['ARBITER'],
+  '/adjudication/interval-conflicts': ['ARBITER'], '/adjudication/decide': ['ARBITER'],
   '/adjudication/submission-diagrams': ['ARBITER'], '/adjudication/resolved-diagram': ['ARBITER'], '/adjudication/arbiter-diagram': ['ARBITER'],
   '/adjudication/expert-question': ['ARBITER'], '/adjudication/expert-questions': ['EXPERT'], '/adjudication/expert-reply': ['EXPERT'],
   '/adjudication/task-expert-questions': ['ARBITER'],

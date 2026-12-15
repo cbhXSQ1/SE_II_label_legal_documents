@@ -42,7 +42,7 @@ public class JdbcDocumentRepository implements DocumentRepository {
             rs.getString("task_id"), SystemType.valueOf(rs.getString("source_system")),
             rs.getString("name"), rs.getString("description"),
             rs.getObject("deadline", LocalDateTime.class), rs.getString("guide_version"),
-            JsonLists.decode(rs.getString("document_ids"), JsonLists.STRINGS),
+            rs.getString("document_id"),
             JsonLists.decode(rs.getString("annotator_ids"), JsonLists.STRINGS),
             rs.getString("arbiter_id"), TaskStatus.valueOf(rs.getString("status")),
             rs.getBoolean("draft_allowed"), rs.getString("publisher_id"),
@@ -135,9 +135,8 @@ public class JdbcDocumentRepository implements DocumentRepository {
                     (uploader_id = ?
                      OR (? = 1 AND EXISTS (SELECT 1 FROM annotation_task t
                             WHERE t.publisher_id = ?
-                              AND JSON_CONTAINS(t.document_ids,
-                                                JSON_QUOTE(legal_document.document_id))))
-                     OR (? = 1 AND EXISTS (SELECT 1 FROM teaching_question q
+                              AND t.document_id = legal_document.document_id))
+                     OR (? = 1 AND EXISTS (SELECT 1 FROM teaching_question_current q
                             JOIN teaching_class c ON c.class_id = q.class_id
                             WHERE q.document_id = legal_document.document_id
                               AND c.teacher_id = ?)))
@@ -150,7 +149,7 @@ public class JdbcDocumentRepository implements DocumentRepository {
     public boolean isTeachingDocumentVisibleTo(String documentId, String teacherId) {
         Boolean visible = jdbc.queryForObject("""
                 SELECT EXISTS(
-                    SELECT 1 FROM teaching_question q
+                    SELECT 1 FROM teaching_question_current q
                     JOIN teaching_class c ON c.class_id = q.class_id
                     WHERE q.document_id = ? AND c.teacher_id = ?
                 )
@@ -224,7 +223,7 @@ public class JdbcDocumentRepository implements DocumentRepository {
         Boolean referenced = jdbc.queryForObject("""
                 SELECT EXISTS(SELECT 1 FROM task_round WHERE document_id = ?)
                     OR EXISTS(SELECT 1 FROM annotation_task
-                              WHERE JSON_CONTAINS(document_ids, JSON_QUOTE(?)))
+                              WHERE document_id = ?)
                 """, Boolean.class, documentId, documentId);
         return Boolean.TRUE.equals(referenced);
     }
@@ -260,7 +259,7 @@ public class JdbcDocumentRepository implements DocumentRepository {
     public List<AnnotationTask> findReferencingTasks(String documentId) {
         return jdbc.query("""
                 SELECT * FROM annotation_task
-                WHERE JSON_CONTAINS(document_ids, JSON_QUOTE(?))
+                WHERE document_id = ?
                 """, ANNOTATION_TASK, documentId);
     }
 
@@ -268,7 +267,7 @@ public class JdbcDocumentRepository implements DocumentRepository {
     public boolean isTeachingDocumentOwnedBy(String documentId, String teacherId) {
         Boolean owned = jdbc.queryForObject("""
                 SELECT EXISTS(
-                    SELECT 1 FROM teaching_question q
+                    SELECT 1 FROM teaching_question_current q
                     JOIN teaching_class c ON c.class_id = q.class_id
                     WHERE q.document_id = ? AND c.teacher_id = ?
                 )

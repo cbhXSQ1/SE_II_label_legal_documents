@@ -39,7 +39,7 @@ public class JdbcTaskRepository implements TaskRepository {
             rs.getString("task_id"), SystemType.valueOf(rs.getString("source_system")),
             rs.getString("name"), rs.getString("description"),
             rs.getObject("deadline", LocalDateTime.class), rs.getString("guide_version"),
-            JsonLists.decode(rs.getString("document_ids"), JsonLists.STRINGS),
+            rs.getString("document_id"),
             JsonLists.decode(rs.getString("annotator_ids"), JsonLists.STRINGS),
             rs.getString("arbiter_id"), TaskStatus.valueOf(rs.getString("status")),
             rs.getBoolean("draft_allowed"), rs.getString("publisher_id"),
@@ -104,7 +104,7 @@ public class JdbcTaskRepository implements TaskRepository {
     public String save(AnnotationTask task) {
         String id = JdbcRows.id(task.taskId());
         jdbc.update("""
-            INSERT INTO annotation_task (task_id, source_system, name, description, deadline, guide_version, document_ids, annotator_ids, arbiter_id, status, draft_allowed, publisher_id, published_at, withdraw_reason, workflow)
+            INSERT INTO annotation_task (task_id, source_system, name, description, deadline, guide_version, document_id, annotator_ids, arbiter_id, status, draft_allowed, publisher_id, published_at, withdraw_reason, workflow)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
                 id,
@@ -113,7 +113,7 @@ public class JdbcTaskRepository implements TaskRepository {
                 task.description(),
                 task.deadline(),
                 task.guideVersion(),
-                JsonLists.encode(task.documentIds()),
+                task.documentId(),
                 JsonLists.encode(task.annotatorIds()),
                 task.arbiterId(),
                 task.status() == null ? null : task.status().name(),
@@ -133,12 +133,12 @@ public class JdbcTaskRepository implements TaskRepository {
     @Override
     public void update(String taskId, AnnotationTask changes, String operatorId, LocalDateTime time) {
         int changed = jdbc.update("""
-                UPDATE annotation_task SET name=?, description=?, deadline=?, guide_version=?, document_ids=?,
+                UPDATE annotation_task SET name=?, description=?, deadline=?, guide_version=?, document_id=?,
                     annotator_ids=?, arbiter_id=?, status=?, draft_allowed=?, withdraw_reason=?, workflow=?,
                     updated_by=?, updated_at=?
                 WHERE task_id=? AND status <> 'CONFIRMED'
                 """, changes.name(), changes.description(), changes.deadline(), changes.guideVersion(),
-                JsonLists.encode(changes.documentIds()), JsonLists.encode(changes.annotatorIds()), changes.arbiterId(),
+                changes.documentId(), JsonLists.encode(changes.annotatorIds()), changes.arbiterId(),
                 changes.status().name(), changes.draftAllowed(), changes.withdrawReason(),
                 TaskWorkflowJson.encode(changes.workflow()), operatorId, time, taskId);
         if (changed == 0) throw new DataConflictException("任务不存在或任务已确认");
@@ -260,7 +260,7 @@ public class JdbcTaskRepository implements TaskRepository {
         Boolean exists = jdbc.queryForObject("""
                 SELECT EXISTS(
                     SELECT 1 FROM annotation_task
-                    WHERE JSON_CONTAINS(document_ids, JSON_QUOTE(?))
+                    WHERE document_id = ?
                       AND (publisher_id = ? OR arbiter_id = ?
                            OR JSON_CONTAINS(annotator_ids, JSON_QUOTE(?)))
                 )
@@ -288,15 +288,13 @@ public class JdbcTaskRepository implements TaskRepository {
                     (SELECT COUNT(DISTINCT d.round_id,d.conflict_id) FROM adjudication_decision d
                         JOIN selected r ON r.round_id=d.round_id) AS conflicts,
                     (SELECT COUNT(*) FROM final_version f JOIN selected r ON r.round_id=f.round_id
-                        WHERE f.version_type='FINAL') AS confirmed,
-                    (SELECT COALESCE(ROUND(AVG(a.score),1),0) FROM exercise_answer a JOIN task t
-                        ON t.task_id=a.exercise_id AND t.source_system='TEACHING') AS average_score
+                        WHERE f.version_type='FINAL') AS confirmed
                 """, (rs, index) -> {
                     List<String> assigned = JsonLists.decode(rs.getString("assigned_ids"), JsonLists.STRINGS);
                     int expected = assigned == null ? 0 : (int) assigned.stream().distinct().count();
                     int submitted = rs.getInt("submitted");
                     return new TaskProgress(expected, submitted, expected - submitted,
-                            rs.getInt("conflicts"), rs.getInt("confirmed"), rs.getDouble("average_score"));
+                            rs.getInt("conflicts"), rs.getInt("confirmed"));
                 }, taskId).get(0);
     }
 

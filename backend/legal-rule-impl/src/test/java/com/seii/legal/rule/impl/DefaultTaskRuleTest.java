@@ -227,10 +227,9 @@ class DefaultTaskRuleTest {
         assertEquals(0, progress.unsubmittedCount());
         assertEquals(1, progress.conflictCount());
         assertEquals(1, progress.confirmedCount());
-        assertEquals(0.0, progress.averageScore());
 
         TaskProgress empty = rule.progress("t1", List.of());
-        assertEquals(new TaskProgress(0, 0, 0, 0, 0, 0.0), empty);
+        assertEquals(new TaskProgress(0, 0, 0, 0, 0), empty);
     }
 
     private void assertTransition(TaskStatus expected, TaskStatus current, TaskRule.TaskAction action) {

@@ -275,7 +275,7 @@ class AdminAppServiceTest {
                 TaskStatus.CUTTING_PENDING, true, "u1", LocalDateTime.now(), null);
         when(taskRepository.findAll(eq(SystemType.ANNOTATION), anyInt(), anyInt()))
                 .thenReturn(new PageResult<>(List.of(task), 1, 1, 1000));
-        when(taskRepository.findProgress("t1")).thenReturn(new TaskProgress(2, 2, 0, 0, 0, 0.0));
+        when(taskRepository.findProgress("t1")).thenReturn(new TaskProgress(2, 2, 0, 0, 0));
         TaskRound round = new TaskRound("r1", "t1", "d1", RoundType.CUTTING, 1, "OPEN",
                 LocalDateTime.now(), null);
         when(taskRepository.findCurrentRound("t1", "d1", RoundType.CUTTING))

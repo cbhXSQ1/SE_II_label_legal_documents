@@ -162,14 +162,13 @@ public final class AdminDtos {
             int unsubmitted,
             int conflictCount,
             int confirmedCount,
-            Double avgScore,
             int pendingConflicts
     ) {
         public OverviewTaskItem(String id, String name, String publisher, String publishedAt,
                                 String deadline, int due, int submitted, int unsubmitted,
-                                int conflictCount, int confirmedCount, Double avgScore) {
+                                int conflictCount, int confirmedCount) {
             this(id, name, publisher, publishedAt, deadline, due, submitted, unsubmitted,
-                    conflictCount, confirmedCount, avgScore, 0);
+                    conflictCount, confirmedCount, 0);
         }
 
         /** 已裁定冲突数（与 conflictCount 同义）。 */
@@ -185,11 +184,6 @@ public final class AdminDtos {
         /** 兼容旧调用方使用的 publisherName 字段。 */
         public String publisherName() {
             return publisher;
-        }
-
-        /** 兼容旧调用方使用的 averageScore 字段。 */
-        public Double averageScore() {
-            return avgScore;
         }
     }
 

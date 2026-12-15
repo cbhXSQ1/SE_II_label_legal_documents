@@ -37,7 +37,7 @@ class TaskExportWorkflowTest {
 
     @Test
     void assignmentListsCurrentDraftDiagramAndConfirmedTask() {
-        var task = new AnnotationTask(null, SystemType.ANNOTATION, "任务", "说明", NOW, "g", List.of("doc"),
+        var task = new AnnotationTask(null, SystemType.ANNOTATION, "任务", "说明", NOW, "g", "doc",
                 List.of("actor"), "arb", TaskStatus.PUBLISHED, true, "manager", NOW, null);
         String id = tasks.save(task);
         tasks.update(id, task, "manager", NOW);

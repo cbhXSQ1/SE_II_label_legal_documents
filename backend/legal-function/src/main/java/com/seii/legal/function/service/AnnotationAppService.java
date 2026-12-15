@@ -393,10 +393,8 @@ public class AnnotationAppService {
         if (annotatorIds == null || annotatorIds.isEmpty()) {
             return;
         }
-        List<String> documentIds = task.documentIds();
-        if (documentIds == null || documentIds.isEmpty()) {
-            documentIds = List.of(current.documentId());
-        }
+        List<String> documentIds = task.documentId() == null || task.documentId().isBlank()
+                ? List.of(current.documentId()) : List.of(task.documentId());
         for (String documentId : documentIds) {
             if (documentId == null || documentId.isBlank()) {
                 return;

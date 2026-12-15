@@ -284,3 +284,15 @@
 | STATS-01 | 知识点统计 | `PointStatView.practiceCount` 把一次作答的多道题算多次 | `PointScoreRow` 增加 `answerId`，知识点练习次数按 distinct 作答计数 | 单测 + 真实接口班级学习/学生学习 |
 
 第三轮验证：后端 `478` 项、前端 `64` 项、生产构建通过；`legal_test` 升至 v022；全新库 21 个迁移、50 张表；真实接口复核题目删除语义、个人资料、改密会话撤销。
+
+## 清理遗留字段与多文书功能（2026-12-15）
+
+核对指南 v1.2 只有要素/关系类型与图示规则，没有多文书任务要求，按单文书模型清理。
+
+| 编号 | 模块 | 问题 | 修复/实现 | 验证 |
+|---|---|---|---|---|
+| CLEAN-01 | 任务进度 | `average_score` 用 annotation_task 与 exercise_answer 两个不相干 ID 关联，恒为 0；管理员总览仍返回该字段 | 删除 `TaskProgress.averageScore`、SQL 子查询、管理员 `avgScore` 字段与兼容访问器 | 单测 + 管理员总览字段核对 |
+| CLEAN-02 | 裁定 | 旧 `POST /compare`、`GET /conflicts` 产出 `d1..dN`，与当前 `i-*`/`r-*` 门禁不兼容；库里残留 4 条孤儿裁定 | 删除旧 Controller/Service 方法、前端 API、mock 路由、旧测试；V023 清理 `d*` 裁定；保留 `interval-conflicts` 唯一通道 | 真实接口旧路径返回接口不存在；DB 孤儿裁定 0 条 |
+| CLEAN-03 | 任务模型 | 任务仍以 `document_ids` JSON 存多文书，导出/导入需要多余的多文书拒绝分支 | V023 改为单列 `document_id`（索引），迁移取首份文书；`AnnotationTask` 改为 `documentId`；创建/更新/导出/导入统一单文书；前端任务创建改为单选文书 | 单测 464 项；真实接口单文书建任务/删除成功；全新库 22 个迁移、50 张表到 v023 |
+
+第四轮验证：后端 `464` 项、前端 `64` 项、生产构建通过；`legal_test` 升至 v023；旧裁定接口已下线；管理员总览不再返回 `avgScore`。

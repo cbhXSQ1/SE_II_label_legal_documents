@@ -74,8 +74,6 @@ export const annotationApi = {
 
 // ==================== 裁定 ====================
 export const adjudicationApi = {
-  compare: (payload) => request.post('/adjudication/compare', payload),
-  conflicts: (params) => request.get('/adjudication/conflicts', { params }),
   intervalConflicts: (params, config) => request.get('/adjudication/interval-conflicts', { params, ...(config || {}) }),
   resolvedDiagram: (params, config) => request.get('/adjudication/resolved-diagram', { params, ...(config || {}) }),
   submissionDiagrams: (params, config) => request.get('/adjudication/submission-diagrams', { params, ...(config || {}) }),

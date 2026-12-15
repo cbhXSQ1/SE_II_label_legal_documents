@@ -115,11 +115,9 @@ public class ExportAppService {
                 String confirmedAt = version.confirmedAt() == null
                         ? null : version.confirmedAt().format(TIME_FORMAT);
                 int annotatorCount = task.annotatorIds() == null ? 0 : task.annotatorIds().size();
-                List<String> documentIds = task.documentIds() == null ? List.of() : task.documentIds();
-                List<String> documentTitles = documentIds.stream()
-                        .map(documentId -> documentRepository.findById(documentId)
-                                .map(Document::title).orElse(documentId))
-                        .toList();
+                String documentId = task.documentId();
+                String documentTitle = blank(documentId) ? null
+                        : documentRepository.findById(documentId).map(Document::title).orElse(documentId);
                 CutVersion cut = version.cutVersionId() == null ? null
                         : annotationRepository.findCutVersion(version.cutVersionId()).orElse(null);
                 int cutCount = cut == null || cut.cutPoints() == null ? 0 : cut.cutPoints().size();
@@ -137,7 +135,7 @@ public class ExportAppService {
                         .orElse(null);
                 tasks.add(new ExportTaskView(task.taskId(), task.name(), confirmedAt,
                         annotatorCount, task.guideVersion(),
-                        documentIds.size(), String.join("、", documentTitles),
+                        blank(documentId) ? 0 : 1, documentTitle == null ? "" : documentTitle,
                         cutCount, elementCount, relationCount, submissionCount,
                         records != null && !records.isEmpty(), lastExportedAt));
             }
@@ -182,12 +180,11 @@ public class ExportAppService {
         String guideVersion = firstNonBlank(task.guideVersion(), version.guideVersion());
         GuideVersion guide = blank(guideVersion)
                 ? null : guideRepository.findVersion(guideVersion).orElse(null);
-        List<String> documentIds = task.documentIds() == null ? List.of() : task.documentIds();
-        if (documentIds.size() != 1) {
-            // 导出格式与最终版本按单文书组织；多文书任务若只导第一份会与 manifest 声明矛盾。
-            return AppResult.fail("多文书任务暂不支持整体导出，请按文书分别导出");
+        String documentId = firstNonBlank(task.documentId(), version.documentId());
+        if (blank(documentId)) {
+            return AppResult.fail("任务没有关联文书");
         }
-        String documentId = documentIds.isEmpty() ? version.documentId() : documentIds.get(0);
+        List<String> documentIds = List.of(documentId);
         Document document = blank(documentId)
                 ? null : documentRepository.findById(documentId).orElse(null);
         String documentTitle = document == null ? null : document.title();
@@ -319,7 +316,7 @@ public class ExportAppService {
                 importDescription(preview),
                 now.plusDays(7),
                 guideVersion,
-                documentIds,
+                documentIds.get(0),
                 annotatorIds,
                 blank(preview.arbiterId()) ? null : preview.arbiterId().trim(),
                 TaskStatus.DRAFT,
@@ -412,9 +409,7 @@ public class ExportAppService {
                 return byRound;
             }
         }
-        String documentId = firstNonBlank(version.documentId(),
-                task.documentIds() == null || task.documentIds().isEmpty()
-                        ? null : task.documentIds().get(0));
+        String documentId = firstNonBlank(version.documentId(), task.documentId());
         if (blank(documentId)) {
             return List.of();
         }
@@ -591,10 +586,10 @@ public class ExportAppService {
     }
 
     private Optional<FinalVersion> findFinalVersion(AnnotationTask task) {
-        if (task.documentIds() == null || task.documentIds().isEmpty()) {
+        if (task.documentId() == null || task.documentId().isBlank()) {
             return Optional.empty();
         }
-        String documentId = task.documentIds().get(0);
+        String documentId = task.documentId();
         Optional<FinalVersion> version = adjudicationRepository.findFinalVersion(
                 task.taskId(), documentId, VersionType.FINAL);
         if (version.isEmpty()) {

@@ -28,21 +28,11 @@ public class ExpertQuestionDraftFactory {
     }
 
     public String resolveDocumentId(AnnotationTask task, ExpertQuestionCommand command) {
-        List<String> documentIds = task == null || task.documentIds() == null
-                ? List.of() : task.documentIds().stream()
-                .filter(id -> id != null && !id.isBlank())
-                .distinct()
-                .toList();
-        String requested = command == null ? null : command.documentId();
-        if (requested != null && !requested.isBlank() && documentIds.contains(requested)) {
-            return requested;
+        String documentId = task == null ? null : task.documentId();
+        if (documentId == null || documentId.isBlank()) {
+            return null;
         }
-        if (documentIds.size() == 1) {
-            return documentIds.get(0);
-        }
-        // 多文书任务没有明确文书时，仍给出可用的首篇文书，避免旧客户端直接失败；
-        // 前端会在命令里带上 documentId，新链路不会再挂错文书。
-        return documentIds.isEmpty() ? null : documentIds.get(0);
+        return documentId;
     }
 
     public ExpertQuestion build(

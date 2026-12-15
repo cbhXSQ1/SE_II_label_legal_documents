@@ -3,10 +3,6 @@ package com.seii.legal.function.controller;
 import com.seii.legal.common.enums.RoundType;
 import com.seii.legal.common.page.PageResult;
 import com.seii.legal.common.result.AppResult;
-import com.seii.legal.function.dto.adjudication.CompareCommand;
-import com.seii.legal.function.dto.adjudication.CompareResult;
-import com.seii.legal.function.dto.adjudication.ConflictListView;
-import com.seii.legal.function.dto.adjudication.ConflictQuery;
 import com.seii.legal.function.dto.adjudication.DecideCommand;
 import com.seii.legal.function.dto.adjudication.DiagramReviewCommand;
 import com.seii.legal.function.dto.adjudication.DiagramReviewView;
@@ -42,25 +38,6 @@ public class AdjudicationController {
 
     public AdjudicationController(AdjudicationAppService adjudicationAppService) {
         this.adjudicationAppService = adjudicationAppService;
-    }
-
-    @PostMapping("/compare")
-    public AppResult<CompareResult> compare(
-            @RequestHeader("Authorization") String credential,
-            @RequestBody CompareCommand command) {
-        return adjudicationAppService.compare(credential, command);
-    }
-
-    @GetMapping("/conflicts")
-    public AppResult<ConflictListView> conflicts(
-            @RequestHeader("Authorization") String credential,
-            @RequestParam String taskId,
-            @RequestParam String documentId,
-            @RequestParam RoundType round,
-            @RequestParam(required = false) String annotatorA,
-            @RequestParam(required = false) String annotatorB) {
-        return adjudicationAppService.conflicts(credential,
-                new ConflictQuery(taskId, documentId, round, annotatorA, annotatorB));
     }
 
     @GetMapping("/interval-conflicts")

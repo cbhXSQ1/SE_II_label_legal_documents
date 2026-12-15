@@ -149,7 +149,7 @@ public class DefaultTaskRule implements TaskRule {
         }
         List<String> missing = new ArrayList<>();
         addMissing(missing, "指南版本", draft.guideVersion());
-        if (draft.documentIds() == null || draft.documentIds().isEmpty()) {
+        if (draft.documentId() == null || draft.documentId().isBlank()) {
             missing.add("文书");
         }
         TaskWorkflow workflow = draft.workflow() != null ? draft.workflow() : TaskWorkflow.full();
@@ -213,7 +213,7 @@ public class DefaultTaskRule implements TaskRule {
     @Override
     public TaskProgress progress(String taskId, List<Submission> submissions) {
         if (submissions == null || submissions.isEmpty()) {
-            return new TaskProgress(0, 0, 0, 0, 0, 0.0);
+            return new TaskProgress(0, 0, 0, 0, 0);
         }
         Map<String, Submission> latest = new HashMap<>();
         for (Submission submission : submissions) {
@@ -248,7 +248,7 @@ public class DefaultTaskRule implements TaskRule {
             }
         }
         return new TaskProgress(expected, submitted, Math.max(0, expected - submitted),
-                conflicts, locked.size(), 0.0);
+                conflicts, locked.size());
     }
 
     @Override
