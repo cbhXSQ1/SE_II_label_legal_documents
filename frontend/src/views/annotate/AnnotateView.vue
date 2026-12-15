@@ -2,8 +2,9 @@
 import { ref, reactive, computed, onMounted, onUnmounted, watch } from 'vue'
 import { useRoute, useRouter, onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { documentApi, annotationApi, taskApi, adjudicationApi } from '@/api'
+import { documentApi, annotationApi, taskApi, adjudicationApi, aiApi } from '@/api'
 import { useAuthStore } from '@/store/auth'
+import { useAiStore } from '@/store/ai'
 import {
   normalizeGuideContent,
   basePropTypes,
@@ -19,6 +20,7 @@ import GuideDiagramRulesPanel from '@/components/GuideDiagramRulesPanel.vue'
 import GuideDocumentPreview from '@/components/GuideDocumentPreview.vue'
 
 const auth = useAuthStore()
+const ai = useAiStore()
 const route = useRoute()
 const router = useRouter()
 
@@ -474,6 +476,7 @@ async function load() {
     } else {
       finalInfo.value = null
     }
+    await loadAiWorkspace()
     markClean()
   } catch (e) {
     if (!loadError.value) failLoad(e?.message || '标注数据加载失败，请重新选择')
@@ -513,6 +516,7 @@ onMounted(() => {
   clock = setInterval(() => { now.value = Date.now() }, 30000)
   window.addEventListener('beforeunload', onBeforeUnload)
   window.addEventListener('keydown', onKeydown)
+  installAiToolHandlers()
   load()
 })
 onUnmounted(() => {
@@ -520,6 +524,8 @@ onUnmounted(() => {
   clock = null
   window.removeEventListener('beforeunload', onBeforeUnload)
   window.removeEventListener('keydown', onKeydown)
+  ai.removeToolHandler('set_ai_cutting_column')
+  ai.removeToolHandler('set_ai_structured_column')
 })
 watch([taskId, documentId], load)
 watch(effectiveRound, (r) => { activeTab.value = r === 'CUTTING' ? 'cut' : 'elements' })
@@ -947,6 +953,271 @@ async function submit() {
   }
 }
 
+// —— AI 标注栏（独立于人工栏，只依据原文和指南生成） ——
+const aiColumn = reactive({ segments: [], elements: [], relations: [] })
+const aiRunning = ref(false)
+const mergeSelected = ref([])
+const aiSelectedCutIndexes = ref([])
+let draggedAiCuts = null
+
+const cutSourceText = computed(() => doc.value?.reasonText || doc.value?.content
+  || pieces.value.map((p) => p.text || '').join(''))
+
+function renumberParts() {
+  segments.value.forEach((segment, index) => { segment.id = 'P' + (index + 1) })
+}
+
+function humanRanges() {
+  let cursor = 0
+  return segments.value.map((segment) => {
+    const text = String(segment.text || '')
+    const start = Number.isFinite(Number(segment.start)) ? Number(segment.start) : cursor
+    const end = start + text.length
+    cursor = end
+    return { segment, start, end, text }
+  })
+}
+
+function normalizeAiCuts(cards) {
+  const source = cutSourceText.value || ''
+  let cursor = 0
+  return (cards || []).filter(Boolean).map((card) => {
+    const clean = String(card.text || '').trim()
+    let start = source ? source.indexOf(clean, cursor) : -1
+    if (start < 0) start = cursor
+    const end = Math.min(source.length || (start + clean.length), start + clean.length)
+    const text = source ? source.slice(start, end) : clean
+    cursor = end
+    return { text, start, end, cutReason: String(card.cutReason || '').trim() }
+  }).filter((card) => card.text)
+}
+
+function replaceHumanWithAiCut(card) {
+  const source = cutSourceText.value || ''
+  const start = Number(card.start)
+  const end = Number(card.end)
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return
+  const piecesToKeep = []
+  for (const range of humanRanges()) {
+    if (range.end <= start || range.start >= end) {
+      piecesToKeep.push({ start: range.start, end: range.end, reason: range.segment.cutReason || '', ai: false })
+      continue
+    }
+    if (range.start < start) {
+      piecesToKeep.push({ start: range.start, end: start, reason: range.segment.cutReason || '', ai: false })
+    }
+    if (range.end > end) {
+      piecesToKeep.push({ start: end, end: range.end, reason: range.segment.cutReason || '', ai: false })
+    }
+  }
+  piecesToKeep.push({ start, end, reason: card.cutReason || '', ai: true })
+  piecesToKeep.sort((a, b) => a.start - b.start)
+  segments.value = piecesToKeep.map((piece) => ({
+    id: '',
+    text: source.slice(piece.start, piece.end),
+    type: '',
+    cutReason: piece.reason,
+    start: piece.start,
+    end: piece.end
+  })).filter((piece) => piece.text)
+  renumberParts()
+}
+
+function onAiCutDragStart(index, event) {
+  const indexes = aiSelectedCutIndexes.value.includes(index)
+    ? [...aiSelectedCutIndexes.value] : [index]
+  draggedAiCuts = indexes.map((i) => aiColumn.segments[i]).filter(Boolean)
+  event.dataTransfer.effectAllowed = 'copy'
+  event.dataTransfer.setData('text/plain', 'ai-cuts')
+}
+
+function onDropAiCuts(event) {
+  event.preventDefault()
+  if (!draggedAiCuts?.length) return
+  const cards = [...draggedAiCuts].sort((a, b) => Number(a.start) - Number(b.start))
+  cards.forEach(replaceHumanWithAiCut)
+  draggedAiCuts = null
+  aiSelectedCutIndexes.value = []
+}
+
+function toggleAiCutSelect(index) {
+  const set = new Set(aiSelectedCutIndexes.value)
+  if (set.has(index)) set.delete(index); else set.add(index)
+  aiSelectedCutIndexes.value = [...set]
+}
+
+function toggleMerge(id) {
+  const set = new Set(mergeSelected.value)
+  if (set.has(id)) set.delete(id); else set.add(id)
+  mergeSelected.value = [...set]
+}
+
+function mergeSelectedParts() {
+  const indexes = mergeSelected.value
+    .map((id) => segments.value.findIndex((segment) => segment.id === id))
+    .filter((index) => index >= 0)
+    .sort((a, b) => a - b)
+  if (indexes.length < 2) return
+  if (indexes.some((value, i) => i > 0 && value !== indexes[i - 1] + 1)) {
+    ElMessage.warning('只能合并相邻且连续选中的段落')
+    return
+  }
+  const selected = indexes.map((index) => segments.value[index])
+  const reasons = selected.map((segment) => String(segment.cutReason || '').trim()).filter(Boolean)
+  const merged = {
+    id: '',
+    text: selected.map((segment) => segment.text).join(''),
+    type: '',
+    cutReason: reasons.join('\n')
+  }
+  segments.value.splice(indexes[0], indexes.length, merged)
+  renumberParts()
+  mergeSelected.value = []
+  ElMessage.success('已合并所选段落')
+}
+
+function onAiElementDragStart(element, event) {
+  event.dataTransfer.effectAllowed = 'copy'
+  event.dataTransfer.setData('text/plain', JSON.stringify(element))
+}
+
+function onDropAiElement(event, row) {
+  event.preventDefault()
+  try {
+    const element = JSON.parse(event.dataTransfer.getData('text/plain') || '{}')
+    if (!element.segmentId || !element.reason?.trim()) {
+      ElMessage.warning('AI 要素卡片必须同时包含类型和理由')
+      return
+    }
+    row.type = element.subtype || element.type || row.type
+    row.reason = element.reason.trim()
+    ElMessage.success('已把 AI 类型和理由填入人工栏')
+  } catch (e) {
+    // 不是 AI 卡片拖拽
+  }
+}
+
+function onAiRelationDragStart(relation, event) {
+  event.dataTransfer.effectAllowed = 'copy'
+  event.dataTransfer.setData('text/plain', JSON.stringify(relation))
+}
+
+function relationCategoryOf(id) {
+  const segment = segments.value.find((item) => item.id === id)
+  return relationCategory(segment?.type)
+}
+
+function onDropAiRelation(event) {
+  event.preventDefault()
+  try {
+    const relation = JSON.parse(event.dataTransfer.getData('text/plain') || '{}')
+    if (!relation.type || !Array.isArray(relation.members) || relation.members.length < 2) return
+    if (relation.type === 'M' && (relationCategoryOf(relation.members[0]) !== 'individual'
+        || relationCategoryOf(relation.members[1]) !== 'general')) {
+      ElMessage.warning('匹配关系 M 需要“个别判断 → 一般判断”，已拒绝该 AI 关系')
+      return
+    }
+    relations.value.push({
+      id: 'R' + (relations.value.length + 1),
+      type: relation.type,
+      members: relation.members,
+      formal: relation.formal || `${relation.type}(${relation.members.join(', ')})`
+    })
+    relations.value.forEach((item, index) => { item.id = 'R' + (index + 1) })
+    ElMessage.success('已添加 AI 关系')
+  } catch (e) {
+    // 不是 AI 卡片拖拽
+  }
+}
+
+async function saveAiWorkspace() {
+  if (!taskId.value || !documentId.value) return
+  try {
+    await aiApi.saveWorkspace({
+      taskId: taskId.value,
+      documentId: documentId.value,
+      roundType: effectiveRound.value,
+      contentJson: JSON.stringify(aiColumn)
+    })
+  } catch (e) {
+    // AI 工作区保存失败不阻塞人工标注
+  }
+}
+
+async function loadAiWorkspace() {
+  if (!taskId.value || !documentId.value) return
+  ai.setScope('TASK', taskId.value, taskInfo.value?.name || '')
+  try {
+    const data = await aiApi.workspace({
+      taskId: taskId.value,
+      documentId: documentId.value,
+      roundType: effectiveRound.value
+    })
+    if (data?.contentJson) {
+      const parsed = JSON.parse(data.contentJson)
+      aiColumn.segments = Array.isArray(parsed.segments) ? parsed.segments : []
+      aiColumn.elements = Array.isArray(parsed.elements) ? parsed.elements : []
+      aiColumn.relations = Array.isArray(parsed.relations) ? parsed.relations : []
+    } else {
+      aiColumn.segments = []
+      aiColumn.elements = []
+      aiColumn.relations = []
+    }
+  } catch (e) {
+    // 没有 AI 工作区时保持空
+  }
+}
+
+async function runAiCutting() {
+  if (!canEdit.value || aiRunning.value) return
+  aiRunning.value = true
+  try {
+    await ai.send({
+      action: 'CUTTING_ANNOTATE',
+      pageContext: {
+        documentText: cutSourceText.value,
+        documentTitle: doc.value?.title || '',
+        taskId: taskId.value,
+        documentId: documentId.value
+      }
+    })
+  } finally {
+    aiRunning.value = false
+  }
+}
+
+async function runAiStructured() {
+  if (!canEdit.value || aiRunning.value) return
+  aiRunning.value = true
+  try {
+    await ai.send({
+      action: 'STRUCTURED_ANNOTATE',
+      pageContext: {
+        documentText: cutSourceText.value,
+        segments: segments.value.map((segment) => ({ id: segment.id, text: segment.text })),
+        taskId: taskId.value,
+        documentId: documentId.value
+      }
+    })
+  } finally {
+    aiRunning.value = false
+  }
+}
+
+function installAiToolHandlers() {
+  ai.registerToolHandler('set_ai_cutting_column', async (payload) => {
+    aiColumn.segments = normalizeAiCuts(payload?.segments || [])
+    await saveAiWorkspace()
+    return { ok: true, count: aiColumn.segments.length }
+  })
+  ai.registerToolHandler('set_ai_structured_column', async (payload) => {
+    aiColumn.elements = (payload?.elements || []).filter((item) => item && item.reason?.trim())
+    aiColumn.relations = payload?.relations || []
+    await saveAiWorkspace()
+    return { ok: true, elements: aiColumn.elements.length, relations: aiColumn.relations.length }
+  })
+}
+
 // —— 指南 ——
 const guideVisible = ref(false)
 function openGuide() {
@@ -1137,19 +1408,39 @@ async function onConfirmGuide() {
               <div>当前文书还没有段落。可先生成初稿，再继续自由拆分或合并。</div>
               <el-button v-if="canEdit" type="primary" size="small" @click="autoSegment">按句号/分号生成初稿</el-button>
             </div>
-            <div class="seg-list scroll" style="max-height: 60vh;">
+            <div class="seg-list scroll" style="max-height: 60vh;" @dragover.prevent @drop="onDropAiCuts">
               <div v-for="s in segments" :key="s.id" class="cut-row"
                    :class="{ selected: selected.includes(s.id) }" @click="toggleSelect(s.id)">
+                <button type="button" class="merge-dot" :class="{ checked: mergeSelected.includes(s.id) }" @click.stop="toggleMerge(s.id)"><span v-if="mergeSelected.includes(s.id)">✓</span></button>
                 <span class="seg-id">{{ s.id }}</span>
                 <span class="seg-text">{{ s.text }}</span>
                 <el-tag v-if="hasUncutSentence(s.text)" size="small" type="warning">句号/分号后未拆</el-tag>
                 <span class="count">{{ s.text.length }} 字</span>
+                <el-input v-model="s.cutReason" size="small" placeholder="切分理由（可空）" style="width: 190px;" :disabled="!canEdit" @click.stop />
               </div>
             </div>
             <div class="bar">
-              <el-button size="small" :disabled="!canEdit" @click="mergeSegments">合并相邻</el-button>
+              <el-button size="small" :disabled="!canEdit" :loading="aiRunning" @click="runAiCutting">AI 标注</el-button>
+              <el-button size="small" :disabled="!canEdit || mergeSelected.length < 2" @click="mergeSelectedParts">合并选中</el-button>
               <el-button size="small" type="primary" plain :disabled="!canEdit" @click="openSplitDialog">自由拆分</el-button>
               <el-button size="small" :disabled="!canEdit" @click="completeSentenceCuts">按句号/分号补齐</el-button>
+            </div>
+            <div class="ai-column">
+              <div class="ai-column-head">
+                <span>AI 标注</span>
+                <span class="hint">{{ aiColumn.segments.length ? '可拖入左侧人工栏，支持多选' : '点击 AI 标注生成独立切分方案' }}</span>
+              </div>
+              <div v-if="aiColumn.segments.length" class="ai-cut-list">
+                <div v-for="(card, index) in aiColumn.segments" :key="'aic-' + index" class="ai-cut-card"
+                     draggable="true" @dragstart="onAiCutDragStart(index, $event)">
+                  <el-checkbox :model-value="aiSelectedCutIndexes.includes(index)" size="small" @change="toggleAiCutSelect(index)" />
+                  <div class="ai-cut-main">
+                    <div class="ai-cut-text">{{ card.text }}</div>
+                    <div class="ai-cut-reason">{{ card.cutReason || '（无理由）' }}</div>
+                  </div>
+                </div>
+              </div>
+              <el-empty v-else :image-size="46" description="尚无 AI 切分，点击上方「AI 标注」" />
             </div>
           </el-tab-pane>
 
@@ -1157,7 +1448,7 @@ async function onConfirmGuide() {
           <el-tab-pane v-if="effectiveRound === 'STRUCTURED'" label="要素" name="elements">
             <div class="tab-tip">{{ cuttingRequired ? '统一切分已由仲裁固定，本页只标注要素、关系与图示；如需重新切分，请联系任务管理者重开切分轮。' : '免切分流程已按句生成段落，本页直接标注要素、关系与图示。' }}先标非命题要素或「命题」，标为命题的段落再选择命题类型与子类型。</div>
             <div class="seg-list scroll" style="max-height: 62vh;">
-              <div v-for="s in segments" :key="s.id" class="elem-row">
+              <div v-for="s in segments" :key="s.id" class="elem-row" @dragover.prevent @drop="onDropAiElement($event, s)">
                 <div class="elem-main">
                   <span class="seg-id">{{ s.id }}</span>
                   <span class="seg-text">{{ s.text }}</span>
@@ -1175,6 +1466,28 @@ async function onConfirmGuide() {
                              @change="(v) => { if (canEdit) s.type = v }">
                     <el-option v-for="st in subtypeOptions(s.type)" :key="st.code" :label="st.code + ' ' + st.name" :value="st.code" />
                   </el-select>
+                  <el-input v-model="s.reason" size="small" placeholder="理由（可空）" style="width: 190px;" :disabled="!canEdit" />
+                </div>
+              </div>
+            </div>
+            <div class="ai-toolbar">
+              <el-button size="small" type="primary" :loading="aiRunning" :disabled="!canEdit" @click="runAiStructured">AI 标注</el-button>
+              <span class="hint">AI 卡片拖到左侧对应段落；类型、子类型、理由会一起替换</span>
+            </div>
+            <div class="ai-column">
+              <div class="ai-column-head"><span>AI 要素与关系</span></div>
+              <div class="ai-element-list">
+                <div v-for="element in aiColumn.elements" :key="'aie-' + element.segmentId" class="ai-element-card"
+                     draggable="true" @dragstart="onAiElementDragStart(element, $event)">
+                  <div class="ai-element-head"><b>{{ element.segmentId }}</b> · {{ element.subtype || element.type }}</div>
+                  <div class="ai-cut-reason">{{ element.reason }}</div>
+                </div>
+                <el-empty v-if="!aiColumn.elements.length" :image-size="46" description="尚无 AI 要素建议" />
+              </div>
+              <div v-if="aiColumn.relations.length" class="ai-relation-list">
+                <div v-for="(relation, index) in aiColumn.relations" :key="'air-' + index" class="ai-relation-card"
+                     draggable="true" @dragstart="onAiRelationDragStart(relation, $event)">
+                  {{ relation.formal || `${relation.type}(${(relation.members || []).join(', ')})` }}
                 </div>
               </div>
             </div>
@@ -1206,12 +1519,21 @@ async function onConfirmGuide() {
               <el-button type="primary" size="small" :disabled="!canEdit" @click="addRelation">添加关系</el-button>
             </div>
             <div v-if="propositions.length === 0" class="hint">暂无命题：请先在「要素」页把段落标为命题类型。</div>
-            <div class="rel-list scroll" style="max-height: 48vh;">
+            <div class="rel-list scroll" style="max-height: 48vh;" @dragover.prevent @drop="onDropAiRelation">
               <div v-for="r in relations" :key="r.id" class="rel-row">
                 <span class="rid">{{ r.id }}</span>
                 <code>{{ r.formal }}</code>
                 <el-tag size="small">{{ r.type }} {{ relationName(r.type) }}</el-tag>
                 <el-button link type="danger" size="small" :disabled="!canEdit" @click="deleteRelation(r.id)">删除</el-button>
+              </div>
+            </div>
+            <div v-if="aiColumn.relations.length" class="ai-column" style="margin-top: 10px;">
+              <div class="ai-column-head"><span>AI 关系建议（拖入上方关系列表）</span></div>
+              <div class="ai-relation-list">
+                <div v-for="(relation, index) in aiColumn.relations" :key="'air2-' + index" class="ai-relation-card"
+                     draggable="true" @dragstart="onAiRelationDragStart(relation, $event)">
+                  {{ relation.formal || `${relation.type}(${(relation.members || []).join(', ')})` }}
+                </div>
               </div>
             </div>
           </el-tab-pane>
@@ -1394,4 +1716,16 @@ async function onConfirmGuide() {
   .bar .el-button { margin-left: 0; }
   .rel-form .el-select { max-width: 100%; }
 }
+.merge-dot { width: 18px; height: 18px; border-radius: 50%; border: 1.5px solid #b9b2a6; background: #fff; padding: 0; line-height: 14px; font-size: 11px; color: #fff; cursor: pointer; flex: none; }
+.merge-dot.checked { background: var(--accent); border-color: var(--accent); }
+.ai-column { margin-top: 12px; border: 1px solid var(--line); border-radius: 10px; padding: 10px; background: #faf8f3; }
+.ai-column-head { display: flex; justify-content: space-between; gap: 8px; font-weight: 600; font-size: 13px; margin-bottom: 8px; }
+.ai-cut-list, .ai-element-list, .ai-relation-list { display: flex; flex-direction: column; gap: 6px; max-height: 260px; overflow: auto; }
+.ai-cut-card { display: flex; gap: 8px; align-items: flex-start; background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 8px; cursor: grab; }
+.ai-cut-main { min-width: 0; }
+.ai-cut-text { font-size: 13px; line-height: 1.5; color: var(--ink); }
+.ai-cut-reason { margin-top: 3px; font-size: 11.5px; color: var(--muted); line-height: 1.5; white-space: pre-wrap; }
+.ai-element-card { background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 8px; cursor: grab; }
+.ai-relation-card { background: #fff; border: 1px dashed var(--line-strong); border-radius: 8px; padding: 7px 9px; font-size: 12px; cursor: grab; }
+.ai-toolbar { display: flex; gap: 8px; align-items: center; margin: 8px 0; flex-wrap: wrap; }
 </style>

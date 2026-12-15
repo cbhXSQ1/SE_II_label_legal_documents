@@ -16,14 +16,25 @@ public record Exercise(
         boolean allowRedo,
         String guideVersion,
         LocalDateTime publishedAt,
-        boolean answersPublished
+        boolean answersPublished,
+        String mode,
+        boolean aiReviewEnabled,
+        String aiReviewTiming
 ) {
+    public Exercise(String exerciseId, String classId, String teacherId, String name,
+            List<String> questionIds, LocalDateTime deadline, String status, LocalDateTime createdAt,
+            String description, boolean allowRedo, String guideVersion, LocalDateTime publishedAt,
+            boolean answersPublished) {
+        this(exerciseId, classId, teacherId, name, questionIds, deadline, status, createdAt,
+                description, allowRedo, guideVersion, publishedAt, answersPublished,
+                "HOMEWORK", true, "AFTER_SUBMIT");
+    }
 
     public Exercise(String exerciseId, String classId, String teacherId, String name,
-            List<String> questionIds, LocalDateTime deadline, String status,
-            LocalDateTime createdAt, String description, boolean allowRedo,
-            String guideVersion, LocalDateTime publishedAt) {
+            List<String> questionIds, LocalDateTime deadline, String status, LocalDateTime createdAt,
+            String description, boolean allowRedo, String guideVersion, LocalDateTime publishedAt) {
         this(exerciseId, classId, teacherId, name, questionIds, deadline, status, createdAt,
-                description, allowRedo, guideVersion, publishedAt, false);
+                description, allowRedo, guideVersion, publishedAt, false,
+                "HOMEWORK", true, "AFTER_SUBMIT");
     }
 }

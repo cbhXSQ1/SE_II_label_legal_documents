@@ -1,5 +1,5 @@
 <script setup>
-import { ref, reactive, computed, onMounted, watch } from 'vue'
+import { ref, reactive, computed, onMounted, onBeforeUnmount, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { annotationApi, taskApi, adjudicationApi, userApi } from '@/api'
@@ -15,6 +15,7 @@ import { percent, fmtDateTime } from '@/utils/format'
 import IntervalDiffTable from '@/components/IntervalDiffTable.vue'
 import ArgumentDiagram from '@/components/ArgumentDiagram.vue'
 import GuideReferenceDialog from '@/components/GuideReferenceDialog.vue'
+import { useAiStore } from '@/store/ai'
 
 const route = useRoute()
 const router = useRouter()
@@ -25,6 +26,7 @@ const hasPartialParams = computed(() => !!taskId.value !== !!documentId.value)
 const needsPicker = computed(() => !taskId.value && !documentId.value)
 const guideVisible = ref(false)
 const guideContent = ref(normalizeGuideContent(null))
+const ai = useAiStore()
 
 const pickerTasks = ref([])
 const showPickerHistory = ref(false)
@@ -362,6 +364,7 @@ async function load() {
       return
     }
     taskInfo.value = task
+    ai.setScope('TASK', taskId.value, task.name || '')
     const guideRes = await annotationApi.guide(taskId.value, { silent: true }).catch(() => null)
     guideContent.value = normalizeGuideContent(guideRes)
     // 根据任务状态选中真实存在的轮次，避免默认值触发“当前轮次不存在”。
@@ -679,9 +682,72 @@ async function onAskExpert() {
   }
 }
 
+function installAiHandlers() {
+  ai.registerToolHandler('fill_decision_draft', (payload) => {
+    if (payload?.conflictId && current.value?.conflictId && payload.conflictId !== current.value.conflictId) {
+      return { ok: false, error: '当前裁定冲突已切换，请重新发起 AI 建议' }
+    }
+    if (payload?.reason) reason.value = payload.reason
+    return { ok: true, filled: 'reason' }
+  })
+  ai.registerToolHandler('fill_expert_question', (payload) => {
+    if (!payload) return { ok: false }
+    if (payload.guideClause) expertForm.guideClause = payload.guideClause
+    if (payload.conflictLabel) expertForm.conflictLabel = payload.conflictLabel
+    if (payload.annotatorResults) expertForm.annotatorResults = payload.annotatorResults
+    if (payload.note) expertForm.note = payload.note
+    if (payload.reason) reason.value = payload.reason
+    return { ok: true }
+  })
+}
+
+function aiConflictContext() {
+  const row = current.value || {}
+  return {
+    conflictId: row.conflictId,
+    differenceType: row.differenceType,
+    differenceObject: row.differenceObject,
+    start: row.start,
+    end: row.end,
+    conflictText: row.conflictText,
+    values: row.values,
+    annotatorResults: annotatorResultsText(row),
+    currentReason: reason.value,
+    expertForm: { ...expertForm },
+    taskId: taskId.value,
+    documentId: documentId.value,
+    round: round.value
+  }
+}
+
+async function askAiDecision() {
+  if (!current.value) return
+  ai.openDrawer()
+  await ai.send({
+    action: 'ARBITRATION_REASON',
+    targetId: current.value.conflictId,
+    pageContext: aiConflictContext()
+  })
+}
+
+async function askAiExpertReport() {
+  if (!current.value) return
+  ai.openDrawer()
+  await ai.send({
+    action: 'EXPERT_REPORT',
+    targetId: current.value.conflictId,
+    pageContext: aiConflictContext()
+  })
+}
+
 onMounted(() => {
+  installAiHandlers()
   load()
   loadExperts()
+})
+onBeforeUnmount(() => {
+  ai.removeToolHandler('fill_decision_draft')
+  ai.removeToolHandler('fill_expert_question')
 })
 watch([taskId, documentId], load)
 </script>
@@ -1042,6 +1108,10 @@ watch([taskId, documentId], load)
         </template>
 
         <el-form-item label="裁定理由" required>
+          <div style="display:flex; gap:8px; margin-bottom:6px; flex-wrap:wrap;">
+            <el-button size="small" :loading="ai.sending" @click="askAiDecision">AI 生成裁定理由</el-button>
+            <el-button v-if="mode === 'expert'" size="small" type="primary" plain :loading="ai.sending" @click="askAiExpertReport">AI 生成问题报告</el-button>
+          </div>
           <el-input
             v-model="reason"
             type="textarea"

@@ -54,7 +54,8 @@ const guideVersions = ref([])
 const exerciseVisible = ref(false)
 const exerciseForm = reactive({
   id: '', name: '', description: '', deadline: '', allowRedo: true,
-  guideVersion: '', classId: '', questionIds: [], status: ''
+  guideVersion: '', classId: '', questionIds: [], status: '',
+  mode: 'HOMEWORK', aiReviewEnabled: true, aiReviewTiming: 'AFTER_SUBMIT'
 })
 
 const questionVisible = ref(false)
@@ -195,9 +196,19 @@ async function openExercise(row = null) {
     guideVersion: row?.guideVersion || '',
     classId,
     questionIds: (row?.questionIds || []).slice(),
-    status: row?.status || ''
+    status: row?.status || '',
+    mode: row?.mode || 'HOMEWORK',
+    aiReviewEnabled: row ? row.aiReviewEnabled !== false : true,
+    aiReviewTiming: row?.aiReviewTiming || 'AFTER_SUBMIT'
   })
   exerciseVisible.value = true
+}
+
+function onExerciseModeChange(mode) {
+  if (exerciseForm.id) return
+  exerciseForm.aiReviewEnabled = mode !== 'EXAM'
+  exerciseForm.aiReviewTiming = mode === 'FREE_PRACTICE' ? 'ALWAYS'
+    : mode === 'EXAM' ? 'AFTER_PUBLISH' : 'AFTER_SUBMIT'
 }
 
 // 切换发布班级时清空已选题目：原题目不属于新班级
@@ -231,7 +242,10 @@ async function onSaveExercise(mode = 'publish') {
     allowRedo: exerciseForm.allowRedo,
     guideVersion: exerciseForm.guideVersion,
     classId: exerciseForm.classId,
-    questionIds: exerciseForm.questionIds
+    questionIds: exerciseForm.questionIds,
+    mode: exerciseForm.mode,
+    aiReviewEnabled: exerciseForm.aiReviewEnabled,
+    aiReviewTiming: exerciseForm.aiReviewTiming
   }
   // 已发布任务的修改不带 publish，避免 publish=false 把任务改回草稿
   if (mode !== 'update') payload.publish = publishing
@@ -560,6 +574,24 @@ onMounted(load)
         <el-date-picker v-model="exerciseForm.deadline" type="datetime" value-format="YYYY-MM-DD HH:mm:ss" placeholder="请选择截止时间" style="width: 100%;" />
       </el-form-item>
       <el-form-item label="允许重做"><el-switch v-model="exerciseForm.allowRedo" /></el-form-item>
+      <el-form-item label="练习模式">
+        <el-radio-group v-model="exerciseForm.mode" @change="onExerciseModeChange">
+          <el-radio value="HOMEWORK">作业</el-radio>
+          <el-radio value="EXAM">考试</el-radio>
+          <el-radio value="FREE_PRACTICE">自由练习</el-radio>
+        </el-radio-group>
+      </el-form-item>
+      <el-form-item label="AI 点评">
+        <div class="ai-policy">
+          <el-switch v-model="exerciseForm.aiReviewEnabled" active-text="允许 AI 点评" />
+          <el-select v-model="exerciseForm.aiReviewTiming" size="small" style="width: 190px;" :disabled="!exerciseForm.aiReviewEnabled">
+            <el-option label="随时可用" value="ALWAYS" />
+            <el-option label="提交后可用" value="AFTER_SUBMIT" />
+            <el-option label="发布答案后可用" value="AFTER_PUBLISH" />
+          </el-select>
+        </div>
+        <div class="hint">默认：自由练习随时、作业提交后、考试默认关闭；可在这里按本任务调整。</div>
+      </el-form-item>
       <el-form-item label="选择题目">
         <el-select v-model="exerciseForm.questionIds" multiple collapse-tags style="width: 100%;" :disabled="!exerciseForm.classId" placeholder="仅可选择本班题目">
           <el-option
@@ -675,4 +707,5 @@ onMounted(load)
 .opt { margin-bottom: 6px; }
 .hint { color: var(--faint); font-size: 12px; line-height: 1.6; margin-top: 4px; }
 .impact-tip { margin-bottom: 12px; }
+.ai-policy { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 </style>

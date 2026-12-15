@@ -29,6 +29,8 @@ const routes = [
       { path: 'library', redirect: '/library/guides' },
       { path: 'library/guides', name: 'library-guides', component: () => import('@/views/library/GuideLibraryView.vue'), meta: { title: '资料阅读' } },
       { path: 'library/faqs', name: 'library-faqs', component: () => import('@/views/library/FaqDocumentsView.vue'), meta: { title: '疑难问题文档' } },
+      { path: 'ai/providers', name: 'ai-providers', component: () => import('@/views/ai/AiProvidersView.vue'), meta: { title: 'AI供应商' } },
+      { path: 'ai/conversations', name: 'ai-conversations', component: () => import('@/views/ai/AiConversationsView.vue'), meta: { title: 'AI对话记录' } },
       { path: 'annotate', name: 'annotate', component: () => import('@/views/annotate/AnnotateView.vue'), meta: { title: '标注工作台' } },
 
       // —— 管理后台 ——

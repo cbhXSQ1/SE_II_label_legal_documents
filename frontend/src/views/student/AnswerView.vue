@@ -2,7 +2,8 @@
 import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
 import { useRoute, useRouter, onBeforeRouteLeave } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { studentApi, guideApi } from '@/api'
+import { studentApi, guideApi, aiApi } from '@/api'
+import { useAiStore } from '@/store/ai'
 import { normalizeGuideContent } from '@/utils/guide'
 import GuideDiagramRulesPanel from '@/components/GuideDiagramRulesPanel.vue'
 import GuideDocumentPreview from '@/components/GuideDocumentPreview.vue'
@@ -16,6 +17,7 @@ import {
 
 const route = useRoute()
 const router = useRouter()
+const ai = useAiStore()
 const exerciseId = computed(() => route.query.exerciseId || '')
 const loading = ref(false)
 const exercise = ref(null)
@@ -180,6 +182,43 @@ const isDirty = computed(() => snapshot() !== cleanSnapshot.value)
 
 const submitted = computed(() => !!submittedResult.value)
 const formDisabled = computed(() => submitted.value || overdue.value)
+const exerciseModeLabel = computed(() => ({
+  EXAM: '考试',
+  HOMEWORK: '作业',
+  FREE_PRACTICE: '自由练习'
+}[String(exercise.value?.mode || 'HOMEWORK').toUpperCase()] || '作业'))
+const aiReviewAllowed = computed(() => {
+  if (!exercise.value?.aiReviewEnabled) return false
+  const timing = String(exercise.value?.aiReviewTiming || 'AFTER_SUBMIT').toUpperCase()
+  if (timing === 'ALWAYS') return true
+  if (timing === 'AFTER_PUBLISH') return !!exercise.value?.answersPublished
+  return submitted.value || !!exercise.value?.submitted
+})
+const aiReviewBlockedText = computed(() => {
+  if (!exercise.value?.aiReviewEnabled) return '本练习未开启 AI 点评'
+  const timing = String(exercise.value?.aiReviewTiming || 'AFTER_SUBMIT').toUpperCase()
+  if (timing === 'AFTER_PUBLISH' && !exercise.value?.answersPublished) return '教师发布标准答案后才能使用 AI 点评'
+  return '提交作答后才能使用 AI 点评'
+})
+
+async function askAiReview(q, section = 'cut') {
+  if (!exercise.value) return
+  const key = questionKey(q)
+  ai.openDrawer()
+  await ai.send({
+    action: 'STUDENT_CUT_REVIEW',
+    targetId: key,
+    pageContext: {
+      exerciseId: exerciseId.value,
+      exerciseName: exercise.value.name,
+      mode: exercise.value.mode,
+      question: q,
+      section,
+      studentAnswer: annotationAnswers[key]?.[section] || '',
+      submittedResult: submittedResult.value
+    }
+  })
+}
 const deadlineDate = computed(() => {
   const raw = exercise.value?.deadline
   if (!raw) return null
@@ -279,6 +318,7 @@ async function load() {
   submittedResult.value = null
   try {
     exercise.value = await studentApi.exerciseDetail(exerciseId.value)
+    ai.setScope('EXERCISE', exerciseId.value, exercise.value?.name || '')
     await loadGuideContent()
     clearAnswers()
     const history = await studentApi.answers({ exerciseId: exerciseId.value }, { silent: true }).catch(() => null)
@@ -471,6 +511,7 @@ onBeforeUnmount(() => {
     <div v-else-if="submitted">
       <el-result icon="success" title="已提交" :sub-title="`${submittedResult.statusCode === 'GRADED' ? '教师评分' : '得分'} ${scoreText(submittedResult.score)} · ${submittedResult.statusLabel}`">
         <template #extra>
+          <el-button v-if="aiReviewAllowed" type="primary" plain @click="askAiReview({ id: 'submitted', type: '综合标注' }, 'cut')">AI点评本次作答</el-button>
           <el-button v-if="exercise.allowRedo && !overdue" type="primary" @click="startRedo">再次作答</el-button>
           <el-button @click="goExercises">返回练习列表</el-button>
         </template>
@@ -542,6 +583,7 @@ onBeforeUnmount(() => {
           <div class="anno-head">
             <el-tag type="primary" size="small">{{ q.type }}（标注题）</el-tag>
             <span class="guide-version">指南 {{ guideVersion || '未绑定' }}</span>
+        <el-tag size="small" type="info">{{ exerciseModeLabel }}</el-tag>
             <el-button link type="primary" size="small" @click="guideVisible = true">查看要素类型说明</el-button>
           </div>
           <div class="anno-layout">
@@ -554,7 +596,15 @@ onBeforeUnmount(() => {
             </div>
             <div class="anno-sections">
               <div v-for="section in annotationSections(q)" :key="section" class="anno-section">
-                <div class="anno-label">{{ SECTION_LABELS[section] }}</div>
+                <div class="anno-label">
+                  {{ SECTION_LABELS[section] }}
+                  <div v-if="section === 'cut'" class="ai-review-link">
+                    <el-button v-if="aiReviewAllowed" link type="primary" size="small" @click="askAiReview(q, section)">AI点评</el-button>
+                    <el-tooltip v-else :content="aiReviewBlockedText" placement="top">
+                      <span class="ai-review-disabled">AI点评</span>
+                    </el-tooltip>
+                  </div>
+                </div>
                 <el-input
                   v-model="annotationAnswers[questionKey(q)][section]"
                   type="textarea"
@@ -674,7 +724,9 @@ onBeforeUnmount(() => {
 .doc-reason { margin-top: 8px; color: var(--muted); font-size: 13px; white-space: pre-wrap; }
 .anno-sections { flex: 1 1 54%; display: flex; flex-direction: column; gap: 8px; }
 .anno-section { display: flex; gap: 10px; align-items: flex-start; }
-.anno-label { width: 48px; color: var(--muted); font-size: 13px; line-height: 32px; }
+.anno-label { width: 58px; color: var(--muted); font-size: 13px; line-height: 32px; }
+.ai-review-link { margin-top: -2px; }
+.ai-review-disabled { color: var(--faint); font-size: 11px; cursor: help; }
 .standard { margin-top: 8px; }
 .overdue-tip { margin-bottom: 12px; }
 .submit-summary { display: flex; flex-direction: column; gap: 6px; max-width: 760px; margin: 0 auto 14px; color: var(--muted); text-align: left; }

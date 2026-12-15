@@ -5,6 +5,7 @@ import { ElMessage } from 'element-plus'
 import { useAuthStore } from '@/store/auth'
 import { navFor } from '@/utils/nav'
 import NotificationBell from '@/components/NotificationBell.vue'
+import AiAssistantDrawer from '@/components/AiAssistantDrawer.vue'
 
 const auth = useAuthStore()
 const router = useRouter()
@@ -49,7 +50,7 @@ const ICONS = {
   班级学习情况: 'PieChart', 针对性练习: 'Aim', 教师反馈: 'ChatDotRound',
   作答记录: 'DocumentChecked', 学习情况: 'PieChart',
   导入班级名单: 'UploadFilled', 班级管理: 'School', 账号管理: 'Management',
-  资料阅读: 'Reading', 疑难问题文档: 'Notebook'
+  资料阅读: 'Reading', 疑难问题文档: 'Notebook', AI供应商: 'Cpu', AI对话记录: 'ChatDotRound'
 }
 function iconFor(item) {
   return ICONS[item.title] || 'Document'
@@ -162,6 +163,7 @@ async function copyLink() {
         </router-view>
       </el-main>
     </el-container>
+    <AiAssistantDrawer />
   </el-container>
 </template>
 

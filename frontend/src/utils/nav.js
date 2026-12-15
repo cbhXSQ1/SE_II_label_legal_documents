@@ -1,7 +1,9 @@
 // 所有身份共享的公共资料目录
 const LIBRARY_NAV = [
   { path: '/library/guides', title: '资料阅读' },
-  { path: '/library/faqs', title: '疑难问题文档' }
+  { path: '/library/faqs', title: '疑难问题文档' },
+  { path: '/ai/providers', title: 'AI供应商' },
+  { path: '/ai/conversations', title: 'AI对话记录' }
 ]
 
 // 各身份对应的侧边导航
@@ -78,14 +80,14 @@ export function navFor(identity) {
 // 各身份可访问的路由前缀（用于路由鉴权）
 export function modulePrefixes(identity) {
   const map = {
-    ADMIN: ['/admin', '/arbiter/review', '/library'],
-    TEACHING_ADMIN: ['/teaching-admin', '/library'],
-    TASK_MANAGER: ['/task', '/export', '/arbiter/review', '/library'],
-    ANNOTATOR: ['/annotate', '/task/progress', '/arbiter/review', '/library'],
-    ARBITER: ['/arbiter', '/task/progress', '/library'],
-    EXPERT: ['/expert', '/library'],
-    TEACHER: ['/teacher', '/library'],
-    STUDENT: ['/student', '/library']
+    ADMIN: ['/admin', '/arbiter/review', '/library', '/ai'],
+    TEACHING_ADMIN: ['/teaching-admin', '/library', '/ai'],
+    TASK_MANAGER: ['/task', '/export', '/arbiter/review', '/library', '/ai'],
+    ANNOTATOR: ['/annotate', '/task/progress', '/arbiter/review', '/library', '/ai'],
+    ARBITER: ['/arbiter', '/task/progress', '/library', '/ai'],
+    EXPERT: ['/expert', '/library', '/ai'],
+    TEACHER: ['/teacher', '/library', '/ai'],
+    STUDENT: ['/student', '/library', '/ai']
   }
   return map[identity] || []
 }

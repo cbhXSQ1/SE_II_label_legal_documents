@@ -188,6 +188,22 @@ export const fileApi = {
   download: (fileId, config = {}) => request.get(`/file/${encodeURIComponent(fileId)}`,
     { responseType: 'blob', silent: true, ...config })
 }
+export const aiApi = {
+  providers: () => request.get('/ai/providers'),
+  saveProvider: (payload) => request.post('/ai/providers/save', payload),
+  deleteProvider: (providerId) => request.delete(`/ai/providers/${encodeURIComponent(providerId)}`),
+  testProvider: (providerId) => request.post('/ai/providers/test', { providerId }),
+  savePreference: (payload) => request.post('/ai/preference', payload),
+  conversations: (params, config = {}) => request.get('/ai/conversations', { params, ...config }),
+  conversation: (conversationId) => request.get(`/ai/conversations/${encodeURIComponent(conversationId)}`),
+  exportConversation: (conversationId) => request.get(`/ai/conversations/${encodeURIComponent(conversationId)}/export`, { responseType: 'blob', silent: true }),
+  chat: (payload) => request.post('/ai/chat', payload, { timeout: 180000 }),
+  toolResult: (payload) => request.post('/ai/chat/tool-result', payload, { timeout: 180000 }),
+  workspace: (params) => request.get('/ai/workspace', { params, silent: true }),
+  saveWorkspace: (payload) => request.post('/ai/workspace', payload),
+  exercisePolicy: (exerciseId) => request.get('/ai/exercise-policy', { params: { exerciseId }, silent: true })
+}
+
 export const notificationApi = {
   // config 可传 { silent: true }，用于轮询等不希望弹出错误提示的场景
   list: (params, config = {}) => request.get('/notification', { params, ...config }),

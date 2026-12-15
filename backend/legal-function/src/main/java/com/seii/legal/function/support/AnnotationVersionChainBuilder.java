@@ -65,6 +65,10 @@ public final class AnnotationVersionChainBuilder {
                 cutPoints.add(String.valueOf(offset));
             }
             String type = stringOf(row.get("type")).trim();
+            String reason = stringOf(row.get("reason")).trim();
+            if (reason.isEmpty()) {
+                reason = stringOf(row.get("cutReason")).trim();
+            }
             elements.add(new Element(
                     id,
                     null,
@@ -77,7 +81,8 @@ public final class AnnotationVersionChainBuilder {
                     rowEnd,
                     PROPOSITION_TYPES.contains(type),
                     stringOf(row.get("difficultQuestion")).trim(),
-                    text));
+                    text,
+                    reason));
         }
         return new Snapshot(
                 cutPoints,

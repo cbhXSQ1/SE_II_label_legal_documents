@@ -190,6 +190,25 @@ public final class GuideDocumentRenderer {
         };
     }
 
+    /** 将指南 HTML 粗略转为纯文本，供 AI 上下文使用。 */
+    public static String htmlToText(String html) {
+        if (html == null || html.isBlank()) {
+            return "";
+        }
+        String text = html
+                .replaceAll("(?is)<(script|style)[^>]*>.*?</\\1>", "")
+                .replaceAll("(?i)</(p|h[1-6]|tr|table|div|li)>", "\n")
+                .replaceAll("(?i)</t[dh]>", " | ")
+                .replaceAll("(?s)<[^>]+>", "")
+                .replace("&nbsp;", " ")
+                .replace("&amp;", "&")
+                .replace("&lt;", "<")
+                .replace("&gt;", ">")
+                .replace("&quot;", "\"")
+                .replace("&#39;", "'");
+        return text.replaceAll("[ \\t]+", " ").replaceAll("\\n{3,}", "\n\n").trim();
+    }
+
     private static String renderDocx(byte[] content) throws Exception {
         Map<String, byte[]> entries = SafeZipReader.readAll(content);
         byte[] documentXml = entries.get("word/document.xml");

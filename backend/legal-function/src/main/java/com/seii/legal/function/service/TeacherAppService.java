@@ -592,7 +592,10 @@ public class TeacherAppService {
                 status.label(),
                 exercise.answersPublished(),
                 exercise.publishedAt(),
-                exercise.createdAt());
+                exercise.createdAt(),
+                exercise.mode(),
+                exercise.aiReviewEnabled(),
+                exercise.aiReviewTiming());
     }
 
     @Transactional
@@ -687,6 +690,19 @@ public class TeacherAppService {
                 : publish
                 ? (existing == null || existing.publishedAt() == null ? exerciseNow : existing.publishedAt())
                 : existing == null ? null : existing.publishedAt();
+        String mode = normalizeExerciseMode(command.mode() != null ? command.mode()
+                : existing == null ? "HOMEWORK" : existing.mode());
+        boolean aiReviewEnabled = command.aiReviewEnabled() != null
+                ? command.aiReviewEnabled()
+                : existing == null ? !"EXAM".equals(mode) : existing.aiReviewEnabled();
+        String defaultTiming = switch (mode) {
+            case "FREE_PRACTICE" -> "ALWAYS";
+            case "EXAM" -> "AFTER_PUBLISH";
+            default -> "AFTER_SUBMIT";
+        };
+        String aiReviewTiming = normalizeReviewTiming(command.aiReviewTiming() != null
+                ? command.aiReviewTiming()
+                : existing == null ? defaultTiming : existing.aiReviewTiming());
         Exercise exercise = new Exercise(
                 command.id(),
                 classId,
@@ -700,7 +716,10 @@ public class TeacherAppService {
                 allowRedo,
                 guideVersion,
                 publishedAt,
-                existing != null && existing.answersPublished());
+                existing != null && existing.answersPublished(),
+                mode,
+                aiReviewEnabled,
+                aiReviewTiming);
         String id = teachingRepository.saveExercise(exercise);
         if (!blank(command.guideVersion())) {
             guideRepository.saveReference("EXERCISE", id, command.guideVersion());
@@ -741,6 +760,22 @@ public class TeacherAppService {
             }
         }
         return null;
+    }
+
+    private static String normalizeExerciseMode(String value) {
+        String mode = value == null ? "HOMEWORK" : value.trim().toUpperCase();
+        return switch (mode) {
+            case "EXAM", "HOMEWORK", "FREE_PRACTICE" -> mode;
+            default -> "HOMEWORK";
+        };
+    }
+
+    private static String normalizeReviewTiming(String value) {
+        String timing = value == null ? "AFTER_SUBMIT" : value.trim().toUpperCase();
+        return switch (timing) {
+            case "ALWAYS", "AFTER_SUBMIT", "AFTER_PUBLISH" -> timing;
+            default -> "AFTER_SUBMIT";
+        };
     }
 
     private static boolean isPublished(String status) {

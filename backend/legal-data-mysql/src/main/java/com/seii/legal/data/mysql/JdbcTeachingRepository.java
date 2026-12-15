@@ -66,7 +66,8 @@ public class JdbcTeachingRepository implements TeachingRepository {
             rs.getObject("deadline", LocalDateTime.class), rs.getString("status"),
             rs.getObject("created_at", LocalDateTime.class), rs.getString("description"),
             rs.getBoolean("allow_redo"), rs.getString("guide_version"),
-            rs.getObject("published_at", LocalDateTime.class), rs.getBoolean("answers_published"));
+            rs.getObject("published_at", LocalDateTime.class), rs.getBoolean("answers_published"),
+            rs.getString("mode"), rs.getBoolean("ai_review_enabled"), rs.getString("ai_review_timing"));
 
     private static final RowMapper<AnswerRecord> ANSWER_RECORD = (rs, index) -> new AnswerRecord(
             rs.getString("answer_id"), rs.getString("exercise_id"), rs.getString("student_id"),
@@ -346,8 +347,8 @@ public class JdbcTeachingRepository implements TeachingRepository {
         jdbc.update("""
             INSERT INTO exercise (exercise_id, class_id, teacher_id, name, deadline, status,
                                   created_at, description, allow_redo, guide_version, published_at,
-                                  answers_published)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                  answers_published, mode, ai_review_enabled, ai_review_timing)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON DUPLICATE KEY UPDATE class_id = VALUES(class_id),
                                     teacher_id = VALUES(teacher_id),
                                     name = VALUES(name),
@@ -357,12 +358,16 @@ public class JdbcTeachingRepository implements TeachingRepository {
                                     allow_redo = VALUES(allow_redo),
                                     guide_version = VALUES(guide_version),
                                     published_at = VALUES(published_at),
-                                    answers_published = VALUES(answers_published)
+                                    answers_published = VALUES(answers_published),
+                                    mode = VALUES(mode),
+                                    ai_review_enabled = VALUES(ai_review_enabled),
+                                    ai_review_timing = VALUES(ai_review_timing)
             """,
                 id, exercise.classId(), exercise.teacherId(), exercise.name(),
                 exercise.deadline(), exercise.status(), exercise.createdAt(),
                 exercise.description(), exercise.allowRedo(), exercise.guideVersion(),
-                exercise.publishedAt(), exercise.answersPublished());
+                exercise.publishedAt(), exercise.answersPublished(),
+                exercise.mode(), exercise.aiReviewEnabled(), exercise.aiReviewTiming());
         syncExerciseQuestions(id, exercise.questionIds());
         return id;
     }
@@ -439,7 +444,8 @@ public class JdbcTeachingRepository implements TeachingRepository {
         return new Exercise(exercise.exerciseId(), exercise.classId(), exercise.teacherId(),
                 exercise.name(), questionIds, exercise.deadline(), exercise.status(),
                 exercise.createdAt(), exercise.description(), exercise.allowRedo(),
-                exercise.guideVersion(), exercise.publishedAt(), exercise.answersPublished());
+                exercise.guideVersion(), exercise.publishedAt(), exercise.answersPublished(),
+                exercise.mode(), exercise.aiReviewEnabled(), exercise.aiReviewTiming());
     }
 
     @Override

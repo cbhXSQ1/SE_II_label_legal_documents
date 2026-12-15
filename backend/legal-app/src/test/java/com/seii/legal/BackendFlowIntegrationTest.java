@@ -58,7 +58,8 @@ class BackendFlowIntegrationTest {
             "V022__question_version_model.sql",
             "V023__single_document_task.sql",
             "V024__reference_faq_documents.sql",
-            "V025__guide_documents.sql"
+            "V025__guide_documents.sql",
+            "V026__ai_assistant.sql"
     };
 
     @Autowired

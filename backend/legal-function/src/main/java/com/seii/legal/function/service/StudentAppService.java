@@ -193,7 +193,10 @@ public class StudentAppService {
                         overdue,
                         exercise.createdAt(),
                         exercise.description(),
-                        exercise.guideVersion()));
+                        exercise.guideVersion(),
+                        exercise.mode(),
+                        exercise.aiReviewEnabled(),
+                        exercise.aiReviewTiming()));
             }
             return AppResult.ok(new StudentExercisesView(exercises));
         });
@@ -243,7 +246,10 @@ public class StudentAppService {
                     attemptCount,
                     views,
                     exercise.description(),
-                    exercise.guideVersion()));
+                    exercise.guideVersion(),
+                    exercise.mode(),
+                    exercise.aiReviewEnabled(),
+                    exercise.aiReviewTiming()));
         });
     }
 
