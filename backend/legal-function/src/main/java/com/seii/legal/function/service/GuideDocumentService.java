@@ -8,6 +8,7 @@ import com.seii.legal.data.entity.StoredFile;
 import com.seii.legal.data.repository.FileRepository;
 import com.seii.legal.data.repository.GuideRepository;
 import com.seii.legal.function.dto.publicquery.GuideDocumentView;
+import com.seii.legal.function.dto.publicquery.GuideThumbnailView;
 import com.seii.legal.function.support.AuthActionTemplate;
 import com.seii.legal.function.support.GuideVersionRegistry;
 import com.seii.legal.function.support.TimeFormats;
@@ -45,32 +46,64 @@ public class GuideDocumentService {
             if (guide == null) {
                 return AppResult.fail("指南版本不存在");
             }
-            String key = guide.version();
-            GuideDocument cached = guideRepository.findDocument(key).orElse(null);
-            if (cached != null && cached.htmlContent() != null && !cached.htmlContent().isBlank()) {
-                return AppResult.ok(view(guide, cached));
-            }
-            boolean hasFile = guide.fileId() != null && !guide.fileId().isBlank();
-            if (!hasFile) {
-                return AppResult.ok(new GuideDocumentView(key,
-                        cached == null ? null : cached.fileName(),
-                        cached == null ? null : cached.format(),
-                        null, false));
-            }
-            StoredFile file = fileRepository.find(guide.fileId()).orElse(null);
-            if (file == null || file.content() == null || file.content().length == 0) {
-                return AppResult.ok(new GuideDocumentView(key,
-                        cached == null ? null : cached.fileName(),
-                        cached == null ? null : cached.format(),
-                        null, false));
-            }
-            String format = GuideDocumentRenderer.normalizeFormat(file.format(), file.fileName());
-            String html = GuideDocumentRenderer.renderHtml(file.content(), format, file.fileName());
-            LocalDateTime now = TimeFormats.now();
-            GuideDocument document = new GuideDocument(key, file.fileName(), format, html, now);
-            guideRepository.saveDocument(document);
+            GuideDocument document = resolveDocument(guide);
             return AppResult.ok(view(guide, document));
         });
+    }
+
+    @Transactional
+    public AppResult<GuideThumbnailView> thumbnail(String credential, String version) {
+        return authTemplate.executeAuthenticated(credential, ctx -> {
+            GuideVersion guide = version == null || version.isBlank()
+                    ? null : guideVersionRegistry.find(version.trim()).orElse(null);
+            if (guide == null) {
+                return AppResult.fail("指南版本不存在");
+            }
+            GuideDocument document = resolveDocument(guide);
+            String html = document.htmlContent();
+            String excerpt = html == null || html.isBlank()
+                    ? null : GuideDocumentRenderer.excerptHtml(html, 900);
+            return AppResult.ok(new GuideThumbnailView(
+                    guide.version(),
+                    document.fileName(),
+                    document.format(),
+                    excerpt,
+                    guide.fileId() != null && !guide.fileId().isBlank(),
+                    html != null && !html.isBlank()));
+        });
+    }
+
+    private GuideDocument resolveDocument(GuideVersion guide) {
+        String key = guide.version();
+        GuideDocument cached = guideRepository.findDocument(key).orElse(null);
+        if (cached != null && cached.htmlContent() != null && !cached.htmlContent().isBlank()) {
+            return cached;
+        }
+        if (cached != null && (cached.format() != null || cached.fileName() != null)) {
+            return cached;
+        }
+        boolean hasFile = guide.fileId() != null && !guide.fileId().isBlank();
+        if (!hasFile) {
+            return new GuideDocument(key,
+                    cached == null ? null : cached.fileName(),
+                    cached == null ? null : cached.format(),
+                    null,
+                    cached == null ? null : cached.updatedAt());
+        }
+        StoredFile file = fileRepository.find(guide.fileId()).orElse(null);
+        if (file == null || file.content() == null || file.content().length == 0) {
+            return new GuideDocument(key,
+                    cached == null ? null : cached.fileName(),
+                    cached == null ? null : cached.format(),
+                    null,
+                    cached == null ? null : cached.updatedAt());
+        }
+        String format = GuideDocumentRenderer.normalizeFormat(file.format(), file.fileName());
+        String html = GuideDocumentRenderer.renderHtml(file.content(), format, file.fileName());
+        LocalDateTime now = TimeFormats.now();
+        GuideDocument document = new GuideDocument(key, file.fileName(), format, html, now);
+        guideRepository.saveDocument(document);
+        return document;
     }
 
     @Transactional(readOnly = true)

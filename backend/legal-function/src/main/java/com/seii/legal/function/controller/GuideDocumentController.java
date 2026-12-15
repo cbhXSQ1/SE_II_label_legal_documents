@@ -3,6 +3,7 @@ package com.seii.legal.function.controller;
 import com.seii.legal.common.result.AppResult;
 import com.seii.legal.data.entity.StoredFile;
 import com.seii.legal.function.dto.publicquery.GuideDocumentView;
+import com.seii.legal.function.dto.publicquery.GuideThumbnailView;
 import com.seii.legal.function.service.GuideDocumentService;
 import java.nio.charset.StandardCharsets;
 import java.util.Locale;
@@ -32,6 +33,13 @@ public class GuideDocumentController {
             @RequestHeader("Authorization") String credential,
             @PathVariable String version) {
         return guideDocumentService.preview(credential, version);
+    }
+
+    @GetMapping("/{version}/thumbnail")
+    public AppResult<GuideThumbnailView> thumbnail(
+            @RequestHeader("Authorization") String credential,
+            @PathVariable String version) {
+        return guideDocumentService.thumbnail(credential, version);
     }
 
     @GetMapping("/{version}/document/file")

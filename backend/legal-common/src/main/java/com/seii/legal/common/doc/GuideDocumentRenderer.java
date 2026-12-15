@@ -77,6 +77,119 @@ public final class GuideDocumentRenderer {
         }
     }
 
+    /**
+     * 从完整文档 HTML 截取一段适合做卡片缩略预览的安全片段：
+     * 去掉图片（避免 base64 撑大列表响应），尽量在顶层块元素闭合处截断，并闭合未完成标签。
+     */
+    public static String excerptHtml(String html, int maxVisibleChars) {
+        if (html == null || html.isBlank()) {
+            return null;
+        }
+        int limit = Math.max(200, maxVisibleChars);
+        StringBuilder out = new StringBuilder();
+        StringBuilder safe = null;
+        List<String> stack = new ArrayList<>();
+        int visible = 0;
+        int index = 0;
+        int length = html.length();
+        while (index < length) {
+            char current = html.charAt(index);
+            if (current != '<') {
+                int next = html.indexOf('<', index);
+                if (next < 0) {
+                    next = length;
+                }
+                String text = html.substring(index, next);
+                out.append(text);
+                visible += text.length();
+                index = next;
+                continue;
+            }
+            int close = html.indexOf('>', index);
+            if (close < 0) {
+                break;
+            }
+            String tag = html.substring(index, close + 1);
+            String lower = tag.toLowerCase(Locale.ROOT);
+            if (lower.startsWith("<!--")) {
+                int end = html.indexOf("-->", index + 4);
+                index = end < 0 ? length : end + 3;
+                continue;
+            }
+            boolean closing = lower.startsWith("</");
+            boolean selfClosing = lower.endsWith("/>");
+            String name = tagName(lower);
+            if (name.equals("img") || name.equals("script") || name.equals("style")) {
+                index = close + 1;
+                continue;
+            }
+            if (name.isEmpty() || isVoidTag(name)) {
+                if (name.equals("br")) {
+                    out.append("<br/>");
+                }
+                index = close + 1;
+                continue;
+            }
+            if (closing) {
+                int position = stack.lastIndexOf(name);
+                if (position >= 0) {
+                    for (int i = stack.size() - 1; i >= position; i--) {
+                        out.append("</").append(stack.remove(i)).append('>');
+                    }
+                }
+            } else {
+                out.append(tag);
+                if (!selfClosing) {
+                    stack.add(name);
+                }
+            }
+            index = close + 1;
+            if (stack.isEmpty() && isBlockTag(name) && visible > 0) {
+                safe = new StringBuilder(out);
+                if (visible >= limit) {
+                    break;
+                }
+            }
+            if (visible > limit * 3 || out.length() > limit * 10) {
+                break;
+            }
+        }
+        if (safe != null && safe.length() > 0) {
+            return safe.toString();
+        }
+        while (!stack.isEmpty()) {
+            out.append("</").append(stack.remove(stack.size() - 1)).append('>');
+        }
+        return out.length() == 0 ? null : out.toString();
+    }
+
+    private static String tagName(String lowerTag) {
+        int start = lowerTag.startsWith("</") ? 2 : 1;
+        int end = start;
+        while (end < lowerTag.length()) {
+            char ch = lowerTag.charAt(end);
+            if (!Character.isLetterOrDigit(ch) && ch != '-' && ch != '_') {
+                break;
+            }
+            end++;
+        }
+        return start < end ? lowerTag.substring(start, end) : "";
+    }
+
+    private static boolean isVoidTag(String name) {
+        return switch (name) {
+            case "br", "hr", "img", "meta", "link", "input", "col", "source" -> true;
+            default -> false;
+        };
+    }
+
+    private static boolean isBlockTag(String name) {
+        return switch (name) {
+            case "h1", "h2", "h3", "h4", "h5", "h6", "p", "table", "ul", "ol", "blockquote", "div", "pre" -> true;
+            default -> false;
+        };
+    }
+
     private static String renderDocx(byte[] content) throws Exception {
         Map<String, byte[]> entries = SafeZipReader.readAll(content);
         byte[] documentXml = entries.get("word/document.xml");

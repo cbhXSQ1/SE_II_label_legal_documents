@@ -37,10 +37,11 @@
 
 - `GET /app/guide/list`：全部指南版本（版本号、适用范围、导入时间）
 - `GET /app/guide/{version}`：结构化内容与 `diagramRules`（供标注、裁定、练习使用）
+- `GET /app/guide/{version}/thumbnail`：卡片缩略预览 `{ version, fileName, format, html, hasFile, hasHtml }`（文档开头一小段安全 HTML，去掉图片 base64）
 - `GET /app/guide/{version}/document`：完整文档预览 `{ version, fileName, format, html, hasFile }`
 - `GET /app/guide/{version}/document/file`：下载/预览原始文件（任意已登录身份）
 
-资料阅读页默认展示“指南全文”，同时保留“非命题要素 / 命题要素 / 关系 / 图示规则”速查页；标注、专家、学生、管理员的指南弹窗也增加“完整指南”页。任务、练习、题目仍按自身绑定的 `guideVersion` 读取指南。专家处理专家问题时，通过 `GET /app/annotation/guide?taskId=...` 自动获取该任务绑定的指南版本与图示规则（`EXPERT` 已加入只读角色），页面内提供“查看本任务指南”入口。
+资料阅读页进入时以卡片网格铺开全部指南版本，每张卡片显示文档首页缩略预览（标题、摘要等真实内容按比例缩小；无法转换的格式显示文件类型封面）；点击卡片进入完整文档预览（默认“指南全文”页），并保留“非命题要素 / 命题要素 / 关系 / 图示规则”速查页；支持返回资料列表和 `?version=` 深链。标注、专家、学生、管理员的指南弹窗也增加“完整指南”页。任务、练习、题目仍按自身绑定的 `guideVersion` 读取指南。专家处理专家问题时，通过 `GET /app/annotation/guide?taskId=...` 自动获取该任务绑定的指南版本与图示规则（`EXPERT` 已加入只读角色），页面内提供“查看本任务指南”入口。
 
 ## 3. 疑难问题文档数据模型
 

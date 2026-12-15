@@ -52,6 +52,7 @@ export const referenceApi = {
   guides: () => request.get('/guide/list'),
   guide: (version, config = {}) => request.get(`/guide/${encodeURIComponent(version)}`, { silent: true, ...config }),
   guideDocument: (version, config = {}) => request.get(`/guide/${encodeURIComponent(version)}/document`, { silent: true, ...config }),
+  guideThumbnail: (version, config = {}) => request.get(`/guide/${encodeURIComponent(version)}/thumbnail`, { silent: true, ...config }),
   guideFile: (version, config = {}) => request.get(`/guide/${encodeURIComponent(version)}/document/file`, { responseType: 'blob', silent: true, ...config }),
   faqs: (params, config = {}) => request.get('/reference/faqs', { params, ...config }),
   faq: (faqId, config = {}) => request.get(`/reference/faqs/${encodeURIComponent(faqId)}`, config),
