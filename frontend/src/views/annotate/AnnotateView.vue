@@ -1408,7 +1408,7 @@ async function onConfirmGuide() {
               <div>当前文书还没有段落。可先生成初稿，再继续自由拆分或合并。</div>
               <el-button v-if="canEdit" type="primary" size="small" @click="autoSegment">按句号/分号生成初稿</el-button>
             </div>
-            <div class="seg-list scroll" style="max-height: 60vh;" @dragover.prevent @drop="onDropAiCuts">
+            <div class="ai-two-column"><div class="ai-human-column"><div class="seg-list scroll" style="max-height: 60vh;" @dragover.prevent @drop="onDropAiCuts">
               <div v-for="s in segments" :key="s.id" class="cut-row"
                    :class="{ selected: selected.includes(s.id) }" @click="toggleSelect(s.id)">
                 <button type="button" class="merge-dot" :class="{ checked: mergeSelected.includes(s.id) }" @click.stop="toggleMerge(s.id)"><span v-if="mergeSelected.includes(s.id)">✓</span></button>
@@ -1425,7 +1425,8 @@ async function onConfirmGuide() {
               <el-button size="small" type="primary" plain :disabled="!canEdit" @click="openSplitDialog">自由拆分</el-button>
               <el-button size="small" :disabled="!canEdit" @click="completeSentenceCuts">按句号/分号补齐</el-button>
             </div>
-            <div class="ai-column">
+            
+          </div><div class="ai-column">
               <div class="ai-column-head">
                 <span>AI 标注</span>
                 <span class="hint">{{ aiColumn.segments.length ? '可拖入左侧人工栏，支持多选' : '点击 AI 标注生成独立切分方案' }}</span>
@@ -1441,8 +1442,7 @@ async function onConfirmGuide() {
                 </div>
               </div>
               <el-empty v-else :image-size="46" description="尚无 AI 切分，点击上方「AI 标注」" />
-            </div>
-          </el-tab-pane>
+            </div></div></el-tab-pane>
 
           <!-- 要素 -->
           <el-tab-pane v-if="effectiveRound === 'STRUCTURED'" label="要素" name="elements">
@@ -1718,7 +1718,9 @@ async function onConfirmGuide() {
 }
 .merge-dot { width: 18px; height: 18px; border-radius: 50%; border: 1.5px solid #b9b2a6; background: #fff; padding: 0; line-height: 14px; font-size: 11px; color: #fff; cursor: pointer; flex: none; }
 .merge-dot.checked { background: var(--accent); border-color: var(--accent); }
-.ai-column { margin-top: 12px; border: 1px solid var(--line); border-radius: 10px; padding: 10px; background: #faf8f3; }
+.ai-two-column { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(300px, .9fr); gap: 12px; align-items: start; }
+.ai-human-column { min-width: 0; }
+.ai-column { margin-top: 0; border: 1px solid var(--line); border-radius: 10px; padding: 10px; background: #faf8f3; }
 .ai-column-head { display: flex; justify-content: space-between; gap: 8px; font-weight: 600; font-size: 13px; margin-bottom: 8px; }
 .ai-cut-list, .ai-element-list, .ai-relation-list { display: flex; flex-direction: column; gap: 6px; max-height: 260px; overflow: auto; }
 .ai-cut-card { display: flex; gap: 8px; align-items: flex-start; background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 8px; cursor: grab; }
