@@ -1447,7 +1447,12 @@ async function onConfirmGuide() {
           <!-- 要素 -->
           <el-tab-pane v-if="effectiveRound === 'STRUCTURED'" label="要素" name="elements">
             <div class="tab-tip">{{ cuttingRequired ? '统一切分已由仲裁固定，本页只标注要素、关系与图示；如需重新切分，请联系任务管理者重开切分轮。' : '免切分流程已按句生成段落，本页直接标注要素、关系与图示。' }}先标非命题要素或「命题」，标为命题的段落再选择命题类型与子类型。</div>
-            <div class="seg-list scroll" style="max-height: 62vh;">
+            <div class="ai-toolbar">
+              <el-button size="small" type="primary" :loading="aiRunning" :disabled="!canEdit" @click="runAiStructured">AI 标注</el-button>
+              <span class="hint">AI 卡片拖到左侧对应段落；类型、子类型、理由会一起替换</span>
+            </div>
+            
+            <div class="ai-two-column"><div class="ai-human-column"><div class="seg-list scroll" style="max-height: 62vh;">
               <div v-for="s in segments" :key="s.id" class="elem-row" @dragover.prevent @drop="onDropAiElement($event, s)">
                 <div class="elem-main">
                   <span class="seg-id">{{ s.id }}</span>
@@ -1470,11 +1475,7 @@ async function onConfirmGuide() {
                 </div>
               </div>
             </div>
-            <div class="ai-toolbar">
-              <el-button size="small" type="primary" :loading="aiRunning" :disabled="!canEdit" @click="runAiStructured">AI 标注</el-button>
-              <span class="hint">AI 卡片拖到左侧对应段落；类型、子类型、理由会一起替换</span>
-            </div>
-            <div class="ai-column">
+            </div><div class="ai-column">
               <div class="ai-column-head"><span>AI 要素与关系</span></div>
               <div class="ai-element-list">
                 <div v-for="element in aiColumn.elements" :key="'aie-' + element.segmentId" class="ai-element-card"
@@ -1490,7 +1491,7 @@ async function onConfirmGuide() {
                   {{ relation.formal || `${relation.type}(${(relation.members || []).join(', ')})` }}
                 </div>
               </div>
-            </div>
+            </div></div>
           </el-tab-pane>
 
           <!-- 关系 -->
