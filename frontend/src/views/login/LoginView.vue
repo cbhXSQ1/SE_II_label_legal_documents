@@ -221,7 +221,7 @@ async function onSubmitApply() {
     <main class="form-panel" :class="{ 'mobile-login-open': mobileLoginOpen }">
       <div class="mobile-actions">
         <el-button type="primary" size="large" class="mobile-action-btn mobile-login-btn" @click="mobileLoginOpen = true">登录</el-button>
-        <el-button size="large" class="mobile-action-btn mobile-register-btn" @click="openApply">注册</el-button>
+        <el-button size="large" class="mobile-action-btn mobile-register-btn" @click="openApply">申请账号</el-button>
       </div>
       <div class="form-wrap reveal" style="--i: 1">
         <div class="form-head">
@@ -239,7 +239,6 @@ async function onSubmitApply() {
           <el-button type="primary" size="large" class="w-full login-btn" :loading="loading" @click="onLogin">登录</el-button>
         </el-form>
         <div class="foot">
-          <el-link type="primary" underline="never" @click="openApply">申请账号</el-link>
           <el-link type="primary" underline="never" @click="queryVisible = true">查询申请结果</el-link>
           <span class="hint">请使用系统分配的账号登录</span>
         </div>
