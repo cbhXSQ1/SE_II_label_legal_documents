@@ -114,7 +114,7 @@ onMounted(load)
     </template>
     <el-table :data="list" :empty-text="filter === 'PENDING' ? '暂无待审批申请' : '暂无申请记录'">
       <el-table-column prop="name" label="姓名" width="110" show-overflow-tooltip />
-      <el-table-column prop="account" label="申请账号" width="140" show-overflow-tooltip>
+      <el-table-column prop="account" label="登录账号" width="140" show-overflow-tooltip>
         <template #default="{ row }">{{ row.account || '—' }}</template>
       </el-table-column>
       <el-table-column prop="unit" label="单位" width="130" show-overflow-tooltip />

@@ -8,6 +8,9 @@ const instance = axios.create({
 })
 
 let lastAuthExpiredAt = 0
+// 页面加载后只要有一次带凭证的请求成功，就说明本次会话确实处于登录状态；
+// 之后若再遇到“登录已失效”才是使用过程中过期。首次进入时携带的旧凭证直接静默跳到登录页。
+let sessionConfirmedInPage = false
 function handleAuthExpired(message) {
   clearSession()
   const now = Date.now()
@@ -15,9 +18,10 @@ function handleAuthExpired(message) {
     lastAuthExpiredAt = now
   }
   if (!location.pathname.startsWith('/login')) {
-    // 保留当前页面路径，登录后可回到原页面；expired=1 让登录页显示一次被踢提示
+    // 保留当前页面路径，登录后可回到原页面；仅在使用过程中过期时才显示一次被踢提示
     const current = location.pathname + location.search + location.hash
-    location.replace('/login?redirect=' + encodeURIComponent(current) + '&expired=1')
+    const expiredFlag = sessionConfirmedInPage ? '&expired=1' : ''
+    location.replace('/login?redirect=' + encodeURIComponent(current) + expiredFlag)
   }
 }
 
@@ -63,6 +67,9 @@ instance.interceptors.response.use(
         // 轮询类请求可传 silent: true，失败时不打扰用户，由页面自行展示空状态
         if (!res.config?.silent) ElMessage.error(r.message || '操作失败')
         return Promise.reject(new Error(r.message || '操作失败'))
+      }
+      if (res.config?.headers?.Authorization) {
+        sessionConfirmedInPage = true
       }
       // 保留后端 allowedActions 供页面判断按钮可用性；设为不可枚举，
       // 避免参与 JSON 序列化或混入业务数据。

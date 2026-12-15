@@ -185,7 +185,7 @@ onMounted(load)
     <template v-if="current">
       <el-descriptions :column="1" size="small" border class="review-info">
         <el-descriptions-item label="申请人">{{ current.name }}（{{ IDENTITIES[current.identity] || current.identity }}）</el-descriptions-item>
-        <el-descriptions-item label="申请账号">{{ current.account || '—' }}</el-descriptions-item>
+        <el-descriptions-item label="登录账号">{{ current.account || '—' }}</el-descriptions-item>
         <el-descriptions-item label="单位">{{ current.unit || '—' }}</el-descriptions-item>
         <el-descriptions-item label="申请系统 / 身份">{{ SYSTEMS[current.system] || current.system || '—' }} · {{ IDENTITIES[current.identity] || current.identity || '—' }}</el-descriptions-item>
         <el-descriptions-item v-if="current.identity === 'STUDENT'" label="学号">{{ current.studentNo || '—' }}</el-descriptions-item>

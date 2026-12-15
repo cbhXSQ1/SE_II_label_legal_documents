@@ -38,8 +38,7 @@ const applyVisible = ref(false)
 const emptyApplyForm = () => ({ name: '', unit: '', account: '', system: '', identity: '', studentNo: '', teacherNo: '', note: '' })
 const applyForm = reactive(emptyApplyForm())
 const availableIdentities = computed(() => Object.keys(IDENTITY_SYSTEM)
-  .filter((id) => id !== 'ADMIN' && id !== 'TEACHING_ADMIN')
-  .filter((id) => !applyForm.system || IDENTITY_SYSTEM[id] === applyForm.system))
+  .filter((id) => id !== 'ADMIN' && id !== 'TEACHING_ADMIN'))
 const applying = ref(false)
 const appliedApplicationId = ref('')
 const appliedVisible = ref(false)
@@ -120,13 +119,9 @@ function openApply() {
   applyVisible.value = true
 }
 
-function onApplySystemChange() {
-  applyForm.identity = ''
-  applyForm.studentNo = ''
-  applyForm.teacherNo = ''
-}
-
 function onApplyIdentityChange() {
+  // 身份决定所属系统，申请时不再让用户重复选择系统
+  applyForm.system = IDENTITY_SYSTEM[applyForm.identity] || ''
   if (applyForm.identity !== 'STUDENT') applyForm.studentNo = ''
   if (applyForm.identity !== 'TEACHER') applyForm.teacherNo = ''
 }
@@ -145,9 +140,9 @@ function validateApply() {
   if (!unit) return '请填写单位'
   if (unit.length > 100) return '单位不能超过 100 个字符'
   if (note.length > 500) return '说明不能超过 500 个字符'
-  if (!applyForm.system) return '请选择申请系统'
   if (!applyForm.identity) return '请选择申请身份'
-  if (IDENTITY_SYSTEM[applyForm.identity] !== applyForm.system) return '所选身份不属于申请的系统'
+  applyForm.system = IDENTITY_SYSTEM[applyForm.identity] || ''
+  if (!applyForm.system) return '请选择申请身份'
   if (account && !ACCOUNT_PATTERN.test(account)) return '登录账号需为 3-64 位字母、数字、下划线、点或短横线'
   if (studentNo && !/^[A-Za-z0-9_-]{1,64}$/.test(studentNo)) return '学号格式不正确'
   if (teacherNo && !/^[A-Za-z0-9_-]{1,64}$/.test(teacherNo)) return '工号格式不正确'
@@ -172,6 +167,7 @@ async function onSubmitApply() {
       name: applyForm.name.trim(),
       unit: applyForm.unit.trim(),
       account: (applyForm.account || '').trim(),
+      system: IDENTITY_SYSTEM[applyForm.identity] || '',
       studentNo: (applyForm.studentNo || '').trim(),
       teacherNo: (applyForm.teacherNo || '').trim(),
       note: (applyForm.note || '').trim()
@@ -219,9 +215,14 @@ async function onSubmitApply() {
     </aside>
 
     <main class="form-panel" :class="{ 'mobile-login-open': mobileLoginOpen }">
-      <div class="mobile-actions">
-        <el-button type="primary" size="large" class="mobile-action-btn mobile-login-btn" @click="mobileLoginOpen = true">登录</el-button>
-        <el-button size="large" class="mobile-action-btn mobile-register-btn" @click="openApply">申请账号</el-button>
+      <div class="mobile-entry">
+        <div class="mobile-actions">
+          <el-button type="primary" size="large" class="mobile-action-btn mobile-login-btn" @click="mobileLoginOpen = true">登录</el-button>
+          <el-button size="large" class="mobile-action-btn mobile-register-btn" @click="openApply">申请账号</el-button>
+        </div>
+        <div class="mobile-query">
+          <el-link underline="never" @click="queryVisible = true">查询申请结果</el-link>
+        </div>
       </div>
       <div class="form-wrap reveal" style="--i: 1">
         <div class="form-head">
@@ -239,28 +240,32 @@ async function onSubmitApply() {
           <el-button type="primary" size="large" class="w-full login-btn" :loading="loading" @click="onLogin">登录</el-button>
         </el-form>
         <div class="foot">
-          <el-link type="primary" underline="never" @click="queryVisible = true">查询申请结果</el-link>
           <span class="hint">请使用系统分配的账号登录</span>
+          <div class="form-query">
+            <el-link underline="never" @click="queryVisible = true">查询申请结果</el-link>
+          </div>
         </div>
       </div>
     </main>
 
     <el-dialog v-model="applyVisible" title="申请账号" width="min(460px, 94vw)" :close-on-click-modal="!applying">
+      <div class="apply-tip">提交后由管理员审批，审批通过后使用申请到的登录账号进入系统。</div>
       <el-form label-width="90px">
         <el-form-item label="姓名"><el-input v-model="applyForm.name" maxlength="50" show-word-limit /></el-form-item>
         <el-form-item label="单位"><el-input v-model="applyForm.unit" maxlength="100" show-word-limit /></el-form-item>
         <el-form-item label="登录账号">
-          <el-input v-model="applyForm.account" maxlength="64" show-word-limit placeholder="可选，留空则按学号/工号生成" />
-        </el-form-item>
-        <el-form-item label="申请系统">
-          <el-select v-model="applyForm.system" style="width: 100%;" @change="onApplySystemChange">
-            <el-option v-for="(name, key) in SYSTEMS" :key="key" :label="name" :value="key" />
-          </el-select>
+          <el-input v-model="applyForm.account" maxlength="64" show-word-limit placeholder="可选；留空则用学号/工号作为登录账号" />
         </el-form-item>
         <el-form-item label="申请身份">
-          <el-select v-model="applyForm.identity" style="width: 100%;" placeholder="选择身份" @change="onApplyIdentityChange">
-            <el-option v-for="id in availableIdentities" :key="id" :label="IDENTITIES[id]" :value="id" />
+          <el-select v-model="applyForm.identity" style="width: 100%;" placeholder="请选择身份" @change="onApplyIdentityChange">
+            <el-option
+              v-for="id in availableIdentities"
+              :key="id"
+              :label="IDENTITIES[id] + '（' + SYSTEMS[IDENTITY_SYSTEM[id]] + '）'"
+              :value="id"
+            />
           </el-select>
+          <div class="field-hint">身份对应所属系统（普通标注系统 / 教学系统），无需另行选择</div>
         </el-form-item>
         <el-form-item v-if="applyForm.identity === 'STUDENT'" label="学号">
           <el-input v-model="applyForm.studentNo" maxlength="64" placeholder="学号或登录账号至少填写一项" />
@@ -315,7 +320,7 @@ async function onSubmitApply() {
         :title="'申请状态：' + statusText(queryResult.status)"
       >
         <div class="result-line">申请编号：{{ queryResult.applicationId || queryResult.id || '—' }}</div>
-        <div class="result-line">申请账号：{{ queryResult.account || '—' }}</div>
+        <div class="result-line">登录账号：{{ queryResult.account || '—' }}</div>
         <div class="result-line">申请人：{{ queryResult.name || '—' }}</div>
         <div class="result-line">申请系统与身份：{{ systemIdentityText(queryResult) }}</div>
         <div class="result-line">申请时间：{{ queryResult.submittedAt || queryResult.appliedAt || '—' }}</div>
@@ -380,15 +385,21 @@ async function onSubmitApply() {
 
 .form-panel { display: flex; align-items: center; justify-content: center; padding: 40px; background: var(--paper); }
 .form-wrap { width: min(380px, 100%); }
+.mobile-entry { display: none; }
 .mobile-actions { display: none; }
 .mobile-back { display: none; }
 .w-full { width: 100%; }
 .form-title { font-family: var(--font-display); font-size: 32px; font-weight: 600; letter-spacing: .04em; color: var(--ink); }
 .form-sub { margin: 8px 0 28px; font-size: 13px; color: var(--muted); }
 .login-btn { width: 100%; margin-top: 4px; height: 46px; font-size: 15px; letter-spacing: .08em; }
-.foot { margin-top: 18px; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px 12px; }
+.foot { margin-top: 18px; display: flex; flex-direction: column; align-items: center; gap: 8px; }
 .foot :deep(.el-link) { white-space: nowrap; }
-.hint { flex: 1 1 100%; font-size: 12px; color: var(--faint); }
+.hint { font-size: 12px; color: var(--faint); }
+.form-query :deep(.el-link) { font-size: 12px; font-weight: 400; letter-spacing: .04em; color: var(--faint); }
+.form-query :deep(.el-link:hover) { color: #8a5a3b; }
+
+.apply-tip { margin: -4px 0 16px; padding: 10px 12px; border-radius: 8px; background: #f6f3ec; color: #7a7468; font-size: 12.5px; line-height: 1.6; }
+.field-hint { width: 100%; margin-top: 4px; font-size: 12px; line-height: 1.5; color: var(--faint); }
 
 .dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .dialog-actions :deep(.el-button + .el-button) { margin-left: 0; }
@@ -420,24 +431,34 @@ async function onSubmitApply() {
     inset: 0;
     z-index: 2;
     background: transparent;
-    padding: 24px 24px 36px;
+    padding: 24px 24px clamp(64px, 13vh, 112px);
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: flex-end;
   }
-  .form-panel.mobile-login-open { justify-content: center; background: #151412; }
+  .form-panel.mobile-login-open { justify-content: center; background: #151412; padding-bottom: 24px; }
   .form-panel:not(.mobile-login-open) .form-wrap { display: none; }
-  .form-panel.mobile-login-open .mobile-actions { display: none; }
+  .form-panel.mobile-login-open .mobile-entry { display: none; }
+  .form-panel.mobile-login-open .form-query { display: none; }
 
+  .mobile-entry {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 14px;
+    width: min(360px, 100%);
+    margin: 0 auto;
+  }
   .mobile-actions {
     display: flex;
     flex-direction: row;
     align-items: center;
     gap: 12px;
-    width: min(360px, 100%);
-    margin: 0 auto;
+    width: 100%;
   }
+  .mobile-query :deep(.el-link) { font-size: 12px; font-weight: 400; letter-spacing: .06em; color: #8d887f; }
+  .mobile-query :deep(.el-link:hover) { color: #d6b08c; }
   .mobile-action-btn { flex: 1; width: auto; height: 46px; margin: 0 !important; font-size: 15px; letter-spacing: .12em; }
   .mobile-login-btn { background: #f4f2ec; border-color: #f4f2ec; color: #151412; }
   .mobile-login-btn:hover, .mobile-login-btn:focus { background: #fff; border-color: #fff; color: #151412; }

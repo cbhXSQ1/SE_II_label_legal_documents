@@ -22,7 +22,7 @@ window.addEventListener('storage', (event) => {
   try { next = event.newValue ? JSON.parse(event.newValue) : null } catch (e) { next = null }
 
   if (!next) {
-    location.href = '/login?expired=1'
+    location.href = '/login'
     return
   }
   const changedAccount = !previous || previous.accountId !== next.accountId
