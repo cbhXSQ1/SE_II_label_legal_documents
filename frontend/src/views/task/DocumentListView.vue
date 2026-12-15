@@ -29,6 +29,9 @@ const caseEditVisible = ref(false)
 const caseSaving = ref(false)
 const caseForm = reactive({})
 const caseErrors = reactive({})
+const reasonEditVisible = ref(false)
+const reasonSaving = ref(false)
+const reasonForm = reactive({ text: '' })
 const CASE_FIELDS = [
   { key: 'caseNo', label: '案号', required: true },
   { key: 'court', label: '法院', required: true },
@@ -189,6 +192,28 @@ async function onSaveCaseInfo() {
   } catch (e) { /* 拦截器已提示 */ } finally { caseSaving.value = false }
 }
 
+function openReasonEdit() {
+  if (!detail.value) return
+  reasonForm.text = detail.value.reasonText || ''
+  reasonEditVisible.value = true
+}
+
+async function onSaveReasonText() {
+  if (!detail.value || reasonSaving.value) return
+  if (!String(reasonForm.text || '').trim()) {
+    ElMessage.warning('请填写裁判理由原文')
+    return
+  }
+  reasonSaving.value = true
+  try {
+    await documentApi.updateReasonText(detail.value.id, { reasonText: reasonForm.text })
+    ElMessage.success('裁判理由原文已保存')
+    reasonEditVisible.value = false
+    detail.value = await documentApi.detail(detail.value.id)
+    load()
+  } catch (e) { /* 拦截器已提示 */ } finally { reasonSaving.value = false }
+}
+
 onMounted(load)
 </script>
 
@@ -279,7 +304,7 @@ onMounted(load)
     </template>
   </el-dialog>
 
-  <el-dialog v-model="detailVisible" title="文书详情" width="760px">
+  <el-dialog v-model="detailVisible" title="文书详情" width="min(760px, 94vw)">
     <template v-if="detail">
       <el-descriptions :column="2" border>
         <el-descriptions-item label="标题" :span="2">{{ detail.title }}</el-descriptions-item>
@@ -307,7 +332,10 @@ onMounted(load)
       </el-descriptions>
       <el-empty v-else description="暂无案件信息，可点击“补录案件信息”添加" :image-size="60" />
 
-      <el-divider content-position="left">裁判理由原文</el-divider>
+      <el-divider content-position="left">
+        裁判理由原文
+        <el-button link type="primary" size="small" class="divider-btn" @click="openReasonEdit">编辑原文</el-button>
+      </el-divider>
       <div class="reason-text">{{ detail.reasonText || '（空）' }}</div>
     </template>
     <template #footer>
@@ -315,7 +343,26 @@ onMounted(load)
     </template>
   </el-dialog>
 
-  <el-dialog v-model="caseEditVisible" title="编辑案件信息" width="720px">
+  <el-dialog v-model="reasonEditVisible" title="编辑裁判理由原文" width="min(780px, 94vw)" :close-on-click-modal="!reasonSaving">
+    <div class="reason-edit-tip">
+      自动提取可能因“判决如下 / 裁定如下”等标记或文件格式产生截断，可在此手动补全或修正；保存后标注、裁定和教学将统一使用修正后的原文。
+    </div>
+    <el-input
+      v-model="reasonForm.text"
+      type="textarea"
+      :rows="16"
+      maxlength="200000"
+      show-word-limit
+      resize="vertical"
+      placeholder="请输入完整的裁判理由原文"
+    />
+    <template #footer>
+      <el-button :disabled="reasonSaving" @click="reasonEditVisible = false">取消</el-button>
+      <el-button type="primary" :loading="reasonSaving" @click="onSaveReasonText">保存原文</el-button>
+    </template>
+  </el-dialog>
+
+  <el-dialog v-model="caseEditVisible" title="编辑案件信息" width="min(720px, 94vw)">
     <el-form label-width="100px">
       <el-form-item
         v-for="f in CASE_FIELDS"
@@ -348,6 +395,7 @@ onMounted(load)
 .muted { color: var(--el-text-color-secondary); font-size: 12px; }
 .mobile-hint { display: none; }
 .reason-text { white-space: pre-wrap; line-height: 1.7; max-height: 280px; overflow: auto; }
+.reason-edit-tip { margin: -2px 0 12px; padding: 10px 12px; border-radius: 8px; background: #f6f3ec; color: #7a7468; font-size: 12.5px; line-height: 1.65; }
 .pre-text { white-space: pre-wrap; line-height: 1.6; }
 .divider-btn { margin-left: 8px; }
 @media (max-width: 600px) {

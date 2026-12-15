@@ -104,7 +104,8 @@ router.beforeEach(async (to) => {
   }
   // 角色鉴权：路径必须在当前身份可访问的模块内（公开页、选择系统/身份页、通知页除外）
   if (auth.identity && !to.meta.public && to.name !== 'select'
-      && to.name !== 'notifications' && to.name !== 'not-found' && to.path !== '/') {
+      && to.name !== 'notifications' && to.name !== 'profile'
+      && to.name !== 'not-found' && to.path !== '/') {
     const allowed = modulePrefixes(auth.identity).some((p) => to.path.startsWith(p))
     if (!allowed) {
       const deepLink = to.query.taskId || to.query.documentId || to.query.exerciseId

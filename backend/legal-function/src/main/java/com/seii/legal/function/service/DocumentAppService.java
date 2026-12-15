@@ -23,6 +23,7 @@ import com.seii.legal.function.dto.document.DocumentDetailView;
 import com.seii.legal.function.dto.document.DocumentListItemView;
 import com.seii.legal.function.dto.document.DocumentUploadResult;
 import com.seii.legal.function.dto.document.SaveCaseInfoCommand;
+import com.seii.legal.function.dto.document.UpdateReasonTextCommand;
 import com.seii.legal.function.dto.document.UploadDocumentCommand;
 import com.seii.legal.function.support.FileUploadValidator;
 import com.seii.legal.function.support.FunctionHelpers;
@@ -240,6 +241,32 @@ public class DocumentAppService {
         return AppResult.ok(null);
     }
 
+    /** 任务管理者（或上传者/教师/管理员）手工修正自动提取的裁判理由原文。 */
+    @Transactional
+    public AppResult<Void> updateReasonText(String credential, String documentId, UpdateReasonTextCommand command) {
+        Auth auth = authorize(credential, MANAGE_IDENTITIES, MANAGE_FORBIDDEN);
+        if (auth.failure() != null) {
+            return AppResult.fail(auth.failure());
+        }
+        if (command == null || command.reasonText() == null || command.reasonText().trim().isBlank()) {
+            return AppResult.fail("请填写裁判理由原文");
+        }
+        Document document = documentRepository.findById(documentId).orElse(null);
+        if (document == null) {
+            return AppResult.fail("文书不存在");
+        }
+        String denied = writeDeniedReason(document, auth);
+        if (denied != null) {
+            return AppResult.fail(denied);
+        }
+        String text = command.reasonText().replace("\r\n", "\n").replace('\r', '\n').trim();
+        if (text.length() > 200000) {
+            return AppResult.fail("裁判理由原文不能超过 200000 个字符");
+        }
+        documentRepository.updateReasonText(documentId, text);
+        return AppResult.ok(null, List.of("查看文书详情"));
+    }
+
     @Transactional
     public AppResult<Void> delete(String credential, String documentId, DeleteDocumentCommand command) {
         Auth auth = authorize(credential, MANAGE_IDENTITIES, MANAGE_FORBIDDEN);
@@ -343,7 +370,13 @@ public class DocumentAppService {
         }
         int start = Math.max(0, Math.min(content.length(), range.start()));
         int end = Math.max(start, Math.min(content.length(), range.end()));
-        return content.substring(start, end);
+        String text = content.substring(start, end).trim();
+        // 自动截到“判决如下/裁定如下”前时，末尾常残留半句逗号或冒号，清理掉避免看起来像被硬截断。
+        while (text.endsWith("，") || text.endsWith(",") || text.endsWith("：") || text.endsWith(":")
+                || text.endsWith("、") || text.endsWith("；") || text.endsWith(";")) {
+            text = text.substring(0, text.length() - 1).trim();
+        }
+        return text;
     }
 
     private static String annotationRange(TaskRule.TextRange range) {

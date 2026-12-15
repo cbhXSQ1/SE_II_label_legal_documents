@@ -53,6 +53,10 @@ public interface DocumentRepository {
 
     void saveRangeChange(String documentId, String beforeRange, String afterRange, String operatorId, LocalDateTime time);
 
+    /** 任务管理者/上传者手工修正自动提取的裁判理由原文。 */
+    default void updateReasonText(String documentId, String reasonText) {
+    }
+
     /** 是否已被任务引用；默认实现返回 false，兼容测试替身。 */
     default boolean isReferenced(String documentId) {
         return false;

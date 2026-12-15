@@ -62,6 +62,14 @@ public class DocumentController {
         return documentAppService.saveCaseInfo(credential, id, command);
     }
 
+    @PostMapping("/{id}/reason-text")
+    public AppResult<Void> updateReasonText(
+            @RequestHeader("Authorization") String credential,
+            @PathVariable String id,
+            @RequestBody com.seii.legal.function.dto.document.UpdateReasonTextCommand command) {
+        return documentAppService.updateReasonText(credential, id, command);
+    }
+
     @PostMapping("/{id}/delete")
     public AppResult<Void> delete(
             @RequestHeader("Authorization") String credential,

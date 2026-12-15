@@ -219,6 +219,13 @@ public class JdbcDocumentRepository implements DocumentRepository {
     }
 
     @Override
+    public void updateReasonText(String documentId, String reasonText) {
+        int changed = jdbc.update("UPDATE legal_document SET reason_text=? WHERE document_id=?",
+                reasonText, documentId);
+        if (changed == 0) throw new DataConflictException("文书不存在");
+    }
+
+    @Override
     public boolean isReferenced(String documentId) {
         Boolean referenced = jdbc.queryForObject("""
                 SELECT EXISTS(SELECT 1 FROM task_round WHERE document_id = ?)
