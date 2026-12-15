@@ -20,7 +20,8 @@ import org.springframework.stereotype.Component;
 public class DefaultIdentityRule implements IdentityRule {
 
     private static final Map<IdentityType, String> DESCRIPTIONS = Map.ofEntries(
-            Map.entry(IdentityType.ADMIN, "管理账号、修改角色、导入指南、查看所有系统的总体情况"),
+            Map.entry(IdentityType.ADMIN, "审批新单位申请、管理单位与单位管理员、总览全局任务与配置"),
+            Map.entry(IdentityType.UNIT_ADMIN, "审批本单位账号申请、管理本单位成员与任务"),
             Map.entry(IdentityType.TEACHING_ADMIN, "管理教师/学生账号、导入班级名单、查看教学系统账号与班级"),
             Map.entry(IdentityType.TASK_MANAGER, "上传文书、创建任务、查看进度、导出结果、处理标注任务"),
             Map.entry(IdentityType.ANNOTATOR, "阅读指南、切分文本、标注要素与关系、生成并确认图示"),
@@ -56,7 +57,7 @@ public class DefaultIdentityRule implements IdentityRule {
             case ARBITER, EXPERT -> DataScope.TASK_SUBMISSIONS;
             case TEACHER -> DataScope.OWN_CLASS;
             case STUDENT -> classId == null ? DataScope.OWN_ANSWERS : DataScope.OWN_CLASS;
-            case ADMIN -> DataScope.ALL_TASKS;
+            case ADMIN, UNIT_ADMIN -> DataScope.ALL_TASKS;
             case TEACHING_ADMIN -> DataScope.TEACHING_ACCOUNTS;
         };
     }

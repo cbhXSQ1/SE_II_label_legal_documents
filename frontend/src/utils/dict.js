@@ -7,7 +7,8 @@ export const SYSTEMS = {
 }
 
 export const IDENTITIES = {
-  ADMIN: '管理员',
+  ADMIN: '总管理员',
+  UNIT_ADMIN: '单位管理员',
   TEACHING_ADMIN: '教学系统管理员',
   TASK_MANAGER: '任务管理者',
   TEACHER: '教师',
@@ -20,6 +21,7 @@ export const IDENTITIES = {
 // 身份所属系统
 export const IDENTITY_SYSTEM = {
   ADMIN: 'ADMIN',
+  UNIT_ADMIN: 'ADMIN',
   TEACHING_ADMIN: 'TEACHING',
   TASK_MANAGER: 'ANNOTATION',
   ANNOTATOR: 'ANNOTATION',
@@ -30,7 +32,8 @@ export const IDENTITY_SYSTEM = {
 }
 
 export const IDENTITY_DESC = {
-  ADMIN: '审批账号、修改角色、导入指南、查看两个系统总体情况',
+  ADMIN: '审批新单位申请、管理单位与单位管理员、总览全局任务与配置',
+  UNIT_ADMIN: '审批本单位账号申请、管理本单位成员与任务',
   TEACHING_ADMIN: '审批教师/学生账号、导入班级名单、查看教学系统账号与班级',
   TASK_MANAGER: '上传文书、创建发布标注任务、查看进度、导出与再导入',
   ANNOTATOR: '阅读指南、切分文本、标注要素与关系、生成论证图示',

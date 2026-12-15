@@ -34,6 +34,8 @@ const routes = [
       { path: 'annotate', name: 'annotate', component: () => import('@/views/annotate/AnnotateView.vue'), meta: { title: '标注工作台' } },
 
       // —— 管理后台 ——
+      { path: 'admin/unit-applications', name: 'admin-unit-applications', component: () => import('@/views/admin/UnitApplicationsView.vue'), meta: { title: '新单位申请审批' } },
+      { path: 'admin/units', name: 'admin-units', component: () => import('@/views/admin/UnitsView.vue'), meta: { title: '单位管理' } },
       { path: 'admin/apply', name: 'admin-apply', component: () => import('@/views/admin/ApplyView.vue'), meta: { title: '账号申请' } },
       { path: 'admin/accounts', name: 'admin-accounts', component: () => import('@/views/admin/AccountsView.vue'), meta: { title: '账号列表' } },
       { path: 'admin/guide', name: 'admin-guide', component: () => import('@/views/admin/GuideView.vue'), meta: { title: '标注指南' } },
@@ -67,6 +69,10 @@ const routes = [
       { path: 'student/answer', name: 'student-answer', component: () => import('@/views/student/AnswerView.vue'), meta: { title: '作答' } },
       { path: 'student/records', name: 'student-records', component: () => import('@/views/student/RecordsView.vue'), meta: { title: '作答记录' } },
       { path: 'student/learning', name: 'student-learning', component: () => import('@/views/student/LearningView.vue'), meta: { title: '学习情况' } },
+
+      // —— 单位管理员 ——
+      { path: 'unit-admin/applications', name: 'unit-admin-applications', component: () => import('@/views/unitAdmin/UnitApplicationsView.vue'), meta: { title: '本单位账号审批' } },
+      { path: 'unit-admin/members', name: 'unit-admin-members', component: () => import('@/views/unitAdmin/UnitMembersView.vue'), meta: { title: '单位成员' } },
 
       // —— 教学系统管理员 ——
       { path: 'teaching-admin/apply', name: 'teaching-admin-apply', component: () => import('@/views/teachingAdmin/TeachingApplyView.vue'), meta: { title: '账号申请' } },

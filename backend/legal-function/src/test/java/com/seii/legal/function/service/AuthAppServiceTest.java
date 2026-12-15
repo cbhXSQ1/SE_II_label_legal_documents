@@ -13,9 +13,11 @@ import com.seii.legal.data.entity.AccountApplication;
 import com.seii.legal.data.entity.AccountChangeLog;
 import com.seii.legal.data.entity.ApprovalRecord;
 import com.seii.legal.data.entity.Role;
+import com.seii.legal.data.entity.Unit;
 import com.seii.legal.data.repository.AccountRepository;
 import com.seii.legal.data.repository.ApplicationRepository;
 import com.seii.legal.data.repository.SessionRepository;
+import com.seii.legal.data.repository.UnitRepository;
 import com.seii.legal.function.dto.ApplyCommand;
 import com.seii.legal.function.dto.ApplyResult;
 import com.seii.legal.function.dto.ApplicationStatusView;
@@ -48,7 +50,8 @@ class AuthAppServiceTest {
     private final FakeIdentityRule identities = new FakeIdentityRule(true,
             List.of(new IdentityRule.IdentityOption(SystemType.ANNOTATION, IdentityType.ANNOTATOR, "标注")),
             Set.of(IdentityType.ANNOTATOR));
-    private final AuthAppService service = new AuthAppService(sessions, accounts, applications, identities);
+    private final FakeUnitRepository units = new FakeUnitRepository();
+    private final AuthAppService service = new AuthAppService(sessions, accounts, applications, identities, units);
 
     @Test
     void loginReturnsSingleIdentitySession() {
@@ -178,26 +181,46 @@ class AuthAppServiceTest {
     }
 
     @Test
-    void applySavesApplication() {
+    void applySavesApplicationForExistingUnit() {
         AppResult<ApplyResult> result = service.apply(new ApplyCommand(
-                "张老师", "课程组", null, SystemType.TEACHING, IdentityType.TEACHER, null, "T001", "申请教师账号"));
+                "张老师", "法学院", null, SystemType.TEACHING, IdentityType.TEACHER, null, "T001", "申请教师账号",
+                "EXISTING", "unit-1", null));
 
         assertTrue(result.success());
         assertNotNull(result.data().applicationId());
+        assertEquals("UNIT_ADMIN", result.data().approverRole());
         assertEquals("张老师", applications.saved.name());
+        assertEquals("法学院", applications.saved.unit());
+        assertEquals("EXISTING", applications.saved.unitMode());
+        assertEquals("unit-1", applications.saved.unitId());
+        assertEquals("T001", applications.saved.teacherNo());
         assertEquals(SystemType.TEACHING, applications.saved.system());
         assertEquals(IdentityType.TEACHER, applications.saved.identity());
-        assertEquals("T001", applications.saved.account());
+        assertNull(applications.saved.account());
     }
 
     @Test
-    void applyUsesRequestedLoginAccount() {
+    void applyIgnoresSelfChosenLoginAccount() {
         AppResult<ApplyResult> result = service.apply(new ApplyCommand(
                 "张三", "法学院", "zhangsan_login", SystemType.TEACHING, IdentityType.STUDENT,
-                "20250001", null, "申请学习"));
+                "20250001", null, "申请学习", "EXISTING", "unit-1", null));
 
         assertTrue(result.success());
-        assertEquals("zhangsan_login", applications.saved.account());
+        assertNull(applications.saved.account());
+        assertEquals("20250001", applications.saved.studentNo());
+    }
+
+    @Test
+    void applyRoutesNewUnitToSuperAdmin() {
+        AppResult<ApplyResult> result = service.apply(new ApplyCommand(
+                "李四", "新法学院", null, SystemType.TEACHING, IdentityType.TEACHER,
+                null, "T002", "申请创建新单位", "NEW", null, "新法学院"));
+
+        assertTrue(result.success());
+        assertEquals("ADMIN", result.data().approverRole());
+        assertEquals("NEW", applications.saved.unitMode());
+        assertEquals("新法学院", applications.saved.requestedUnitName());
+        assertNull(applications.saved.account());
     }
 
     @Test
@@ -243,39 +266,45 @@ class AuthAppServiceTest {
 
     @Test
     void applyRejectsDuplicatePendingApplication() {
-        applications.pendingLogin = "20250001";
+        applications.pendingDuplicate = true;
 
         AppResult<ApplyResult> result = service.apply(new ApplyCommand(
                 "张三", "法学院", null, SystemType.TEACHING, IdentityType.STUDENT,
-                "20250001", null, null));
+                "20250001", null, null, "EXISTING", "unit-1", null));
 
         assertFalse(result.success());
-        assertEquals("已有待审批申请，请勿重复提交", result.message());
+        assertEquals("该单位已有重复的待审批申请，请勿重复提交", result.message());
     }
 
     @Test
-    void applyRejectsExistingAccount() {
+    void applyRejectsUnknownUnit() {
         AppResult<ApplyResult> result = service.apply(new ApplyCommand(
-                "Alice", "课程组", "alice", SystemType.ANNOTATION, IdentityType.ANNOTATOR,
-                null, null, null));
+                "张三", "法学院", null, SystemType.TEACHING, IdentityType.STUDENT,
+                "20250001", null, null, "EXISTING", "missing-unit", null));
 
         assertFalse(result.success());
-        assertEquals("该登录账号暂不可用，请更换账号或联系管理员", result.message());
+        assertEquals("所选单位不存在或已停用", result.message());
     }
 
     @Test
     void applyValidatesRequiredFields() {
         AppResult<ApplyResult> missingName = service.apply(new ApplyCommand(
-                "   ", "法学院", "zhangsan_login", SystemType.TEACHING, IdentityType.STUDENT,
-                "20250001", null, null));
+                "   ", "法学院", null, SystemType.TEACHING, IdentityType.STUDENT,
+                "20250001", null, null, "EXISTING", "unit-1", null));
         assertFalse(missingName.success());
         assertEquals("请填写姓名", missingName.message());
 
         AppResult<ApplyResult> missingUnit = service.apply(new ApplyCommand(
-                "张三", null, "zhangsan_login", SystemType.TEACHING, IdentityType.STUDENT,
+                "张三", null, null, SystemType.TEACHING, IdentityType.STUDENT,
                 "20250001", null, null));
         assertFalse(missingUnit.success());
-        assertEquals("请填写单位", missingUnit.message());
+        assertEquals("请选择单位", missingUnit.message());
+
+        AppResult<ApplyResult> missingNewUnitName = service.apply(new ApplyCommand(
+                "张三", null, null, SystemType.TEACHING, IdentityType.STUDENT,
+                "20250001", null, null, "NEW", null, null));
+        assertFalse(missingNewUnitName.success());
+        assertEquals("请填写新单位名称", missingNewUnitName.message());
     }
 
     @Test
@@ -320,9 +349,59 @@ class AuthAppServiceTest {
         }
     }
 
+    private static final class FakeUnitRepository implements UnitRepository {
+        private final Map<String, Unit> data = new HashMap<>();
+
+        private FakeUnitRepository() {
+            LocalDateTime now = LocalDateTime.now();
+            data.put("unit-1", new Unit("unit-1", "法学院", "法学院", "U1", "ACTIVE", null, null, now, now));
+        }
+
+        @Override
+        public Optional<Unit> findById(String unitId) {
+            return Optional.ofNullable(data.get(unitId));
+        }
+
+        @Override
+        public Optional<Unit> findByNameNorm(String nameNorm) {
+            return data.values().stream().filter(u -> u.nameNorm().equals(nameNorm)).findFirst();
+        }
+
+        @Override
+        public List<Unit> findActive() {
+            return data.values().stream().filter(u -> "ACTIVE".equals(u.status())).toList();
+        }
+
+        @Override
+        public PageResult<Unit> search(String keyword, String status, int page, int size) {
+            return new PageResult<>(List.copyOf(data.values()), data.size(), page, size);
+        }
+
+        @Override
+        public String save(Unit unit) {
+            data.put(unit.unitId(), unit);
+            return unit.unitId();
+        }
+
+        @Override
+        public void updateAdmin(String unitId, String adminAccountId, LocalDateTime time) {
+        }
+
+        @Override
+        public void updateStatus(String unitId, String status, LocalDateTime time) {
+        }
+    }
+
     private static final class FakeApplicationRepository implements ApplicationRepository {
         private AccountApplication saved;
         private String pendingLogin;
+        private boolean pendingDuplicate;
+
+        @Override
+        public boolean existsPendingDuplicate(String unitMode, String unitId, String nameNorm,
+                                              IdentityType identity, String studentNo, String teacherNo, String name) {
+            return pendingDuplicate;
+        }
 
         @Override
         public String save(AccountApplication application) {

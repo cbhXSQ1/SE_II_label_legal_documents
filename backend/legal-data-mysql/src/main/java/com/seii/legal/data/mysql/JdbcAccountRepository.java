@@ -27,7 +27,9 @@ public class JdbcAccountRepository implements AccountRepository {
     private static final RowMapper<Account> ACCOUNT = (rs, index) -> new Account(
             rs.getString("account_id"), rs.getString("login_name"), rs.getString("password_hash"),
             rs.getString("name"), rs.getString("unit"), AccountStatus.valueOf(rs.getString("status")),
-            JsonLists.decode(rs.getString("roles"), ROLE_LIST));
+            JsonLists.decode(rs.getString("roles"), ROLE_LIST),
+            rs.getString("unit_id"),
+            rs.getString("org_role") == null ? Account.ORG_ROLE_MEMBER : rs.getString("org_role"));
 
     private final JdbcTemplate jdbc;
 
@@ -127,12 +129,14 @@ public class JdbcAccountRepository implements AccountRepository {
             String id = JdbcRows.id(account.accountId());
             jdbc.update("""
                     INSERT INTO user_account
-                        (account_id, login_name, password_hash, name, unit, status, roles)
-                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                        (account_id, login_name, password_hash, name, unit, status, roles, unit_id, org_role)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     id, account.account(), verifier, account.name(), account.unit(),
                     account.status() == null ? null : account.status().name(),
-                    JsonLists.encode(account.roles() == null ? List.of() : account.roles()));
+                    JsonLists.encode(account.roles() == null ? List.of() : account.roles()),
+                    account.unitId(),
+                    account.orgRole() == null ? Account.ORG_ROLE_MEMBER : account.orgRole());
             return id;
         } catch (DuplicateKeyException duplicate) {
             throw new DataConflictException("账号已经存在");
@@ -182,8 +186,57 @@ public class JdbcAccountRepository implements AccountRepository {
                 verifier, operatorId, time, accountId) == 0) {
             throw new DataConflictException("账号不存在");
         }
-        // 密码变更后旧会话立即失效。
+        // 密码变更后旧会话立即失效，审批交付的初始密码也不再有效。
         jdbc.update("DELETE FROM login_session WHERE account_id=?", accountId);
+        jdbc.update("UPDATE account_application SET delivery_secret=NULL WHERE created_account_id=?", accountId);
+    }
+
+    @Override
+    public PageResult<Account> searchByUnit(String unitId, String keyword, AccountStatus status,
+                                            int page, int size) {
+        String query = keyword == null ? "" : keyword.trim();
+        String statusCode = status == null ? null : status.name();
+        return JdbcRows.page(jdbc, ACCOUNT, """
+                user_account WHERE unit_id = ?
+                AND (INSTR(login_name, ?) > 0 OR INSTR(name, ?) > 0)
+                AND (? IS NULL OR status=?)
+                """, "login_name, account_id", page, size,
+                unitId, query, query, statusCode, statusCode);
+    }
+
+    @Override
+    public List<Account> findByUnitId(String unitId) {
+        return jdbc.query("SELECT * FROM user_account WHERE unit_id=? ORDER BY login_name, account_id",
+                ACCOUNT, unitId);
+    }
+
+    @Override
+    public void updateOrgRole(String accountId, String orgRole, String operatorId, LocalDateTime time) {
+        if (jdbc.update("UPDATE user_account SET org_role=?, updated_by=?, updated_at=? WHERE account_id=?",
+                orgRole, operatorId, time, accountId) == 0) {
+            throw new DataConflictException("账号不存在");
+        }
+    }
+
+    @Override
+    public long countByUnitId(String unitId) {
+        Long count = jdbc.queryForObject("SELECT COUNT(*) FROM user_account WHERE unit_id=?", Long.class, unitId);
+        return count == null ? 0 : count;
+    }
+
+    @Override
+    public long nextLoginSequence() {
+        org.springframework.jdbc.support.GeneratedKeyHolder holder =
+                new org.springframework.jdbc.support.GeneratedKeyHolder();
+        jdbc.update(connection -> {
+            java.sql.PreparedStatement ps = connection.prepareStatement(
+                    "INSERT INTO account_login_sequence(created_at) VALUES (NOW(6))",
+                    java.sql.Statement.RETURN_GENERATED_KEYS);
+            return ps;
+        }, holder);
+        Number key = holder.getKey();
+        if (key == null) throw new DataConflictException("账号序号生成失败");
+        return key.longValue();
     }
 
     @Override

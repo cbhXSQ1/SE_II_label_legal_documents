@@ -26,7 +26,10 @@ public class JdbcApplicationRepository implements ApplicationRepository {
                     includePassword ? rs.getString("password_hash") : null, rs.getString("name"), rs.getString("unit"),
                     system == null ? null : SystemType.valueOf(system), identity == null ? null : IdentityType.valueOf(identity),
                     ApplicationStatus.valueOf(rs.getString("status")), rs.getObject("applied_at", LocalDateTime.class),
-                    rs.getString("approver_id"), rs.getObject("approved_at", LocalDateTime.class), rs.getString("note"));
+                    rs.getString("approver_id"), rs.getObject("approved_at", LocalDateTime.class), rs.getString("note"),
+                    rs.getString("unit_mode"), rs.getString("unit_id"), rs.getString("requested_unit_name"),
+                    rs.getString("requested_unit_name_norm"), rs.getString("student_no"), rs.getString("teacher_no"),
+                    rs.getString("created_unit_id"), rs.getString("created_account_id"), rs.getString("delivery_secret"));
         };
     }
 
@@ -41,14 +44,18 @@ public class JdbcApplicationRepository implements ApplicationRepository {
         String id = JdbcRows.id(application.applicationId());
         jdbc.update("""
                 INSERT INTO account_application
-                    (application_id, login_name, password_hash, name, unit, system_type, identity_type, status, applied_at, approver_id, approved_at, note)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    (application_id, login_name, password_hash, name, unit, system_type, identity_type, status, applied_at, approver_id, approved_at, note,
+                     unit_mode, unit_id, requested_unit_name, requested_unit_name_norm, student_no, teacher_no, created_unit_id, created_account_id, delivery_secret)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 id, application.account(), AccountPasswords.encode(application.password()), application.name(),
                 application.unit(), application.system() == null ? null : application.system().name(),
                 application.identity() == null ? null : application.identity().name(),
                 application.status() == null ? null : application.status().name(), application.appliedAt(),
-                application.approverId(), application.approvedAt(), application.note());
+                application.approverId(), application.approvedAt(), application.note(),
+                application.unitMode(), application.unitId(), application.requestedUnitName(),
+                application.requestedUnitNameNorm(), application.studentNo(), application.teacherNo(),
+                application.createdUnitId(), application.createdAccountId(), application.deliverySecret());
         return id;
     }
 
@@ -72,7 +79,8 @@ public class JdbcApplicationRepository implements ApplicationRepository {
         String statusFilter = status == null ? null : status.name();
         String systemFilter = system == null ? null : system.name();
         return JdbcRows.page(jdbc, applicationRow(false), """
-                account_application WHERE (? IS NULL OR status=?)
+                account_application WHERE unit_mode IS NULL
+                AND (? IS NULL OR status=?)
                 AND (? IS NULL OR system_type=?)
                 AND (?='ADMIN' OR system_type='TEACHING')
                 """, "applied_at, application_id", page, size,
@@ -87,7 +95,7 @@ public class JdbcApplicationRepository implements ApplicationRepository {
         }
         String systemFilter = system == null ? null : system.name();
         return JdbcRows.page(jdbc, applicationRow(false), """
-                account_application WHERE status<>'PENDING'
+                account_application WHERE unit_mode IS NULL AND status<>'PENDING'
                 AND (? IS NULL OR system_type=?)
                 AND (?='ADMIN' OR system_type='TEACHING')
                 """, "applied_at, application_id", page, size,
@@ -139,6 +147,67 @@ public class JdbcApplicationRepository implements ApplicationRepository {
                 """,
                 JdbcRows.id(record.approvalId()), record.applicationId(), record.action(), record.operatorId(),
                 record.time(), record.note());
+    }
+
+    @Override
+    public PageResult<AccountApplication> findGovernanceApplications(String unitMode, String unitId,
+                                                                       ApplicationStatus status, int page, int size) {
+        String statusFilter = status == null ? null : status.name();
+        return JdbcRows.page(jdbc, applicationRow(false), """
+                account_application WHERE unit_mode=?
+                AND (? IS NULL OR unit_id=?)
+                AND (? IS NULL OR status=?)
+                """, "applied_at DESC, application_id DESC", page, size,
+                unitMode, unitId, unitId, statusFilter, statusFilter);
+    }
+
+    @Override
+    public Optional<AccountApplication> findPendingNewUnit(String nameNorm) {
+        if (nameNorm == null || nameNorm.isBlank()) return Optional.empty();
+        return jdbc.query("""
+                        SELECT * FROM account_application
+                        WHERE status='PENDING' AND unit_mode='NEW' AND requested_unit_name_norm=?
+                        ORDER BY applied_at DESC LIMIT 1
+                        """, applicationRow(false), nameNorm).stream().findFirst();
+    }
+
+    @Override
+    public boolean existsPendingDuplicate(String unitMode, String unitId, String nameNorm,
+                                          IdentityType identity, String studentNo, String teacherNo, String name) {
+        if ("NEW".equals(unitMode)) {
+            return nameNorm != null && !nameNorm.isBlank() && findPendingNewUnit(nameNorm).isPresent();
+        }
+        Long count = jdbc.queryForObject("""
+                SELECT COUNT(*) FROM account_application
+                WHERE status='PENDING' AND unit_mode='EXISTING' AND unit_id=?
+                AND ((? IS NOT NULL AND student_no=?) OR (? IS NOT NULL AND teacher_no=?) OR name=?)
+                """, Long.class, unitId, studentNo, studentNo, teacherNo, teacherNo, name);
+        return count != null && count > 0;
+    }
+
+    @Override
+    public void completeGovernanceReview(String applicationId, ApplicationStatus status, String approverId,
+                                          LocalDateTime time, String note, String loginName,
+                                          String createdUnitId, String createdAccountId,
+                                          String deliverySecret) {
+        if (status == ApplicationStatus.PENDING) throw new IllegalArgumentException("请选择审批结果");
+        int changed = jdbc.update("""
+                UPDATE account_application
+                SET status=?, approver_id=?, approved_at=?, reviewed_at=?, note=?,
+                    login_name=COALESCE(?, login_name),
+                    created_unit_id=COALESCE(?, created_unit_id),
+                    created_account_id=COALESCE(?, created_account_id),
+                    delivery_secret=COALESCE(?, delivery_secret)
+                WHERE application_id=? AND status='PENDING'
+                """, status.name(), approverId, time, time, note, loginName, createdUnitId,
+                createdAccountId, deliverySecret, applicationId);
+        if (changed == 0) throw new DataConflictException("这条申请已经审批");
+    }
+
+    @Override
+    public void clearDeliverySecretByAccount(String accountId) {
+        if (accountId == null || accountId.isBlank()) return;
+        jdbc.update("UPDATE account_application SET delivery_secret=NULL WHERE created_account_id=?", accountId);
     }
 
     @Override

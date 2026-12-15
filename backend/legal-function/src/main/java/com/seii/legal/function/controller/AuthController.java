@@ -22,9 +22,12 @@ import org.springframework.web.bind.annotation.RestController;
 public class AuthController {
 
     private final AuthAppService authAppService;
+    private final com.seii.legal.function.service.GovernanceService governanceService;
 
-    public AuthController(AuthAppService authAppService) {
+    public AuthController(AuthAppService authAppService,
+                          com.seii.legal.function.service.GovernanceService governanceService) {
         this.authAppService = authAppService;
+        this.governanceService = governanceService;
     }
 
     @PostMapping("/login")
@@ -52,8 +55,14 @@ public class AuthController {
     @GetMapping("/application")
     public AppResult<ApplicationStatusView> application(
             @RequestParam(value = "applicationId", required = false) String applicationId,
-            @RequestParam(value = "account", required = false) String account) {
-        return authAppService.applicationStatus(applicationId, account);
+            @RequestParam(value = "account", required = false) String account,
+            @RequestParam(value = "name", required = false) String name) {
+        return authAppService.applicationStatus(applicationId, account, name);
+    }
+
+    @GetMapping("/units")
+    public AppResult<java.util.List<com.seii.legal.function.dto.GovernanceDtos.PublicUnit>> units() {
+        return governanceService.publicUnits();
     }
 
     @GetMapping("/options")

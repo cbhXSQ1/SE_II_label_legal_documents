@@ -88,4 +88,34 @@ public interface AccountRepository {
             LocalDateTime time) {
         throw new UnsupportedOperationException("当前账号仓储不支持重置密码");
     }
+
+    /** 单位内成员列表（供单位管理员与总管理员查看）。 */
+    default PageResult<Account> searchByUnit(String unitId, String keyword, AccountStatus status,
+                                              int page, int size) {
+        PageResult<Account> all = search(keyword, status, 1, PageResult.MAX_SIZE);
+        List<Account> matched = all.records().stream()
+                .filter(item -> unitId != null && unitId.equals(item.unitId()))
+                .toList();
+        int p = PageResult.normalizePage(page);
+        int s = PageResult.normalizeSize(size);
+        int from = Math.min((p - 1) * s, matched.size());
+        int to = Math.min(from + s, matched.size());
+        return new PageResult<>(matched.subList(from, to), matched.size(), p, s);
+    }
+
+    default List<Account> findByUnitId(String unitId) {
+        return searchByUnit(unitId, null, null, 1, PageResult.MAX_SIZE).records();
+    }
+
+    default void updateOrgRole(String accountId, String orgRole, String operatorId, LocalDateTime time) {
+    }
+
+    default long countByUnitId(String unitId) {
+        return findByUnitId(unitId).size();
+    }
+
+    /** 全局账号序号；生产实现由数据库自增序列保证唯一。 */
+    default long nextLoginSequence() {
+        return Math.abs(java.util.UUID.randomUUID().getMostSignificantBits());
+    }
 }

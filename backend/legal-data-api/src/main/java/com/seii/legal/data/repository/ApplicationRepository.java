@@ -51,4 +51,29 @@ public interface ApplicationRepository {
     void saveApproval(ApprovalRecord record);
 
     List<ApprovalRecord> findApprovals(String applicationId);
+
+    /** 新单位审批 / 单位管理员审批队列。 */
+    default PageResult<AccountApplication> findGovernanceApplications(String unitMode, String unitId,
+                                                                       ApplicationStatus status, int page, int size) {
+        return new PageResult<>(List.of(), 0, page, size);
+    }
+
+    default Optional<AccountApplication> findPendingNewUnit(String nameNorm) {
+        return Optional.empty();
+    }
+
+    default boolean existsPendingDuplicate(String unitMode, String unitId, String nameNorm,
+                                           IdentityType identity, String studentNo, String teacherNo, String name) {
+        return false;
+    }
+
+    default void completeGovernanceReview(String applicationId, ApplicationStatus status, String approverId,
+                                          LocalDateTime time, String note, String loginName,
+                                          String createdUnitId, String createdAccountId,
+                                          String deliverySecret) {
+        updateStatus(applicationId, status, approverId, time, note);
+    }
+
+    default void clearDeliverySecretByAccount(String accountId) {
+    }
 }

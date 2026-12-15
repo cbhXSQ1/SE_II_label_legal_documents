@@ -22,16 +22,31 @@ public record ApplicationStatusView(
         String identityName,
         ApplicationStatus status,
         String submittedAt,
-        String loginUrl
+        String loginUrl,
+        String unitName,
+        String approvalRoute,
+        String generatedAccount,
+        String initialPassword,
+        String reviewNote
 ) {
 
     public static final String LOGIN_URL = "/login";
 
     public static ApplicationStatusView of(AccountApplication application) {
+        return of(application, null, false);
+    }
+
+    public static ApplicationStatusView of(AccountApplication application, String unitName, boolean verified) {
+        return of(application, unitName, verified, null);
+    }
+
+    public static ApplicationStatusView of(AccountApplication application, String unitName,
+                                           boolean verified, String initialPassword) {
         if (application == null) {
             return null;
         }
         String time = TimeFormats.format(application.appliedAt());
+        boolean approved = application.status() == ApplicationStatus.APPROVED;
         return new ApplicationStatusView(
                 application.applicationId(),
                 maskAccount(application.account()),
@@ -42,7 +57,12 @@ public record ApplicationStatusView(
                 application.identity() == null ? null : application.identity().displayName(),
                 application.status(),
                 time,
-                LOGIN_URL);
+                LOGIN_URL,
+                verified ? unitName : null,
+                verified ? application.unitMode() : null,
+                verified && approved ? application.account() : null,
+                verified && approved ? initialPassword : null,
+                verified ? application.note() : null);
     }
 
     /** 姓名只保留首字，其余用 * 代替；单字姓名保留原字。 */

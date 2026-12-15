@@ -1,7 +1,8 @@
 package com.seii.legal.common.enums;
 
 public enum IdentityType {
-    ADMIN("管理员", SystemType.ADMIN),
+    ADMIN("总管理员", SystemType.ADMIN),
+    UNIT_ADMIN("单位管理员", SystemType.ADMIN),
     TEACHING_ADMIN("教学系统管理员", SystemType.TEACHING),
     TASK_MANAGER("任务管理者", SystemType.ANNOTATION),
     TEACHER("教师", SystemType.TEACHING),

@@ -7,6 +7,7 @@ export const authApi = {
   logout: () => request.post('/auth/logout'),
   apply: (form) => request.post('/auth/apply', form),
   applicationStatus: (params) => request.get('/auth/application', { params }),
+  units: () => request.get('/auth/units', { silent: true }),
   options: () => request.get('/auth/options')
 }
 
@@ -28,6 +29,20 @@ export const adminApi = {
   guideDetail: (version) => request.get(`/admin/guide/${encodeURIComponent(version)}`),
   deleteGuide: (version) => request.delete(`/admin/guide/${encodeURIComponent(version)}`),
   overview: (params, config) => request.get('/admin/overview', { params, ...(config || {}) })
+}
+
+// ==================== 单位治理（单位管理员 / 总管理员） ====================
+export const governanceApi = {
+  // 单位管理员：本单位已有单位申请与成员
+  unitApplications: (params) => request.get('/unit-admin/applications', { params }),
+  reviewUnitApplication: (applicationId, payload) => request.post(`/unit-admin/applications/${encodeURIComponent(applicationId)}/review`, payload),
+  unitMembers: (params) => request.get('/unit-admin/members', { params }),
+  // 总管理员：新单位申请、单位管理与管理员任命
+  newUnitApplications: (params) => request.get('/admin/unit-applications', { params }),
+  reviewNewUnitApplication: (applicationId, payload) => request.post(`/admin/unit-applications/${encodeURIComponent(applicationId)}/review`, payload),
+  units: (params) => request.get('/admin/units', { params }),
+  updateUnitStatus: (unitId, status) => request.post(`/admin/units/${encodeURIComponent(unitId)}/status`, { status }),
+  transferUnitAdmin: (unitId, payload) => request.post(`/admin/units/${encodeURIComponent(unitId)}/admin`, payload)
 }
 
 // ==================== 文书 ====================

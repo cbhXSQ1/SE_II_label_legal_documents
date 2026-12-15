@@ -12,10 +12,17 @@ export function navFor(identity) {
   switch (identity) {
     case 'ADMIN':
       items = [
-        { path: '/admin/apply', title: '账号申请' },
+        { path: '/admin/unit-applications', title: '新单位审批' },
+        { path: '/admin/units', title: '单位管理' },
         { path: '/admin/accounts', title: '账号列表' },
         { path: '/admin/guide', title: '标注指南' },
         { path: '/admin/overview', title: '总体情况' }
+      ]
+      break
+    case 'UNIT_ADMIN':
+      items = [
+        { path: '/unit-admin/applications', title: '账号审批' },
+        { path: '/unit-admin/members', title: '单位成员' }
       ]
       break
     case 'TEACHING_ADMIN':
@@ -81,6 +88,7 @@ export function navFor(identity) {
 export function modulePrefixes(identity) {
   const map = {
     ADMIN: ['/admin', '/arbiter/review', '/library', '/ai'],
+    UNIT_ADMIN: ['/unit-admin', '/library', '/ai'],
     TEACHING_ADMIN: ['/teaching-admin', '/library', '/ai'],
     TASK_MANAGER: ['/task', '/export', '/arbiter/review', '/library', '/ai'],
     ANNOTATOR: ['/annotate', '/task/progress', '/arbiter/review', '/library', '/ai'],

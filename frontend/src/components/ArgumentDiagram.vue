@@ -14,11 +14,11 @@ const emit = defineEmits(['change'])
 
 const localDiagrams = ref([])
 const zoom = ref(1)
-const W = 900
-const H = 720
-const NODE_W = 170
-const NODE_H = 64
-const REL_R = 13
+const W = 1400
+const H = 1000
+const NODE_W = 252
+const NODE_H = 108
+const REL_R = 17
 
 function asArray(value) {
   return Array.isArray(value) ? value : []
@@ -29,21 +29,25 @@ function num(value, fallback = 0) {
 }
 function normalizeDiagram(dg, index) {
   const value = dg && typeof dg === 'object' ? dg : {}
+  // 旧版图示按 170px 小卡片坐标保存，新版卡片放大到 252px 并需要更宽的间距；
+  // 未带 layoutVersion 的旧数据在首次打开时等比放大坐标，保存后写入 layoutVersion=2 不再重复缩放。
+  const legacyScale = value.layoutVersion === 2 ? 1 : 1.9
   return {
     ...value,
+    layoutVersion: 2,
     id: value.id || 'dg' + (index + 1),
     title: value.title || '论证图示',
     nodes: asArray(value.nodes).map((n, i) => ({
       ...(n && typeof n === 'object' ? n : {}),
       id: n?.id || 'P' + (i + 1),
-      x: num(n?.x),
-      y: num(n?.y)
+      x: Math.round(num(n?.x) * legacyScale),
+      y: Math.round(num(n?.y) * legacyScale)
     })),
     relNodes: asArray(value.relNodes).map((n, i) => ({
       ...(n && typeof n === 'object' ? n : {}),
       id: n?.id || 'rn' + (i + 1),
-      x: num(n?.x),
-      y: num(n?.y)
+      x: Math.round(num(n?.x) * legacyScale),
+      y: Math.round(num(n?.y) * legacyScale)
     })),
     edges: asArray(value.edges).map((e) => {
       const edge = e && typeof e === 'object' ? e : {}
@@ -198,12 +202,49 @@ watch(() => props.diagrams, (value) => {
   localDiagrams.value = asArray(value).map((dg, index) => normalizeDiagram(dg, index))
 }, { immediate: true, deep: true })
 
+function diagramViewBox(diagram) {
+  if (!diagram.nodes.length && !diagram.relNodes.length) return '0 0 900 520'
+  let minX = Infinity
+  let maxX = -Infinity
+  let minY = Infinity
+  let maxY = -Infinity
+  const extend = (x1, y1, x2, y2) => {
+    minX = Math.min(minX, x1, x2)
+    maxX = Math.max(maxX, x1, x2)
+    minY = Math.min(minY, y1, y2)
+    maxY = Math.max(maxY, y1, y2)
+  }
+  for (const node of diagram.nodes) {
+    extend(node.x - NODE_W / 2, node.y - NODE_H / 2, node.x + NODE_W / 2, node.y + NODE_H / 2)
+  }
+  for (const rel of diagram.relNodes) {
+    const r = REL_R + 12
+    extend(rel.x - r, rel.y - r, rel.x + r, rel.y + r)
+  }
+  const pad = 46
+  const minW = 620
+  const minH = 360
+  let x = minX - pad
+  let y = minY - pad
+  let width = maxX - minX + pad * 2
+  let height = maxY - minY + pad * 2
+  if (width < minW) {
+    x -= (minW - width) / 2
+    width = minW
+  }
+  if (height < minH) {
+    y -= (minH - height) / 2
+    height = minH
+  }
+  return `${Math.round(x)} ${Math.round(y)} ${Math.round(width)} ${Math.round(height)}`
+}
+
 const rendered = computed(() => localDiagrams.value.map((dg, index) => {
   const normalized = normalizeDiagram(dg, index)
-  return { ...normalized, edges: edgesOf(normalized) }
+  return { ...normalized, edges: edgesOf(normalized), viewBox: diagramViewBox(normalized) }
 }))
 
-function wrapText(text, perLine = 12, maxLines = 2) {
+function wrapText(text, perLine = 15, maxLines = 3) {
   const clean = String(text || '').replace(/\s+/g, '').trim()
   if (!clean) return []
   const lines = []
@@ -216,7 +257,7 @@ function wrapText(text, perLine = 12, maxLines = 2) {
   return lines
 }
 function nodeLines(node) {
-  return wrapText(segmentText(node.id), 12, 2)
+  return wrapText(segmentText(node.id), 15, 3)
 }
 function relationSymbol(rel) {
   const fill = relStyle(rel).fill
@@ -228,10 +269,19 @@ function relationSymbol(rel) {
 
 let dragging = null
 function svgPoint(e, svg) {
+  const matrix = svg?.getScreenCTM?.()
+  if (matrix && svg.createSVGPoint) {
+    const pt = svg.createSVGPoint()
+    pt.x = e.clientX
+    pt.y = e.clientY
+    const local = pt.matrixTransform(matrix.inverse())
+    return { x: local.x, y: local.y }
+  }
   const rect = svg.getBoundingClientRect()
-  const x = ((e.clientX - rect.left) / rect.width) * W
-  const y = ((e.clientY - rect.top) / rect.height) * H
-  return { x, y }
+  return {
+    x: ((e.clientX - rect.left) / rect.width) * W,
+    y: ((e.clientY - rect.top) / rect.height) * H
+  }
 }
 function onNodeDown(e, diagramIndex, kind, id) {
   if (props.readonly) return
@@ -299,43 +349,60 @@ onBeforeUnmount(() => {
         <div class="dg-hint">拖动节点可微调布局；节点内显示命题摘要</div>
       </div>
       <div class="svg-scroll">
-        <svg :width="W * zoom" :height="H * zoom" :viewBox="`0 0 ${W} ${H}`" style="max-width: 100%; height: auto;">
+        <svg
+          class="diagram-svg"
+          :style="{ width: (zoom * 100) + '%' }"
+          :viewBox="dg.viewBox"
+          preserveAspectRatio="xMidYMid meet"
+        >
           <g v-for="e in dg.edges" :key="e.key">
             <line v-if="e.start && e.style.lineStyle !== 'none'" :x1="e.start.x" :y1="e.start.y" :x2="e.end.x" :y2="e.end.y"
-                  :stroke="e.style.color" stroke-width="1.5" :stroke-dasharray="dashArray(e.style.lineStyle)" />
+                  :stroke="e.style.color" stroke-width="2.2" stroke-linecap="round"
+                  :stroke-dasharray="dashArray(e.style.lineStyle)" />
             <polygon v-if="e.head" :points="e.head" :fill="e.style.color" />
           </g>
 
-          <g v-for="r in dg.relNodes" :key="r.id" :style="{ cursor: readonly ? 'default' : 'move' }" @mousedown="onNodeDown($event, di, 'rel', r.id)">
+          <g v-for="r in dg.relNodes" :key="r.id" class="rel-group"
+             :style="{ cursor: readonly ? 'default' : 'move' }" @mousedown="onNodeDown($event, di, 'rel', r.id)">
             <title>{{ r.id }} · {{ r.type }}</title>
             <template v-if="relStyle(r).shape === 'square'">
-              <rect :x="r.x - 13" :y="r.y - 13" width="26" height="26" rx="4" :fill="fillColor(relStyle(r))"
-                    :stroke="relStyle(r).color" stroke-width="2" />
+              <rect :x="r.x - 17" :y="r.y - 17" width="34" height="34" rx="8" :fill="fillColor(relStyle(r))"
+                    :stroke="relStyle(r).color" stroke-width="2.4" />
             </template>
             <template v-else>
-              <circle :cx="r.x" :cy="r.y" :r="REL_R + 3" fill="#fff" />
+              <circle :cx="r.x" :cy="r.y" :r="REL_R + 7" :fill="relStyle(r).color" fill-opacity=".12" />
               <circle :cx="r.x" :cy="r.y" :r="REL_R" :fill="fillColor(relStyle(r))"
-                      :stroke="relStyle(r).color" :stroke-width="relStyle(r).fill === 'solid' ? 0 : 2" />
+                      :stroke="relStyle(r).color" :stroke-width="relStyle(r).fill === 'solid' ? 0 : 2.4" />
             </template>
-            <text :x="r.x" :y="r.y" text-anchor="middle" dominant-baseline="central" font-size="11"
-                  font-weight="600" :fill="relStyle(r).fill === 'solid' ? '#fff' : relStyle(r).color">{{ relationSymbol(r) }}</text>
+            <text :x="r.x" :y="r.y + 0.5" text-anchor="middle" dominant-baseline="central" font-size="14"
+                  font-weight="700" :fill="relStyle(r).fill === 'solid' ? '#fff' : relStyle(r).color">{{ relationSymbol(r) }}</text>
           </g>
 
-          <g v-for="n in dg.nodes" :key="n.id" :style="{ cursor: readonly ? 'default' : 'move' }" @mousedown="onNodeDown($event, di, 'node', n.id)">
+          <g v-for="n in dg.nodes" :key="n.id" class="node-group"
+             :style="{ cursor: readonly ? 'default' : 'move' }" @mousedown="onNodeDown($event, di, 'node', n.id)">
             <title>{{ n.id }} · {{ n.type }} {{ segmentText(n.id) }}</title>
             <template v-if="nodeStyle(n).shape === 'circle'">
-              <circle :cx="n.x" :cy="n.y" r="16" :fill="fillColor(nodeStyle(n))" :stroke="nodeStyle(n).color" stroke-width="1.5" />
-              <text :x="n.x" :y="n.y" text-anchor="middle" dominant-baseline="central" font-size="13" :fill="textColor(nodeStyle(n))">{{ n.id }}</text>
+              <circle :cx="n.x" :cy="n.y" :r="REL_R + 6" :fill="nodeStyle(n).color" fill-opacity=".12" />
+              <circle :cx="n.x" :cy="n.y" r="22" fill="#fff" :stroke="nodeStyle(n).color" stroke-width="2" />
+              <text :x="n.x" :y="n.y + 1" text-anchor="middle" dominant-baseline="central" font-size="15" font-weight="700"
+                    :fill="nodeStyle(n).color">{{ n.id }}</text>
             </template>
             <template v-else>
-              <rect :x="n.x - NODE_W / 2" :y="n.y - NODE_H / 2" :width="NODE_W" :height="NODE_H" rx="10"
-                    :fill="fillColor(nodeStyle(n))" :stroke="nodeStyle(n).color" stroke-width="1.5" />
-              <text :x="n.x - NODE_W / 2 + 12" :y="n.y - NODE_H / 2 + 15" font-size="10" font-weight="600"
-                    letter-spacing=".08em" :fill="nodeStyle(n).color">{{ n.id }} · {{ nodeStyle(n).label }}</text>
-              <text v-for="(line, li) in nodeLines(n)" :key="li" :x="n.x - NODE_W / 2 + 12" :y="n.y - NODE_H / 2 + 34 + li * 15"
-                    font-size="11" fill="#1b1a17">{{ line }}</text>
-              <text v-if="nodeLines(n).length === 0" :x="n.x - NODE_W / 2 + 12" :y="n.y - NODE_H / 2 + 36"
-                    font-size="11" fill="#a29c92">未填写命题内容</text>
+              <rect :x="n.x - NODE_W / 2 + 2" :y="n.y - NODE_H / 2 + 4" :width="NODE_W" :height="NODE_H" rx="14"
+                    fill="#3a2c18" fill-opacity=".08" />
+              <rect :x="n.x - NODE_W / 2" :y="n.y - NODE_H / 2" :width="NODE_W" :height="NODE_H" rx="14"
+                    fill="#fffefb" :stroke="nodeStyle(n).color" stroke-width="1.8" />
+              <rect :x="n.x - NODE_W / 2" :y="n.y - NODE_H / 2 + 14" width="5" :height="NODE_H - 28" rx="2.5"
+                    :fill="nodeStyle(n).color" />
+              <rect :x="n.x - NODE_W / 2 + 18" :y="n.y - NODE_H / 2 - 11" height="22" rx="11"
+                    :width="Math.min(NODE_W - 36, 34 + String(n.id + ' · ' + nodeStyle(n).label).length * 10)"
+                    :fill="nodeStyle(n).color" fill-opacity=".12" />
+              <text :x="n.x - NODE_W / 2 + 28" :y="n.y - NODE_H / 2 + 4" font-size="11.5" font-weight="700"
+                    :fill="nodeStyle(n).color">{{ n.id }} · {{ nodeStyle(n).label }}</text>
+              <text v-for="(line, li) in nodeLines(n)" :key="li" :x="n.x - NODE_W / 2 + 18" :y="n.y - NODE_H / 2 + 42 + li * 21"
+                    font-size="14" font-weight="500" fill="#211e19">{{ line }}</text>
+              <text v-if="nodeLines(n).length === 0" :x="n.x - NODE_W / 2 + 18" :y="n.y - NODE_H / 2 + 46"
+                    font-size="13" fill="#a29c92">未填写命题内容</text>
             </template>
           </g>
         </svg>
@@ -356,20 +423,32 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.toolbar { display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
-.legend { display: inline-flex; gap: 12px; align-items: center; flex-wrap: wrap; min-width: 0; }
-.lg { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--muted); }
-.dot { display: inline-block; width: 16px; height: 16px; border-radius: 50%; text-align: center; line-height: 16px; font-size: 11px; font-weight: 600; }
+.toolbar { display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+.legend { display: inline-flex; gap: 14px; align-items: center; flex-wrap: wrap; min-width: 0; }
+.lg { display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; color: var(--muted); }
+.dot { display: inline-block; width: 18px; height: 18px; border-radius: 50%; text-align: center; line-height: 18px; font-size: 11px; font-weight: 600; }
 .dot.solid { background: #303133; color: #fff; }
 .dot.hollow { background: #fff; border: 2px solid #303133; }
 .dot.plus { background: #fff; border: 2px solid #409eff; color: #409eff; }
 .dot.rect { background: #fff; border: 1.5px solid #606266; border-radius: 4px; color: #606266; }
 .zoom { flex: none; margin-left: auto; }
-.diagram-wrap { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px; margin-bottom: 12px; }
-.dg-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
-.dg-title { font-family: var(--font-display); font-weight: 600; font-size: 16px; }
-.dg-hint { font-size: 11.5px; color: var(--faint); }
-.svg-scroll { overflow: auto; max-height: 720px; border: 1px dashed var(--line-strong); border-radius: var(--radius-sm); padding: 8px; background: #fff; }
+.diagram-wrap { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px; margin-bottom: 12px; }
+.dg-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
+.dg-title { font-family: var(--font-display); font-weight: 600; font-size: 18px; }
+.dg-hint { font-size: 12px; color: var(--faint); }
+.svg-scroll {
+  overflow: auto;
+  max-height: 74vh;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 14px;
+  background-color: #fffdf9;
+  background-image: radial-gradient(#e9e1d2 1px, transparent 1px);
+  background-size: 18px 18px;
+}
+.diagram-svg { display: block; height: auto; max-width: none; margin: 0 auto; }
+.node-group, .rel-group { transition: filter .15s ease; }
+.node-group:hover, .rel-group:hover { filter: drop-shadow(0 2px 5px rgba(45, 36, 22, .14)); }
 .empty { padding: 8px 0; }
 .empty :deep(.el-empty) { padding: 10px 0; }
 .empty :deep(.el-empty__image) { width: 56px; height: 56px; }

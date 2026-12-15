@@ -35,16 +35,23 @@ async function onLogin() {
 }
 
 const applyVisible = ref(false)
-const emptyApplyForm = () => ({ name: '', unit: '', account: '', system: '', identity: '', studentNo: '', teacherNo: '', note: '' })
+const unitOptions = ref([])
+const unitsLoading = ref(false)
+const emptyApplyForm = () => ({
+  name: '', unitId: '', unitMode: 'EXISTING', newUnitName: '', system: '', identity: '',
+  studentNo: '', teacherNo: '', note: ''
+})
 const applyForm = reactive(emptyApplyForm())
 const availableIdentities = computed(() => Object.keys(IDENTITY_SYSTEM)
-  .filter((id) => id !== 'ADMIN' && id !== 'TEACHING_ADMIN'))
+  .filter((id) => id !== 'ADMIN' && id !== 'TEACHING_ADMIN' && id !== 'UNIT_ADMIN'))
 const applying = ref(false)
 const appliedApplicationId = ref('')
+const appliedName = ref('')
+const appliedRouteHint = ref('')
 const appliedVisible = ref(false)
 const queryVisible = ref(false)
 const queryLoading = ref(false)
-const queryForm = reactive({ applicationId: '', account: '' })
+const queryForm = reactive({ applicationId: '', name: '' })
 const queryResult = ref(null)
 const STATUS_TEXT = { PENDING: '待审批', APPROVED: '已通过', REJECTED: '已拒绝', RETURNED: '已退回补充' }
 
@@ -56,10 +63,11 @@ function statusText(status) {
 function loginWay(result) {
   if (!result) return '—'
   const url = result.loginUrl || '/login'
+  const account = result.generatedAccount || result.account || '（审批通过后由系统生成）'
   if (result.status === 'APPROVED') {
-    return `使用账号 ${result.account || '（见申请）'} 在本系统登录页登录（${url}）`
+    return `使用账号 ${account} 在本系统登录页登录（${url}）`
   }
-  return `审批通过后使用账号 ${result.account || '（见申请）'} 在登录页登录（${url}）`
+  return `审批通过后使用系统生成的账号在登录页登录（${url}）`
 }
 
 function systemIdentityText(result) {
@@ -69,7 +77,7 @@ function systemIdentityText(result) {
   return `${systemName} · ${identityName}`
 }
 
-async function copyText(text) {
+async function copyText(text, label = '内容') {
   const value = String(text || '')
   if (!value) return
   try {
@@ -83,24 +91,23 @@ async function copyText(text) {
       document.execCommand('copy')
       input.remove()
     }
-    ElMessage.success('申请编号已复制')
+    ElMessage.success(`${label}已复制`)
   } catch (e) {
     ElMessage.warning('复制失败，请手动复制：' + value)
   }
 }
 
 async function onQueryApplication() {
-  if (!queryForm.applicationId.trim() && !queryForm.account.trim()) {
-    ElMessage.warning('请输入申请编号或登录账号')
+  const applicationId = queryForm.applicationId.trim()
+  const name = queryForm.name.trim()
+  if (!applicationId || !name) {
+    ElMessage.warning('请输入申请编号和姓名')
     return
   }
   queryLoading.value = true
   queryResult.value = null
   try {
-    queryResult.value = await authApi.applicationStatus({
-      applicationId: queryForm.applicationId.trim() || undefined,
-      account: queryForm.account.trim() || undefined
-    })
+    queryResult.value = await authApi.applicationStatus({ applicationId, name })
   } catch (e) { /* 拦截器已提示 */ } finally {
     queryLoading.value = false
   }
@@ -108,6 +115,7 @@ async function onQueryApplication() {
 onMounted(() => {
   // 登录页固定为视口大小，禁止外层页面随滚轮/触控板滚动或回弹
   document.body.classList.add('login-lock')
+  loadUnits()
   if (route.query.expired) {
     ElMessage.error('登录已失效，请重新登录')
     // 提示一次后清掉 expired 参数，避免刷新页面时重复弹出
@@ -119,9 +127,33 @@ onBeforeUnmount(() => {
   document.body.classList.remove('login-lock')
 })
 
+async function loadUnits() {
+  if (unitsLoading.value) return
+  unitsLoading.value = true
+  try {
+    const list = await authApi.units()
+    unitOptions.value = Array.isArray(list) ? list : []
+  } catch (e) {
+    unitOptions.value = []
+  } finally {
+    unitsLoading.value = false
+  }
+}
+
 function openApply() {
   Object.assign(applyForm, emptyApplyForm())
   applyVisible.value = true
+  loadUnits()
+}
+
+function onApplyUnitChange(value) {
+  if (value === '__OTHER__') {
+    applyForm.unitMode = 'NEW'
+    applyForm.unitId = '__OTHER__'
+  } else {
+    applyForm.unitMode = 'EXISTING'
+    applyForm.newUnitName = ''
+  }
 }
 
 function onApplyIdentityChange() {
@@ -131,31 +163,29 @@ function onApplyIdentityChange() {
   if (applyForm.identity !== 'TEACHER') applyForm.teacherNo = ''
 }
 
-const ACCOUNT_PATTERN = /^[A-Za-z0-9_.-]{3,64}$/
-
 function validateApply() {
   const name = (applyForm.name || '').trim()
-  const unit = (applyForm.unit || '').trim()
-  const account = (applyForm.account || '').trim()
+  const isNewUnit = applyForm.unitId === '__OTHER__'
+  const newUnitName = (applyForm.newUnitName || '').trim()
   const studentNo = (applyForm.studentNo || '').trim()
   const teacherNo = (applyForm.teacherNo || '').trim()
   const note = (applyForm.note || '').trim()
   if (!name) return '请填写姓名'
   if (name.length > 50) return '姓名不能超过 50 个字符'
-  if (!unit) return '请填写单位'
-  if (unit.length > 100) return '单位不能超过 100 个字符'
+  if (isNewUnit) {
+    if (!newUnitName) return '请填写新单位名称'
+    if (newUnitName.length > 100) return '单位名称不能超过 100 个字符'
+  } else if (!applyForm.unitId) {
+    return '请选择单位'
+  }
   if (note.length > 500) return '说明不能超过 500 个字符'
   if (!applyForm.identity) return '请选择申请身份'
   applyForm.system = IDENTITY_SYSTEM[applyForm.identity] || ''
   if (!applyForm.system) return '请选择申请身份'
-  if (account && !ACCOUNT_PATTERN.test(account)) return '登录账号需为 3-64 位字母、数字、下划线、点或短横线'
   if (studentNo && !/^[A-Za-z0-9_-]{1,64}$/.test(studentNo)) return '学号格式不正确'
   if (teacherNo && !/^[A-Za-z0-9_-]{1,64}$/.test(teacherNo)) return '工号格式不正确'
-  if (!account) {
-    if (applyForm.identity === 'STUDENT' && !studentNo) return '请填写学号或登录账号'
-    if (applyForm.identity === 'TEACHER' && !teacherNo) return '请填写工号或登录账号'
-    if (applyForm.identity !== 'STUDENT' && applyForm.identity !== 'TEACHER') return '请填写登录账号'
-  }
+  if (applyForm.identity === 'STUDENT' && !studentNo) return '请填写学号'
+  if (applyForm.identity === 'TEACHER' && !teacherNo) return '请填写工号'
   return ''
 }
 
@@ -168,21 +198,29 @@ async function onSubmitApply() {
   }
   applying.value = true
   try {
-    Object.assign(applyForm, {
+    const isNewUnit = applyForm.unitId === '__OTHER__'
+    const selectedUnit = unitOptions.value.find((unit) => unit.unitId === applyForm.unitId)
+    const newUnitName = (applyForm.newUnitName || '').trim()
+    const payload = {
       name: applyForm.name.trim(),
-      unit: applyForm.unit.trim(),
-      account: (applyForm.account || '').trim(),
+      unit: isNewUnit ? newUnitName : (selectedUnit?.name || ''),
+      unitMode: isNewUnit ? 'NEW' : 'EXISTING',
+      unitId: isNewUnit ? null : applyForm.unitId,
+      newUnitName: isNewUnit ? newUnitName : null,
       system: IDENTITY_SYSTEM[applyForm.identity] || '',
-      studentNo: (applyForm.studentNo || '').trim(),
-      teacherNo: (applyForm.teacherNo || '').trim(),
-      note: (applyForm.note || '').trim()
-    })
-    const created = await authApi.apply({ ...applyForm })
+      identity: applyForm.identity,
+      studentNo: (applyForm.studentNo || '').trim() || null,
+      teacherNo: (applyForm.teacherNo || '').trim() || null,
+      note: (applyForm.note || '').trim() || null
+    }
+    const created = await authApi.apply(payload)
     ElMessage.success('申请已提交，等待审批')
     applyVisible.value = false
     Object.assign(applyForm, emptyApplyForm())
     if (created?.applicationId) {
       appliedApplicationId.value = created.applicationId
+      appliedName.value = payload.name
+      appliedRouteHint.value = created.approverHint || ''
       appliedVisible.value = true
     }
   } catch (e) {
@@ -254,12 +292,28 @@ async function onSubmitApply() {
     </main>
 
     <el-dialog v-model="applyVisible" title="申请账号" width="min(460px, 94vw)" :close-on-click-modal="!applying">
-      <div class="apply-tip">提交后由管理员审批，审批通过后使用申请到的登录账号进入系统。</div>
-      <el-form label-width="90px">
+      <div class="apply-tip">
+        提交后由对应管理员审批：已有单位由该单位管理员审批；选择“其他”时由总管理员审批并决定是否创建新单位。<br />
+        登录账号由系统在审批通过时统一生成，可在「查询申请结果」中查看。
+      </div>
+      <el-form label-width="96px">
         <el-form-item label="姓名"><el-input v-model="applyForm.name" maxlength="50" show-word-limit /></el-form-item>
-        <el-form-item label="单位"><el-input v-model="applyForm.unit" maxlength="100" show-word-limit /></el-form-item>
-        <el-form-item label="登录账号">
-          <el-input v-model="applyForm.account" maxlength="64" show-word-limit placeholder="可选；留空则用学号/工号作为登录账号" />
+        <el-form-item label="单位">
+          <el-select
+            v-model="applyForm.unitId"
+            filterable
+            :loading="unitsLoading"
+            style="width: 100%;"
+            placeholder="请选择单位"
+            @change="onApplyUnitChange"
+          >
+            <el-option v-for="unit in unitOptions" :key="unit.unitId" :label="unit.name" :value="unit.unitId" />
+            <el-option label="其他（申请创建新单位）" value="__OTHER__" />
+          </el-select>
+          <div class="field-hint">单位必填；若目录中没有您所在单位，请选择“其他”并填写新单位名称</div>
+        </el-form-item>
+        <el-form-item v-if="applyForm.unitId === '__OTHER__'" label="新单位名称">
+          <el-input v-model="applyForm.newUnitName" maxlength="100" show-word-limit placeholder="请填写拟申请创建的新单位名称" />
         </el-form-item>
         <el-form-item label="申请身份">
           <el-select v-model="applyForm.identity" style="width: 100%;" placeholder="请选择身份" @change="onApplyIdentityChange">
@@ -273,10 +327,10 @@ async function onSubmitApply() {
           <div class="field-hint">身份对应所属系统（普通标注系统 / 教学系统），无需另行选择</div>
         </el-form-item>
         <el-form-item v-if="applyForm.identity === 'STUDENT'" label="学号">
-          <el-input v-model="applyForm.studentNo" maxlength="64" placeholder="学号或登录账号至少填写一项" />
+          <el-input v-model="applyForm.studentNo" maxlength="64" placeholder="请填写学号" />
         </el-form-item>
         <el-form-item v-if="applyForm.identity === 'TEACHER'" label="工号">
-          <el-input v-model="applyForm.teacherNo" maxlength="64" placeholder="工号或登录账号至少填写一项" />
+          <el-input v-model="applyForm.teacherNo" maxlength="64" placeholder="请填写工号" />
         </el-form-item>
         <el-form-item label="说明">
           <el-input v-model="applyForm.note" type="textarea" maxlength="500" show-word-limit :rows="3" />
@@ -290,31 +344,37 @@ async function onSubmitApply() {
       </template>
     </el-dialog>
 
-    <el-dialog v-model="appliedVisible" title="申请已提交" width="min(460px, 94vw)">
-      <el-alert type="success" :closable="false" show-icon title="请保存申请编号，用于查询审批结果" />
+    <el-dialog v-model="appliedVisible" title="申请已提交" width="min(480px, 94vw)">
+      <el-alert type="success" :closable="false" show-icon title="请保存申请编号，用于查询审批结果与获取账号" />
       <div class="apply-id">
         <span class="apply-id-label">申请编号</span>
         <el-input :model-value="appliedApplicationId" readonly />
-        <el-button type="primary" plain @click="copyText(appliedApplicationId)">复制</el-button>
+        <el-button type="primary" plain @click="copyText(appliedApplicationId, '申请编号')">复制</el-button>
       </div>
-      <div class="hint-line">审批进度可在登录页“查询申请结果”中用申请编号或登录账号查询。</div>
+      <div v-if="appliedRouteHint" class="hint-line">审批路径：{{ appliedRouteHint }}</div>
+      <div class="hint-line">
+        审批通过后，请在登录页「查询申请结果」中使用<strong>申请编号和姓名</strong>查询，查看系统生成的登录账号与初始密码。
+      </div>
       <template #footer>
         <div class="dialog-actions">
           <el-button @click="appliedVisible = false">关闭</el-button>
-          <el-button type="primary" @click="queryForm.applicationId = appliedApplicationId; queryForm.account = ''; appliedVisible = false; queryVisible = true">
+          <el-button
+            type="primary"
+            @click="queryForm.applicationId = appliedApplicationId; queryForm.name = appliedName; appliedVisible = false; queryVisible = true"
+          >
             去查询
           </el-button>
         </div>
       </template>
     </el-dialog>
 
-    <el-dialog v-model="queryVisible" title="查询申请结果" width="min(460px, 94vw)">
+    <el-dialog v-model="queryVisible" title="查询申请结果" width="min(500px, 94vw)">
       <el-form label-width="90px">
         <el-form-item label="申请编号">
-          <el-input v-model="queryForm.applicationId" placeholder="申请时返回的编号" />
+          <el-input v-model="queryForm.applicationId" placeholder="申请时返回的申请编号" />
         </el-form-item>
-        <el-form-item label="登录账号">
-          <el-input v-model="queryForm.account" placeholder="或填写申请时使用的登录账号" />
+        <el-form-item label="姓名">
+          <el-input v-model="queryForm.name" placeholder="申请时填写的姓名（用于核对身份并获取账号）" />
         </el-form-item>
       </el-form>
       <el-alert
@@ -325,11 +385,32 @@ async function onSubmitApply() {
         :title="'申请状态：' + statusText(queryResult.status)"
       >
         <div class="result-line">申请编号：{{ queryResult.applicationId || queryResult.id || '—' }}</div>
-        <div class="result-line">登录账号：{{ queryResult.account || '—' }}</div>
         <div class="result-line">申请人：{{ queryResult.name || '—' }}</div>
+        <div v-if="queryResult.unitName" class="result-line">申请单位：{{ queryResult.unitName }}</div>
         <div class="result-line">申请系统与身份：{{ systemIdentityText(queryResult) }}</div>
         <div class="result-line">申请时间：{{ queryResult.submittedAt || queryResult.appliedAt || '—' }}</div>
-        <div class="result-line">审批说明：如需详细说明，请联系管理员</div>
+        <div v-if="queryResult.reviewNote" class="result-line">审批说明：{{ queryResult.reviewNote }}</div>
+
+        <div
+          v-if="queryResult.status === 'APPROVED' && queryResult.generatedAccount"
+          class="credential-card"
+        >
+          <div class="credential-title">审批已通过，账号已生成</div>
+          <div class="credential-row">
+            <span class="credential-label">登录账号</span>
+            <code class="credential-value">{{ queryResult.generatedAccount }}</code>
+            <el-button link type="primary" size="small" @click="copyText(queryResult.generatedAccount, '登录账号')">复制</el-button>
+          </div>
+          <div v-if="queryResult.initialPassword" class="credential-row">
+            <span class="credential-label">初始密码</span>
+            <code class="credential-value">{{ queryResult.initialPassword }}</code>
+            <el-button link type="primary" size="small" @click="copyText(queryResult.initialPassword, '初始密码')">复制</el-button>
+          </div>
+          <div class="hint-line">请使用上方账号和初始密码登录；建议登录后及时修改密码。如已修改密码，初始密码将不再显示。</div>
+        </div>
+        <div v-else-if="queryResult.status === 'APPROVED' && !queryResult.generatedAccount" class="hint-line">
+          账号已生成，请使用申请时获得的登录账号登录；如忘记账号请联系审批管理员。
+        </div>
         <div class="result-line">登录方式：{{ loginWay(queryResult) }}</div>
       </el-alert>
       <template #footer>
@@ -421,6 +502,12 @@ async function onSubmitApply() {
 .apply-id-label { flex: none; color: var(--muted); font-size: 13px; }
 .hint-line { margin-top: 8px; color: var(--faint); font-size: 12px; }
 .result-line { line-height: 1.9; word-break: break-all; }
+.credential-card { margin: 10px 0 8px; padding: 12px; border-radius: 10px; background: #fff; border: 1px solid #d6e6d4; }
+.credential-title { font-weight: 600; color: #2f6b3f; margin-bottom: 6px; }
+.credential-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 6px 0; border-bottom: 1px dashed #e7e0d4; }
+.credential-row:last-of-type { border-bottom: none; }
+.credential-label { color: var(--muted); font-size: 13px; flex: none; }
+.credential-value { font-family: ui-monospace, Consolas, monospace; font-size: 14px; color: var(--ink); background: #f5f1e8; padding: 3px 8px; border-radius: 6px; word-break: break-all; }
 
 @media (max-width: 900px) {
   .login-page { position: fixed; inset: 0; display: block; height: 100dvh; min-height: 0; overflow: hidden; overscroll-behavior: none; background: #151412; }
