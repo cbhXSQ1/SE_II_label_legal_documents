@@ -68,6 +68,7 @@ const diagram = ref([])
 const origDiagram = ref([])
 const docVisible = ref(true)
 const paperBodyRef = ref(null)
+const pendingSelection = ref(null)
 const activeTab = ref('cut')
 // 先按切分轮兜底，加载后以 annotationApi.load 返回的 round 为准
 const round = ref('CUTTING')
@@ -1071,6 +1072,7 @@ function pointOffsetInRoot(root, node, offset) {
 let suppressPaperClick = false
 
 function clearPaperSelection() {
+  pendingSelection.value = null
   const selection = window.getSelection?.()
   if (selection) selection.removeAllRanges()
 }
@@ -1125,11 +1127,14 @@ function applySelectionRange(start, end) {
     : `已完成切分（共 ${segments.value.length} 段）`)
 }
 
-// 在原文中拖选文字后立即把选区切分为独立段落，无需再点按钮
+// 在原文中拖选文字后先记录选区，点击“确认切分”后才切分为独立段落
 function capturePaperSelection() {
   if (!canEdit.value || effectiveRound.value !== 'CUTTING') return
   const selection = window.getSelection?.()
-  if (!selection || selection.rangeCount === 0 || selection.isCollapsed) return
+  if (!selection || selection.rangeCount === 0 || selection.isCollapsed) {
+    pendingSelection.value = null
+    return
+  }
   const range = selection.getRangeAt(0)
   const root = paperBodyRef.value
   if (!root || !root.contains(range.commonAncestorContainer)) return
@@ -1140,12 +1145,18 @@ function capturePaperSelection() {
   while (start < end && /\s/.test(source[start])) start++
   while (end > start && /\s/.test(source[end - 1])) end--
   if (end <= start) {
-    clearPaperSelection()
+    pendingSelection.value = null
     return
   }
   suppressPaperClick = true
   setTimeout(() => { suppressPaperClick = false }, 0)
-  applySelectionRange(start, end)
+  pendingSelection.value = { start, end, text: source.slice(start, end) }
+}
+
+function confirmPaperSelection() {
+  const selection = pendingSelection.value
+  if (!selection) return
+  applySelectionRange(selection.start, selection.end)
 }
 
 function deleteSegment(id) {
@@ -1732,9 +1743,16 @@ async function onConfirmGuide() {
               <span v-if="!paperParts.length" class="paper-empty">（原文为空）</span>
             </div>
             <footer class="paper-foot">
-              — {{ effectiveRound === 'CUTTING' ? '拖选文字直接切分' : '原文' }} —
+              — {{ effectiveRound === 'CUTTING' ? '拖选文字，确认后切分' : '原文' }} —
             </footer>
           </article>
+        </div>
+        <div v-if="effectiveRound === 'CUTTING' && canEdit && pendingSelection" class="paper-selection-bar">
+          <div class="selection-info"><b>已选 {{ pendingSelection.text.length }} 字：</b>{{ pendingSelection.text }}</div>
+          <div class="selection-actions">
+            <el-button size="small" type="primary" @click="confirmPaperSelection">确认切分</el-button>
+            <el-button size="small" @click="clearPaperSelection">取消</el-button>
+          </div>
         </div>
       </aside>
       <button type="button" class="doc-rail" title="展开裁判理由原文" @click="docVisible = true">
@@ -1769,9 +1787,13 @@ async function onConfirmGuide() {
                       <span v-if="selected.includes(s.id)">✓</span>
                     </button>
                     <span class="seg-id">{{ s.id }}</span>
-                    <span class="seg-text">{{ s.text }}</span>
-                    <el-tag v-if="hasUncutSentence(s.text)" size="small" type="warning">句号/分号后未拆</el-tag>
-                    <span class="count">{{ s.text.length }} 字</span>
+                    <div class="cut-body">
+                      <div class="seg-text">{{ s.text }}</div>
+                      <div class="cut-sub">
+                        <el-tag v-if="hasUncutSentence(s.text)" size="small" type="warning">句号/分号后未拆</el-tag>
+                        <span class="count">{{ s.text.length }} 字</span>
+                      </div>
+                    </div>
                     <el-input
                       v-model="s.cutReason"
                       size="small"
@@ -2229,11 +2251,28 @@ async function onConfirmGuide() {
 .cut-empty { border: 1px dashed var(--line-strong); border-radius: 10px; padding: 18px; display: flex; flex-direction: column; gap: 10px; align-items: flex-start; background: #fffdf9; }
 .cut-empty-title { font-size: 14px; font-weight: 600; color: var(--ink); }
 .cut-empty-sub { font-size: 12.5px; color: var(--muted); line-height: 1.75; }
-.cut-list { border: 1px solid var(--line); border-radius: 10px; padding: 4px 6px; }
-.cut-row { flex-wrap: wrap; row-gap: 6px; padding: 8px 6px; }
-.cut-row .seg-text { flex: 1 1 220px; }
-.cut-reason-input { width: 190px; max-width: 100%; flex: 0 1 190px; }
-.cut-delete-btn { flex: none; margin-left: 0; padding: 0 2px; font-size: 12px; }
+.cut-list { border: 1px solid var(--line); border-radius: 10px; padding: 4px 8px; }
+.cut-row {
+  display: grid;
+  grid-template-columns: 22px 34px minmax(0, 1fr) 40px;
+  grid-template-areas:
+    "dot id body body"
+    "dot id reason delete";
+  align-items: start;
+  column-gap: 10px;
+  row-gap: 8px;
+  padding: 10px 2px;
+  border-bottom: 1px solid #f0ede6;
+  cursor: default;
+}
+.cut-row:last-child { border-bottom: none; }
+.cut-row .merge-dot { grid-area: dot; margin-top: 3px; }
+.cut-row .seg-id { grid-area: id; padding-top: 2px; }
+.cut-body { grid-area: body; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.cut-body .seg-text { font-size: 13px; line-height: 1.65; word-break: break-word; }
+.cut-sub { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-height: 18px; }
+.cut-reason-input { grid-area: reason; width: 100%; max-width: 100%; }
+.cut-delete-btn { grid-area: delete; margin: 0; padding: 0; height: 24px; font-size: 12px; justify-self: end; align-self: center; }
 .elem-list { border: 1px solid var(--line); border-radius: 10px; padding: 4px 6px; }
 .elem-controls { padding-left: 40px; }
 .elem-controls :deep(.el-input) { flex: 1 1 150px; max-width: 220px; width: auto; }
