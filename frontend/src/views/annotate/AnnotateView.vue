@@ -68,7 +68,6 @@ const diagram = ref([])
 const origDiagram = ref([])
 const docVisible = ref(true)
 const paperBodyRef = ref(null)
-const pendingSelection = ref(null)
 const activeTab = ref('cut')
 // 先按切分轮兜底，加载后以 annotationApi.load 返回的 round 为准
 const round = ref('CUTTING')
@@ -448,7 +447,6 @@ async function load() {
         }
       }
     }
-    pendingSelection.value = null
     syncSegmentRanges()
     relations.value = asArray(content.relations)
     diagram.value = normalizeDiagramList(content.diagram)
@@ -633,17 +631,24 @@ function hasUncutSentence(text) {
   }
   return false
 }
-// 空文书（尤其切分轮）没有段落时，按原文标点自动生成段落
-function autoSegment() {
+// 按句号/分号切分全文（按钮位于原文上方）：显式点击才执行，已有段落时先确认再覆盖
+async function autoSegment() {
   if (!canEdit.value) return
   if (segments.value.length) {
-    ElMessage.info('已有段落，可在「自由拆分」中按标点、光标位置或换行继续调整')
-    return
+    try {
+      await ElMessageBox.confirm(
+        '将按句号/分号重新切分全文并覆盖当前段落（原有关系与图示会清空），是否继续？',
+        '按句号/分号切分',
+        { type: 'warning', confirmButtonText: '重新切分', cancelButtonText: '取消' }
+      )
+    } catch (e) {
+      return
+    }
   }
   const source = doc.value?.reasonText || doc.value?.content || ''
   const parts = splitSentences(source)
   if (parts.length === 0) {
-    ElMessage.warning('原文为空或没有可切分的内容，无法自动生成初稿')
+    ElMessage.warning('原文为空或没有可切分的内容')
     return
   }
   const hadRelations = relations.value.length > 0 || diagram.value.length > 0
@@ -660,12 +665,10 @@ function autoSegment() {
   relations.value = []
   diagram.value = []
   selected.value = []
-  mergeSelected.value = []
-  pendingSelection.value = null
   clearPaperSelection()
   ElMessage.success(hadRelations
-    ? `已按句号/分号生成 ${parts.length} 个切分段落，原有关系与图示已清空`
-    : `已按句号/分号生成 ${parts.length} 个切分段落，可在左侧原文和右侧列表中查看、继续拆分或合并`)
+    ? `已按句号/分号切分为 ${parts.length} 个段落，原有关系与图示已清空`
+    : `已按句号/分号切分为 ${parts.length} 个段落`)
 }
 function mergeSegments() {
   if (!canEdit.value) return
@@ -765,7 +768,6 @@ function completeSentenceCuts() {
   renumber()
   syncSegmentRanges()
   selected.value = []
-  mergeSelected.value = []
   relations.value = []
   diagram.value = []
   ElMessage.warning('已按句号/分号补齐切分，原有关系与图示已清空，请重新建立')
@@ -985,7 +987,6 @@ async function submit() {
 // —— AI 标注栏（独立于人工栏，只依据原文和指南生成） ——
 const aiColumn = reactive({ segments: [], elements: [], relations: [] })
 const aiRunning = ref(false)
-const mergeSelected = ref([])
 const aiSelectedCutIndexes = ref([])
 let draggedAiCuts = null
 
@@ -1067,50 +1068,22 @@ function pointOffsetInRoot(root, node, offset) {
   return total
 }
 
+let suppressPaperClick = false
+
 function clearPaperSelection() {
-  pendingSelection.value = null
   const selection = window.getSelection?.()
   if (selection) selection.removeAllRanges()
 }
 
-function capturePaperSelection() {
-  if (!canEdit.value || effectiveRound.value !== 'CUTTING') return
-  const selection = window.getSelection?.()
-  if (!selection || selection.rangeCount === 0 || selection.isCollapsed) {
-    pendingSelection.value = null
-    return
-  }
-  const range = selection.getRangeAt(0)
-  const root = paperBodyRef.value
-  if (!root || !root.contains(range.commonAncestorContainer)) return
-  let start = pointOffsetInRoot(root, range.startContainer, range.startOffset)
-  let end = pointOffsetInRoot(root, range.endContainer, range.endOffset)
-  if (start > end) [start, end] = [end, start]
-  const source = cutSourceText.value || ''
-  while (start < end && /\s/.test(source[start])) start++
-  while (end > start && /\s/.test(source[end - 1])) end--
-  if (end <= start) {
-    pendingSelection.value = null
-    return
-  }
-  pendingSelection.value = { start, end, text: source.slice(start, end) }
-}
-
-function applySelectionCut() {
+function applySelectionRange(start, end) {
   if (!canEdit.value) return
-  const selection = pendingSelection.value
-  if (!selection) {
-    ElMessage.info('请先在原文中拖选要设为独立段落的文字')
-    return
-  }
   const source = cutSourceText.value || ''
-  const start = Number(selection.start)
-  const end = Number(selection.end)
-  if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end > source.length || end <= start) {
-    ElMessage.warning('选区无效，请重新选择原文片段')
+  if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end > source.length || end <= start) return
+  syncSegmentRanges()
+  if (segments.value.some((segment) => Number(segment.start) === start && Number(segment.end) === end)) {
+    clearPaperSelection()
     return
   }
-  syncSegmentRanges()
   const existing = segments.value.length
     ? segments.value.map((segment) => ({
       start: Number(segment.start) || 0,
@@ -1145,15 +1118,73 @@ function applySelectionCut() {
     .filter((segment) => segment.text.trim().length > 0)
   renumberParts()
   selected.value = []
-  mergeSelected.value = []
   clearPaperSelection()
   const newIndex = segments.value.findIndex((segment) => Number(segment.start) === start && Number(segment.end) === end)
   ElMessage.success(newIndex >= 0
-    ? `已将选中片段设为独立段落 P${newIndex + 1}（${end - start} 字）`
-    : `已按选中片段完成切分（共 ${segments.value.length} 段）`)
+    ? `已切分为 P${newIndex + 1}（${end - start} 字）`
+    : `已完成切分（共 ${segments.value.length} 段）`)
+}
+
+// 在原文中拖选文字后立即把选区切分为独立段落，无需再点按钮
+function capturePaperSelection() {
+  if (!canEdit.value || effectiveRound.value !== 'CUTTING') return
+  const selection = window.getSelection?.()
+  if (!selection || selection.rangeCount === 0 || selection.isCollapsed) return
+  const range = selection.getRangeAt(0)
+  const root = paperBodyRef.value
+  if (!root || !root.contains(range.commonAncestorContainer)) return
+  let start = pointOffsetInRoot(root, range.startContainer, range.startOffset)
+  let end = pointOffsetInRoot(root, range.endContainer, range.endOffset)
+  if (start > end) [start, end] = [end, start]
+  const source = cutSourceText.value || ''
+  while (start < end && /\s/.test(source[start])) start++
+  while (end > start && /\s/.test(source[end - 1])) end--
+  if (end <= start) {
+    clearPaperSelection()
+    return
+  }
+  suppressPaperClick = true
+  setTimeout(() => { suppressPaperClick = false }, 0)
+  applySelectionRange(start, end)
+}
+
+function deleteSegment(id) {
+  if (!canEdit.value) return
+  const idx = segments.value.findIndex((segment) => segment.id === id)
+  if (idx < 0) return
+  if (segments.value.length === 1) {
+    segments.value = []
+    selected.value = []
+    clearPaperSelection()
+    ElMessage.success('已删除切分，可在原文中重新选择片段切分')
+    return
+  }
+  if (idx > 0) {
+    const prev = segments.value[idx - 1]
+    const cur = segments.value[idx]
+    prev.text = String(prev.text || '') + String(cur.text || '')
+    prev.start = undefined
+    prev.end = undefined
+  } else {
+    const cur = segments.value[idx]
+    const next = segments.value[idx + 1]
+    next.text = String(cur.text || '') + String(next.text || '')
+    next.start = undefined
+    next.end = undefined
+  }
+  segments.value.splice(idx, 1)
+  renumberParts()
+  syncSegmentRanges()
+  selected.value = []
+  clearPaperSelection()
+  ElMessage.success('已删除该切分，可在原文中重新选择片段切分')
 }
 
 function onPaperSegmentClick(segment) {
+  if (suppressPaperClick) {
+    suppressPaperClick = false
+    return
+  }
   const selection = window.getSelection?.()
   if (selection && String(selection.toString() || '').trim()) return
   if (!canEdit.value || effectiveRound.value !== 'CUTTING') return
@@ -1219,7 +1250,6 @@ function replaceHumanWithAiCut(card) {
   })).filter((piece) => piece.text)
   renumberParts()
   syncSegmentRanges()
-  pendingSelection.value = null
 }
 
 function onAiCutDragStart(index, event) {
@@ -1245,14 +1275,8 @@ function toggleAiCutSelect(index) {
   aiSelectedCutIndexes.value = [...set]
 }
 
-function toggleMerge(id) {
-  const set = new Set(mergeSelected.value)
-  if (set.has(id)) set.delete(id); else set.add(id)
-  mergeSelected.value = [...set]
-}
-
 function mergeSelectedParts() {
-  const indexes = mergeSelected.value
+  const indexes = selected.value
     .map((id) => segments.value.findIndex((segment) => segment.id === id))
     .filter((index) => index >= 0)
     .sort((a, b) => a - b)
@@ -1261,19 +1285,19 @@ function mergeSelectedParts() {
     ElMessage.warning('只能合并相邻且连续选中的段落')
     return
   }
-  const selected = indexes.map((index) => segments.value[index])
-  const reasons = selected.map((segment) => String(segment.cutReason || '').trim()).filter(Boolean)
+  const chosen = indexes.map((index) => segments.value[index])
+  const reasons = chosen.map((segment) => String(segment.cutReason || '').trim()).filter(Boolean)
   const merged = {
     id: '',
-    text: selected.map((segment) => segment.text).join(''),
+    text: chosen.map((segment) => segment.text).join(''),
     type: '',
     cutReason: reasons.join('\n')
   }
   segments.value.splice(indexes[0], indexes.length, merged)
   renumberParts()
   syncSegmentRanges()
-  mergeSelected.value = []
-  pendingSelection.value = null
+  selected.value = []
+  clearPaperSelection()
   ElMessage.success('已合并所选段落')
 }
 
@@ -1665,10 +1689,20 @@ async function onConfirmGuide() {
           <div class="doc-pane-titles">
             <div class="doc-pane-title">裁判理由原文</div>
             <div class="doc-pane-sub">
-              {{ effectiveRound === 'CUTTING' ? '拖选原文文字即可快速设为切分段落' : '文书原文阅读' }}
+              {{ effectiveRound === 'CUTTING' ? '拖选文字直接切分' : '文书原文阅读' }}
             </div>
           </div>
-          <el-button text size="small" class="doc-collapse-btn" @click="docVisible = false">« 收起</el-button>
+          <div class="doc-pane-actions">
+            <el-button
+              v-if="effectiveRound === 'CUTTING' && canEdit"
+              size="small"
+              type="primary"
+              plain
+              class="doc-auto-btn"
+              @click="autoSegment"
+            >按句号 / 分号切分</el-button>
+            <el-button text size="small" class="doc-collapse-btn" @click="docVisible = false">« 收起</el-button>
+          </div>
         </div>
         <div class="pdf-scroll">
           <article class="paper-sheet">
@@ -1698,21 +1732,9 @@ async function onConfirmGuide() {
               <span v-if="!paperParts.length" class="paper-empty">（原文为空）</span>
             </div>
             <footer class="paper-foot">
-              — {{ effectiveRound === 'CUTTING' ? '拖选片段可设为独立段落' : '原文' }} —
+              — {{ effectiveRound === 'CUTTING' ? '拖选文字直接切分' : '原文' }} —
             </footer>
           </article>
-        </div>
-        <div v-if="effectiveRound === 'CUTTING' && canEdit" class="paper-selection-bar">
-          <template v-if="pendingSelection">
-            <div class="selection-info"><b>已选 {{ pendingSelection.text.length }} 字：</b>{{ pendingSelection.text }}</div>
-            <div class="selection-actions">
-              <el-button size="small" type="primary" @click="applySelectionCut">设为独立段落</el-button>
-              <el-button size="small" @click="clearPaperSelection">取消</el-button>
-            </div>
-          </template>
-          <template v-else>
-            <span class="selection-tip">在原文中拖选一个片段，即可将其单独切分为一个段落</span>
-          </template>
         </div>
       </aside>
       <button type="button" class="doc-rail" title="展开裁判理由原文" @click="docVisible = true">
@@ -1725,38 +1747,26 @@ async function onConfirmGuide() {
         <el-tabs v-model="activeTab">
           <!-- 切分：无切分流程（DIRECT_STRUCTURED）不显示该步骤 -->
           <el-tab-pane v-if="cuttingRequired && effectiveRound === 'CUTTING'" label="切分" name="cut">
-            <div class="cut-guide">
-              <span class="cut-guide-step">1</span>
-              <span>在左侧原文中拖选文字，点击<strong>「设为独立段落」</strong></span>
-              <span class="cut-guide-sep">·</span>
-              <span class="cut-guide-step">2</span>
-              <span>或选中已有段落后使用下方工具拆分、合并</span>
-            </div>
             <div class="cut-toolbar">
-              <el-button size="small" :disabled="!canEdit || mergeSelected.length < 2" @click="mergeSelectedParts">合并选中</el-button>
-              <el-button size="small" type="primary" plain :disabled="!canEdit" @click="openSplitDialog">自由拆分</el-button>
-              <el-button size="small" :disabled="!canEdit" @click="completeSentenceCuts">按句号/分号补齐</el-button>
-              <span v-if="segments.length" class="cut-count">已切分 {{ segments.length }} 段</span>
+              <el-button size="small" :disabled="!canEdit || selected.length < 2" @click="mergeSelectedParts">合并选中</el-button>
+              <span v-if="segments.length" class="cut-count">共 {{ segments.length }} 段</span>
             </div>
             <div class="ai-split">
               <div class="human-pane">
                 <div v-if="!segments.length" class="cut-empty">
-                  <div class="cut-empty-title">还没有切分段落</div>
-                  <div class="cut-empty-sub">
-                    直接在左侧原文中拖选一个片段即可设为独立段落；也可以先按句号/分号生成初稿，再继续自由拆分或合并。
-                  </div>
-                  <el-button v-if="canEdit" type="primary" @click="autoSegment">按句号/分号生成初稿</el-button>
+                  <div class="cut-empty-title">尚未切分</div>
+                  <div class="cut-empty-sub">在左侧原文中拖选文字直接切分，或点击原文上方的「按句号 / 分号切分」。</div>
                 </div>
                 <div v-else class="seg-list cut-list panel-scroll" @dragover.prevent @drop="onDropAiCuts">
-                  <div
-                    v-for="s in segments"
-                    :key="s.id"
-                    class="cut-row"
-                    :class="{ selected: selected.includes(s.id) }"
-                    @click="toggleSelect(s.id)"
-                  >
-                    <button type="button" class="merge-dot" :class="{ checked: mergeSelected.includes(s.id) }" @click.stop="toggleMerge(s.id)">
-                      <span v-if="mergeSelected.includes(s.id)">✓</span>
+                  <div v-for="s in segments" :key="s.id" class="cut-row">
+                    <button
+                      type="button"
+                      class="merge-dot"
+                      :class="{ checked: selected.includes(s.id) }"
+                      title="勾选相邻连续段落可合并"
+                      @click.stop="toggleSelect(s.id)"
+                    >
+                      <span v-if="selected.includes(s.id)">✓</span>
                     </button>
                     <span class="seg-id">{{ s.id }}</span>
                     <span class="seg-text">{{ s.text }}</span>
@@ -1770,6 +1780,14 @@ async function onConfirmGuide() {
                       :disabled="!canEdit"
                       @click.stop
                     />
+                    <el-button
+                      link
+                      type="danger"
+                      size="small"
+                      class="cut-delete-btn"
+                      :disabled="!canEdit"
+                      @click.stop="deleteSegment(s.id)"
+                    >删除</el-button>
                   </div>
                 </div>
               </div>
@@ -1969,31 +1987,6 @@ async function onConfirmGuide() {
       </section>
     </div>
 
-    <el-dialog v-model="splitDialogVisible" title="自由拆分段落" width="680px" top="6vh">
-      <div class="split-tip">
-        在下面文本里点一下要断开的位置，再点「在光标处拆分」；也可以直接插入换行，一次拆成多段。
-      </div>
-      <el-input
-        v-model="splitDialogText"
-        type="textarea"
-        :rows="9"
-        @click="updateSplitCursor"
-        @keyup="updateSplitCursor"
-        @select="updateSplitCursor"
-      />
-      <div class="split-meta">当前光标位置：{{ splitCursor }} / {{ splitDialogText.length }}</div>
-      <div class="split-preview" v-if="splitCursor > 0 && splitCursor < splitDialogText.length">
-        <div><b>前一段：</b>{{ splitDialogText.slice(0, splitCursor) }}</div>
-        <div><b>后一段：</b>{{ splitDialogText.slice(splitCursor) }}</div>
-      </div>
-      <template #footer>
-        <el-button @click="splitDialogVisible = false">取消</el-button>
-        <el-button @click="applySplitByPunctuation">按标点拆分</el-button>
-        <el-button v-if="splitDialogText.includes('\n')" @click="applySplitByLines">按换行拆分</el-button>
-        <el-button type="primary" :disabled="splitCursor <= 0 || splitCursor >= splitDialogText.length" @click="applySplitAtCursor">在光标处拆分</el-button>
-      </template>
-    </el-dialog>
-
     <el-dialog v-model="guideVisible" :title="`标注指南（${guideInfo.version}）`" width="min(820px, 94vw)" @closed="guideChecked = !!guideInfo.confirmed">
       <p><b>适用范围：</b>{{ guideInfo.scope }}</p>
       <p><b>阅读确认：</b><el-tag size="small" :type="guideInfo.confirmed ? 'success' : 'warning'">{{ guideInfo.confirmed ? '已确认' : '未确认' }}</el-tag></p>
@@ -2158,7 +2151,10 @@ async function onConfirmGuide() {
 .doc-shell.collapsed { width: 42px; }
 .doc-pane { width: var(--doc-expanded); height: 100%; min-width: 0; min-height: 0; display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 12px; background: #fff; overflow: hidden; transform: translateX(0); opacity: 1; transition: transform .34s cubic-bezier(.4, 0, .2, 1), opacity .22s ease, border-color .22s ease; }
 .doc-shell.collapsed .doc-pane { transform: translateX(-56px); opacity: .08; pointer-events: none; border-color: transparent; }
-.doc-pane-head { flex: none; display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--line); background: #fffdf9; }
+.doc-pane-head { flex: none; display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--line); background: #fffdf9; }
+.doc-pane-actions { flex: none; display: flex; align-items: center; gap: 4px; flex-wrap: wrap; justify-content: flex-end; }
+.doc-pane-actions .el-button + .el-button { margin-left: 0; }
+.doc-auto-btn { font-size: 12px; }
 .doc-pane-title { font-weight: 600; font-size: 14px; color: var(--ink); }
 .doc-pane-sub { font-size: 12px; color: var(--faint); margin-top: 2px; line-height: 1.5; }
 .doc-collapse-btn { flex: none; padding: 0; color: var(--muted); }
@@ -2236,7 +2232,8 @@ async function onConfirmGuide() {
 .cut-list { border: 1px solid var(--line); border-radius: 10px; padding: 4px 6px; }
 .cut-row { flex-wrap: wrap; row-gap: 6px; padding: 8px 6px; }
 .cut-row .seg-text { flex: 1 1 220px; }
-.cut-reason-input { width: 190px; max-width: 100%; }
+.cut-reason-input { width: 190px; max-width: 100%; flex: 0 1 190px; }
+.cut-delete-btn { flex: none; margin-left: 0; padding: 0 2px; font-size: 12px; }
 .elem-list { border: 1px solid var(--line); border-radius: 10px; padding: 4px 6px; }
 .elem-controls { padding-left: 40px; }
 .elem-controls :deep(.el-input) { flex: 1 1 150px; max-width: 220px; width: auto; }
