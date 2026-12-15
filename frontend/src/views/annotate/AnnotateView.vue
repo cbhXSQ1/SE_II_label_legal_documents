@@ -2200,15 +2200,17 @@ async function onConfirmGuide() {
 .paper-body ::selection { background: #ecd5ac; color: #171512; }
 .paper-seg {
   background: #f6e8d2;
-  border-radius: 6px;
-  padding: 1px 2px;
+  border-radius: 7px;
+  padding: 2px 5px;
+  margin: 0 3px;
   box-decoration-break: clone;
   -webkit-box-decoration-break: clone;
+  box-shadow: inset 0 0 0 1px rgba(185, 146, 100, .12);
   transition: background .15s ease, box-shadow .15s ease;
   cursor: pointer;
 }
 .paper-seg:hover { background: #f1dfc3; }
-.paper-seg.selected { background: #e9d2ab; box-shadow: 0 0 0 1px rgba(176, 130, 81, .28); }
+.paper-seg.selected { background: #e9d2ab; box-shadow: 0 0 0 1px rgba(176, 130, 81, .34); }
 .paper-empty { color: var(--faint); font-family: var(--font-sans); font-size: 13px; }
 .paper-foot { margin-top: auto; padding-top: 28px; text-align: center; font-family: var(--font-sans); font-size: 11.5px; color: #a29a8d; letter-spacing: .14em; }
 .paper-selection-bar { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 8px 12px; border-top: 1px solid var(--line); background: #fffdf9; }
