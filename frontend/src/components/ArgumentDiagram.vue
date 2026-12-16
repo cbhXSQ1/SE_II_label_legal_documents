@@ -18,6 +18,7 @@ const zoom = ref(1)
 const rootRef = ref(null)
 const baseWidth = ref(0)
 let resizeObserver = null
+let measureRaf = 0
 let lastDevicePixelRatio = 1
 let skipBaseWidthUntil = 0
 
@@ -25,6 +26,9 @@ let skipBaseWidthUntil = 0
 // - 普通窗口宽度变化时跟随容器重新适配；
 // - 浏览器页面缩放会改变 devicePixelRatio，此时保留原基准宽度，让图示随页面一起缩放，
 //   而不是因为容器 CSS 宽度变小被反向抵消。
+// 注意：必须使用外层 root 宽度并固定扣掉垂直滚动条槽位，不能读取 .svg-scroll.clientWidth。
+// 否则当图示高度接近 max-height 时，内部纵向滚动条出现/消失会让 clientWidth 来回变化，
+// 导致 SVG 宽度与高度反复震荡、下方内容持续位移和闪烁。
 function measureBaseWidth(force = false) {
   const dpr = window.devicePixelRatio || 1
   if (!force && Math.abs(dpr - lastDevicePixelRatio) > 0.001) {
@@ -37,8 +41,20 @@ function measureBaseWidth(force = false) {
   const root = rootRef.value
   if (!root) return
   const scroll = root.querySelector('.svg-scroll')
-  const available = scroll ? scroll.clientWidth - 28 : root.clientWidth - 30
-  if (available > 120) baseWidth.value = Math.floor(available)
+  let horizontalChrome = 30
+  if (scroll) {
+    const style = window.getComputedStyle(scroll)
+    horizontalChrome = (parseFloat(style.borderLeftWidth) || 0)
+      + (parseFloat(style.borderRightWidth) || 0)
+      + (parseFloat(style.paddingLeft) || 0)
+      + (parseFloat(style.paddingRight) || 0)
+  }
+  // 与 .svg-scroll 的 scrollbar-gutter: stable 对应，始终预留 10px 纵向滚动条宽度
+  const available = root.clientWidth - horizontalChrome - 10
+  if (available > 120) {
+    const next = Math.floor(available)
+    if (next !== baseWidth.value) baseWidth.value = next
+  }
 }
 const svgWidth = computed(() => baseWidth.value > 0
   ? `${Math.round(baseWidth.value * zoom.value)}px`
@@ -352,7 +368,13 @@ function onUp() {
 onMounted(() => {
   measureBaseWidth(true)
   if (typeof ResizeObserver !== 'undefined' && rootRef.value) {
-    resizeObserver = new ResizeObserver(() => measureBaseWidth())
+    resizeObserver = new ResizeObserver(() => {
+      if (measureRaf) return
+      measureRaf = requestAnimationFrame(() => {
+        measureRaf = 0
+        measureBaseWidth()
+      })
+    })
     resizeObserver.observe(rootRef.value)
   } else {
     window.addEventListener('resize', measureBaseWidth)
@@ -361,6 +383,10 @@ onMounted(() => {
 onBeforeUnmount(() => {
   window.removeEventListener('mousemove', onMove)
   window.removeEventListener('mouseup', onUp)
+  if (measureRaf) {
+    cancelAnimationFrame(measureRaf)
+    measureRaf = 0
+  }
   if (resizeObserver) {
     resizeObserver.disconnect()
     resizeObserver = null
@@ -488,6 +514,7 @@ onBeforeUnmount(() => {
 .dg-hint { font-size: 12px; color: var(--faint); }
 .svg-scroll {
   overflow: auto;
+  scrollbar-gutter: stable;
   max-height: 74vh;
   border: 1px solid var(--line);
   border-radius: 12px;
