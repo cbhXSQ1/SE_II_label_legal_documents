@@ -1,7 +1,8 @@
 <script setup>
-import { ref, reactive, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { documentApi, fileApi } from '@/api'
+import { fmtDateTimeSeconds } from '@/utils/format'
 import {
   DOCUMENT_ACCEPT,
   DOCUMENT_EXTENSIONS,
@@ -24,6 +25,17 @@ const uploading = ref(false)
 const detailVisible = ref(false)
 const detail = ref(null)
 const removingId = ref('')
+
+// 后端优先返回 filledByName；旧后端只给内部账号 ID 时不直接暴露给用户
+const filledByText = computed(() => {
+  const name = String(detail.value?.filledByName || '').trim()
+  if (name) return name
+  const raw = String(detail.value?.filledBy || '').trim()
+  if (!raw) return ''
+  if (/^[A-Za-z0-9_-]+$/.test(raw) && !/[\u4e00-\u9fa5]/.test(raw)) return ''
+  return raw
+})
+const filledAtText = computed(() => fmtDateTimeSeconds(detail.value?.filledAt))
 
 const caseEditVisible = ref(false)
 const caseSaving = ref(false)
@@ -268,7 +280,7 @@ onMounted(load)
     </div>
   </el-card>
 
-  <el-dialog v-model="uploadVisible" title="上传文书" width="520px">
+  <el-dialog v-model="uploadVisible" title="上传文书" width="min(520px, 94vw)">
     <el-form label-width="90px">
       <el-form-item label="文书类型">
         <el-radio-group v-model="uploadForm.type">
@@ -327,8 +339,8 @@ onMounted(load)
         >
           <div :class="{ 'pre-text': f.textarea }">{{ detail.caseInfo[f.key] || '—' }}</div>
         </el-descriptions-item>
-        <el-descriptions-item v-if="detail.filledBy" label="填写人">{{ detail.filledBy }}</el-descriptions-item>
-        <el-descriptions-item v-if="detail.filledAt" label="填写时间">{{ detail.filledAt }}</el-descriptions-item>
+        <el-descriptions-item v-if="filledByText" label="填写人">{{ filledByText }}</el-descriptions-item>
+        <el-descriptions-item v-if="filledAtText" label="填写时间">{{ filledAtText }}</el-descriptions-item>
       </el-descriptions>
       <el-empty v-else description="暂无案件信息，可点击“补录案件信息”添加" :image-size="60" />
 

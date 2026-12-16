@@ -122,3 +122,20 @@ export function modulePrefixes(identity) {
   }
   return map[identity] || []
 }
+
+const PUBLIC_ACCESS_PATHS = new Set(['/', '/notifications', '/profile'])
+
+// 登录/选择身份后校验 redirect 是否属于当前身份可访问范围，避免旧页面或上一个账号的 redirect
+// 带着新登录身份跳到无权页面并弹出“当前身份无权访问该页面”。
+export function canAccessPath(identity, target) {
+  if (!identity || typeof target !== 'string') return false
+  if (!target.startsWith('/') || target.startsWith('//')) return false
+  let path = '/'
+  try {
+    path = new URL(target, 'http://local.invalid').pathname || '/'
+  } catch (e) {
+    path = target.split(/[?#]/)[0] || '/'
+  }
+  if (PUBLIC_ACCESS_PATHS.has(path)) return true
+  return modulePrefixes(identity).some((prefix) => path === prefix || path.startsWith(prefix + '/'))
+}

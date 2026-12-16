@@ -32,6 +32,7 @@ import com.seii.legal.function.support.AnnotationVersionChainBuilder.DiagramTemp
 import com.seii.legal.function.support.AnnotationVersionChainBuilder.Snapshot;
 import com.seii.legal.function.support.AuthActionTemplate;
 import com.seii.legal.function.support.AuthActionTemplate.AuthContext;
+import com.seii.legal.function.support.FieldLimits;
 import com.seii.legal.function.support.RoundPolicy;
 import com.seii.legal.rule.annotation.DiagramRule;
 import com.seii.legal.rule.annotation.ElementRule;
@@ -222,6 +223,10 @@ public class AnnotationAppService {
                             command.content(),
                             new AnnotationContent(command.pieces(), command.segments(),
                                     command.relations(), command.diagram()));
+                    List<String> draftLengthProblems = fieldLengthProblems(content);
+                    if (!draftLengthProblems.isEmpty()) {
+                        return AppResult.fail(String.join("；", draftLengthProblems));
+                    }
                     Draft draft = new Draft(
                             command.taskId(),
                             command.documentId(),
@@ -333,6 +338,10 @@ public class AnnotationAppService {
                             content, documentText(command.documentId()));
                     if (!textProblems.isEmpty()) {
                         return AppResult.fail(String.join("；", textProblems));
+                    }
+                    List<String> lengthProblems = fieldLengthProblems(content);
+                    if (!lengthProblems.isEmpty()) {
+                        return AppResult.fail(String.join("；", lengthProblems));
                     }
                     List<String> unfinished = unfinished(current, content, snapshot);
                     if (!unfinished.isEmpty()) {
@@ -780,6 +789,31 @@ public class AnnotationAppService {
             }
         }
         return text.toString();
+    }
+
+    /** 切分理由与要素/标注理由长度必须与前端提交限制一致。 */
+    private static List<String> fieldLengthProblems(AnnotationContent content) {
+        List<String> problems = new ArrayList<>();
+        if (content == null) {
+            return problems;
+        }
+        List<Map<String, Object>> rows = new ArrayList<>();
+        if (content.segments() != null) rows.addAll(content.segments());
+        if (content.pieces() != null) rows.addAll(content.pieces());
+        for (Map<String, Object> row : rows) {
+            if (row == null) continue;
+            String id = stringOf(row.get("id"));
+            String label = id.isBlank() ? "未编号段落" : id;
+            String cutReason = stringOf(row.get("cutReason")).trim();
+            if (cutReason.length() > FieldLimits.CUT_REASON) {
+                addProblem(problems, "切分理由不能超过 " + FieldLimits.CUT_REASON + " 个字符：" + label);
+            }
+            String reason = stringOf(row.get("reason")).trim();
+            if (reason.length() > FieldLimits.ELEMENT_REASON) {
+                addProblem(problems, "标注理由不能超过 " + FieldLimits.ELEMENT_REASON + " 个字符：" + label);
+            }
+        }
+        return problems;
     }
 
     /** 段落正文必须与原文区间一致，防止前端篡改段落文字后提交。 */

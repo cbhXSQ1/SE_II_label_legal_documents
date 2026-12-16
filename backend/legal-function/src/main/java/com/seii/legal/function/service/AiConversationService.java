@@ -1,6 +1,7 @@
 package com.seii.legal.function.service;
 
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.seii.legal.common.doc.GuideDocumentRenderer;
 import com.seii.legal.common.exception.BusinessException;
@@ -10,6 +11,7 @@ import com.seii.legal.data.entity.AnnotationTask;
 import com.seii.legal.data.entity.AnswerRecord;
 import com.seii.legal.data.entity.AiModels.AiConversation;
 import com.seii.legal.data.entity.AiModels.AiMessage;
+import com.seii.legal.data.entity.AiModels.AiProvider;
 import com.seii.legal.data.entity.AiModels.AiWorkspaceDraft;
 import com.seii.legal.data.entity.Document;
 import com.seii.legal.data.entity.Exercise;
@@ -31,8 +33,10 @@ import com.seii.legal.function.dto.ai.AiAssistantDtos.StudentReviewPolicy;
 import com.seii.legal.function.dto.ai.AiAssistantDtos.ToolCallView;
 import com.seii.legal.function.dto.ai.AiAssistantDtos.ToolResultRequest;
 import com.seii.legal.function.dto.ai.AiAssistantDtos.WorkspaceView;
+import com.seii.legal.function.support.AiRateLimiter;
 import com.seii.legal.function.support.AuthActionTemplate;
 import com.seii.legal.function.support.AuthActionTemplate.AuthContext;
+import com.seii.legal.function.support.FieldLimits;
 import com.seii.legal.function.support.GuideVersionRegistry;
 import com.seii.legal.function.support.TeachingStatus;
 import com.seii.legal.function.support.TimeFormats;
@@ -41,17 +45,28 @@ import com.seii.legal.function.support.ai.AiGateway.ChatMessage;
 import com.seii.legal.function.support.ai.AiGateway.Completion;
 import com.seii.legal.function.support.ai.AiGateway.ToolCall;
 import com.seii.legal.function.support.ai.AiGateway.ToolSpec;
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionOperations;
+import org.springframework.transaction.support.TransactionTemplate;
 
 @Service
 public class AiConversationService {
+    private static final Logger log = LoggerFactory.getLogger(AiConversationService.class);
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final String PROMPT_VERSION = "v1";
     private static final String GUIDE_ACTION = "GUIDE_CONTEXT";
@@ -61,12 +76,21 @@ public class AiConversationService {
     private static final String SITE_CONTEXT_ACTION = "SITE_CONTEXT";
     private static final int GUIDE_TEXT_LIMIT = 60_000;
     private static final int TASK_DOCUMENT_TEXT_LIMIT = 40_000;
+    private static final int MAX_MESSAGE_CHARS = 8_000;
+    private static final int MAX_PAGE_CONTEXT_CHARS = 50_000;
+    private static final int MAX_TOOL_RESULT_CHARS = 20_000;
+    private static final int MAX_WORKSPACE_BYTES = 200 * 1024;
+    private static final int DEFAULT_CONTEXT_WINDOW_TOKENS = 65_536;
+    private static final int MIN_PROMPT_CHARS = 2_048;
+    private static final int MAX_PROMPT_CHARS = 400_000;
+    private static final Pattern MODEL_K_PATTERN = Pattern.compile("(?i)(\\d{1,4})k");
+    private static final Pattern MODEL_M_PATTERN = Pattern.compile("(?i)(\\d{1,2})m");
 
     private static final String SYSTEM_PROMPT = """
             你是“法律论证标注与教学支持系统”的 AI 助手。
             当前用户正在具体任务或练习中工作，请结合当前任务信息、原文、绑定指南与页面上下文回答，必须严格依据当前绑定指南内容推理，不能编造指南中没有的规则；指南不明确时明确说明“指南未明确”，不要硬猜。
             你只提供建议或通过工具填写当前页面表单/AI 标注栏，不能直接提交、最终确认或修改人工栏业务数据。
-            回答使用中文，简洁说明理由；需要修改页面内容时调用已提供的工具，参数必须使用上下文中的真实 ID。
+            回答使用中文，简洁说明理由；需要修改页面内容时调用已提供的工具，参数必须使用上下文中的真实 ID，并严格遵守工具 schema 与 description 标注的字段长度上限（裁定理由不超过 300 字，专家问题字段按各字段上限，切分/要素理由不超过 500 字）。
             """;
 
     private static final String SITE_SYSTEM_PROMPT = """
@@ -88,7 +112,10 @@ public class AiConversationService {
     private final GuideDocumentService guideDocumentService;
     private final TeachingRepository teachingRepository;
     private final TeachingAdminRepository teachingAdminRepository;
+    private final AiRateLimiter rateLimiter;
+    private final TransactionOperations transactions;
 
+    @Autowired
     public AiConversationService(
             AuthActionTemplate authTemplate,
             AiRepository aiRepository,
@@ -100,7 +127,29 @@ public class AiConversationService {
             GuideVersionRegistry guideVersionRegistry,
             GuideDocumentService guideDocumentService,
             TeachingRepository teachingRepository,
-            TeachingAdminRepository teachingAdminRepository) {
+            TeachingAdminRepository teachingAdminRepository,
+            AiRateLimiter rateLimiter,
+            PlatformTransactionManager transactionManager) {
+        this(authTemplate, aiRepository, providerService, aiGateway, taskRepository, documentRepository,
+                guideRepository, guideVersionRegistry, guideDocumentService, teachingRepository,
+                teachingAdminRepository, rateLimiter, new TransactionTemplate(transactionManager));
+    }
+
+    /** 测试/手工装配构造：可注入无事务或自定义 TransactionOperations。 */
+    public AiConversationService(
+            AuthActionTemplate authTemplate,
+            AiRepository aiRepository,
+            AiProviderAppService providerService,
+            AiGateway aiGateway,
+            TaskRepository taskRepository,
+            DocumentRepository documentRepository,
+            GuideRepository guideRepository,
+            GuideVersionRegistry guideVersionRegistry,
+            GuideDocumentService guideDocumentService,
+            TeachingRepository teachingRepository,
+            TeachingAdminRepository teachingAdminRepository,
+            AiRateLimiter rateLimiter,
+            TransactionOperations transactions) {
         this.authTemplate = authTemplate;
         this.aiRepository = aiRepository;
         this.providerService = providerService;
@@ -112,163 +161,520 @@ public class AiConversationService {
         this.guideDocumentService = guideDocumentService;
         this.teachingRepository = teachingRepository;
         this.teachingAdminRepository = teachingAdminRepository;
+        this.rateLimiter = rateLimiter;
+        this.transactions = transactions;
     }
 
-    @Transactional
     public AppResult<ChatResponse> chat(String credential, ChatRequest request) {
         if (request == null) {
             return AppResult.fail("请求不能为空");
         }
+        String inputError = validateChatRequest(request);
+        if (inputError != null) {
+            return AppResult.fail(inputError);
+        }
         return authTemplate.executeAuthenticated(credential, ctx -> {
+            AiRateLimiter.Attempt attempt = rateLimiter.tryAcquireChat(ctx.user().accountId());
+            if (!attempt.allowed()) {
+                return AppResult.fail(attempt.message());
+            }
             try {
-                ScopeInfo scope = resolveScope(credential, ctx, request.scopeType(), request.scopeId(), request.action());
-                AiConversation conversation = request.conversationId() == null || request.conversationId().isBlank()
-                        ? null : aiRepository.findConversation(request.conversationId().trim()).orElse(null);
-                if (conversation != null && !ctx.user().accountId().equals(conversation.accountId())) {
-                    return AppResult.fail("无权访问该对话");
+                PreparedChat prepared = transactions.execute(status -> prepareChat(credential, ctx, request));
+                if (prepared == null) {
+                    return AppResult.fail("AI 调用失败，请稍后重试");
                 }
-                if (conversation == null) {
-                    if (!scope.ok()) return AppResult.fail(scope.error());
-                    String id = "aiconv_" + UUID.randomUUID().toString().replace("-", "");
-                    LocalDateTime now = TimeFormats.now();
-                    conversation = new AiConversation(id, ctx.user().accountId(),
-                            ctx.user().identity().name(), scope.scopeType(), scope.scopeId(),
-                            titleFor(scope, request.action(), request.message()), now, now, now);
-                    aiRepository.saveConversation(conversation);
-                    ensureInitialContext(id, credential, scope, ctx);
-                } else if (!scope.scopeType().equals(conversation.scopeType())
-                        || !scope.scopeId().equals(conversation.scopeId())) {
-                    return AppResult.fail("对话与当前任务/练习不匹配");
+                if (!prepared.ok()) {
+                    return AppResult.fail(prepared.error());
                 }
-                String instruction = instructionFor(request.action());
-                String messageText = request.message() == null || request.message().isBlank()
-                        ? instruction : request.message().trim();
-                String manifest = actionManifest(request, scope, ctx);
-                LocalDateTime now = TimeFormats.now();
-                aiRepository.saveMessage(new AiMessage(
-                        "aim_" + UUID.randomUUID().toString().replace("-", ""),
-                        conversation.conversationId(), aiRepository.nextMessageSeq(conversation.conversationId()),
-                        "user", messageText, request.action(), manifest, null, null, null,
-                        null, null, PROMPT_VERSION, null, now));
-                aiRepository.touchConversation(conversation.conversationId(), now);
-                return callModel(credential, ctx, conversation, scope, now);
+                return completeAndPersist(ctx, prepared.conversation(), prepared.scope(),
+                        prepared.createdConversation(), prepared.messageId());
             } catch (BusinessException exception) {
                 return AppResult.fail(exception.getMessage());
             } catch (Exception exception) {
-                return AppResult.fail(exception.getMessage() == null ? "AI 调用失败" : exception.getMessage());
+                log.error("AI 对话处理失败", exception);
+                return AppResult.fail("AI 调用失败，请稍后重试");
+            } finally {
+                attempt.permit().close();
             }
         });
     }
 
-    @Transactional
+    private PreparedChat prepareChat(String credential, AuthContext ctx, ChatRequest request) {
+        String identity = identityName(ctx);
+        if (identity == null || identity.isBlank()) {
+            return PreparedChat.error("缺少当前身份");
+        }
+        ScopeInfo scope = resolveScope(credential, ctx, request.scopeType(), request.scopeId(), request.action());
+        AiConversation conversation = request.conversationId() == null || request.conversationId().isBlank()
+                ? null : aiRepository.findConversation(request.conversationId().trim()).orElse(null);
+        boolean created = false;
+        if (conversation != null) {
+            if (!ctx.user().accountId().equals(conversation.accountId())) {
+                return PreparedChat.error("无权访问该对话");
+            }
+            if (!identity.equals(conversation.identity())) {
+                return PreparedChat.error("当前身份与对话不匹配");
+            }
+            if (!scope.ok()) {
+                return PreparedChat.error(scope.error());
+            }
+            if (!scope.scopeType().equals(conversation.scopeType())
+                    || !scope.scopeId().equals(conversation.scopeId())) {
+                return PreparedChat.error("对话与当前任务/练习不匹配");
+            }
+        } else {
+            if (!scope.ok()) {
+                return PreparedChat.error(scope.error());
+            }
+            String id = "aiconv_" + UUID.randomUUID().toString().replace("-", "");
+            LocalDateTime now = TimeFormats.now();
+            conversation = new AiConversation(id, ctx.user().accountId(), identity,
+                    scope.scopeType(), scope.scopeId(),
+                    titleFor(scope, request.action(), request.message()), now, now, now);
+            aiRepository.saveConversation(conversation);
+            created = true;
+        }
+        // 初始指南/站点上下文注入与用户消息、会话创建处于同一数据库事务：
+        // 注入异常会回滚新建会话；已有会话缺少上下文时会在后续请求中补齐。
+        ensureInitialContext(conversation.conversationId(), credential, scope, ctx);
+        String instruction = instructionFor(request.action());
+        String messageText = request.message() == null || request.message().isBlank()
+                ? instruction : request.message().trim();
+        String manifest = actionManifest(request, scope, ctx);
+        LocalDateTime now = TimeFormats.now();
+        AiMessage userMessage = new AiMessage(
+                "aim_" + UUID.randomUUID().toString().replace("-", ""),
+                conversation.conversationId(), aiRepository.nextMessageSeq(conversation.conversationId()),
+                "user", messageText, request.action(), manifest, null, null, null,
+                null, null, PROMPT_VERSION, null, now);
+        aiRepository.saveMessage(userMessage);
+        aiRepository.touchConversation(conversation.conversationId(), now);
+        return PreparedChat.ok(conversation, scope, created, userMessage.messageId());
+    }
+
     public AppResult<ChatResponse> toolResult(String credential, ToolResultRequest request) {
-        if (request == null || request.conversationId() == null) {
+        if (request == null || request.conversationId() == null || request.conversationId().isBlank()) {
             return AppResult.fail("缺少对话编号");
         }
+        String inputError = validateToolResultRequest(request);
+        if (inputError != null) {
+            return AppResult.fail(inputError);
+        }
         return authTemplate.executeAuthenticated(credential, ctx -> {
+            AiRateLimiter.Attempt attempt = rateLimiter.tryAcquireTool(ctx.user().accountId());
+            if (!attempt.allowed()) {
+                return AppResult.fail(attempt.message());
+            }
             try {
-                AiConversation conversation = aiRepository.findConversation(request.conversationId()).orElse(null);
-                if (conversation == null || !ctx.user().accountId().equals(conversation.accountId())) {
-                    return AppResult.fail("对话不存在或无权访问");
+                String resultJson;
+                try {
+                    resultJson = MAPPER.writeValueAsString(request.result());
+                } catch (Exception exception) {
+                    return AppResult.fail("工具结果格式无效");
                 }
-                List<AiMessage> messages = aiRepository.findMessages(conversation.conversationId());
-                boolean matched = messages.stream().anyMatch(message -> "assistant".equals(message.role())
-                        && message.toolCallsJson() != null && message.toolCallsJson().contains(request.toolCallId()));
-                if (!matched) {
-                    return AppResult.fail("工具调用不存在或已过期");
+                String finalResultJson = resultJson;
+                PreparedTool prepared = transactions.execute(
+                        status -> prepareToolResult(credential, ctx, request, finalResultJson));
+                if (prepared == null) {
+                    return AppResult.fail("AI 调用失败，请稍后重试");
                 }
-                String resultJson = MAPPER.writeValueAsString(request.result());
-                LocalDateTime now = TimeFormats.now();
-                aiRepository.saveMessage(new AiMessage(
-                        "aim_" + UUID.randomUUID().toString().replace("-", ""),
-                        conversation.conversationId(), aiRepository.nextMessageSeq(conversation.conversationId()),
-                        "tool", resultJson, "TOOL_RESULT", null, null, request.toolCallId(), null,
-                        null, null, PROMPT_VERSION, null, now));
-                aiRepository.touchConversation(conversation.conversationId(), now);
-                ScopeInfo scope = scopeOf(conversation);
-                return callModel(credential, ctx, conversation, scope, now);
+                if (!prepared.ok()) {
+                    return AppResult.fail(prepared.error());
+                }
+                if (!prepared.allToolCallsAnswered()) {
+                    AiConversation conversation = prepared.conversation();
+                    return AppResult.ok(new ChatResponse(conversation.conversationId(), conversation.title(),
+                            null, List.of(), false));
+                }
+                return completeAndPersist(ctx, prepared.conversation(), prepared.scope(),
+                        false, prepared.toolMessageId());
+            } catch (BusinessException exception) {
+                return AppResult.fail(exception.getMessage());
             } catch (Exception exception) {
-                return AppResult.fail(exception.getMessage() == null ? "AI 调用失败" : exception.getMessage());
+                log.error("AI 工具结果处理失败", exception);
+                return AppResult.fail("AI 调用失败，请稍后重试");
+            } finally {
+                attempt.permit().close();
             }
         });
     }
 
-    private AppResult<ChatResponse> callModel(
-            String credential, AuthContext ctx, AiConversation conversation, ScopeInfo scope, LocalDateTime now)
-            throws Exception {
+    private PreparedTool prepareToolResult(
+            String credential, AuthContext ctx, ToolResultRequest request, String resultJson) {
+        String identity = identityName(ctx);
+        if (identity == null || identity.isBlank()) {
+            return PreparedTool.error("缺少当前身份");
+        }
+        AiConversation conversation = aiRepository.findConversation(request.conversationId().trim()).orElse(null);
+        if (conversation == null || !ctx.user().accountId().equals(conversation.accountId())) {
+            return PreparedTool.error("对话不存在或无权访问");
+        }
+        if (!identity.equals(conversation.identity())) {
+            return PreparedTool.error("当前身份与对话不匹配");
+        }
+        ScopeInfo scope = resolveScope(credential, ctx, conversation.scopeType(), conversation.scopeId(), null);
+        if (!scope.ok()) {
+            return PreparedTool.error(scope.error());
+        }
+        List<AiMessage> messages = aiRepository.findMessages(conversation.conversationId());
+        int lastAssistant = -1;
+        for (int i = messages.size() - 1; i >= 0; i--) {
+            if ("assistant".equals(messages.get(i).role())) {
+                lastAssistant = i;
+                break;
+            }
+        }
+        if (lastAssistant < 0) {
+            return PreparedTool.error("工具调用不存在或已过期");
+        }
+        for (int i = lastAssistant + 1; i < messages.size(); i++) {
+            // 最新 assistant 之后只能紧跟工具结果；若已有新的用户消息/助手消息，则旧调用已失效。
+            if (!"tool".equals(messages.get(i).role())) {
+                return PreparedTool.error("工具调用不存在或已过期");
+            }
+        }
+        AiMessage assistant = messages.get(lastAssistant);
+        List<ToolCall> calls;
+        try {
+            calls = parseToolCallsStrict(assistant.toolCallsJson());
+        } catch (Exception exception) {
+            return PreparedTool.error("工具调用不存在或已过期");
+        }
+        if (calls.isEmpty()) {
+            return PreparedTool.error("工具调用不存在或已过期");
+        }
+        String requestedId = request.toolCallId().trim();
+        ToolCall requested = null;
+        for (ToolCall call : calls) {
+            if (call.id().equals(requestedId)) {
+                requested = call;
+                break;
+            }
+        }
+        if (requested == null) {
+            return PreparedTool.error("工具调用不存在或已过期");
+        }
+        if (!Objects.equals(requested.name(), request.name().trim())) {
+            return PreparedTool.error("工具名称与调用不匹配");
+        }
+        Map<String, String> answered = new LinkedHashMap<>();
+        for (int i = lastAssistant + 1; i < messages.size(); i++) {
+            AiMessage toolMessage = messages.get(i);
+            if (toolMessage.toolCallId() != null) {
+                answered.putIfAbsent(toolMessage.toolCallId(), toolMessage.messageId());
+            }
+        }
+        if (answered.containsKey(requestedId)) {
+            return PreparedTool.error("该工具调用已回复");
+        }
+        LocalDateTime now = TimeFormats.now();
+        AiMessage toolMessage = new AiMessage(
+                "aim_" + UUID.randomUUID().toString().replace("-", ""),
+                conversation.conversationId(), aiRepository.nextMessageSeq(conversation.conversationId()),
+                "tool", resultJson, "TOOL_RESULT", null, null, requestedId, null,
+                null, null, PROMPT_VERSION, null, now);
+        aiRepository.saveMessage(toolMessage);
+        aiRepository.touchConversation(conversation.conversationId(), now);
+        answered.put(requestedId, toolMessage.messageId());
+        boolean allAnswered = true;
+        for (ToolCall call : calls) {
+            if (!answered.containsKey(call.id())) {
+                allAnswered = false;
+                break;
+            }
+        }
+        return PreparedTool.ok(conversation, scope, toolMessage.messageId(), allAnswered);
+    }
+
+    private AppResult<ChatResponse> completeAndPersist(
+            AuthContext ctx, AiConversation conversation, ScopeInfo scope,
+            boolean createdConversation, String compensatableMessageId) {
+        ModelResult modelResult;
+        try {
+            modelResult = invokeModel(ctx, conversation, scope);
+        } catch (BusinessException exception) {
+            compensate(createdConversation, conversation, compensatableMessageId);
+            return AppResult.fail(exception.getMessage());
+        } catch (Exception exception) {
+            log.error("AI 模型调用失败 conversationId={}", conversation.conversationId(), exception);
+            compensate(createdConversation, conversation, compensatableMessageId);
+            return AppResult.fail("AI 调用失败，请稍后重试");
+        }
+        try {
+            ChatResponse response = transactions.execute(status -> saveAssistant(conversation, modelResult));
+            return AppResult.ok(response);
+        } catch (Exception exception) {
+            log.error("AI 回复保存失败 conversationId={}", conversation.conversationId(), exception);
+            compensate(createdConversation, conversation, compensatableMessageId);
+            return AppResult.fail("AI 调用失败，请稍后重试");
+        }
+    }
+
+    private ModelResult invokeModel(AuthContext ctx, AiConversation conversation, ScopeInfo scope) {
         AiProviderAppService.Resolved resolved = providerService.resolveProvider(ctx.user().accountId());
         String model = resolved.model();
-        com.seii.legal.data.entity.AiModels.AiProvider provider = resolved.provider();
-        com.seii.legal.data.entity.AiModels.AiProvider effective = new com.seii.legal.data.entity.AiModels.AiProvider(
+        AiProvider provider = resolved.provider();
+        AiProvider effective = new AiProvider(
                 provider.providerId(), provider.ownerAccountId(), provider.name(), provider.adapterType(),
                 provider.baseUrl(), provider.apiKeyEncrypted(), provider.apiKeyMask(), provider.models(),
                 model, provider.enabled(), provider.globalDefault(), provider.extraConfigJson(),
                 provider.createdBy(), provider.createdAt(), provider.updatedAt());
-        List<ChatMessage> wire = buildWireMessages(conversation, scope, ctx);
+        List<ChatMessage> wire = buildWireMessages(conversation, scope, model);
         List<ToolSpec> tools = "TASK".equals(conversation.scopeType()) ? toolSpecs() : List.of();
-        Completion completion = aiGateway.complete(effective, resolved.apiKey(), wire, tools);
+        Completion completion = aiGateway.complete(
+                effective, resolved.apiKey(), conversation.conversationId(), wire, tools);
+        return new ModelResult(completion, provider.providerId(), model);
+    }
+
+    private ChatResponse saveAssistant(AiConversation conversation, ModelResult modelResult) {
+        Completion completion = modelResult.completion();
+        LocalDateTime now = TimeFormats.now();
         String assistantId = "aim_" + UUID.randomUUID().toString().replace("-", "");
-        String toolCallsJson = completion.toolCalls() == null || completion.toolCalls().isEmpty()
-                ? null : MAPPER.writeValueAsString(completion.toolCalls());
+        String toolCallsJson;
+        if (completion.toolCalls() == null || completion.toolCalls().isEmpty()) {
+            toolCallsJson = null;
+        } else {
+            try {
+                toolCallsJson = MAPPER.writeValueAsString(completion.toolCalls());
+            } catch (Exception exception) {
+                throw new IllegalStateException("AI 工具调用序列化失败", exception);
+            }
+        }
         AiMessage saved = new AiMessage(assistantId, conversation.conversationId(),
                 aiRepository.nextMessageSeq(conversation.conversationId()), "assistant",
                 completion.content(), "ASSISTANT", null, toolCallsJson, null,
-                completion.reasoningContent(), completion.model() == null ? model : completion.model(),
-                provider.providerId(), PROMPT_VERSION, completion.usageJson(), now);
+                completion.reasoningContent(), completion.model() == null ? modelResult.model() : completion.model(),
+                modelResult.providerId(), PROMPT_VERSION, completion.usageJson(), now);
         aiRepository.saveMessage(saved);
         aiRepository.touchConversation(conversation.conversationId(), now);
         List<ToolCallView> calls = toToolCallViews(toolCallsJson);
-        return AppResult.ok(new ChatResponse(conversation.conversationId(), conversation.title(),
-                toView(saved), calls, calls.isEmpty()));
+        return new ChatResponse(conversation.conversationId(), conversation.title(),
+                toView(saved), calls, calls.isEmpty());
     }
 
-    private List<ChatMessage> buildWireMessages(AiConversation conversation, ScopeInfo scope, AuthContext ctx) {
-        List<ChatMessage> wire = new ArrayList<>();
-        boolean siteScope = SITE_SCOPE_TYPE.equals(conversation.scopeType()) || SITE_SCOPE_TYPE.equals(scope.scopeType());
-        wire.add(ChatMessage.system(siteScope ? SITE_SYSTEM_PROMPT : SYSTEM_PROMPT));
+    private void compensate(boolean createdConversation, AiConversation conversation, String messageId) {
+        try {
+            transactions.execute(status -> {
+                if (createdConversation) {
+                    aiRepository.deleteConversation(conversation.conversationId());
+                } else if (messageId != null) {
+                    aiRepository.deleteMessage(conversation.conversationId(), messageId);
+                }
+                return null;
+            });
+        } catch (Exception exception) {
+            log.warn("AI 失败补偿清理异常 conversationId={} messageId={}",
+                    conversation.conversationId(), messageId, exception);
+        }
+    }
+
+    /**
+     * 构建模型请求消息：按模型上下文窗口估算字符预算，system 指南上下文计入预算，
+     * 历史消息按“完整消息块”从尾部保留，assistant(tool_calls) 仅在所有对应 tool 结果齐全时保留，
+     * 孤立/未完成的 tool 消息会被丢弃，避免上游 400。
+     */
+    List<ChatMessage> buildWireMessages(AiConversation conversation, ScopeInfo scope, String model) {
+        boolean siteScope = SITE_SCOPE_TYPE.equals(conversation.scopeType())
+                || SITE_SCOPE_TYPE.equals(scope.scopeType());
+        String baseSystem = siteScope ? SITE_SYSTEM_PROMPT : SYSTEM_PROMPT;
         List<AiMessage> history = aiRepository.findMessages(conversation.conversationId());
-        int total = 0;
-        List<ChatMessage> converted = new ArrayList<>();
+        List<ChatMessage> contextMessages = new ArrayList<>();
+        List<AiMessage> nonSystem = new ArrayList<>();
         for (AiMessage message : history) {
-            if ("system".equals(message.role())
-                    && (GUIDE_ACTION.equals(message.action()) || SITE_CONTEXT_ACTION.equals(message.action()))) {
-                converted.add(ChatMessage.system(message.content() == null ? "" : message.content()));
-            } else if ("user".equals(message.role())) {
+            if ("system".equals(message.role())) {
+                if (GUIDE_ACTION.equals(message.action()) || SITE_CONTEXT_ACTION.equals(message.action())) {
+                    contextMessages.add(ChatMessage.system(message.content() == null ? "" : message.content()));
+                }
+            } else {
+                nonSystem.add(message);
+            }
+        }
+        int contextWindow = estimateContextWindow(model);
+        int outputReserve = Math.min(8_192, Math.max(1_024, contextWindow / 4));
+        int toolReserve = "TASK".equals(conversation.scopeType()) ? 2_048 : 0;
+        int promptTokens = Math.max(768, contextWindow - outputReserve - toolReserve - 256);
+        int totalBudgetChars = clamp(promptTokens * 2, MIN_PROMPT_CHARS, MAX_PROMPT_CHARS);
+        int baseLength = baseSystem.length();
+        int systemContextLimit = Math.max(0, Math.min(totalBudgetChars - baseLength - 512,
+                (int) (totalBudgetChars * 0.55)));
+        List<ChatMessage> wire = new ArrayList<>();
+        wire.add(ChatMessage.system(baseSystem));
+        int systemUsed = baseLength;
+        for (ChatMessage context : contextMessages) {
+            String content = context.content() == null ? "" : context.content();
+            int remaining = systemContextLimit - (systemUsed - baseLength);
+            if (remaining <= 0) {
+                break;
+            }
+            if (content.length() > remaining) {
+                int keep = Math.max(0, remaining - 24);
+                content = content.substring(0, keep) + "\n…（上下文过长已截断）";
+            }
+            wire.add(ChatMessage.system(content));
+            systemUsed += content.length();
+        }
+        int historyBudget = Math.max(0, totalBudgetChars - systemUsed - 256);
+        List<List<ChatMessage>> blocks = buildHistoryBlocks(nonSystem);
+        List<List<ChatMessage>> selected = new ArrayList<>();
+        int used = 0;
+        for (int i = blocks.size() - 1; i >= 0; i--) {
+            List<ChatMessage> block = blocks.get(i);
+            int blockSize = blockSize(block);
+            if (used + blockSize <= historyBudget) {
+                selected.add(0, block);
+                used += blockSize;
+            } else if (selected.isEmpty()) {
+                List<ChatMessage> fitted = truncateBlock(block, Math.max(0, historyBudget));
+                if (!fitted.isEmpty()) {
+                    selected.add(fitted);
+                }
+                break;
+            } else {
+                break;
+            }
+        }
+        for (List<ChatMessage> block : selected) {
+            wire.addAll(block);
+        }
+        return wire;
+    }
+
+    private static List<List<ChatMessage>> buildHistoryBlocks(List<AiMessage> messages) {
+        List<List<ChatMessage>> blocks = new ArrayList<>();
+        int i = 0;
+        while (i < messages.size()) {
+            AiMessage message = messages.get(i);
+            String role = message.role();
+            if ("user".equals(role)) {
                 String content = message.content() == null ? "" : message.content();
                 if (message.contextManifestJson() != null && !message.contextManifestJson().isBlank()) {
                     content = "【页面注入上下文】\n" + message.contextManifestJson() + "\n【指令】\n" + content;
                 }
-                converted.add(ChatMessage.user(content));
-            } else if ("assistant".equals(message.role())) {
+                blocks.add(List.of(ChatMessage.user(content)));
+                i++;
+            } else if ("assistant".equals(role)) {
                 List<ToolCall> calls = parseToolCalls(message.toolCallsJson());
-                converted.add(ChatMessage.assistant(message.content(), calls, message.reasoningContent()));
-            } else if ("tool".equals(message.role())) {
-                converted.add(ChatMessage.tool(message.toolCallId(), message.content()));
+                if (calls.isEmpty()) {
+                    blocks.add(List.of(ChatMessage.assistant(message.content(), List.of(),
+                            message.reasoningContent())));
+                    i++;
+                    continue;
+                }
+                int next = i + 1;
+                List<AiMessage> toolMessages = new ArrayList<>();
+                while (next < messages.size() && "tool".equals(messages.get(next).role())) {
+                    toolMessages.add(messages.get(next));
+                    next++;
+                }
+                Map<String, String> answered = new LinkedHashMap<>();
+                for (AiMessage toolMessage : toolMessages) {
+                    if (toolMessage.toolCallId() != null && !answered.containsKey(toolMessage.toolCallId())) {
+                        answered.put(toolMessage.toolCallId(), toolMessage.content());
+                    }
+                }
+                boolean complete = calls.stream().allMatch(call -> answered.containsKey(call.id()));
+                if (complete) {
+                    List<ChatMessage> block = new ArrayList<>();
+                    block.add(ChatMessage.assistant(message.content(), List.copyOf(calls),
+                            message.reasoningContent()));
+                    for (ToolCall call : calls) {
+                        block.add(ChatMessage.tool(call.id(), answered.get(call.id())));
+                    }
+                    blocks.add(block);
+                }
+                // 不完整的 assistant(tool_calls) 与其后续 tool 消息整体丢弃；孤立 tool 在下轮循环丢弃。
+                i = next;
+            } else {
+                // 孤立 tool 消息（前面没有匹配的 assistant tool_calls）直接丢弃。
+                i++;
             }
         }
-        // 保留系统/指南上下文与最近消息，避免上下文无限增长且保持消息顺序
-        int maxHistoryChars = 180000;
-        int start = 0;
-        total = 0;
-        for (int i = converted.size() - 1; i >= 0; i--) {
-            ChatMessage message = converted.get(i);
-            int size = message.content() == null ? 0 : message.content().length();
-            if (total + size > maxHistoryChars && "system".equals(message.role())) {
-                continue;
+        return blocks;
+    }
+
+    private static int blockSize(List<ChatMessage> block) {
+        int size = 0;
+        for (ChatMessage message : block) {
+            size += 32;
+            if (message.content() != null) {
+                size += message.content().length();
             }
-            if (total + size > maxHistoryChars && i < converted.size() - 6) {
-                start = i + 1;
-                break;
+            if (message.toolCallId() != null) {
+                size += message.toolCallId().length();
             }
-            total += size;
+            if (message.toolCalls() != null) {
+                for (ToolCall call : message.toolCalls()) {
+                    size += 64;
+                    if (call.id() != null) size += call.id().length();
+                    if (call.name() != null) size += call.name().length();
+                    if (call.arguments() != null) size += call.arguments().length();
+                }
+            }
         }
-        for (int i = 0; i < converted.size(); i++) {
-            ChatMessage message = converted.get(i);
-            if (i >= start || "system".equals(message.role())) {
-                wire.add(message);
+        return size;
+    }
+
+    private static List<ChatMessage> truncateBlock(List<ChatMessage> block, int budget) {
+        if (block.isEmpty() || budget <= 0) {
+            return List.of();
+        }
+        int perMessage = Math.max(64, budget / block.size());
+        List<ChatMessage> fitted = new ArrayList<>();
+        for (ChatMessage message : block) {
+            String content = message.content();
+            if (content != null && content.length() > perMessage) {
+                content = content.substring(0, Math.max(0, perMessage - 16)) + "\n…（已截断）";
+            }
+            List<ToolCall> calls = message.toolCalls();
+            if (calls != null && !calls.isEmpty()) {
+                int perArg = Math.max(32, perMessage / calls.size());
+                List<ToolCall> trimmed = new ArrayList<>();
+                for (ToolCall call : calls) {
+                    String arguments = call.arguments() == null ? "{}" : call.arguments();
+                    if (arguments.length() > perArg) {
+                        arguments = arguments.substring(0, Math.max(0, perArg - 8)) + "…";
+                    }
+                    trimmed.add(new ToolCall(call.id(), call.name(), arguments));
+                }
+                calls = List.copyOf(trimmed);
+            }
+            fitted.add(new ChatMessage(message.role(), content, calls,
+                    message.toolCallId(), message.reasoningContent()));
+        }
+        return fitted;
+    }
+
+    static int estimateContextWindow(String model) {
+        if (model == null || model.isBlank()) {
+            return DEFAULT_CONTEXT_WINDOW_TOKENS;
+        }
+        Matcher matcher = MODEL_K_PATTERN.matcher(model);
+        if (matcher.find()) {
+            try {
+                int value = Integer.parseInt(matcher.group(1));
+                if (value >= 4 && value <= 2_048) {
+                    return value * 1024;
+                }
+            } catch (NumberFormatException ignored) {
+                // fall through to default
             }
         }
-        return wire;
+        Matcher mMatcher = MODEL_M_PATTERN.matcher(model);
+        if (mMatcher.find()) {
+            try {
+                int value = Integer.parseInt(mMatcher.group(1));
+                if (value >= 1 && value <= 2) {
+                    return value * 1_000_000;
+                }
+            } catch (NumberFormatException ignored) {
+                // fall through to default
+            }
+        }
+        return DEFAULT_CONTEXT_WINDOW_TOKENS;
+    }
+
+    private static int clamp(int value, int min, int max) {
+        return Math.max(min, Math.min(max, value));
     }
 
     private void ensureInitialContext(String conversationId, String credential, ScopeInfo scope, AuthContext ctx) {
@@ -420,18 +826,13 @@ public class AiConversationService {
         if ("TASK".equals(type)) {
             AnnotationTask task = taskRepository.findById(id).orElse(null);
             if (task == null) return ScopeInfo.error("任务不存在");
-            String accountId = ctx.user().accountId();
-            boolean participant = "ADMIN".equals(ctx.user().identity().name())
-                    || accountId.equals(task.publisherId())
-                    || accountId.equals(task.arbiterId())
-                    || (task.annotatorIds() != null && task.annotatorIds().contains(accountId));
-            if (!participant) return ScopeInfo.error("无权访问该任务的 AI 助手");
+            if (!canAccessTask(ctx, task)) return ScopeInfo.error("无权访问该任务的 AI 助手");
             return ScopeInfo.task(task);
         }
         if ("EXERCISE".equals(type)) {
             Exercise exercise = teachingRepository.findExercise(id).orElse(null);
             if (exercise == null) return ScopeInfo.error("练习任务不存在");
-            if (!"STUDENT".equals(ctx.user().identity().name())) {
+            if (!"STUDENT".equals(identityName(ctx))) {
                 return ScopeInfo.error("仅学生可使用练习 AI 点评");
             }
             TeachingClass clazz = teachingAdminRepository.findClassByStudentId(ctx.user().accountId()).orElse(null);
@@ -505,36 +906,46 @@ public class AiConversationService {
         return title.length() > 240 ? title.substring(0, 240) : title;
     }
 
-    private String actionManifest(ChatRequest request, ScopeInfo scope, AuthContext ctx) throws Exception {
+    private String actionManifest(ChatRequest request, ScopeInfo scope, AuthContext ctx) {
         Map<String, Object> manifest = new LinkedHashMap<>();
         manifest.put("scopeType", scope.scopeType());
         manifest.put("scopeId", scope.scopeId());
         manifest.put("scopeName", scope.name());
         manifest.put("guideVersion", scope.guideVersion());
-        manifest.put("identity", ctx.user().identity().name());
+        manifest.put("identity", identityName(ctx));
         manifest.put("action", request.action());
         manifest.put("targetId", request.targetId());
         manifest.put("pageContext", request.pageContext());
-        return MAPPER.writeValueAsString(manifest);
+        try {
+            return MAPPER.writeValueAsString(manifest);
+        } catch (Exception exception) {
+            throw new BusinessException("页面上下文格式无效");
+        }
     }
 
     private List<ToolSpec> toolSpecs() {
         List<ToolSpec> tools = new ArrayList<>();
         tools.add(new ToolSpec("set_ai_cutting_column",
-                "将 AI 独立生成的切分结果写入 AI 标注栏（不修改人工栏）。每个切分段必须包含 text 和非空 cutReason，按原文顺序完整覆盖原文。",
+                "将 AI 独立生成的切分结果写入 AI 标注栏（不修改人工栏）。每个切分段必须包含 text 和非空 cutReason（最多 "
+                        + FieldLimits.CUT_REASON + " 字），按原文顺序完整覆盖原文。",
                 schema(Map.of(
                         "segments", mapOf("type", "array", "items", objectSchema(
                                 property("text", "string", "原文片段文本"),
-                                property("cutReason", "string", "切分理由（必填）")))
+                                limitedProperty("cutReason", "string",
+                                        "切分理由（必填，最多 " + FieldLimits.CUT_REASON + " 字）",
+                                        FieldLimits.CUT_REASON)))
                 ), List.of("segments"))));
         tools.add(new ToolSpec("set_ai_element_column",
-                "将 AI 独立生成的要素标注建议写入 AI 要素栏（只返回 elements，不生成关系、不修改人工标注栏）。每个固定段落必须给出 segmentId、type 和 reason。",
+                "将 AI 独立生成的要素标注建议写入 AI 要素栏（只返回 elements，不生成关系、不修改人工标注栏）。每个固定段落必须给出 segmentId、type 和 reason（最多 "
+                        + FieldLimits.ELEMENT_REASON + " 字）。",
                 schema(Map.of(
                         "elements", mapOf("type", "array", "items", objectSchema(
                                 property("segmentId", "string", "段落 ID"),
                                 property("type", "string", "要素基础代码，如 SF/GF/SM/GM 或非命题代码 IS/AS/SS/JG/JD/Non-O"),
                                 property("subtype", "string", "最终要素/子类型代码，可为空字符串"),
-                                property("reason", "string", "标注理由（必填）")))
+                                limitedProperty("reason", "string",
+                                        "标注理由（必填，最多 " + FieldLimits.ELEMENT_REASON + " 字）",
+                                        FieldLimits.ELEMENT_REASON)))
                 ), List.of("elements"))));
         tools.add(new ToolSpec("set_ai_relation_column",
                 "将 AI 根据已填好的要素上下文生成的命题关系建议写入 AI 关系栏（只返回 relations，不修改要素、不生成图示）。members 必须是已存在的命题段落 ID 数组（至少 2 个）。",
@@ -551,16 +962,23 @@ public class AiConversationService {
                         "conflictId", scalarString("冲突 ID"),
                         "selectedAnnotatorId", scalarString("采用的标注员 ID，可空"),
                         "result", scalarString("建议裁定结果，可空"),
-                        "reason", scalarString("裁定理由（必填）")
+                        "reason", limitedString(
+                                "裁定理由（必填，最多 " + FieldLimits.DECISION_REASON + " 字）",
+                                FieldLimits.DECISION_REASON)
                 ), List.of("conflictId", "reason"))));
         tools.add(new ToolSpec("fill_expert_question",
                 "把生成的问题报告填入当前提交专家表单。",
                 schema(Map.of(
-                        "guideClause", scalarString("涉及的指南条款/依据"),
-                        "conflictLabel", scalarString("冲突标签"),
-                        "annotatorResults", scalarString("标注员结果概述"),
-                        "note", scalarString("需要专家回答的问题说明"),
-                        "reason", scalarString("仲裁员裁定理由草稿")
+                        "guideClause", limitedString("涉及的指南条款/依据（最多 "
+                                + FieldLimits.EXPERT_GUIDE_CLAUSE + " 字）", FieldLimits.EXPERT_GUIDE_CLAUSE),
+                        "conflictLabel", limitedString("冲突标签（最多 "
+                                + FieldLimits.EXPERT_CONFLICT_LABEL + " 字）", FieldLimits.EXPERT_CONFLICT_LABEL),
+                        "annotatorResults", limitedString("标注员结果概述（最多 "
+                                + FieldLimits.EXPERT_ANNOTATOR_RESULTS + " 字）", FieldLimits.EXPERT_ANNOTATOR_RESULTS),
+                        "note", limitedString("需要专家回答的问题说明（最多 "
+                                + FieldLimits.EXPERT_NOTE + " 字）", FieldLimits.EXPERT_NOTE),
+                        "reason", limitedString("仲裁员裁定理由草稿（最多 "
+                                + FieldLimits.DECISION_REASON + " 字）", FieldLimits.DECISION_REASON)
                 ), List.of("guideClause", "conflictLabel", "note"))));
         return tools;
     }
@@ -592,10 +1010,27 @@ public class AiConversationService {
         return Map.of(name, value);
     }
 
+    private static Map<String, Object> limitedProperty(
+            String name, String type, String description, int maxLength) {
+        Map<String, Object> value = new LinkedHashMap<>();
+        value.put("type", type);
+        value.put("description", description);
+        value.put("maxLength", maxLength);
+        return Map.of(name, value);
+    }
+
     private static Map<String, Object> scalarString(String description) {
         Map<String, Object> value = new LinkedHashMap<>();
         value.put("type", "string");
         value.put("description", description);
+        return value;
+    }
+
+    private static Map<String, Object> limitedString(String description, int maxLength) {
+        Map<String, Object> value = new LinkedHashMap<>();
+        value.put("type", "string");
+        value.put("description", description);
+        value.put("maxLength", maxLength);
         return value;
     }
 
@@ -607,13 +1042,45 @@ public class AiConversationService {
         return map;
     }
 
-    private List<ToolCall> parseToolCalls(String json) {
+    private static List<ToolCall> parseToolCalls(String json) {
         if (json == null || json.isBlank()) return List.of();
         try {
-            return MAPPER.readValue(json, new TypeReference<List<ToolCall>>() {});
+            List<ToolCall> calls = MAPPER.readValue(json, new TypeReference<List<ToolCall>>() {});
+            if (calls == null) return List.of();
+            List<ToolCall> valid = new ArrayList<>();
+            for (ToolCall call : calls) {
+                if (call == null || call.id() == null || call.id().isBlank()
+                        || call.name() == null || call.name().isBlank()) {
+                    continue;
+                }
+                String arguments = call.arguments() == null || call.arguments().isBlank()
+                        ? "{}" : call.arguments();
+                valid.add(new ToolCall(call.id(), call.name(), arguments));
+            }
+            return valid;
         } catch (Exception exception) {
             return List.of();
         }
+    }
+
+    /** 工具结果回传协议校验使用严格解析：任一工具调用结构异常都视为无效。 */
+    private List<ToolCall> parseToolCallsStrict(String json) throws Exception {
+        if (json == null || json.isBlank()) return List.of();
+        List<ToolCall> calls = MAPPER.readValue(json, new TypeReference<List<ToolCall>>() {});
+        if (calls == null) {
+            throw new IllegalArgumentException("tool calls is null");
+        }
+        List<ToolCall> normalized = new ArrayList<>();
+        for (ToolCall call : calls) {
+            if (call == null || call.id() == null || call.id().isBlank()
+                    || call.name() == null || call.name().isBlank()) {
+                throw new IllegalArgumentException("invalid tool call");
+            }
+            String arguments = call.arguments() == null || call.arguments().isBlank()
+                    ? "{}" : call.arguments();
+            normalized.add(new ToolCall(call.id(), call.name(), arguments));
+        }
+        return normalized;
     }
 
     private List<ToolCallView> toToolCallViews(String json) {
@@ -719,12 +1186,42 @@ public class AiConversationService {
         return scopeId;
     }
 
+    @Transactional
+    public AppResult<Void> deleteConversation(String credential, String conversationId) {
+        if (conversationId == null || conversationId.isBlank()) {
+            return AppResult.fail("缺少对话编号");
+        }
+        return authTemplate.executeAuthenticated(credential, ctx -> {
+            String id = conversationId.trim();
+            if (id.length() > 64) {
+                return AppResult.fail("对话不存在或无权访问");
+            }
+            AiConversation conversation = aiRepository.findConversation(id).orElse(null);
+            if (conversation == null || !ctx.user().accountId().equals(conversation.accountId())) {
+                return AppResult.fail("对话不存在或无权访问");
+            }
+            aiRepository.deleteConversation(id);
+            return AppResult.ok(null);
+        });
+    }
+
     @Transactional(readOnly = true)
     public AppResult<WorkspaceView> workspace(String credential, String taskId, String documentId, String roundType) {
         return authTemplate.executeAuthenticated(credential, ctx -> {
-            String identity = ctx.user().identity().name();
+            String error = workspaceAccessError(ctx, taskId, documentId);
+            if (error != null) {
+                return AppResult.fail(error);
+            }
+            String round = normalizeRoundType(roundType);
+            if (round == null) {
+                return AppResult.fail("AI 工作区轮次参数无效");
+            }
+            String identity = identityName(ctx);
+            if (identity == null || identity.isBlank()) {
+                return AppResult.fail("缺少当前身份");
+            }
             AiWorkspaceDraft draft = aiRepository.findWorkspace(
-                    ctx.user().accountId(), identity, safe(taskId), safe(documentId), safe(roundType).toUpperCase())
+                    ctx.user().accountId(), identity, taskId.trim(), documentId.trim(), round)
                     .orElse(null);
             return AppResult.ok(draft == null ? new WorkspaceView(null, null)
                     : new WorkspaceView(draft.contentJson(), draft.updatedAt()));
@@ -738,14 +1235,140 @@ public class AiConversationService {
                     || blankToNull(command.documentId()) == null || blankToNull(command.roundType()) == null) {
                 return AppResult.fail("缺少 AI 工作区参数");
             }
+            String error = workspaceAccessError(ctx, command.taskId(), command.documentId());
+            if (error != null) {
+                return AppResult.fail(error);
+            }
+            String round = normalizeRoundType(command.roundType());
+            if (round == null) {
+                return AppResult.fail("AI 工作区轮次参数无效");
+            }
+            String identity = identityName(ctx);
+            if (identity == null || identity.isBlank()) {
+                return AppResult.fail("缺少当前身份");
+            }
+            String contentJson = command.contentJson() == null || command.contentJson().isBlank()
+                    ? "{}" : command.contentJson();
+            if (contentJson.getBytes(StandardCharsets.UTF_8).length > MAX_WORKSPACE_BYTES) {
+                return AppResult.fail("AI 工作区内容不能超过 200KB");
+            }
+            try {
+                if (MAPPER.reader().with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+                        .readTree(contentJson) == null) {
+                    return AppResult.fail("AI 工作区内容必须是合法 JSON");
+                }
+            } catch (Exception exception) {
+                return AppResult.fail("AI 工作区内容必须是合法 JSON");
+            }
             LocalDateTime now = TimeFormats.now();
             AiWorkspaceDraft draft = new AiWorkspaceDraft(
-                    ctx.user().accountId(), ctx.user().identity().name(),
-                    command.taskId().trim(), command.documentId().trim(), command.roundType().trim().toUpperCase(),
-                    command.contentJson() == null ? "{}" : command.contentJson(), now);
+                    ctx.user().accountId(), identity,
+                    command.taskId().trim(), command.documentId().trim(), round,
+                    contentJson, now);
             aiRepository.saveWorkspace(draft);
             return AppResult.ok(new WorkspaceView(draft.contentJson(), now));
         });
+    }
+
+    private String workspaceAccessError(AuthContext ctx, String taskId, String documentId) {
+        String taskValue = taskId == null ? "" : taskId.trim();
+        String documentValue = documentId == null ? "" : documentId.trim();
+        if (taskValue.isBlank() || documentValue.isBlank()) {
+            return "缺少 AI 工作区参数";
+        }
+        if (taskValue.length() > 64 || documentValue.length() > 64) {
+            return "AI 工作区参数过长";
+        }
+        AnnotationTask task = taskRepository.findById(taskValue).orElse(null);
+        if (task == null) {
+            return "任务不存在";
+        }
+        if (documentRepository == null || documentRepository.findById(documentValue).isEmpty()) {
+            return "文书不存在";
+        }
+        if (task.documentId() == null || !task.documentId().equals(documentValue)) {
+            return "文书不属于该任务";
+        }
+        if (!canAccessTask(ctx, task)) {
+            return "无权访问该任务的 AI 工作区";
+        }
+        return null;
+    }
+
+    private static boolean canAccessTask(AuthContext ctx, AnnotationTask task) {
+        String accountId = ctx.user().accountId();
+        return "ADMIN".equals(identityName(ctx))
+                || accountId.equals(task.publisherId())
+                || accountId.equals(task.arbiterId())
+                || (task.annotatorIds() != null && task.annotatorIds().contains(accountId));
+    }
+
+    private static String normalizeRoundType(String raw) {
+        String value = raw == null ? "" : raw.trim().toUpperCase();
+        if (value.isEmpty() || value.length() > 32 || !value.matches("[A-Z0-9_]+")) {
+            return null;
+        }
+        return value;
+    }
+
+    private static String identityName(AuthContext ctx) {
+        return ctx == null || ctx.user() == null || ctx.user().identity() == null
+                ? null : ctx.user().identity().name();
+    }
+
+    private static String validateChatRequest(ChatRequest request) {
+        if (request.conversationId() != null && request.conversationId().trim().length() > 64) {
+            return "对话编号过长";
+        }
+        if (request.scopeType() != null && request.scopeType().trim().length() > 32) {
+            return "上下文类型过长";
+        }
+        if (request.scopeId() != null && request.scopeId().trim().length() > 64) {
+            return "上下文编号过长";
+        }
+        if (request.action() != null && request.action().trim().length() > 64) {
+            return "AI 动作参数过长";
+        }
+        if (request.targetId() != null && request.targetId().trim().length() > 128) {
+            return "目标编号过长";
+        }
+        if (request.message() != null && request.message().length() > MAX_MESSAGE_CHARS) {
+            return "消息内容过长（最多 " + MAX_MESSAGE_CHARS + " 个字符）";
+        }
+        if (request.pageContext() != null) {
+            try {
+                String pageContextJson = MAPPER.writeValueAsString(request.pageContext());
+                if (pageContextJson.length() > MAX_PAGE_CONTEXT_CHARS) {
+                    return "页面上下文过大（序列化后最多 " + MAX_PAGE_CONTEXT_CHARS + " 个字符）";
+                }
+            } catch (Exception exception) {
+                return "页面上下文格式无效";
+            }
+        }
+        return null;
+    }
+
+    private static String validateToolResultRequest(ToolResultRequest request) {
+        if (request.conversationId() == null || request.conversationId().isBlank()
+                || request.conversationId().trim().length() > 64) {
+            return "对话编号无效";
+        }
+        if (request.toolCallId() == null || request.toolCallId().isBlank()
+                || request.toolCallId().trim().length() > 128) {
+            return "工具调用编号无效";
+        }
+        if (request.name() == null || request.name().isBlank() || request.name().trim().length() > 64) {
+            return "工具名称无效";
+        }
+        try {
+            String resultJson = MAPPER.writeValueAsString(request.result());
+            if (resultJson.length() > MAX_TOOL_RESULT_CHARS) {
+                return "工具结果过大（序列化后最多 " + MAX_TOOL_RESULT_CHARS + " 个字符）";
+            }
+        } catch (Exception exception) {
+            return "工具结果格式无效";
+        }
+        return null;
     }
 
     private Object parseJsonOrText(String value) {
@@ -757,12 +1380,47 @@ public class AiConversationService {
         }
     }
 
-    private static String safe(String value) {
-        return value == null ? "" : value.trim();
-    }
-
     private static String blankToNull(String value) {
         return value == null || value.isBlank() ? null : value.trim();
+    }
+
+    private record PreparedChat(
+            boolean ok,
+            String error,
+            AiConversation conversation,
+            ScopeInfo scope,
+            boolean createdConversation,
+            String messageId
+    ) {
+        static PreparedChat ok(AiConversation conversation, ScopeInfo scope,
+                               boolean createdConversation, String messageId) {
+            return new PreparedChat(true, "", conversation, scope, createdConversation, messageId);
+        }
+
+        static PreparedChat error(String message) {
+            return new PreparedChat(false, message, null, null, false, null);
+        }
+    }
+
+    private record PreparedTool(
+            boolean ok,
+            String error,
+            AiConversation conversation,
+            ScopeInfo scope,
+            String toolMessageId,
+            boolean allToolCallsAnswered
+    ) {
+        static PreparedTool ok(AiConversation conversation, ScopeInfo scope,
+                               String toolMessageId, boolean allToolCallsAnswered) {
+            return new PreparedTool(true, "", conversation, scope, toolMessageId, allToolCallsAnswered);
+        }
+
+        static PreparedTool error(String message) {
+            return new PreparedTool(false, message, null, null, null, false);
+        }
+    }
+
+    private record ModelResult(Completion completion, String providerId, String model) {
     }
 
     private interface ScopeInfo {
@@ -823,16 +1481,5 @@ public class AiConversationService {
         public String scopeId() { return exercise.exerciseId(); }
         public String name() { return exercise.name(); }
         public String guideVersion() { return exercise.guideVersion(); }
-    }
-
-    private static ScopeInfo scopeOf(AiConversation conversation) {
-        return new ScopeInfo() {
-            public boolean ok() { return true; }
-            public String error() { return ""; }
-            public String scopeType() { return conversation.scopeType(); }
-            public String scopeId() { return conversation.scopeId(); }
-            public String name() { return conversation.title(); }
-            public String guideVersion() { return null; }
-        };
     }
 }

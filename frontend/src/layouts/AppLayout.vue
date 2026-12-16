@@ -1,9 +1,10 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { useAuthStore } from '@/store/auth'
 import { useAiStore } from '@/store/ai'
+import { useChatStore } from '@/store/chat'
 import { authApi } from '@/api'
 import { navFor } from '@/utils/nav'
 import NotificationBell from '@/components/NotificationBell.vue'
@@ -11,10 +12,22 @@ import AiAssistantDrawer from '@/components/AiAssistantDrawer.vue'
 
 const auth = useAuthStore()
 const ai = useAiStore()
+const chat = useChatStore()
 const router = useRouter()
 const route = useRoute()
 // 每次进入主框架（登录或切换身份后）默认回到“网站介绍与法律咨询”上下文
 ai.resetForLayout()
+// 账号/身份变化时同步清空任务讨论与 AI 会话，避免沿用上一个身份的对话
+watch(
+  () => [auth.accountId, auth.identity],
+  (next, prev) => {
+    if (!prev) return
+    if (next[0] !== prev[0] || next[1] !== prev[1]) {
+      chat.reset()
+      ai.resetForLayout()
+    }
+  }
+)
 
 const SIDEBAR_KEY = 'seii.sidebarCollapsed'
 const storedSidebar = localStorage.getItem(SIDEBAR_KEY)
@@ -97,9 +110,13 @@ function iconFor(item) {
 }
 
 function onReSelect() {
+  ai.clearScope()
+  chat.reset()
   router.push('/select')
 }
 async function onLogout() {
+  ai.clearScope()
+  chat.reset()
   await router.replace('/login')
   await auth.logout()
 }

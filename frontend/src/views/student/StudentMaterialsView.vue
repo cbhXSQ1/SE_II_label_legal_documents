@@ -4,6 +4,7 @@ import { ElMessage } from 'element-plus'
 import { studentApi, fileApi } from '@/api'
 import { useLoadState } from '@/composables/useLoadState'
 import LoadError from '@/components/LoadError.vue'
+import { isNotInClassMessage } from '@/utils/classEnrollment'
 
 const {
   loading,
@@ -12,6 +13,7 @@ const {
   warning: refreshWarning,
   run
 } = useLoadState([])
+const notInClass = computed(() => isNotInClassMessage(loadError.value))
 const detailVisible = ref(false)
 const current = ref(null)
 const openedAt = ref(0)
@@ -104,7 +106,7 @@ onMounted(load)
   <el-card shadow="never" v-loading="loading">
     <template #header><span class="title">学习材料（本班已发布）</span></template>
     <LoadError
-      v-if="loadError"
+      v-if="loadError && !notInClass"
       :message="loadError"
       :retrying="loading"
       @retry="load"
@@ -117,7 +119,10 @@ onMounted(load)
       retry-text="重新加载"
       @retry="load"
     />
-    <el-table v-if="!loadError" :data="list" empty-text="暂无学习材料">
+    <el-empty v-else-if="notInClass" description="尚未加入班级" :image-size="72">
+      <div class="empty-tip">你的账号尚未加入班级，暂时没有可查看的学习材料。请等待教学管理员完成分班，或联系任课教师 / 管理员。</div>
+    </el-empty>
+    <el-table v-else-if="!loadError" :data="list" empty-text="暂无学习材料">
       <el-table-column label="材料" min-width="240">
         <template #default="{ row }">
           <div class="primary">{{ row.title }}</div>
@@ -172,4 +177,5 @@ onMounted(load)
 .sub { color: var(--faint); font-size: 12px; margin-top: 2px; word-break: break-all; }
 .attachment { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .attachment-actions { display: flex; align-items: center; gap: 4px; }
+.empty-tip { max-width: 420px; color: var(--faint); font-size: 13px; line-height: 1.7; text-align: center; }
 </style>

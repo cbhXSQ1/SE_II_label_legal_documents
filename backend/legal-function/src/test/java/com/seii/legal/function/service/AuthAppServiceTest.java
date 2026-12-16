@@ -51,7 +51,8 @@ class AuthAppServiceTest {
             List.of(new IdentityRule.IdentityOption(SystemType.ANNOTATION, IdentityType.ANNOTATOR, "标注")),
             Set.of(IdentityType.ANNOTATOR));
     private final FakeUnitRepository units = new FakeUnitRepository();
-    private final AuthAppService service = new AuthAppService(sessions, accounts, applications, identities, units);
+    private final AuthAppService service = new AuthAppService(sessions, accounts, applications, identities, units,
+            new com.seii.legal.function.support.CredentialDeliveryCipher("unit-test-credential-key"));
 
     @Test
     void loginReturnsSingleIdentitySession() {
@@ -109,7 +110,8 @@ class AuthAppServiceTest {
                 "u1", "alice", verifier, AccountStatus.ENABLED,
                 List.of(new Role("ANNOTATOR", "标注员", SystemType.ANNOTATION))));
         AuthAppService timingService = new AuthAppService(
-                sessions, encodedAccounts, applications, identities);
+                sessions, encodedAccounts, applications, identities, null,
+                new com.seii.legal.function.support.CredentialDeliveryCipher("unit-test-credential-key"));
 
         long existingStart = System.nanoTime();
         AppResult<SessionView> wrongPassword = timingService.login(

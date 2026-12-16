@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import { collabApi } from '@/api'
 
 let chatLoadSeq = 0
+let chatSendSeq = 0
 
 export const useChatStore = defineStore('chat', {
   state: () => ({
@@ -16,6 +17,7 @@ export const useChatStore = defineStore('chat', {
   actions: {
     reset() {
       chatLoadSeq += 1
+      chatSendSeq += 1
       this.taskId = ''
       this.taskName = ''
       this.messages = []
@@ -77,27 +79,31 @@ export const useChatStore = defineStore('chat', {
       }
       this.sending = true
       this.error = ''
+      const sentTaskId = this.taskId
+      const sendSeq = ++chatSendSeq
       try {
         const form = new FormData()
-        form.append('taskId', this.taskId)
+        form.append('taskId', sentTaskId)
         if (text) form.append('content', text)
         if (this.pendingQuote) {
           const { documentId, start, end, text: quoteText } = this.pendingQuote
           form.append('quoteJson', JSON.stringify({ documentId, start, end, text: quoteText }))
         }
         list.forEach((file) => form.append('files', file))
-        const sentTaskId = this.taskId
         await collabApi.sendChatMessage(form, { silent: false })
-        if (this.taskId === sentTaskId) this.pendingQuote = null
+        if (sendSeq !== chatSendSeq || this.taskId !== sentTaskId) return false
+        this.pendingQuote = null
         const latest = await collabApi.chatMessages({ taskId: sentTaskId }, { silent: true })
-        if (this.taskId !== sentTaskId) return false
+        if (sendSeq !== chatSendSeq || this.taskId !== sentTaskId) return false
         this.messages = Array.isArray(latest) ? latest : []
         return true
       } catch (e) {
-        this.error = e?.message || '消息发送失败'
+        if (sendSeq === chatSendSeq && this.taskId === sentTaskId) {
+          this.error = e?.message || '消息发送失败'
+        }
         return false
       } finally {
-        this.sending = false
+        if (sendSeq === chatSendSeq && this.taskId === sentTaskId) this.sending = false
       }
     }
   }

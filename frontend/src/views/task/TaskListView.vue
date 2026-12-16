@@ -21,10 +21,16 @@ import {
 
 const route = useRoute()
 const router = useRouter()
-const narrow = ref(window.innerWidth <= 760)
-function syncNarrow() { narrow.value = window.innerWidth <= 760 }
-onMounted(() => window.addEventListener('resize', syncNarrow))
-onUnmounted(() => window.removeEventListener('resize', syncNarrow))
+// 响应式列布局：桌面全列；≤1320 隐藏文书列；≤1200 隐藏人员列；≤900 隐藏截止时间列；
+// ≤760 进入移动端精简布局。保证 1024 等窄桌面下操作列无需横向滚动即可见。
+const viewportWidth = ref(window.innerWidth)
+const narrow = computed(() => viewportWidth.value <= 760)
+const showDocument = computed(() => viewportWidth.value > 1320)
+const showPeople = computed(() => viewportWidth.value > 1200)
+const showDeadline = computed(() => viewportWidth.value > 900)
+function syncViewport() { viewportWidth.value = window.innerWidth }
+onMounted(() => window.addEventListener('resize', syncViewport))
+onUnmounted(() => window.removeEventListener('resize', syncViewport))
 const {
   loading,
   data,
@@ -424,7 +430,7 @@ onMounted(load)
       <el-button type="primary" @click="onSearch">查询</el-button>
       <el-button @click="onResetSearch">重置</el-button>
     </div>
-    <div class="mobile-hint">表格较宽，可左右滑动查看各列；操作列在表格右侧，更多操作在“更多”菜单中</div>
+    <div class="mobile-hint">窄屏下可左右滑动表格查看完整内容；更多操作在“更多”菜单中</div>
     <LoadError
       v-if="loadError"
       :message="loadError"
@@ -459,7 +465,7 @@ onMounted(load)
           </div>
         </template>
       </el-table-column>
-      <el-table-column label="文书" min-width="150" class-name="col-document" label-class-name="col-document">
+      <el-table-column v-if="showDocument" label="文书" min-width="150" class-name="col-document" label-class-name="col-document">
         <template #default="{ row }">
           <el-tooltip v-if="row.documentText.length > 18" :content="row.documentText" placement="top">
             <span class="ellipsis">{{ row.documentText }}</span>
@@ -467,12 +473,12 @@ onMounted(load)
           <span v-else>{{ row.documentText }}</span>
         </template>
       </el-table-column>
-      <el-table-column prop="deadline" label="截止时间" width="170" class-name="col-deadline" label-class-name="col-deadline">
+      <el-table-column v-if="showDeadline" prop="deadline" label="截止时间" width="170" class-name="col-deadline" label-class-name="col-deadline">
         <template #default="{ row }">
           <span class="deadline-text" :title="row.deadline || ''">{{ row.deadline || '—' }}</span>
         </template>
       </el-table-column>
-      <el-table-column label="人员" min-width="120" class-name="col-people" label-class-name="col-people">
+      <el-table-column v-if="showPeople" label="人员" min-width="120" class-name="col-people" label-class-name="col-people">
         <template #default="{ row }">
           <div class="people-line"><span>标注</span>{{ (row.raw.annotators || []).join('、') || '—' }}</div>
           <div class="people-line"><span>仲裁</span>{{ row.raw.arbiter || '—' }}</div>
@@ -526,7 +532,7 @@ onMounted(load)
     </div>
   </el-card>
 
-  <el-dialog v-model="createVisible" title="新建任务" width="620px" top="4vh">
+  <el-dialog v-model="createVisible" title="新建任务" width="min(620px, 94vw)" top="4vh">
     <el-form label-width="100px" @submit.prevent>
       <el-form-item label="任务名称" required><el-input v-model="createForm.name" /></el-form-item>
       <el-form-item label="任务说明"><el-input v-model="createForm.description" type="textarea" /></el-form-item>
@@ -594,7 +600,7 @@ onMounted(load)
     </template>
   </el-dialog>
 
-  <el-dialog v-model="editVisible" title="修改任务" width="620px" top="4vh">
+  <el-dialog v-model="editVisible" title="修改任务" width="min(620px, 94vw)" top="4vh">
     <el-form label-width="110px" @submit.prevent>
       <el-form-item label="任务名称" required>
         <el-input v-model="editForm.name" placeholder="任务名称" />
@@ -654,7 +660,7 @@ onMounted(load)
     </template>
   </el-dialog>
 
-  <el-dialog v-model="reopenVisible" title="重开本轮" width="520px">
+  <el-dialog v-model="reopenVisible" title="重开本轮" width="min(520px, 94vw)">
     <el-alert
       type="warning"
       :closable="false"
@@ -681,7 +687,7 @@ onMounted(load)
     </template>
   </el-dialog>
 
-  <el-dialog v-model="detailVisible" title="任务详情" width="680px" v-loading="detailLoading">
+  <el-dialog v-model="detailVisible" title="任务详情" width="min(680px, 94vw)" v-loading="detailLoading">
     <el-descriptions v-if="detailView" :column="2" border>
       <el-descriptions-item label="任务名称" :span="2">{{ detailView.name }}</el-descriptions-item>
       <el-descriptions-item label="任务说明" :span="2">{{ detailView.raw.description || '—' }}</el-descriptions-item>
@@ -735,7 +741,7 @@ onMounted(load)
 .title { font-weight: 600; }
 .toolbar { display: flex; gap: 8px; margin-bottom: 12px; }
 .pager { display: flex; justify-content: flex-end; margin-top: 12px; }
-.mobile-hint { display: block; margin-bottom: 8px; color: var(--faint); font-size: 12px; }
+.mobile-hint { display: none; margin-bottom: 8px; color: var(--faint); font-size: 12px; }
 .form-hint { color: #e6a23c; font-size: 12px; line-height: 1.4; margin-top: 4px; }
 .task-name { font-weight: 600; color: var(--ink); font-size: 14px; }
 .task-sub { margin-top: 2px; font-size: 11.5px; color: var(--faint); }
@@ -762,19 +768,12 @@ onMounted(load)
   .config-tags { display: none; }
 }
 .mobile-status { display: flex; align-items: center; gap: 6px; margin: 4px 0; color: var(--faint); font-size: 12px; }
-@media (max-width: 1000px) {
-  :deep(.col-document) { display: none; }
-}
 @media (max-width: 760px) {
-  :deep(.col-deadline),
-  :deep(.col-people) { display: none; }
+  .mobile-hint { display: block; }
   .task-sub { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
   .mobile-status { flex-wrap: wrap; }
   .row-actions { flex-direction: column; align-items: stretch; gap: 4px; }
   .row-actions :deep(.el-button) { width: 100%; margin: 0; padding-left: 2px; padding-right: 2px; }
   .row-actions :deep(.el-dropdown) { width: 100%; }
-}
-@media (min-width: 1200px) {
-  .mobile-hint { display: none; }
 }
 </style>

@@ -5,6 +5,12 @@ import { useChatStore } from '@/store/chat'
 import { useAuthStore } from '@/store/auth'
 import { collabApi } from '@/api'
 import { fmtDateTime } from '@/utils/format'
+import {
+  actionLabel,
+  actionPendingText,
+  conversationDisplayTitle,
+  toolLabel
+} from '@/utils/ai'
 
 const ai = useAiStore()
 const chat = useChatStore()
@@ -26,7 +32,29 @@ const chatGroupsError = ref('')
 let chatGroupsLoadedKey = ''
 let groupsRequestSeq = 0
 
-const visibleMessages = computed(() => (ai.messages || []).filter((m) => m.role !== 'system'))
+const visibleMessages = computed(() => {
+  const list = (ai.messages || []).filter((m) => m.role !== 'system')
+  if (ai.pending) {
+    return [...list, { ...ai.pending, messageId: ai.pending.messageId || 'local-pending' }]
+  }
+  return list
+})
+const lastActionLabel = computed(() => actionLabel(ai.lastAction))
+const pendingProgress = computed(() => ai.pending?.progress
+  || actionPendingText(ai.lastAction, 'AI 正在思考…'))
+const conversationOptions = computed(() => {
+  const list = (ai.conversations || []).map((item) => ({
+    conversationId: item.conversationId,
+    label: conversationDisplayTitle(item, '未命名对话')
+  }))
+  if (ai.conversationId && !list.some((item) => item.conversationId === ai.conversationId)) {
+    const cached = String(ai.conversationTitle || '').trim()
+    const fallback = cached && cached !== ai.conversationId && !/^aiconv_/i.test(cached)
+      ? cached : '当前对话'
+    list.unshift({ conversationId: ai.conversationId, label: fallback })
+  }
+  return list
+})
 const scopeLabel = computed(() => {
   if (ai.scope.type === 'TASK') return '任务'
   if (ai.scope.type === 'EXERCISE') return '练习'
@@ -39,21 +67,21 @@ const aiSubTitle = computed(() => {
 })
 const aiContextHint = computed(() => {
   if (ai.scope.type === 'TASK') {
-    return '已接入当前任务上下文：任务信息、绑定指南、原文与页面标注内容'
+    return '已接入当前任务上下文：任务信息、绑定指南、文书原文与当前页面状态（轮次、标签页、已填内容等）'
   }
   if (ai.scope.type === 'EXERCISE') {
-    return '已接入当前练习与绑定指南上下文'
+    return '已接入当前练习、绑定指南与当前作答状态'
   }
   return '当前以网站介绍为上下文，不读取任何任务数据；可了解系统功能或进行一般法律咨询讨论'
 })
 const aiEmptyText = computed(() => {
-  if (ai.scope.type === 'TASK') return '向 AI 提问，或使用页面上的 AI 按钮'
+  if (ai.scope.type === 'TASK') return '向 AI 提问，或使用页面上的 AI 按钮（会自动带入当前页面状态）'
   if (ai.scope.type === 'EXERCISE') return '向 AI 提问'
   return '可以问我系统角色、功能入口和操作流程，也可以咨询或讨论法律问题'
 })
 const aiPlaceholder = computed(() => {
-  if (ai.scope.type === 'TASK') return '基于当前任务、指南和页面内容提问。Enter 发送，Shift+Enter 换行'
-  if (ai.scope.type === 'EXERCISE') return '基于当前练习与指南提问。Enter 发送，Shift+Enter 换行'
+  if (ai.scope.type === 'TASK') return '基于当前任务、指南、原文与页面状态提问。Enter 发送，Shift+Enter 换行'
+  if (ai.scope.type === 'EXERCISE') return '基于当前练习、指南与作答状态提问。Enter 发送，Shift+Enter 换行'
   return '询问系统功能与使用方式，或进行一般法律问题咨询与讨论。Enter 发送，Shift+Enter 换行'
 })
 
@@ -92,6 +120,14 @@ async function sendMessage() {
   await ai.send({ message: text })
 }
 
+function onConversationChange(value) {
+  if (!value) {
+    ai.startNewConversation()
+    return
+  }
+  ai.selectConversation(value)
+}
+
 function onKeydown(event) {
   if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
     event.preventDefault()
@@ -100,8 +136,8 @@ function onKeydown(event) {
 }
 
 async function loadChatGroups(force = false) {
-  const key = String(auth.accountId || auth.name || '')
-  if (!key) return
+  const key = `${auth.accountId || auth.name || ''}:${auth.identity || ''}`
+  if (!key || key === ':') return
   if (!force && chatGroupsLoadedKey === key) return
   const seq = ++groupsRequestSeq
   chatGroupsLoading.value = true
@@ -210,6 +246,22 @@ function scrollChatToBottom() {
   const el = chatScrollRef.value
   if (el) el.scrollTop = el.scrollHeight
 }
+
+// 切换账号/身份后任务群列表与讨论状态全部失效，重新加载当前身份可见的任务群
+watch(
+  () => [auth.accountId, auth.identity],
+  (next, prev) => {
+    if (!prev) return
+    if (next[0] === prev[0] && next[1] === prev[1]) return
+    selectedGroupId.value = ''
+    chatGroups.value = []
+    chatGroupsLoadedKey = ''
+    chatGroupsError.value = ''
+    groupsRequestSeq += 1
+    chat.reset()
+    if (auth.accountId) loadChatGroups(true)
+  }
+)
 
 // 当前 AI 上下文变化：进入任务时默认选中当前任务群；离开任务/练习后不保留任何任务群选择。
 watch(
@@ -321,39 +373,53 @@ onBeforeUnmount(() => {
             <el-select
               :model-value="ai.conversationId"
               size="small"
-              placeholder="新对话"
+              :placeholder="ai.sending && !ai.conversationId ? '正在创建对话…' : '新对话'"
               clearable
-              style="flex: 1;"
-              @change="ai.selectConversation"
+              :loading="ai.conversationsLoading"
+              style="flex: 1; min-width: 0;"
+              @change="onConversationChange"
+              @clear="ai.startNewConversation"
             >
               <el-option
-                v-for="item in ai.conversations"
+                v-for="item in conversationOptions"
                 :key="item.conversationId"
-                :label="item.title"
+                :label="item.label"
                 :value="item.conversationId"
               />
             </el-select>
             <el-button size="small" @click="ai.startNewConversation">新对话</el-button>
           </div>
+          <div v-if="ai.conversationsError" class="ai-conv-error">
+            <span class="ai-conv-error-text">{{ ai.conversationsError }}</span>
+            <el-button link type="primary" size="small" :loading="ai.conversationsLoading" @click="ai.loadConversations()">重试</el-button>
+          </div>
           <div class="ai-context-note" :class="'ctx-' + ai.scope.type.toLowerCase()">
             <span class="ctx-dot"></span>
             <span>{{ aiContextHint }}</span>
           </div>
-          <div v-if="ai.lastAction" class="ai-action">执行动作：{{ ai.lastAction }}</div>
+          <div v-if="ai.lastAction" class="ai-action">本轮动作：{{ lastActionLabel }}</div>
 
           <div class="ai-messages">
-            <el-empty v-if="!visibleMessages.length" :image-size="50" :description="aiEmptyText" />
-            <div v-for="message in visibleMessages" :key="message.messageId" class="ai-message" :class="message.role">
-              <div class="ai-role">{{ message.role === 'user' ? '我' : message.role === 'tool' ? '工具' : 'AI' }}</div>
+            <el-empty v-if="!visibleMessages.length && !ai.sending" :image-size="50" :description="aiEmptyText" />
+            <div
+              v-for="message in visibleMessages"
+              :key="message.messageId || message.localId"
+              class="ai-message"
+              :class="[message.role, { pending: message.local }]"
+            >
+              <div class="ai-role">{{ message.local ? '我 · 发送中' : message.role === 'user' ? '我' : message.role === 'tool' ? '工具' : 'AI' }}</div>
               <div class="ai-content">{{ message.content || (message.toolCalls?.length ? '已生成建议，请查看页面…' : '') }}</div>
               <div v-if="message.toolCalls?.length" class="ai-tools">
-                <div v-for="call in message.toolCalls" :key="call.id" class="ai-tool-line">工具：{{ call.name }}</div>
+                <div v-for="call in message.toolCalls" :key="call.id || call.name" class="ai-tool-line">工具：{{ toolLabel(call.name) }}</div>
               </div>
             </div>
-            <div v-if="ai.sending" class="ai-thinking">AI 正在思考…</div>
+            <div v-if="ai.sending" class="ai-thinking">
+              <span class="ai-thinking-dot"></span>{{ pendingProgress }}
+            </div>
           </div>
 
           <el-alert v-if="ai.error" type="error" :closable="false" show-icon :title="ai.error" class="ai-error" />
+          <el-alert v-if="ai.notice && !ai.sending" type="info" :closable="false" show-icon :title="ai.notice" class="ai-error" />
           <div class="ai-input">
             <el-input
               v-model="ai.inputDraft"
@@ -365,7 +431,10 @@ onBeforeUnmount(() => {
             />
             <div class="ai-input-bar">
               <span class="ai-hint">AI 结果需人工确认后保存</span>
-              <el-button type="primary" size="small" :loading="ai.sending" :disabled="!ai.inputDraft.trim()" @click="sendMessage">发送</el-button>
+              <div class="ai-send-actions">
+                <el-button v-if="ai.sending" size="small" @click="ai.cancelSend()">取消</el-button>
+                <el-button type="primary" size="small" :loading="ai.sending" :disabled="!ai.inputDraft.trim()" @click="sendMessage">发送</el-button>
+              </div>
             </div>
           </div>
         </template>
@@ -502,6 +571,8 @@ onBeforeUnmount(() => {
 .drawer-tab.active { background: var(--ink); border-color: var(--ink); color: #fff; font-weight: 600; }
 .tab-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: #e6a23c; margin-left: 4px; vertical-align: middle; }
 .ai-scope { display: flex; gap: 6px; align-items: center; }
+.ai-conv-error { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 5px 8px; border-radius: 7px; background: #fff4f2; border: 1px solid #f3d3cc; color: #a34737; font-size: 12px; line-height: 1.5; }
+.ai-conv-error-text { min-width: 0; word-break: break-word; }
 .ai-context-note { display: flex; align-items: flex-start; gap: 6px; padding: 7px 9px; border-radius: 7px; font-size: 12px; line-height: 1.55; border: 1px solid var(--line); background: #faf8f3; color: var(--muted); }
 .ai-context-note .ctx-dot { width: 6px; height: 6px; border-radius: 50%; flex: none; margin-top: 5px; background: var(--accent); }
 .ai-context-note.ctx-site { background: #f2f8f3; border-color: #dbe9dd; color: #4b6b52; }
@@ -523,13 +594,17 @@ onBeforeUnmount(() => {
 .ai-role { font-size: 11px; color: var(--faint); margin-bottom: 4px; }
 .ai-content { white-space: pre-wrap; word-break: break-word; line-height: 1.7; font-size: 13px; background: #faf8f3; border-radius: 8px; padding: 9px 11px; color: var(--ink); }
 .ai-message.user .ai-content { background: #f0f5ff; }
+.ai-message.user.pending .ai-content { background: #eef4ff; border: 1px dashed #b9cff3; color: #3d5b86; }
 .ai-message.tool .ai-content { color: var(--muted); font-size: 12px; }
 .ai-tools { margin-top: 4px; }
 .ai-tool-line { font-size: 11px; color: var(--faint); }
-.ai-thinking { color: var(--muted); font-size: 12px; padding: 6px 2px; }
+.ai-thinking { display: flex; align-items: center; gap: 7px; color: var(--muted); font-size: 12px; padding: 6px 2px; line-height: 1.5; }
+.ai-thinking-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--accent); animation: aiPulse 1s ease-in-out infinite; }
+@keyframes aiPulse { 0%, 100% { opacity: .35; transform: scale(.85); } 50% { opacity: 1; transform: scale(1.05); } }
 .ai-error { margin: 0; }
 .ai-input { flex: none; }
 .ai-input-bar { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 6px; flex-wrap: wrap; }
+.ai-send-actions { display: flex; align-items: center; gap: 6px; margin-left: auto; }
 .ai-hint { color: var(--faint); font-size: 11px; }
 .chat-group-bar { display: flex; align-items: center; gap: 8px; flex: none; }
 .chat-group-label { flex: none; font-size: 12px; color: var(--muted); font-weight: 600; }

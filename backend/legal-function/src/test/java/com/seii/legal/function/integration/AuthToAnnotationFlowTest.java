@@ -70,7 +70,8 @@ class AuthToAnnotationFlowTest {
                 new IdentityRule.IdentityOption(SystemType.ANNOTATION, IdentityType.ANNOTATOR, "标注")));
         when(identities.resolveScope(any(LoginUser.class), any(), any())).thenReturn(DataScope.OWN_TASKS);
 
-        AuthAppService auth = new AuthAppService(sessions, accounts, applications, identities);
+        AuthAppService auth = new AuthAppService(sessions, accounts, applications, identities, null,
+                new com.seii.legal.function.support.CredentialDeliveryCipher("unit-test-credential-key"));
         AppResult<SessionView> login = auth.login(new LoginCommand("alice", "pw"));
 
         assertTrue(login.success());

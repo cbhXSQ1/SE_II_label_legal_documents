@@ -609,6 +609,49 @@ class AnnotationAppServiceTest {
         assertEquals(RoundType.STRUCTURED, annotations.savedSubmission.round());
     }
 
+    @Test
+    void saveDraftAndSubmitRejectOverlongCutAndElementReasons() {
+        List<Map<String, Object>> longCutSegments = List.of(
+                Map.of("id", "P1", "text", "原告与被告的合同", "cutReason", "理".repeat(501)),
+                Map.of("id", "P2", "text", "自成立时生效", "cutReason", "理"));
+        AppResult<SaveDraftView> draftCut = service.saveDraft("cred-1",
+                new SaveDraftCommand("t1", "d1", null, pieces(), longCutSegments, null, null));
+        assertFalse(draftCut.success());
+        assertTrue(draftCut.message().contains("切分理由不能超过 500 个字符"), draftCut.message());
+        assertNull(annotations.savedDraft);
+
+        AppResult<SubmitView> submitCut = service.submit("cred-1",
+                new SubmitCommand("t1", "d1", null, null, pieces(), longCutSegments,
+                        List.of(), List.of(), "req-cut-long"));
+        assertFalse(submitCut.success());
+        assertTrue(submitCut.message().contains("切分理由不能超过 500 个字符"), submitCut.message());
+        assertNull(annotations.savedSubmission);
+
+        List<Map<String, Object>> longElementSegments = List.of(
+                Map.of("id", "P1", "text", "原告与被告的合同", "type", "SM", "reason", "由".repeat(501)),
+                Map.of("id", "P2", "text", "自成立时生效", "type", "GF", "reason", "由"));
+        AppResult<SaveDraftView> draftElement = service.saveDraft("cred-1",
+                new SaveDraftCommand("t1", "d1", null, pieces(), longElementSegments, null, null));
+        assertFalse(draftElement.success());
+        assertTrue(draftElement.message().contains("标注理由不能超过 500 个字符"), draftElement.message());
+
+        useStructuredRound();
+        AppResult<SubmitView> submitElement = service.submit("cred-1",
+                new SubmitCommand("t1", "d1", null, null, pieces(), longElementSegments,
+                        relationPayload(), diagramPayload(), "req-element-long"));
+        assertFalse(submitElement.success());
+        assertTrue(submitElement.message().contains("标注理由不能超过 500 个字符"), submitElement.message());
+        assertNull(annotations.savedSubmission);
+
+        List<Map<String, Object>> boundarySegments = List.of(
+                Map.of("id", "P1", "text", "原告与被告的合同", "type", "SM", "reason", "由".repeat(500)),
+                Map.of("id", "P2", "text", "自成立时生效", "type", "GF", "reason", "由"));
+        AppResult<SaveDraftView> boundary = service.saveDraft("cred-1",
+                new SaveDraftCommand("t1", "d1", null, pieces(), boundarySegments, null, null));
+        assertTrue(boundary.success(), boundary.message());
+        assertNotNull(annotations.savedDraft);
+    }
+
     private void useStructuredRound() {
         tasks.tasks.put("t1", task(TaskStatus.CUTTING_CONFIRMED, List.of("u1")));
         tasks.rounds.clear();

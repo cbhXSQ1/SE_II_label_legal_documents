@@ -308,6 +308,7 @@ async function loadGuideContent() {
 }
 
 async function load() {
+  ai.cancelSend(false)
   if (!exerciseId.value) {
     await ai.resetToSite()
     exercise.value = null
@@ -445,6 +446,54 @@ function goExercises() {
   router.push('/student/exercises')
 }
 
+function answerPageContext() {
+  if (ai.scope.type !== 'EXERCISE' || !exerciseId.value || ai.scope.id !== exerciseId.value) return null
+  const questions = exercise.value?.questions || []
+  const summaries = questions.slice(0, 20).map((q, index) => {
+    const key = questionKey(q)
+    let answer
+    if (isAnnotation(q)) {
+      const value = annotationAnswers[key] || {}
+      answer = {}
+      for (const section of annotationSections(q)) {
+        const raw = String(value[section] || '')
+        if (raw.trim()) answer[section] = raw.slice(0, 300)
+      }
+      if (!Object.keys(answer).length) answer = ''
+    } else {
+      const value = answers[key]
+      answer = (Array.isArray(value) ? value.join(',') : String(value ?? '')).slice(0, 300)
+    }
+    return {
+      questionId: key,
+      index: index + 1,
+      type: q.type || '',
+      filled: answerContent(q).trim() !== '',
+      answer
+    }
+  })
+  const answeredCount = questions.filter((q) => answerContent(q).trim() !== '').length
+  return {
+    page: 'answer',
+    exerciseId: exerciseId.value,
+    exerciseName: exercise.value?.name || '',
+    mode: exercise.value?.mode || '',
+    guideVersion: guideVersion.value,
+    submitted: submitted.value,
+    overdue: overdue.value,
+    questionCount: questions.length,
+    answeredCount,
+    questions: summaries,
+    submittedResult: submittedResult.value
+      ? {
+          statusCode: submittedResult.value.statusCode || '',
+          statusLabel: submittedResult.value.statusLabel || '',
+          score: submittedResult.value.score ?? null
+        }
+      : undefined
+  }
+}
+
 function onBeforeUnload(event) {
   if (!isDirty.value || submitted.value || overdue.value) return
   event.preventDefault()
@@ -471,6 +520,7 @@ onBeforeRouteLeave(async (to, from, next) => {
 let autoSaveTimer = null
 let tickTimer = null
 onMounted(() => {
+  ai.registerPageContextProvider('answer', answerPageContext)
   load()
   window.addEventListener('beforeunload', onBeforeUnload)
   autoSaveTimer = setInterval(() => {
@@ -486,6 +536,7 @@ onBeforeUnmount(() => {
   tickTimer = null
   // 离开页面时兜底自动保存一次，避免 30 秒自动保存间隔内丢失作答
   if (isDirty.value && !submitted.value && !overdue.value) persistDraft(true)
+  ai.removePageContextProvider('answer')
   ai.resetToSite()
 })
 </script>

@@ -5,6 +5,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { adjudicationApi, annotationApi, collabApi, taskApi } from '@/api'
 import { normalizeGuideContent } from '@/utils/guide'
 import { fmtDateTime } from '@/utils/format'
+import { resolveUnifiedCutSourceName } from '@/utils/unifiedCutPresentation'
 import { TASK_STATUS, TASK_STATUS_TAG } from '@/utils/dict'
 import { fetchAllMyTasks } from '@/utils/tasks'
 import { useAiStore } from '@/store/ai'
@@ -58,6 +59,28 @@ const decisionRecords = ref([])
 const activeTab = ref('segments')
 const selectedSegmentId = ref('')
 const confirming = ref(false)
+
+// 统一切分来源：后端 readiness 已返回 unifiedCutSourceName；旧数据只给
+// unifiedCutSourceAnnotatorId 时按任务标注员列表映射姓名；确认后轮次关闭、
+// 后端可能不再回填来源，页面内保留确认前已解析出的来源姓名，避免退回模糊文案。
+const rememberedUnifiedSource = ref({ key: '', name: '' })
+const unifiedSourceKey = computed(() => `${taskId.value}:${documentId.value}`)
+const readinessDocument = computed(() => {
+  const docs = Array.isArray(readiness.value?.documents) ? readiness.value.documents : []
+  return docs.find((doc) => String(doc?.documentId || '') === documentId.value) || null
+})
+const unifiedSourceName = computed(() => {
+  const doc = readinessDocument.value
+  if (!doc || doc.cuttingRequired === false) return ''
+  const resolved = resolveUnifiedCutSourceName(doc, taskInfo.value)
+  if (resolved) return resolved
+  if (doc.unifiedCutReady === true && rememberedUnifiedSource.value.key === unifiedSourceKey.value) {
+    return rememberedUnifiedSource.value.name
+  }
+  return ''
+})
+const unifiedCutReady = computed(() => readinessDocument.value?.cuttingRequired !== false
+  && readinessDocument.value?.unifiedCutReady === true)
 
 const confirmed = computed(() => result.value?.status === 'CONFIRMED' || readiness.value?.status === 'CONFIRMED')
 const segments = computed(() => result.value?.segments || [])
@@ -211,6 +234,12 @@ async function load() {
     ai.setScope('TASK', taskId.value, detail?.name || finalRes?.taskName || '')
     readiness.value = readinessRes || null
     result.value = finalRes || null
+    const readinessDocs = Array.isArray(readinessRes?.documents) ? readinessRes.documents : []
+    const currentDoc = readinessDocs.find((doc) => String(doc?.documentId || '') === docId) || null
+    const sourceName = resolveUnifiedCutSourceName(currentDoc, detail)
+    if (sourceName && currentDoc?.unifiedCutReady === true) {
+      rememberedUnifiedSource.value = { key: `${taskId.value}:${docId}`, name: sourceName }
+    }
     const status = finalRes?.status || readinessRes?.status
     if (status !== 'CONFIRMED' && !readinessRes?.ready) {
       gateError.value = '当前任务尚未进入最终结果确认阶段'
@@ -255,6 +284,9 @@ async function onConfirm() {
   }
   confirming.value = true
   try {
+    if (unifiedSourceName.value) {
+      rememberedUnifiedSource.value = { key: unifiedSourceKey.value, name: unifiedSourceName.value }
+    }
     await adjudicationApi.finalConfirmTask({ taskId: taskId.value })
     ElMessage.success('最终版本已确认')
     await load()
@@ -358,6 +390,8 @@ watch(() => [taskId.value, documentId.value], load)
             <el-option v-for="doc in documentOptions" :key="doc.id" :label="doc.title" :value="doc.id" />
           </el-select>
           <span v-if="result?.guideVersion">指南：{{ result.guideVersion }}</span>
+          <span v-if="unifiedSourceName" class="unified-source">统一切分来源：{{ unifiedSourceName }}</span>
+          <span v-else-if="unifiedCutReady" class="unified-source">统一切分：已确认</span>
         </div>
       </div>
       <div class="head-stats">
@@ -518,6 +552,7 @@ watch(() => [taskId.value, documentId.value], load)
 .head-main { min-width: 0; }
 .final-title { font-family: var(--font-display); font-size: 18px; font-weight: 700; color: var(--ink); }
 .head-meta { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; color: var(--faint); font-size: 12px; margin-top: 6px; }
+.unified-source { color: var(--muted); }
 .head-stats { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .stat-chip { font-size: 12px; color: var(--muted); background: #faf8f3; border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; }
 .stat-chip b { color: var(--ink); font-size: 14px; }

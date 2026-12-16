@@ -50,6 +50,7 @@ public class AuthAppService {
     private final ApplicationRepository applicationRepository;
     private final IdentityRule identityRule;
     private final UnitRepository unitRepository;
+    private final CredentialDeliveryCipher credentialDeliveryCipher;
 
     @Autowired
     public AuthAppService(
@@ -57,21 +58,17 @@ public class AuthAppService {
             AccountRepository accountRepository,
             ApplicationRepository applicationRepository,
             IdentityRule identityRule,
-            UnitRepository unitRepository) {
+            UnitRepository unitRepository,
+            CredentialDeliveryCipher credentialDeliveryCipher) {
         this.sessionRepository = sessionRepository;
         this.accountRepository = accountRepository;
         this.applicationRepository = applicationRepository;
         this.identityRule = identityRule;
         this.unitRepository = unitRepository;
+        this.credentialDeliveryCipher = credentialDeliveryCipher;
     }
 
-    public AuthAppService(
-            SessionRepository sessionRepository,
-            AccountRepository accountRepository,
-            ApplicationRepository applicationRepository,
-            IdentityRule identityRule) {
-        this(sessionRepository, accountRepository, applicationRepository, identityRule, null);
-    }
+
 
     private static final int MAX_FAILURES = 5;
     private static final java.time.Duration LOCK_DURATION = java.time.Duration.ofMinutes(5);
@@ -233,7 +230,7 @@ public class AuthAppService {
             String initialPassword = null;
             if (app.status() == ApplicationStatus.APPROVED && app.deliverySecret() != null
                     && !app.deliverySecret().isBlank()) {
-                initialPassword = CredentialDeliveryCipher.decrypt(app.deliverySecret());
+                initialPassword = credentialDeliveryCipher.decrypt(app.deliverySecret());
             }
             return AppResult.ok(ApplicationStatusView.of(app, unitName, true, initialPassword));
         }

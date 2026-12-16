@@ -292,9 +292,9 @@ watch(taskId, load)
         <el-table-column label="当前轮次" width="100">
           <template #default="{ row }">{{ row.currentRoundLabel }}</template>
         </el-table-column>
-        <el-table-column label="状态" width="140">
+        <el-table-column label="状态" width="180" class-name="col-phase-status">
           <template #default="{ row }">
-            <el-tag :type="row.statusTag" size="small">{{ row.phaseLabel || row.statusLabel }}</el-tag>
+            <el-tag :type="row.statusTag" size="small" class="phase-status-tag">{{ row.phaseLabel || row.statusLabel }}</el-tag>
           </template>
         </el-table-column>
         <el-table-column label="操作" width="100" fixed="right">
@@ -466,4 +466,6 @@ watch(taskId, load)
 .doc-case { color: var(--faint); }
 .return-reason { color: #b88230; word-break: break-word; }
 .return-reason.muted { color: var(--faint); }
+:deep(.col-phase-status .cell) { white-space: nowrap; }
+.phase-status-tag { white-space: nowrap; }
 </style>

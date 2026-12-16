@@ -2060,6 +2060,67 @@ class AdjudicationAppServiceTest {
         assertNull(adjudications.lastQuestion);
     }
 
+    @Test
+    void decideRejectsOverlongReasonAndAcceptsBoundaryValue() {
+        login("u-arb", IdentityType.ARBITER);
+        task("t1", "u-arb", TaskStatus.STRUCTURED_PENDING, "d1");
+        round("r1", "t1", "d1", RoundType.STRUCTURED);
+        activeSubmissions("r1", "d1", RoundType.STRUCTURED);
+
+        AppResult<Void> tooLong = service.decide("cred", new DecideCommand(
+                "t1", "d1", RoundType.STRUCTURED, "d1", "标签选择", "P4",
+                "SM", "SF", "认可甲", "SM", "理".repeat(301), null));
+        assertFalse(tooLong.success());
+        assertTrue(tooLong.message().contains("裁定理由不能超过 300 个字符"), tooLong.message());
+        assertNull(adjudications.lastDecision);
+
+        AppResult<Void> boundary = service.decide("cred", new DecideCommand(
+                "t1", "d1", RoundType.STRUCTURED, "d1", "标签选择", "P4",
+                "SM", "SF", "认可甲", "SM", "理".repeat(300), null));
+        assertTrue(boundary.success(), boundary.message());
+        assertNotNull(adjudications.lastDecision);
+    }
+
+    @Test
+    void askExpertRejectsOverlongFieldsAndAcceptsBoundaryValues() {
+        login("u-arb", IdentityType.ARBITER);
+        task("t1", "u-arb", TaskStatus.STRUCTURED_PENDING, "d1");
+        round("r1", "t1", "d1", RoundType.STRUCTURED);
+        activeSubmissions("r1", "d1", RoundType.STRUCTURED);
+
+        AppResult<ExpertQuestionCreated> longClause = service.askExpert("cred",
+                new ExpertQuestionCommand("t1", "d1", "指".repeat(501), "标签", "结果",
+                        "u-exp", "说明"));
+        assertFalse(longClause.success());
+        assertTrue(longClause.message().contains("指南条款不能超过 500 个字符"));
+        assertNull(adjudications.lastQuestion);
+
+        AppResult<ExpertQuestionCreated> longLabel = service.askExpert("cred",
+                new ExpertQuestionCommand("t1", "d1", "指南3.2", "标".repeat(201), "结果",
+                        "u-exp", "说明"));
+        assertFalse(longLabel.success());
+        assertTrue(longLabel.message().contains("冲突标签不能超过 200 个字符"));
+
+        AppResult<ExpertQuestionCreated> longResults = service.askExpert("cred",
+                new ExpertQuestionCommand("t1", "d1", "指南3.2", "标签", "结".repeat(2001),
+                        "u-exp", "说明"));
+        assertFalse(longResults.success());
+        assertTrue(longResults.message().contains("标注员结果概述不能超过 2000 个字符"));
+
+        AppResult<ExpertQuestionCreated> longNote = service.askExpert("cred",
+                new ExpertQuestionCommand("t1", "d1", "指南3.2", "标签", "结果",
+                        "u-exp", "说".repeat(2001)));
+        assertFalse(longNote.success());
+        assertTrue(longNote.message().contains("专家问题说明不能超过 2000 个字符"));
+        assertNull(adjudications.lastQuestion);
+
+        AppResult<ExpertQuestionCreated> boundary = service.askExpert("cred",
+                new ExpertQuestionCommand("t1", "d1", "指".repeat(500), "标".repeat(200),
+                        "结".repeat(2000), "u-exp", "说".repeat(2000)));
+        assertTrue(boundary.success(), boundary.message());
+        assertNotNull(adjudications.lastQuestion);
+    }
+
     private void login(String accountId, IdentityType identity) {
         LoginUser user = new LoginUser(accountId, SystemType.ANNOTATION, identity,
                 "cred", NOW.plusHours(1));

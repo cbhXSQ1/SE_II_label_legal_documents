@@ -10,6 +10,7 @@ public record DocumentDetailView(
         String reasonText,
         CaseInfoView caseInfo,
         String filledBy,
+        String filledByName,
         LocalDateTime filledAt
 ) {
 }

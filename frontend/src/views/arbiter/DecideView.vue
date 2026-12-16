@@ -7,6 +7,12 @@ import { normalizeGuideContent } from '@/utils/guide'
 import { fetchAllMyTasks } from '@/utils/tasks'
 import { presentTasks } from '@/utils/taskPresentation'
 import { percent, fmtDateTime } from '@/utils/format'
+import {
+  AI_FIELD_LIMITS,
+  notifyTruncated,
+  readableErrorMessage,
+  takeBoundedText
+} from '@/utils/ai'
 import IntervalDiffTable from '@/components/IntervalDiffTable.vue'
 import ArgumentDiagram from '@/components/ArgumentDiagram.vue'
 import SourceDocumentPanel from '@/components/SourceDocumentPanel.vue'
@@ -92,6 +98,7 @@ const loading = ref(false)
 const round = ref('CUTTING')
 const taskInfo = ref(null)
 const loadError = ref('')
+const conflictError = ref('')
 const phaseNotice = ref('')
 const returnVisible = ref(false)
 const returnAnnotatorIds = ref([])
@@ -370,14 +377,15 @@ const returnCandidates = computed(() => {
   })).filter((item) => item.id)
 })
 const roundWaiting = computed(() => stageReady.value && !isSubmittedPhase.value
-  && !data.value.hasSubmissions && (data.value.conflicts || []).length === 0)
+  && !conflictError.value && !data.value.hasSubmissions && (data.value.conflicts || []).length === 0)
+const roundBlocked = computed(() => roundWaiting.value || !!conflictError.value)
 const waitingText = computed(() => (round.value === 'STRUCTURED'
   ? '当前尚无标注轮提交的分歧' : '当前尚无切分轮提交的分歧'))
 const roundBusy = ref(false)
 const difficultVisible = ref(false)
 
 const documentFullText = computed(() => data.value.documentText
-  || documentMeta.value?.reasonText || '')
+  || documentMeta.value?.reasonText || documentMeta.value?.content || '')
 const documentTitle = computed(() => documentMeta.value?.title
   || documentOptions.value.find((doc) => doc.id === documentId.value)?.title || '裁判文书')
 const conflictHighlights = computed(() => (data.value.conflicts || [])
@@ -553,6 +561,8 @@ let conflictSeq = 0
 
 async function load(keepRound = false) {
   loadError.value = ''
+  // 同一任务内切换文书或重新加载时，丢弃旧页面尚未返回的 AI 请求，避免回填到新文书
+  ai.cancelSend(false)
   if (needsPicker.value) {
     await ai.resetToSite()
     loading.value = true
@@ -590,11 +600,19 @@ async function load(keepRound = false) {
   const epoch = ++taskEpoch
   conflictSeq++
   loading.value = true
+  conflictError.value = ''
   try {
-    const task = await taskApi.detail(taskId.value)
+    let task = null
+    let taskFailure = ''
+    try {
+      task = await taskApi.detail(taskId.value, { silent: true })
+    } catch (e) {
+      task = null
+      taskFailure = readableErrorMessage(e, '任务不存在或无权访问')
+    }
     if (epoch !== taskEpoch) return
     if (!task || task.id !== taskId.value) {
-      invalid('任务不存在或无权访问')
+      invalid(taskFailure || '任务不存在或无权访问')
       return
     }
     if (!taskHasDocument(task, documentId.value)) {
@@ -604,6 +622,7 @@ async function load(keepRound = false) {
     taskInfo.value = task
     ai.setScope('TASK', taskId.value, task.name || '')
     const guideRes = await annotationApi.guide(taskId.value, { silent: true }).catch(() => null)
+    if (epoch !== taskEpoch) return
     guideContent.value = normalizeGuideContent(guideRes)
     // 切分轮提交后停留在切分轮只读结果页；仅进入标注轮任务时默认标注轮。
     const preferred = route.query.round
@@ -617,11 +636,35 @@ async function load(keepRound = false) {
     } else {
       round.value = availableRounds.value[0] || 'CUTTING'
     }
+    const initialRound = round.value
     data.value = emptyData()
     activeConflictId.value = ''
+    await loadConflicts(epoch)
+    if (epoch !== taskEpoch) return
+    // 默认进入当前轮无提交时，自动探测另一可用轮次是否有提交，避免页面看起来像加载失败。
+    if (!keepRound && !preferred && data.value.hasSubmissions === false && !conflictError.value
+        && availableRounds.value.length > 1) {
+      let picked = initialRound
+      for (const candidate of availableRounds.value) {
+        if (candidate === initialRound) continue
+        await loadConflicts(epoch, candidate)
+        if (epoch !== taskEpoch) return
+        if (!conflictError.value && data.value.hasSubmissions !== false) {
+          picked = candidate
+          break
+        }
+      }
+      round.value = picked
+      await loadConflicts(epoch)
+      if (epoch !== taskEpoch) return
+    }
     loading.value = false
-    await Promise.all([loadDocumentMeta(epoch), loadConflicts(epoch), loadExpertQuestions(),
-      loadResolvedDiagram(epoch), loadSubmissionDiagrams(epoch)])
+    await Promise.all([
+      loadDocumentMeta(epoch),
+      loadExpertQuestions(),
+      loadResolvedDiagram(epoch),
+      loadSubmissionDiagrams(epoch)
+    ])
   } catch (e) {
     if (epoch !== taskEpoch) return
     const message = String(e?.message || '')
@@ -732,9 +775,10 @@ async function saveResolvedDiagram() {
   }
 }
 
-async function loadConflicts(epoch = taskEpoch) {
+async function loadConflicts(epoch = taskEpoch, targetRound = round.value) {
   if (!hasParams.value) return
   const seq = ++conflictSeq
+  conflictError.value = ''
   if (!stageReady.value) {
     data.value = emptyData()
     return
@@ -744,7 +788,7 @@ async function loadConflicts(epoch = taskEpoch) {
     const res = await adjudicationApi.intervalConflicts({
       taskId: taskId.value,
       documentId: documentId.value,
-      round: round.value
+      round: targetRound
     }, { silent: true })
     // 只接受当前任务 + 最后一次请求的响应，防止快速切换轮次时旧数据覆盖新数据。
     if (seq !== conflictSeq || epoch !== taskEpoch) return
@@ -765,8 +809,20 @@ async function loadConflicts(epoch = taskEpoch) {
     }
   } catch (e) {
     if (seq !== conflictSeq || epoch !== taskEpoch) return
-    data.value = emptyData()
+    const message = String(e?.response?.data?.message || e?.message || '').trim()
+    data.value = { ...emptyData(), hasSubmissions: false, conflicts: [] }
+    // “当前轮没有可用提交”属于业务空态，不是错误；其余加载失败保留本地错误态与重试入口
+    if (!/没有可用提交|暂无.*提交|尚未提交|没有.*提交/.test(message)) {
+      conflictError.value = readableErrorMessage(e, '裁定数据加载失败，请重试')
+    }
   }
+}
+
+function retryConflicts() {
+  conflictError.value = ''
+  loadConflicts()
+  loadResolvedDiagram()
+  loadSubmissionDiagrams()
 }
 
 function onRoundChange() {
@@ -792,8 +848,8 @@ function openRow(row, nextMode, options = {}) {
   focusConflict(row)
   current.value = row
   mode.value = nextMode
-  // 修改已裁定项时回填原选择与理由
-  reason.value = row?.decided ? String(row.reason || '') : ''
+  // 修改已裁定项时回填原选择与理由（历史超长值按当前上限截断）
+  reason.value = row?.decided ? String(row.reason || '').slice(0, AI_FIELD_LIMITS.reason) : ''
   // 存在专家回复时自动带上 expertReplyId，允许专家回复后重新裁定
   const replied = questionsByConflict.value.get(row.conflictId)
   expertReplyId.value = options.expertReplyId
@@ -811,8 +867,8 @@ function openRow(row, nextMode, options = {}) {
   Object.assign(expertForm, {
     expertId: experts.value.length === 1 ? experts.value[0].id : '',
     guideClause: '',
-    conflictLabel: [row.differenceType, `${row.start}:${row.end}`].filter(Boolean).join(' / '),
-    annotatorResults: annotatorResultsText(row),
+    conflictLabel: [row.differenceType, `${row.start}:${row.end}`].filter(Boolean).join(' / ').slice(0, AI_FIELD_LIMITS.conflictLabel),
+    annotatorResults: annotatorResultsText(row).slice(0, AI_FIELD_LIMITS.annotatorResults),
     note: ''
   })
   decideVisible.value = true
@@ -882,7 +938,7 @@ async function onDecide() {
       valueA: result,
       method: `选择 ${name}`,
       result,
-      reason: reason.value.trim(),
+      reason: reason.value.trim().slice(0, AI_FIELD_LIMITS.reason),
       ...(expertReplyId.value ? { expertReplyId: expertReplyId.value } : {})
     })
     decideVisible.value = false
@@ -1019,10 +1075,17 @@ async function onAskExpert() {
   }
   submitting.value = true
   try {
-    // 裁定理由是必填项：既单独提交，也并入备注，兼容尚未新增 reason 字段的后端
-    const noteWithReason = [String(expertForm.note || '').trim(), `裁定理由：${reason.value.trim()}`]
-      .filter(Boolean)
-      .join('\n')
+    // 裁定理由是必填项：既单独提交，也并入备注，兼容尚未新增 reason 字段的后端；
+    // 合并后的备注仍受 note<=2000 上限约束，优先保留裁定理由。
+    const reasonText = reason.value.trim()
+    const rawNote = String(expertForm.note || '').trim()
+    const reasonLine = `裁定理由：${reasonText}`
+    const noteBudget = Math.max(0, AI_FIELD_LIMITS.note - reasonLine.length - (rawNote ? 1 : 0))
+    const safeNote = rawNote.length > noteBudget ? rawNote.slice(0, noteBudget).trim() : rawNote
+    if (rawNote.length > noteBudget) {
+      ElMessage.warning('备注与裁定理由合并后超过 2000 字上限，已截断部分备注内容')
+    }
+    const noteWithReason = [safeNote, reasonLine].filter(Boolean).join('\n')
     await adjudicationApi.expertQuestion({
       taskId: taskId.value,
       documentId: documentId.value,
@@ -1031,14 +1094,14 @@ async function onAskExpert() {
       conflictStart: current.value.start,
       conflictEnd: current.value.end,
       conflictText: current.value.text,
-      guideClause,
-      conflictLabel,
-      annotatorResults: expertForm.annotatorResults,
+      guideClause: guideClause.slice(0, AI_FIELD_LIMITS.guideClause),
+      conflictLabel: conflictLabel.slice(0, AI_FIELD_LIMITS.conflictLabel),
+      annotatorResults: String(expertForm.annotatorResults || '').trim().slice(0, AI_FIELD_LIMITS.annotatorResults),
       expertId: expertForm.expertId,
       note: noteWithReason,
       diagram: resolvedDiagram.value,
       // 裁定理由仍必填，随问题一并留档
-      reason: reason.value.trim()
+      reason: reasonText.slice(0, AI_FIELD_LIMITS.expertReason)
     })
     // 只创建专家问题，不再调用 decide：冲突保持未裁定，等专家回复后再裁定。
     // 立即把当前行标记为等待专家，避免弹窗关闭前的重复点击。
@@ -1053,21 +1116,130 @@ async function onAskExpert() {
   }
 }
 
+function decidePageContext() {
+  if (ai.scope.type !== 'TASK' || !taskId.value || ai.scope.id !== taskId.value) return null
+  const row = current.value
+  const activeRow = (data.value.conflicts || []).find((item) => item.conflictId === activeConflictId.value) || null
+  const valuesOf = (target) => (target?.values || []).slice(0, 8).map((item) => ({
+    annotatorId: item.annotatorId,
+    annotatorName: item.annotatorName || annotatorName(item.annotatorId),
+    value: valueText(item).slice(0, 120),
+    covered: item.covered !== false
+  }))
+  let currentConflict
+  if (row) {
+    currentConflict = {
+      conflictId: row.conflictId,
+      start: row.start,
+      end: row.end,
+      conflictText: String(row.text || row.conflictText || '').slice(0, 400),
+      decided: !!row.decided,
+      values: valuesOf(row)
+    }
+  } else if (activeRow) {
+    currentConflict = {
+      conflictId: activeRow.conflictId,
+      start: activeRow.start,
+      end: activeRow.end,
+      conflictText: String(activeRow.text || activeRow.conflictText || '').slice(0, 400),
+      decided: !!activeRow.decided,
+      values: valuesOf(activeRow)
+    }
+  }
+  return {
+    page: 'decide',
+    taskId: taskId.value,
+    taskName: taskInfo.value?.name || '',
+    documentId: documentId.value,
+    documentTitle: documentTitle.value,
+    round: round.value,
+    phase: phase.value,
+    phaseLabel: phaseLabel.value,
+    readOnly: readOnly.value,
+    roundFrozen: roundFrozen.value,
+    conflictCount: (data.value.conflicts || []).length,
+    decidedCount: decidedCount.value,
+    undecidedCount: undecidedCount.value,
+    activeConflictId: activeConflictId.value,
+    currentConflict,
+    currentDecision: row ? {
+      conflictId: row.conflictId,
+      mode: mode.value,
+      selectedAnnotatorId: selectedAnnotatorId.value,
+      reasonDraft: String(reason.value || '').slice(0, AI_FIELD_LIMITS.reason)
+    } : undefined,
+    expertDraft: {
+      expertId: expertForm.expertId,
+      guideClause: String(expertForm.guideClause || '').slice(0, AI_FIELD_LIMITS.guideClause),
+      conflictLabel: String(expertForm.conflictLabel || '').slice(0, AI_FIELD_LIMITS.conflictLabel)
+    }
+  }
+}
+
 function installAiHandlers() {
+  ai.registerPageContextProvider('decide', decidePageContext)
   ai.registerToolHandler('fill_decision_draft', (payload) => {
     if (payload?.conflictId && current.value?.conflictId && payload.conflictId !== current.value.conflictId) {
       return { ok: false, error: '当前裁定冲突已切换，请重新发起 AI 建议' }
     }
-    if (payload?.reason) reason.value = payload.reason
+    const labels = []
+    if (payload?.reason) {
+      const nextReason = takeBoundedText(
+        String(payload.reason).trim(),
+        AI_FIELD_LIMITS.reason,
+        '裁定理由',
+        labels
+      )
+      if (nextReason) reason.value = nextReason
+    }
+    notifyTruncated(labels)
     return { ok: true, filled: 'reason' }
   })
   ai.registerToolHandler('fill_expert_question', (payload) => {
     if (!payload) return { ok: false }
-    if (payload.guideClause) expertForm.guideClause = payload.guideClause
-    if (payload.conflictLabel) expertForm.conflictLabel = payload.conflictLabel
-    if (payload.annotatorResults) expertForm.annotatorResults = payload.annotatorResults
-    if (payload.note) expertForm.note = payload.note
-    if (payload.reason) reason.value = payload.reason
+    const labels = []
+    if (payload.guideClause) {
+      expertForm.guideClause = takeBoundedText(
+        String(payload.guideClause).trim(),
+        AI_FIELD_LIMITS.guideClause,
+        '指南条款',
+        labels
+      )
+    }
+    if (payload.conflictLabel) {
+      expertForm.conflictLabel = takeBoundedText(
+        String(payload.conflictLabel).trim(),
+        AI_FIELD_LIMITS.conflictLabel,
+        '冲突标签',
+        labels
+      )
+    }
+    if (payload.annotatorResults) {
+      expertForm.annotatorResults = takeBoundedText(
+        String(payload.annotatorResults).trim(),
+        AI_FIELD_LIMITS.annotatorResults,
+        '标注员结果/理由',
+        labels
+      )
+    }
+    if (payload.note) {
+      expertForm.note = takeBoundedText(
+        String(payload.note).trim(),
+        AI_FIELD_LIMITS.note,
+        '备注',
+        labels
+      )
+    }
+    if (payload.reason) {
+      const nextReason = takeBoundedText(
+        String(payload.reason).trim(),
+        AI_FIELD_LIMITS.expertReason,
+        '裁定理由',
+        labels
+      )
+      if (nextReason) reason.value = nextReason
+    }
+    notifyTruncated(labels)
     return { ok: true }
   })
 }
@@ -1117,6 +1289,7 @@ onMounted(() => {
   loadExperts()
 })
 onBeforeUnmount(() => {
+  ai.removePageContextProvider('decide')
   ai.removeToolHandler('fill_decision_draft')
   ai.removeToolHandler('fill_expert_question')
   ai.resetToSite()
@@ -1257,6 +1430,13 @@ watch([taskId, documentId], () => load(false))
       <div class="waiting-sub">当前没有可裁定的分歧，原文可在左侧查看。</div>
     </el-card>
     <template v-else>
+    <el-card v-if="conflictError" shadow="never" class="mb">
+      <el-result icon="error" title="裁定数据加载失败" :sub-title="conflictError">
+        <template #extra>
+          <el-button type="primary" @click="retryConflicts">重新加载</el-button>
+        </template>
+      </el-result>
+    </el-card>
     <div v-if="data.warnings.length" class="warnings">
       <el-alert
         v-for="(warning, index) in data.warnings"
@@ -1267,7 +1447,7 @@ watch([taskId, documentId], () => load(false))
         :title="warning"
       />
     </div>
-    <el-card shadow="never" class="mb">
+    <el-card v-if="!conflictError" shadow="never" class="mb">
       <template #header>
         <div class="head">
           <span class="title">
@@ -1287,7 +1467,7 @@ watch([taskId, documentId], () => load(false))
           >
             <el-option v-for="doc in documentOptions" :key="doc.id" :label="doc.title" :value="doc.id" />
           </el-select>
-          <span v-if="!roundWaiting" class="stat">
+          <span v-if="!roundBlocked" class="stat">
             已裁定 <b class="green">{{ decidedCount }}</b>　未裁定 <b class="red">{{ undecidedCount }}</b>
           </span>
         </div>
@@ -1356,7 +1536,7 @@ watch([taskId, documentId], () => load(false))
       </template>
     </el-card>
 
-    <el-card v-if="!roundWaiting && round === 'STRUCTURED' && submissionDiagrams.length" shadow="never" class="mb">
+    <el-card v-if="!roundBlocked && round === 'STRUCTURED' && submissionDiagrams.length" shadow="never" class="mb">
       <template #header>
         <div class="head">
           <span class="title">标注员提交的图示</span>
@@ -1378,7 +1558,7 @@ watch([taskId, documentId], () => load(false))
       />
     </el-card>
 
-    <el-card v-if="!roundWaiting && round === 'STRUCTURED'" shadow="never" v-loading="resolvedLoading" class="mb">
+    <el-card v-if="!roundBlocked && round === 'STRUCTURED'" shadow="never" v-loading="resolvedLoading" class="mb">
       <template #header>
         <div class="head">
           <span class="title">裁定图示（按已裁定要素 / 关系实时生成）</span>
@@ -1406,7 +1586,7 @@ watch([taskId, documentId], () => load(false))
       <el-empty v-else :description="resolvedError || '当前没有可生成的裁定图示'" :image-size="70" />
     </el-card>
 
-    <el-card v-if="!roundWaiting" shadow="never">
+    <el-card v-if="!roundBlocked" shadow="never">
       <template #header>
         <div class="head">
           <span class="title">需裁定的分歧</span>
@@ -1439,7 +1619,7 @@ watch([taskId, documentId], () => load(false))
       </div>
     </el-card>
 
-    <el-card v-if="!roundWaiting" shadow="never" v-loading="expertLoading">
+    <el-card v-if="!roundBlocked" shadow="never" v-loading="expertLoading">
       <template #header>
         <div class="head">
           <span class="title">本任务专家问题</span>
@@ -1559,17 +1739,17 @@ watch([taskId, documentId], () => load(false))
             <div v-if="experts.length === 0" class="hint">暂无可用领域专家</div>
           </el-form-item>
           <el-form-item label="指南条款">
-            <el-input v-model="expertForm.guideClause" placeholder="如：指南 8.2.4 关系类型判定" />
+            <el-input v-model="expertForm.guideClause" maxlength="500" placeholder="如：指南 8.2.4 关系类型判定" />
             <div class="hint">指南条款与冲突标签至少填写一项</div>
           </el-form-item>
           <el-form-item label="冲突标签">
-            <el-input v-model="expertForm.conflictLabel" placeholder="冲突差异标签" />
+            <el-input v-model="expertForm.conflictLabel" maxlength="200" placeholder="冲突差异标签" />
           </el-form-item>
           <el-form-item label="标注员结果/理由">
-            <el-input v-model="expertForm.annotatorResults" type="textarea" :rows="3" placeholder="各标注员的标注结果与理由" />
+            <el-input v-model="expertForm.annotatorResults" type="textarea" :rows="3" maxlength="2000" show-word-limit placeholder="各标注员的标注结果与理由" />
           </el-form-item>
           <el-form-item label="备注">
-            <el-input v-model="expertForm.note" type="textarea" :rows="2" placeholder="补充说明" />
+            <el-input v-model="expertForm.note" type="textarea" :rows="2" maxlength="2000" show-word-limit placeholder="补充说明" />
           </el-form-item>
         </template>
 

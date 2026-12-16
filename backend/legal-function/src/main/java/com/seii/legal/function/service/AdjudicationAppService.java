@@ -74,6 +74,7 @@ import com.seii.legal.function.support.AnnotationVersionChainBuilder;
 import com.seii.legal.function.support.ConflictStatsProvider;
 import com.seii.legal.function.support.AnnotationPayloadAdapter.AnnotationContent;
 import com.seii.legal.function.support.ExpertQuestionDraftFactory;
+import com.seii.legal.function.support.FieldLimits;
 import com.seii.legal.function.support.FinalAnnotationComposer;
 import com.seii.legal.function.support.ExpertQuestionReadModel;
 import com.seii.legal.function.support.IntervalAnnotationExtractor;
@@ -662,6 +663,9 @@ public class AdjudicationAppService implements ConflictStatsProvider {
         if (isBlank(command.reason())) {
             return AppResult.fail("请填写裁定理由");
         }
+        if (FieldLimits.exceeds(command.reason(), FieldLimits.DECISION_REASON)) {
+            return AppResult.fail("裁定理由不能超过 " + FieldLimits.DECISION_REASON + " 个字符");
+        }
         TaskRound round = currentRound(access.task(), command.documentId(), command.round());
         if (round == null) {
             return AppResult.fail("当前轮次不存在");
@@ -1001,6 +1005,18 @@ public class AdjudicationAppService implements ConflictStatsProvider {
         // 指南条款与冲突标签至少要有一项，避免提交一个没有任何依据的空问题。
         if (isBlank(command.guideClause()) && isBlank(command.conflictLabel())) {
             return AppResult.fail("请填写指南条款或冲突标签后再提交领域专家");
+        }
+        if (FieldLimits.exceeds(command.guideClause(), FieldLimits.EXPERT_GUIDE_CLAUSE)) {
+            return AppResult.fail("指南条款不能超过 " + FieldLimits.EXPERT_GUIDE_CLAUSE + " 个字符");
+        }
+        if (FieldLimits.exceeds(command.conflictLabel(), FieldLimits.EXPERT_CONFLICT_LABEL)) {
+            return AppResult.fail("冲突标签不能超过 " + FieldLimits.EXPERT_CONFLICT_LABEL + " 个字符");
+        }
+        if (FieldLimits.exceeds(command.annotatorResults(), FieldLimits.EXPERT_ANNOTATOR_RESULTS)) {
+            return AppResult.fail("标注员结果概述不能超过 " + FieldLimits.EXPERT_ANNOTATOR_RESULTS + " 个字符");
+        }
+        if (FieldLimits.exceeds(command.note(), FieldLimits.EXPERT_NOTE)) {
+            return AppResult.fail("专家问题说明不能超过 " + FieldLimits.EXPERT_NOTE + " 个字符");
         }
         AnnotationTask task = access.task();
         String documentId = expertQuestionDraftFactory.resolveDocumentId(task, command);
@@ -1876,11 +1892,36 @@ public class AdjudicationAppService implements ConflictStatsProvider {
         if (unified == null) {
             return null;
         }
-        for (String annotatorId : taskAnnotatorIds(task)) {
-            CutVersion cut = annotationRepository.findCutVersionByRound(round.roundId(), annotatorId)
-                    .orElse(null);
-            if (cut != null && Objects.equals(cut.cutPoints(), unified.cutPoints())) {
-                return new SourceCut(annotatorId, cut);
+        List<TaskRound> candidates = new ArrayList<>();
+        if (round != null) {
+            candidates.add(round);
+            if (!isBlank(round.documentId())) {
+                List<TaskRound> all = new ArrayList<>(
+                        taskRepository.findRounds(task.taskId(), round.documentId()));
+                all.sort((left, right) -> {
+                    int bySequence = Integer.compare(right.sequence(), left.sequence());
+                    if (bySequence != 0) return bySequence;
+                    if (left.openedAt() != null && right.openedAt() != null) {
+                        return right.openedAt().compareTo(left.openedAt());
+                    }
+                    return 0;
+                });
+                for (TaskRound item : all) {
+                    if (item != null && !item.roundId().equals(round.roundId())) {
+                        candidates.add(item);
+                    }
+                }
+            }
+        }
+        // 统一切分可能继承自上一轮（例如切分轮生成、结构化轮继续沿用），
+        // 因此优先当前轮匹配，找不到时再按轮次倒序在历史轮次的标注员切分里匹配来源。
+        for (TaskRound candidate : candidates) {
+            for (String annotatorId : taskAnnotatorIds(task)) {
+                CutVersion cut = annotationRepository.findCutVersionByRound(candidate.roundId(), annotatorId)
+                        .orElse(null);
+                if (cut != null && Objects.equals(cut.cutPoints(), unified.cutPoints())) {
+                    return new SourceCut(annotatorId, cut);
+                }
             }
         }
         return null;
@@ -2275,14 +2316,39 @@ public class AdjudicationAppService implements ConflictStatsProvider {
                         task.taskId(), documentId, VersionType.FINAL).isPresent());
         if (confirmedOrClosedWithFinal) {
             // 确认后轮次已关闭，不能再按 open 轮判断；只认最终版本是否落库。
-            boolean confirmedReady = adjudicationRepository.findFinalVersion(
-                    task.taskId(), documentId, VersionType.FINAL).isPresent();
+            Optional<FinalVersion> finalVersion = adjudicationRepository.findFinalVersion(
+                    task.taskId(), documentId, VersionType.FINAL);
+            if (finalVersion.isEmpty()) {
+                finalVersion = adjudicationRepository.findFinalVersion(task.taskId(), documentId);
+            }
+            boolean confirmedReady = finalVersion.isPresent();
             List<String> confirmedBlockers = confirmedReady
                     ? List.of() : List.of("最终版本不存在");
+            if (confirmedReady && cuttingRequired) {
+                FinalVersion value = finalVersion.get();
+                TaskRound finalRound = isBlank(value.roundId()) ? null
+                        : taskRepository.findRound(value.roundId()).orElse(null);
+                CutVersion unified = unifiedCutFor(task, finalRound, documentId);
+                if (unified == null && !isBlank(value.cutVersionId())) {
+                    unified = annotationRepository.findCutVersion(value.cutVersionId()).orElse(null);
+                }
+                unifiedCutReady = unified != null
+                        && unified.cutPoints() != null
+                        && !unified.cutPoints().isEmpty();
+                if (unifiedCutReady) {
+                    unifiedCutVersionId = unified.versionId();
+                    SourceCut source = matchingSource(task, finalRound, unified);
+                    if (source != null) {
+                        unifiedCutSourceAnnotatorId = source.annotatorId();
+                        unifiedCutSourceName = accountName(source.annotatorId());
+                    }
+                }
+            }
             DocumentReadinessView view = new DocumentReadinessView(
                     documentId, documentTitle(documentId),
                     stage == null ? null : stage.name(),
-                    cuttingRequired, true, null, null, null,
+                    cuttingRequired, unifiedCutReady, unifiedCutVersionId,
+                    unifiedCutSourceAnnotatorId, unifiedCutSourceName,
                     true, arbitrationRequired, 0, 0, true,
                     diagramReviewRequired, true, confirmedReady,
                     List.copyOf(confirmedBlockers));

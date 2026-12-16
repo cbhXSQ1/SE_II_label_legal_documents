@@ -7,6 +7,13 @@ import { useAuthStore } from '@/store/auth'
 import { useAiStore } from '@/store/ai'
 import { useChatStore } from '@/store/chat'
 import {
+  AI_FIELD_LIMITS,
+  boundedFieldText,
+  clampText,
+  notifyTruncated,
+  takeBoundedText
+} from '@/utils/ai'
+import {
   normalizeGuideContent,
   basePropTypes,
   subtypeItems,
@@ -398,6 +405,8 @@ async function load() {
   loadError.value = ''
   returnReason.value = ''
   returnedFromLoad.value = false
+  // 同一组件内切换任务/文书（或重新加载）时丢弃旧页面尚未返回的 AI 请求与工具调用
+  ai.cancelSend(false)
   if (needPicker.value) {
     await ai.resetToSite()
     await loadPicker()
@@ -582,6 +591,7 @@ onMounted(() => {
   window.addEventListener('beforeunload', onBeforeUnload)
   window.addEventListener('keydown', onKeydown)
   installAiToolHandlers()
+  ai.registerPageContextProvider('annotate', annotatePageContext)
   load()
 })
 onUnmounted(() => {
@@ -589,6 +599,7 @@ onUnmounted(() => {
   clock = null
   window.removeEventListener('beforeunload', onBeforeUnload)
   window.removeEventListener('keydown', onKeydown)
+  ai.removePageContextProvider('annotate')
   ai.removeToolHandler('set_ai_cutting_column')
   ai.removeToolHandler('set_ai_element_column')
   ai.removeToolHandler('set_ai_relation_column')
@@ -1393,7 +1404,8 @@ function replaceHumanWithAiCut(card) {
       piecesToKeep.push({ start: end, end: range.end, reason: range.segment.cutReason || '', ai: false })
     }
   }
-  piecesToKeep.push({ start, end, reason: card.cutReason || '', ai: true })
+  const safeReason = boundedFieldText(String(card.cutReason || '').trim(), AI_FIELD_LIMITS.cutReason, '切分理由')
+  piecesToKeep.push({ start, end, reason: safeReason, ai: true })
   piecesToKeep.sort((a, b) => a.start - b.start)
   segments.value = piecesToKeep.map((piece) => ({
     id: '',
@@ -1453,7 +1465,7 @@ function mergeSelectedParts() {
     id: '',
     text: mergedText,
     type: '',
-    cutReason: reasons.join('\n'),
+    cutReason: boundedFieldText(reasons.join('\n'), AI_FIELD_LIMITS.cutReason, '切分理由'),
     start: Number.isFinite(firstStart) ? firstStart : undefined,
     end: Number.isFinite(lastEnd) ? lastEnd : undefined
   }
@@ -1483,7 +1495,7 @@ function onDropAiElement(event, row) {
       return
     }
     row.type = element.subtype || element.type || row.type
-    row.reason = element.reason.trim()
+    row.reason = boundedFieldText(element.reason.trim(), AI_FIELD_LIMITS.elementReason, '要素理由')
     ElMessage.success('已把 AI 类型和理由填入人工栏')
   } catch (e) {
     // 不是 AI 卡片拖拽
@@ -1503,15 +1515,16 @@ function applyAiElement(element) {
     return
   }
   row.type = element.subtype || element.type
-  row.reason = reason
+  row.reason = boundedFieldText(reason, AI_FIELD_LIMITS.elementReason, '要素理由')
   ElMessage.success(`已将 AI 建议应用到 ${element.segmentId}`)
 }
 
 function isAiElementApplied(element) {
   const row = segments.value.find((item) => item.id === element?.segmentId)
   if (!row) return false
+  const expectedReason = clampText(String(element.reason || '').trim(), AI_FIELD_LIMITS.elementReason).text
   return row.type === (element.subtype || element.type)
-    && String(row.reason || '').trim() === String(element.reason || '').trim()
+    && String(row.reason || '').trim() === expectedReason
 }
 
 function applyAiRelation(relation) {
@@ -1720,14 +1733,69 @@ async function runAiRelations() {
   }
 }
 
+function annotatePageContext() {
+  const pending = pendingSelection.value
+  return {
+    page: 'annotate',
+    taskId: taskId.value,
+    taskName: taskName.value,
+    documentId: documentId.value,
+    documentTitle: doc.value?.title || '',
+    round: effectiveRound.value,
+    phase: taskInfo.value?.phase || '',
+    status: taskInfo.value?.status || '',
+    activeTab: activeTab.value,
+    readOnly: readOnly.value,
+    submitted: submitted.value,
+    segmentCount: segments.value.length,
+    filledElementCount: segments.value.filter((item) => String(item.type || '').trim() !== '').length,
+    relationCount: relations.value.length,
+    diagramCount: diagram.value.length,
+    activeSegmentId: activeSegmentId.value,
+    selectedSegmentIds: selected.value.slice(0, 20),
+    pendingSelection: pending
+      ? { start: pending.start, end: pending.end, text: String(pending.text || '').slice(0, 200) }
+      : undefined,
+    aiCutsCount: aiColumn.segments.length,
+    aiElementsCount: aiColumn.elements.length,
+    aiRelationsCount: aiColumn.relations.length,
+    aiElementsReady: aiElementsReady.value,
+    aiRelationsReady: aiRelationsReady.value
+  }
+}
+
 function installAiToolHandlers() {
   ai.registerToolHandler('set_ai_cutting_column', async (payload) => {
-    aiColumn.segments = normalizeAiCuts(payload?.segments || [])
+    const labels = []
+    const cards = (Array.isArray(payload?.segments) ? payload.segments : []).map((card) => ({
+      ...(card || {}),
+      cutReason: takeBoundedText(
+        String(card?.cutReason || '').trim(),
+        AI_FIELD_LIMITS.cutReason,
+        '切分理由',
+        labels
+      )
+    }))
+    aiColumn.segments = normalizeAiCuts(cards)
+    notifyTruncated(labels)
     await saveAiWorkspace()
     return { ok: true, count: aiColumn.segments.length }
   })
   ai.registerToolHandler('set_ai_element_column', async (payload) => {
-    aiColumn.elements = (payload?.elements || []).filter((item) => item && item.reason?.trim())
+    const labels = []
+    aiColumn.elements = (Array.isArray(payload?.elements) ? payload.elements : [])
+      .map((item) => {
+        if (!item || typeof item !== 'object') return null
+        const reason = takeBoundedText(
+          String(item.reason || '').trim(),
+          AI_FIELD_LIMITS.elementReason,
+          '要素理由',
+          labels
+        )
+        return reason ? { ...item, reason } : null
+      })
+      .filter(Boolean)
+    notifyTruncated(labels)
     // 要素重新生成后，基于旧要素的关系建议失效
     aiColumn.relations = []
     aiColumn.relationContext = ''
@@ -2029,6 +2097,7 @@ function onGuideConfirmed() {
                       v-model="s.cutReason"
                       size="small"
                       class="cut-reason-input"
+                      maxlength="500"
                       placeholder="切分理由（可空）"
                       :disabled="!canEdit"
                       @click.stop
@@ -2120,7 +2189,7 @@ function onGuideConfirmed() {
                                  @change="(v) => { if (canEdit) s.type = v }">
                         <el-option v-for="st in subtypeOptions(s.type)" :key="st.code" :label="st.code + ' ' + st.name" :value="st.code" />
                       </el-select>
-                      <el-input v-model="s.reason" size="small" class="elem-reason-input" placeholder="理由（可空）" :disabled="!canEdit" />
+                      <el-input v-model="s.reason" size="small" class="elem-reason-input" maxlength="500" placeholder="理由（可空）" :disabled="!canEdit" />
                     </div>
                   </div>
                 </div>

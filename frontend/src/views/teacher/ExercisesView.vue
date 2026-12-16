@@ -476,18 +476,18 @@ onMounted(load)
       <el-tab-pane label="练习任务" name="exercises">
         <div class="mb"><el-button type="primary" @click="openExercise()">新建练习任务</el-button></div>
         <el-table :data="exercises" empty-text="暂无练习任务">
-          <el-table-column prop="name" label="任务名称" min-width="140" />
-          <el-table-column label="班级" width="110">
+          <el-table-column prop="name" label="任务名称" min-width="130" />
+          <el-table-column label="班级" width="96">
             <template #default="{ row }">{{ (classes.find((c) => c.classId === row.classId) || {}).name || row.classId || '—' }}</template>
           </el-table-column>
           <el-table-column prop="guideVersion" label="指南版本" width="80" />
-          <el-table-column label="截止时间" width="150">
+          <el-table-column label="截止时间" width="140">
             <template #default="{ row }">{{ formatTime(row.deadline) }}</template>
           </el-table-column>
-          <el-table-column label="题目数" width="60">
+          <el-table-column label="题目数" width="86" class-name="col-question-count">
             <template #default="{ row }">{{ (row.questionIds || []).length }}</template>
           </el-table-column>
-          <el-table-column label="状态 / 答案" width="130">
+          <el-table-column label="状态 / 答案" width="120">
             <template #default="{ row }">
               <div class="state-stack">
                 <el-tag :type="exerciseStatus(row).tag" size="small">{{ exerciseStatus(row).label }}</el-tag>
@@ -495,7 +495,7 @@ onMounted(load)
               </div>
             </template>
           </el-table-column>
-          <el-table-column label="操作" width="220">
+          <el-table-column label="操作" width="200">
             <template #default="{ row }">
               <div class="op-btns">
                 <el-button link type="primary" @click="openExercise(row)">修改</el-button>
@@ -515,27 +515,27 @@ onMounted(load)
       <el-tab-pane label="题目池" name="questions">
         <div class="mb"><el-button type="primary" @click="openQuestion()">新建题目</el-button></div>
         <el-table :data="questions" empty-text="暂无题目">
-          <el-table-column label="题干" min-width="240">
+          <el-table-column label="题干" min-width="220">
             <template #default="{ row }">{{ row.stem }}</template>
           </el-table-column>
-          <el-table-column label="文书" min-width="150">
+          <el-table-column label="文书" min-width="130">
             <template #default="{ row }">
               {{ (documents.find((doc) => (doc.id || doc.documentId) === row.documentId) || {}).title || (row.documentId ? '已关联' : '未关联') }}
             </template>
           </el-table-column>
-          <el-table-column label="题型" width="100">
+          <el-table-column label="题型" width="90">
             <template #default="{ row }">{{ (QUESTION_TYPES.find((t) => t.code === row.type) || {}).name || row.type }}</template>
           </el-table-column>
-          <el-table-column label="知识点" min-width="150">
+          <el-table-column label="知识点" min-width="130">
             <template #default="{ row }">
               {{ ((row.pointIds || row.points || []).map((id) => (points.find((p) => p.pointId === id) || {}).name || id).join('、')) || '—' }}
             </template>
           </el-table-column>
-          <el-table-column prop="difficulty" label="难度" width="70" />
-          <el-table-column label="版本" width="70">
+          <el-table-column prop="difficulty" label="难度" width="66" />
+          <el-table-column label="版本" width="66">
             <template #default="{ row }">{{ row.version ?? '—' }}</template>
           </el-table-column>
-          <el-table-column label="操作" width="130">
+          <el-table-column label="操作" width="120">
             <template #default="{ row }">
               <el-button link type="primary" @click="openQuestion(row)">修改</el-button>
               <el-button link type="danger" @click="onDeleteQuestion(row)">删除</el-button>
@@ -546,7 +546,7 @@ onMounted(load)
     </el-tabs>
   </el-card>
 
-  <el-dialog v-model="exerciseVisible" :title="exerciseDialogTitle" width="580px">
+  <el-dialog v-model="exerciseVisible" :title="exerciseDialogTitle" width="min(580px, 94vw)">
     <el-alert
       v-if="editingPublished"
       class="impact-tip"
@@ -618,7 +618,7 @@ onMounted(load)
     </template>
   </el-dialog>
 
-  <el-dialog v-model="questionVisible" :title="questionForm.id ? '修改题目' : '新建题目'" width="560px">
+  <el-dialog v-model="questionVisible" :title="questionForm.id ? '修改题目' : '新建题目'" width="min(560px, 94vw)">
     <el-alert
       v-if="questionForm.id"
       class="impact-tip"
@@ -708,4 +708,5 @@ onMounted(load)
 .hint { color: var(--faint); font-size: 12px; line-height: 1.6; margin-top: 4px; }
 .impact-tip { margin-bottom: 12px; }
 .ai-policy { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+:deep(.col-question-count .cell) { white-space: nowrap; }
 </style>

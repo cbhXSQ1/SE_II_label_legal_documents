@@ -45,7 +45,16 @@ public interface AiGateway {
     ) {
     }
 
-    Completion complete(AiProvider provider, String apiKey, List<ChatMessage> messages, List<ToolSpec> tools);
+    /**
+     * @param sessionId 稳定的会话标识（通常为 conversationId），用于供应商侧 Prompt Cache / 会话路由；
+     *                  实现应据此生成稳定请求头，而不是每次请求随机 UUID。
+     */
+    Completion complete(
+            AiProvider provider,
+            String apiKey,
+            String sessionId,
+            List<ChatMessage> messages,
+            List<ToolSpec> tools);
 
     List<String> listModels(AiProvider provider, String apiKey);
 }
