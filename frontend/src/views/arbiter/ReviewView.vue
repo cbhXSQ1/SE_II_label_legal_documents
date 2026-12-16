@@ -86,7 +86,9 @@ const pickerRows = computed(() => presentTasks(pickerTasks.value, { identity: 'A
   return !['WITHDRAWN', 'DRAFT'].includes(p) && !['WITHDRAWN', 'DRAFT'].includes(raw.status)
 }))
 const pendingPickerRows = computed(() => pickerRows.value.filter((row) => (row.raw || {}).pendingDiagramReview === true))
-const historyPickerRows = computed(() => pickerRows.value.filter((row) => !pendingPickerRows.value.includes(row)))
+const confirmedPickerRows = computed(() => pickerRows.value.filter((row) => rowPhase(row) === 'CONFIRMED'))
+const unfinishedPickerRows = computed(() => pickerRows.value.filter((row) =>
+  !pendingPickerRows.value.includes(row) && !confirmedPickerRows.value.includes(row)))
 function rowPhase(row) { return String(row?.raw?.phase || row?.phase || '').toUpperCase() }
 function rowPhaseLabel(row) {
   const p = rowPhase(row)
@@ -136,7 +138,8 @@ const diagramOptions = computed(() => diagram.value.map((item, index) => ({
 // 审查区只渲染当前选中的图示，避免多图示叠加后难以判断
 const visibleDiagrams = computed(() => {
   if (!diagram.value.length) return []
-  const hit = diagram.value.find((item) => (item.id || item.diagramId) === diagramId.value)
+  const target = selectedDiagramId.value || persistedDiagramId.value
+  const hit = diagram.value.find((item) => (item.id || item.diagramId) === target)
   return hit ? [hit] : diagram.value
 })
 // 仅展示当前选中图示的审查记录；记录缺少图示编号时按整篇文书展示
@@ -203,6 +206,9 @@ const readOnly = computed(() => isWithdrawnPhase.value || isConfirmedPhase.value
   || taskInfo.value?.status === 'WITHDRAWN')
 const canReview = computed(() => isArbiter.value && !!diagramId.value && hasDiagramContent.value
   && !readOnly.value && !loadError.value && pendingDiagramReview.value)
+// 仲裁员在待图示审查阶段可拖动微调图示布局并自动保存；其他身份/阶段仅只读查看
+const canEditDiagram = computed(() => isArbiter.value && !readOnly.value && !loadError.value
+  && pendingDiagramReview.value && !submitting.value)
 
 function reviewReasonOf(review) {
   if (!review) return ''
@@ -431,6 +437,34 @@ async function load() {
   await loadReviewFallback()
 }
 
+function mergeEditedDiagram(value) {
+  if (!multiDiagram.value || !Array.isArray(value) || !value.length) return value
+  const targetId = selectedDiagramId.value || diagramId.value
+  const index = diagram.value.findIndex((item) => (item.id || item.diagramId) === targetId)
+  if (index < 0) return value
+  const merged = diagram.value.map((item) => ({ ...item }))
+  merged[index] = value[0]
+  return merged
+}
+
+async function onDiagramChange(value) {
+  if (!canEditDiagram.value) return
+  const previous = JSON.parse(JSON.stringify(diagram.value))
+  diagram.value = mergeEditedDiagram(value)
+  try {
+    const savedId = await adjudicationApi.saveArbiterDiagram({
+      taskId: taskId.value,
+      documentId: documentId.value,
+      round: taskInfo.value?.currentRoundType || 'STRUCTURED',
+      diagram: diagram.value
+    })
+    if (typeof savedId === 'string' && savedId) persistedDiagramId.value = savedId
+    ElMessage.success('图示布局已保存')
+  } catch (e) {
+    diagram.value = previous
+  }
+}
+
 async function onPass() {
   if (submitting.value) return
   if (!canReview.value) {
@@ -502,36 +536,62 @@ watch([taskId, documentId], load)
 </script>
 
 <template>
-  <el-card v-if="needsPicker" shadow="never" v-loading="loading">
-    <template #header>
-      <div class="picker-head">
-        <span class="title">待审查图示的任务</span>
-        <span class="picker-sub">只列当前待图示审查的任务；其他未结项与历史任务在下方查看。</span>
-      </div>
-    </template>
-    <el-table :data="pendingPickerRows" empty-text="当前没有待图示审查的任务">
-      <el-table-column prop="name" label="任务名称" min-width="220" />
-      <el-table-column prop="documentText" label="文书" min-width="160" show-overflow-tooltip />
-      <el-table-column prop="currentRoundLabel" label="轮次" width="110" />
-      <el-table-column label="状态" width="140">
-        <template #default="{ row }">
-          <el-tag size="small" :type="rowPhaseTag(row)">{{ rowPhaseLabel(row) }}</el-tag>
-        </template>
-      </el-table-column>
-      <el-table-column label="操作" width="120">
-        <template #default="{ row }">
-          <el-button type="primary" size="small" @click="openPickerReview(row)">去审查</el-button>
-        </template>
-      </el-table-column>
-    </el-table>
+  <div v-if="needsPicker" v-loading="loading" class="picker-wrap">
+    <el-card shadow="never" class="picker-card">
+      <template #header>
+        <div class="picker-head">
+          <span class="title">待审查图示的任务</span>
+          <span class="picker-sub">只列当前待图示审查的任务；其他未结项任务与历史已结项任务在下方分类查看。</span>
+        </div>
+      </template>
+      <el-table :data="pendingPickerRows" empty-text="当前没有待图示审查的任务">
+        <el-table-column prop="name" label="任务名称" min-width="220" />
+        <el-table-column prop="documentText" label="文书" min-width="160" show-overflow-tooltip />
+        <el-table-column prop="currentRoundLabel" label="轮次" width="110" />
+        <el-table-column label="状态" width="140">
+          <template #default="{ row }">
+            <el-tag size="small" :type="rowPhaseTag(row)">{{ rowPhaseLabel(row) }}</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="操作" width="120">
+          <template #default="{ row }">
+            <el-button type="primary" size="small" @click="openPickerReview(row)">去审查</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+    </el-card>
 
-    <div v-if="historyPickerRows.length" class="history-toggle">
+    <el-card shadow="never" class="picker-card">
+      <template #header>
+        <div class="picker-head">
+          <span class="title">未结项任务</span>
+          <span class="picker-sub">尚未最终确认的流程任务（标注中、待裁定、待最终确认等），可查看当前进度。</span>
+        </div>
+      </template>
+      <el-table :data="unfinishedPickerRows" empty-text="暂无其他未结项任务">
+        <el-table-column prop="name" label="任务名称" min-width="220" />
+        <el-table-column prop="documentText" label="文书" min-width="160" show-overflow-tooltip />
+        <el-table-column prop="currentRoundLabel" label="轮次" width="110" />
+        <el-table-column label="状态" width="140">
+          <template #default="{ row }">
+            <el-tag size="small" :type="rowPhaseTag(row)">{{ rowPhaseLabel(row) }}</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="操作" width="120">
+          <template #default="{ row }">
+            <el-button size="small" @click="router.push({ path: '/task/progress', query: { taskId: row.id } })">查看进度</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+    </el-card>
+
+    <div v-if="confirmedPickerRows.length" class="history-toggle">
       <el-button link type="primary" class="history-toggle-btn" @click="showPickerHistory = !showPickerHistory">
-        {{ showPickerHistory ? '收起历史任务' : `展开未结项/历史任务（${historyPickerRows.length}）` }}
+        {{ showPickerHistory ? '收起历史已结项任务' : `展开历史已结项任务（${confirmedPickerRows.length}）` }}
       </el-button>
-      <span class="history-toggle-hint">包含标注中、待裁定、待最终确认及已确认任务</span>
+      <span class="history-toggle-hint">仅包含已最终确认的历史任务</span>
     </div>
-    <el-table v-if="showPickerHistory" :data="historyPickerRows" empty-text="暂无历史任务">
+    <el-table v-if="showPickerHistory" :data="confirmedPickerRows" empty-text="暂无历史已结项任务" class="picker-history-table">
       <el-table-column prop="name" label="任务名称" min-width="220" />
       <el-table-column prop="documentText" label="文书" min-width="160" show-overflow-tooltip />
       <el-table-column prop="currentRoundLabel" label="轮次" width="110" />
@@ -546,7 +606,7 @@ watch([taskId, documentId], load)
         </template>
       </el-table-column>
     </el-table>
-  </el-card>
+  </div>
 
   <el-card v-else-if="loadError" shadow="never">
     <el-result icon="warning" title="无法打开图示审查" :sub-title="loadError">
@@ -683,7 +743,13 @@ watch([taskId, documentId], load)
         title="该文书包含多张图示，请切换选择后逐一审查"
         class="mb-sm"
       />
-      <ArgumentDiagram :diagrams="visibleDiagrams" :segments="segments" :rules="guideContent.diagramRules" readonly />
+      <ArgumentDiagram
+        :diagrams="visibleDiagrams"
+        :segments="segments"
+        :rules="guideContent.diagramRules"
+        :readonly="!canEditDiagram"
+        @change="onDiagramChange"
+      />
     </el-card>
 
     <el-card shadow="never">
@@ -711,6 +777,9 @@ watch([taskId, documentId], load)
 .task-name { font-family: var(--font-display); font-size: 17px; font-weight: 700; }
 .task-meta { color: var(--faint); font-size: 12px; }
 .task-desc { margin-top: 4px; color: var(--muted); font-size: 13px; }
+.picker-card { margin-bottom: 14px; }
+.picker-card :deep(.el-card__body) { padding-top: 8px; }
+.picker-history-table { margin-top: 8px; }
 .picker-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
 .picker-sub { color: var(--faint); font-size: 12px; font-weight: 400; }
 .history-toggle { display: flex; align-items: center; gap: 8px; margin: 14px 0 8px; color: var(--muted); font-size: 13px; flex-wrap: wrap; }

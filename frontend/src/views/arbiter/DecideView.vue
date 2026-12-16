@@ -74,7 +74,9 @@ const pickerRows = computed(() => presentTasks(pickerTasks.value, { identity: 'A
     return !['WITHDRAWN', 'DRAFT'].includes(p) && !['WITHDRAWN', 'DRAFT'].includes(raw.status)
   }))
 const pendingPickerRows = computed(() => pickerRows.value.filter((row) => (row.raw || {}).pendingArbitration === true))
-const historyPickerRows = computed(() => pickerRows.value.filter((row) => !pendingPickerRows.value.includes(row)))
+const confirmedPickerRows = computed(() => pickerRows.value.filter((row) => rowPhase(row) === 'CONFIRMED'))
+const unfinishedPickerRows = computed(() => pickerRows.value.filter((row) =>
+  !pendingPickerRows.value.includes(row) && !confirmedPickerRows.value.includes(row)))
 function pickerEntry(row) {
   const p = rowPhase(row)
   const query = { taskId: row.id, ...(rowDocumentId(row) ? { documentId: rowDocumentId(row) } : {}) }
@@ -1123,40 +1125,70 @@ watch([taskId, documentId], () => load(false))
 </script>
 
 <template>
-  <el-card v-if="needsPicker" shadow="never" v-loading="loading">
-    <template #header>
-      <div class="picker-head">
-        <span class="title">待裁定任务</span>
-        <span class="picker-sub">只列当前轮所有标注员均已提交、且尚未提交裁定的任务；未结项与历史任务在下方查看。</span>
-      </div>
-    </template>
-    <el-table :data="pendingPickerRows" empty-text="当前没有待裁定任务">
-      <el-table-column prop="name" label="任务名称" min-width="220" />
-      <el-table-column prop="documentText" label="文书" min-width="160" show-overflow-tooltip />
-      <el-table-column prop="currentRoundLabel" label="轮次" width="110" />
-      <el-table-column label="状态" width="140">
-        <template #default="{ row }">
-          <el-tag size="small" :type="rowPhaseTag(row)">{{ rowPhaseLabel(row) }}</el-tag>
-        </template>
-      </el-table-column>
-      <el-table-column label="操作" width="120">
-        <template #default="{ row }">
-          <el-button
-            type="primary"
-            size="small"
-            @click="router.push({ path: '/arbiter/decide', query: { taskId: row.id, ...(rowDocumentId(row) ? { documentId: rowDocumentId(row) } : {}) } })"
-          >去裁定</el-button>
-        </template>
-      </el-table-column>
-    </el-table>
+  <div v-if="needsPicker" v-loading="loading" class="picker-wrap">
+    <el-card shadow="never" class="picker-card">
+      <template #header>
+        <div class="picker-head">
+          <span class="title">待裁定任务</span>
+          <span class="picker-sub">只列当前轮所有标注员均已提交、且尚未提交裁定的任务；其他未结项任务与历史已结项任务在下方分类查看。</span>
+        </div>
+      </template>
+      <el-table :data="pendingPickerRows" empty-text="当前没有待裁定任务">
+        <el-table-column prop="name" label="任务名称" min-width="220" />
+        <el-table-column prop="documentText" label="文书" min-width="160" show-overflow-tooltip />
+        <el-table-column prop="currentRoundLabel" label="轮次" width="110" />
+        <el-table-column label="状态" width="140">
+          <template #default="{ row }">
+            <el-tag size="small" :type="rowPhaseTag(row)">{{ rowPhaseLabel(row) }}</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="操作" width="120">
+          <template #default="{ row }">
+            <el-button
+              type="primary"
+              size="small"
+              @click="router.push({ path: '/arbiter/decide', query: { taskId: row.id, ...(rowDocumentId(row) ? { documentId: rowDocumentId(row) } : {}) } })"
+            >去裁定</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+    </el-card>
 
-    <div v-if="historyPickerRows.length" class="history-toggle">
+    <el-card shadow="never" class="picker-card">
+      <template #header>
+        <div class="picker-head">
+          <span class="title">未结项任务</span>
+          <span class="picker-sub">尚未最终确认的流程任务（标注中、待图示审查、待最终确认等），可按阶段继续处理或查看进度。</span>
+        </div>
+      </template>
+      <el-table :data="unfinishedPickerRows" empty-text="暂无其他未结项任务">
+        <el-table-column prop="name" label="任务名称" min-width="220" />
+        <el-table-column prop="documentText" label="文书" min-width="160" show-overflow-tooltip />
+        <el-table-column prop="currentRoundLabel" label="轮次" width="110" />
+        <el-table-column label="状态" width="140">
+          <template #default="{ row }">
+            <el-tag size="small" :type="rowPhaseTag(row)">{{ rowPhaseLabel(row) }}</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="操作" width="130">
+          <template #default="{ row }">
+            <el-button
+              :type="pickerEntry(row).path === '/task/progress' ? undefined : 'primary'"
+              size="small"
+              @click="openPickerRow(row)"
+            >{{ pickerEntry(row).label }}</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+    </el-card>
+
+    <div v-if="confirmedPickerRows.length" class="history-toggle">
       <el-button link type="primary" class="history-toggle-btn" @click="showPickerHistory = !showPickerHistory">
-        {{ showPickerHistory ? '收起历史任务' : `展开未结项/历史任务（${historyPickerRows.length}）` }}
+        {{ showPickerHistory ? '收起历史已结项任务' : `展开历史已结项任务（${confirmedPickerRows.length}）` }}
       </el-button>
-      <span class="history-toggle-hint">包含标注中、待图示审查、待最终确认及已确认任务</span>
+      <span class="history-toggle-hint">仅包含已最终确认的历史任务</span>
     </div>
-    <el-table v-if="showPickerHistory" :data="historyPickerRows" empty-text="暂无其他任务">
+    <el-table v-if="showPickerHistory" :data="confirmedPickerRows" empty-text="暂无历史已结项任务" class="picker-history-table">
       <el-table-column prop="name" label="任务名称" min-width="220" />
       <el-table-column prop="documentText" label="文书" min-width="160" show-overflow-tooltip />
       <el-table-column prop="currentRoundLabel" label="轮次" width="110" />
@@ -1175,7 +1207,7 @@ watch([taskId, documentId], () => load(false))
         </template>
       </el-table-column>
     </el-table>
-  </el-card>
+  </div>
 
   <el-card v-else-if="loadError" shadow="never">
     <el-result icon="warning" title="无法打开裁定页面" :sub-title="loadError">
@@ -1612,6 +1644,9 @@ watch([taskId, documentId], () => load(false))
 .doc-select { width: 220px; margin-left: auto; }
 .picker-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
 .picker-sub { color: var(--faint); font-size: 12px; font-weight: 400; }
+.picker-card { margin-bottom: 14px; }
+.picker-card :deep(.el-card__body) { padding-top: 8px; }
+.picker-history-table { margin-top: 8px; }
 .history-toggle { display: flex; align-items: center; gap: 8px; margin: 14px 0 8px; color: var(--muted); font-size: 13px; flex-wrap: wrap; }
 .history-toggle-btn { padding: 0; height: auto; }
 .history-toggle-hint { color: var(--faint); font-size: 12px; }

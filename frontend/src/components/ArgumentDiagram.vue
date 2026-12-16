@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, watch, onBeforeUnmount } from 'vue'
+import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import { DEFAULT_DIAGRAM_RULES } from '@/utils/guide'
 
 // diagrams: 数组，每个 { id, title, nodes:[{id,type,x,y}], relNodes:[{id,type,kind,x,y}], edges:[{from,to,type,arrow}] }
@@ -15,6 +15,34 @@ const emit = defineEmits(['change'])
 
 const localDiagrams = ref([])
 const zoom = ref(1)
+const rootRef = ref(null)
+const baseWidth = ref(0)
+let resizeObserver = null
+let lastDevicePixelRatio = 1
+let skipBaseWidthUntil = 0
+
+// 以当前容器宽度为基准计算像素宽度：
+// - 普通窗口宽度变化时跟随容器重新适配；
+// - 浏览器页面缩放会改变 devicePixelRatio，此时保留原基准宽度，让图示随页面一起缩放，
+//   而不是因为容器 CSS 宽度变小被反向抵消。
+function measureBaseWidth(force = false) {
+  const dpr = window.devicePixelRatio || 1
+  if (!force && Math.abs(dpr - lastDevicePixelRatio) > 0.001) {
+    lastDevicePixelRatio = dpr
+    skipBaseWidthUntil = performance.now() + 500
+    return
+  }
+  if (!force && performance.now() < skipBaseWidthUntil) return
+  lastDevicePixelRatio = dpr
+  const root = rootRef.value
+  if (!root) return
+  const scroll = root.querySelector('.svg-scroll')
+  const available = scroll ? scroll.clientWidth - 28 : root.clientWidth - 30
+  if (available > 120) baseWidth.value = Math.floor(available)
+}
+const svgWidth = computed(() => baseWidth.value > 0
+  ? `${Math.round(baseWidth.value * zoom.value)}px`
+  : `${zoom.value * 100}%`)
 const W = 1400
 const H = 1000
 const NODE_W = 252
@@ -321,14 +349,29 @@ function onUp() {
     emit('change', JSON.parse(JSON.stringify(localDiagrams.value)))
   }
 }
+onMounted(() => {
+  measureBaseWidth(true)
+  if (typeof ResizeObserver !== 'undefined' && rootRef.value) {
+    resizeObserver = new ResizeObserver(() => measureBaseWidth())
+    resizeObserver.observe(rootRef.value)
+  } else {
+    window.addEventListener('resize', measureBaseWidth)
+  }
+})
 onBeforeUnmount(() => {
   window.removeEventListener('mousemove', onMove)
   window.removeEventListener('mouseup', onUp)
+  if (resizeObserver) {
+    resizeObserver.disconnect()
+    resizeObserver = null
+  } else {
+    window.removeEventListener('resize', measureBaseWidth)
+  }
 })
 </script>
 
 <template>
-  <div>
+  <div ref="rootRef">
     <div class="toolbar">
       <span class="legend">
         <span v-for="(item, index) in rules.legend" :key="index" class="lg">
@@ -353,12 +396,12 @@ onBeforeUnmount(() => {
     <div v-for="(dg, di) in rendered" :key="dg.id" class="diagram-wrap">
       <div class="dg-head">
         <div class="dg-title">{{ dg.title }}</div>
-        <div class="dg-hint">拖动节点可微调布局；节点内显示命题摘要</div>
+        <div class="dg-hint">{{ readonly ? '只读查看；节点内显示命题摘要' : '拖动节点可微调布局；节点内显示命题摘要' }}</div>
       </div>
       <div class="svg-scroll">
         <svg
           class="diagram-svg"
-          :style="{ width: (zoom * 100) + '%' }"
+          :style="{ width: svgWidth }"
           :viewBox="dg.viewBox"
           preserveAspectRatio="xMidYMid meet"
         >

@@ -462,7 +462,7 @@ public class AdjudicationAppService implements ConflictStatsProvider {
                 authoritative == null ? null : authoritative.diagramId()));
     }
 
-    @Transactional(readOnly = true)
+    @Transactional
     public AppResult<ResolvedDiagramView> reviewDiagramData(
             String credential, String taskId, String documentId, RoundType roundType) {
         AuthAttempt auth = authenticate(credential, null, null);
@@ -495,6 +495,25 @@ public class AdjudicationAppService implements ConflictStatsProvider {
                 && authoritative.layout() != null && !authoritative.layout().isBlank()
                 ? payloadAdapter.listFromJson(authoritative.layout())
                 : (composed == null ? List.of() : composed.diagram());
+        // 兼容修复：历史任务可能已提交本轮并进入图示审查，但旧流程没有落权威图示；
+        // 首次打开审查页时把按已提交结果合成的图示固化为权威图示，避免“有图却不能审查”。
+        if (authoritative == null && composed != null && !diagram.isEmpty()
+                && task.status() != TaskStatus.CONFIRMED
+                && taskRepository.isRoundSubmitted(round.roundId())) {
+            var template = composed.snapshot().diagram();
+            if (template != null) {
+                String authorId = isBlank(task.arbiterId())
+                        ? auth.actor().user().accountId() : task.arbiterId();
+                String elementVersionId = annotationRepository.saveElements(
+                        cut.versionId(), composed.snapshot().elements());
+                String relationVersionId = annotationRepository.saveRelations(
+                        elementVersionId, composed.snapshot().relations());
+                String createdId = annotationRepository.saveDiagram(new Diagram(
+                        null, relationVersionId, template.nodes(), template.edges(), template.layout(),
+                        1, null, authorId, LocalDateTime.now(), round.roundId(), "ARBITER", true));
+                authoritative = annotationRepository.findDiagram(createdId).orElse(null);
+            }
+        }
         List<Map<String, Object>> segments = composed == null ? List.of()
                 : composed.snapshot().elements().stream().map(element -> {
                     Map<String, Object> row = new LinkedHashMap<>();
@@ -806,6 +825,12 @@ public class AdjudicationAppService implements ConflictStatsProvider {
                 if (!effectiveDecision(decisions.get(conflictId))) {
                     return AppResult.fail("本轮仍有未裁定分歧，不能提交");
                 }
+            }
+            // 提交标注轮后如尚无权威图示，按当前裁定合成结果固化一份，
+            // 后续图示审查/最终确认都围绕这份权威图示进行。
+            if (annotationRepository.findAuthoritativeDiagram(round.roundId()).isEmpty()) {
+                persistArbiterDiagram(task, command.documentId(), round,
+                        auth.actor().user().accountId(), now, null);
             }
             taskRepository.markRoundSubmitted(round.roundId(), task.taskId(), command.documentId(),
                     RoundType.STRUCTURED.name(), auth.actor().user().accountId(), now);
