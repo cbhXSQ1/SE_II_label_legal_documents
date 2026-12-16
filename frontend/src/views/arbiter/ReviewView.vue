@@ -230,6 +230,10 @@ function relationWord(relation) {
     || '').trim().toUpperCase()
   return guideRelationName(guideContent.value, code)
 }
+function toggleRelationSegment(id) {
+  if (!id) return
+  activeSegmentId.value = activeSegmentId.value === String(id) ? '' : String(id)
+}
 function reviewReviewer(review) {
   const value = review?.reviewer || review?.reviewedBy || review?.reviewerName || review?.reviewedByName
   if (!value) return '—'
@@ -752,7 +756,7 @@ watch([taskId, documentId], load)
             :names="relationNames"
             :type-names="segmentTypeNames"
             :active-id="activeSegmentId"
-            @pick="activeSegmentId = $event"
+            @pick="toggleRelationSegment"
           />
         </div>
       </div>

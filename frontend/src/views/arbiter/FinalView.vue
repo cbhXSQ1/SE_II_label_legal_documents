@@ -127,6 +127,11 @@ const documentTitle = computed(() => result.value?.documentTitle
   || taskInfo.value?.documents?.[0]?.title
   || '裁判文书')
 const selectedSegment = computed(() => segments.value.find((item) => item.id === selectedSegmentId.value) || null)
+// 再次点击同一要素/命题取消选中；切分与关系语法树共用同一套选中状态。
+function toggleSegmentSelection(id) {
+  if (!id) return
+  selectedSegmentId.value = selectedSegmentId.value === String(id) ? '' : String(id)
+}
 const highlights = computed(() => {
   const seg = selectedSegment.value
   if (!seg || !Number.isFinite(Number(seg.start)) || !Number.isFinite(Number(seg.end))) return []
@@ -459,7 +464,7 @@ watch(() => [taskId.value, documentId.value], load)
                 :key="seg.id + '-' + (seg.elementId || '')"
                 class="segment-card"
                 :class="{ active: seg.id === selectedSegmentId }"
-                @click="selectedSegmentId = seg.id"
+                @click="toggleSegmentSelection(seg.id)"
               >
                 <div class="segment-head">
                   <span class="segment-id">{{ seg.id }}</span>
@@ -486,6 +491,8 @@ watch(() => [taskId.value, documentId.value], load)
                   :word="rel.name"
                   :names="relationNames"
                   :type-names="segmentTypeNames"
+                  :active-id="selectedSegmentId"
+                  @pick="toggleSegmentSelection"
                 />
               </div>
             </div>

@@ -669,7 +669,7 @@ const selected = ref([])
 const activeSegmentId = ref('')
 function selectStructuredSegment(id) {
   if (!id) return
-  activeSegmentId.value = id
+  activeSegmentId.value = activeSegmentId.value === id ? '' : id
 }
 function toggleSelect(id) {
   if (!canEdit.value) return
@@ -2606,13 +2606,13 @@ function onGuideConfirmed() {
 .paper-body.selectable { cursor: text; }
 .paper-body ::selection { background: #ecd5ac; color: #171512; }
 .paper-seg {
-  background: #f6e8d2;
-  border-radius: 7px;
-  padding: 2px 5px;
-  margin: 0 3px;
+  background: rgba(214, 178, 120, .28);
+  border-radius: 5px;
+  padding: 1px 3px;
+  margin: 0 1px;
   box-decoration-break: clone;
   -webkit-box-decoration-break: clone;
-  box-shadow: inset 0 0 0 1px rgba(185, 146, 100, .12);
+  box-shadow: 0 0 0 1px rgba(185, 146, 100, .2);
   transition: background .15s ease, box-shadow .15s ease;
   cursor: pointer;
 }
