@@ -7,6 +7,7 @@ import {
   DOCUMENT_ACCEPT,
   DOCUMENT_EXTENSIONS,
   DOCUMENT_UNSUPPORTED,
+  deriveDocumentTitleFromFileName,
   validateUploadFile
 } from '@/utils/uploadRules'
 
@@ -23,6 +24,7 @@ const uploadFileList = ref([])
 const uploadFile = ref(null)
 const uploading = ref(false)
 const detailVisible = ref(false)
+let lastAutoFilledTitle = ''
 const detail = ref(null)
 const removingId = ref('')
 
@@ -89,6 +91,7 @@ function onResetSearch() {
 
 function openUpload() {
   Object.assign(uploadForm, { title: '', caseNo: '', type: '原始判决书' })
+  lastAutoFilledTitle = ''
   uploadFileList.value = []
   uploadFile.value = null
   uploadVisible.value = true
@@ -105,11 +108,21 @@ function onFileChange(file, files) {
   }
   uploadFile.value = raw
   uploadFileList.value = files.slice(-1)
+  const currentTitle = (uploadForm.title || '').trim()
+  const derived = deriveDocumentTitleFromFileName(raw?.name)
+  if (derived && (!currentTitle || currentTitle === lastAutoFilledTitle)) {
+    uploadForm.title = derived
+    lastAutoFilledTitle = derived
+  }
 }
 
 function onFileRemove() {
   uploadFile.value = null
   uploadFileList.value = []
+  if ((uploadForm.title || '').trim() === lastAutoFilledTitle) {
+    uploadForm.title = ''
+  }
+  lastAutoFilledTitle = ''
 }
 
 function onFileExceed() {
@@ -289,7 +302,7 @@ onMounted(load)
           <el-radio-button value="参考案例">参考案例</el-radio-button>
         </el-radio-group>
       </el-form-item>
-      <el-form-item label="文书标题" required><el-input v-model="uploadForm.title" placeholder="请填写文书标题，保存前会先校验" /></el-form-item>
+      <el-form-item label="文书标题" required><el-input v-model="uploadForm.title" placeholder="请填写文书标题（选文件后可自动带出文件名）" /></el-form-item>
       <el-form-item label="案号"><el-input v-model="uploadForm.caseNo" placeholder="如：(2023)苏0106民初18909号，可留空" /></el-form-item>
       <el-form-item label="文书文件">
         <el-upload

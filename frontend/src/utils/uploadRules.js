@@ -19,6 +19,19 @@ export function extensionOf(fileName) {
 }
 
 /**
+ * 从上传文件名推导默认文书标题（去除路径和最后一个扩展名）。
+ */
+export function deriveDocumentTitleFromFileName(fileName) {
+  if (!fileName) return ''
+  const normalized = String(fileName).replace(/\\/g, '/')
+  const base = normalized.slice(normalized.lastIndexOf('/') + 1).trim()
+  if (!base) return ''
+  const dot = base.lastIndexOf('.')
+  const stem = dot > 0 ? base.slice(0, dot).trim() : base
+  return stem || base
+}
+
+/**
  * 校验待上传文件（空文件 / 扩展名白名单）。
  * @returns {string} 错误提示，合法时返回空字符串
  */
