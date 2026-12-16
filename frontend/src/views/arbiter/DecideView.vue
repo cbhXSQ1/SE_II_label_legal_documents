@@ -1046,15 +1046,12 @@ watch([taskId, documentId], () => load(false))
           :title="round === 'CUTTING' ? '切分轮裁定已提交，结果已冻结' : '标注轮裁定已提交，结果已冻结'"
           class="mb"
         >
-          <div class="frozen-actions">
-            <template v-if="round === 'CUTTING'">
-              <el-button size="small" type="primary" plain @click="round = 'STRUCTURED'; onRoundChange()">切换到标注轮</el-button>
-            </template>
-            <template v-else>
+          <template v-if="round === 'STRUCTURED'" #default>
+            <div class="frozen-actions">
               <el-button size="small" type="primary" @click="goFinal">进入最终结果确认</el-button>
               <el-button size="small" :loading="roundBusy" @click="withdrawCurrentRound">撤回本轮提交</el-button>
-            </template>
-          </div>
+            </div>
+          </template>
         </el-alert>
         <div class="stat-row">
           <div class="stat-block">
