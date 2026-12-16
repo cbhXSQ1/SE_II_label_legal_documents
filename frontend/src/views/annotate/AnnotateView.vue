@@ -358,6 +358,7 @@ function resetWorkbenchContent() {
   submitted.value = false
 }
 function failLoad(message) {
+  ai.resetToSite()
   loadError.value = message
   ElMessage.error(message)
 }
@@ -398,6 +399,7 @@ async function load() {
   returnReason.value = ''
   returnedFromLoad.value = false
   if (needPicker.value) {
+    await ai.resetToSite()
     await loadPicker()
     return
   }
@@ -444,9 +446,11 @@ async function load() {
     taskInfo.value = taskRes
     if (isWithdrawnTask(taskRes)) {
       resetWorkbenchContent()
+      ai.resetToSite()
       failLoad('任务已撤回，无法继续标注')
       return
     }
+    ai.setScope('TASK', taskId.value, taskRes.name || '')
 
     let docRes = null
     try {
@@ -586,7 +590,9 @@ onUnmounted(() => {
   window.removeEventListener('beforeunload', onBeforeUnload)
   window.removeEventListener('keydown', onKeydown)
   ai.removeToolHandler('set_ai_cutting_column')
-  ai.removeToolHandler('set_ai_structured_column')
+  ai.removeToolHandler('set_ai_element_column')
+  ai.removeToolHandler('set_ai_relation_column')
+  ai.resetToSite()
 })
 watch([taskId, documentId], load)
 watch(effectiveRound, (r) => { activeTab.value = r === 'CUTTING' ? 'cut' : 'elements' })
@@ -606,6 +612,12 @@ function goPicker() {
 
 // —— 切分 ——
 const selected = ref([])
+// 结构化标注页：原文矩形框与右侧要素/关系/图示的联动高亮
+const activeSegmentId = ref('')
+function selectStructuredSegment(id) {
+  if (!id) return
+  activeSegmentId.value = id
+}
 function toggleSelect(id) {
   if (!canEdit.value) return
   const i = selected.value.indexOf(id)
@@ -1085,9 +1097,23 @@ async function submit() {
 }
 
 // —— AI 标注栏（独立于人工栏，只依据原文和指南生成） ——
-const aiColumn = reactive({ segments: [], elements: [], relations: [] })
+const aiColumn = reactive({ segments: [], elements: [], relations: [], relationContext: '' })
 const aiRunning = ref(false)
+const aiElementRunning = ref(false)
+const aiRelationRunning = ref(false)
 const aiSelectedCutIndexes = ref([])
+const aiElementsReady = computed(() => segments.value.length > 0
+  && segments.value.every((segment) => String(segment.type || '').trim() !== ''))
+const aiRelationsReady = computed(() => aiElementsReady.value && propositions.value.length >= 2)
+const aiRelationContextKey = computed(() => segments.value
+  .map((segment) => `${segment.id}:${String(segment.type || '').trim()}:${String(segment.reason || '').trim()}`)
+  .join('|'))
+watch(aiRelationContextKey, (next) => {
+  if (aiColumn.relations.length && aiColumn.relationContext && aiColumn.relationContext !== next) {
+    aiColumn.relations = []
+    aiColumn.relationContext = ''
+  }
+})
 let draggedAiCuts = null
 
 const cutSourceText = computed(() => doc.value?.reasonText || doc.value?.content
@@ -1296,8 +1322,14 @@ function onPaperSegmentClick(segment) {
   }
   const selection = window.getSelection?.()
   if (selection && String(selection.toString() || '').trim()) return
-  if (!canEdit.value || effectiveRound.value !== 'CUTTING') return
-  toggleSelect(segment.id)
+  if (effectiveRound.value === 'CUTTING') {
+    if (!canEdit.value) return
+    toggleSelect(segment.id)
+    return
+  }
+  if (effectiveRound.value === 'STRUCTURED') {
+    selectStructuredSegment(segment.id)
+  }
 }
 
 function renumberParts() {
@@ -1582,11 +1614,21 @@ async function loadAiWorkspace() {
       const parsed = JSON.parse(data.contentJson)
       aiColumn.segments = Array.isArray(parsed.segments) ? parsed.segments : []
       aiColumn.elements = Array.isArray(parsed.elements) ? parsed.elements : []
-      aiColumn.relations = Array.isArray(parsed.relations) ? parsed.relations : []
+      // 兼容旧工作区：旧版要素/关系是同一次生成且没有上下文签名，
+      // 关系建议已与当前人工要素脱节，直接丢弃，等待要素填好后重新生成。
+      const savedContext = typeof parsed.relationContext === 'string' ? parsed.relationContext : ''
+      if (savedContext && savedContext === aiRelationContextKey.value) {
+        aiColumn.relations = Array.isArray(parsed.relations) ? parsed.relations : []
+        aiColumn.relationContext = savedContext
+      } else {
+        aiColumn.relations = []
+        aiColumn.relationContext = ''
+      }
     } else {
       aiColumn.segments = []
       aiColumn.elements = []
       aiColumn.relations = []
+      aiColumn.relationContext = ''
     }
   } catch (e) {
     // 没有 AI 工作区时保持空
@@ -1619,13 +1661,13 @@ async function runAiCutting() {
   }
 }
 
-async function runAiStructured() {
-  if (aiRunning.value || !taskId.value) return
-  aiRunning.value = true
+async function runAiElements() {
+  if (aiElementRunning.value || !taskId.value) return
+  aiElementRunning.value = true
   try {
     await ensureAiScope()
     await ai.send({
-      action: 'STRUCTURED_ANNOTATE',
+      action: 'ELEMENT_ANNOTATE',
       pageContext: {
         documentText: cutSourceText.value,
         segments: segments.value.map((segment) => ({ id: segment.id, text: segment.text })),
@@ -1634,7 +1676,47 @@ async function runAiStructured() {
       }
     })
   } finally {
-    aiRunning.value = false
+    aiElementRunning.value = false
+  }
+}
+
+async function runAiRelations() {
+  if (aiRelationRunning.value || !taskId.value) return
+  if (!aiElementsReady.value) {
+    ElMessage.warning('请先在「要素」页为所有段落填好要素类型，再让 AI 生成关系')
+    return
+  }
+  if (propositions.value.length < 2) {
+    ElMessage.warning('请先在「要素」页至少将两个段落标为命题类型，再让 AI 生成关系')
+    return
+  }
+  aiRelationRunning.value = true
+  try {
+    await ensureAiScope()
+    const contextKey = aiRelationContextKey.value
+    aiColumn.relationContext = contextKey
+    await ai.send({
+      action: 'RELATION_ANNOTATE',
+      pageContext: {
+        documentText: cutSourceText.value,
+        segments: segments.value.map((segment) => ({
+          id: segment.id,
+          text: segment.text,
+          type: segment.type,
+          reason: segment.reason || ''
+        })),
+        propositions: propositions.value.map((segment) => ({
+          id: segment.id,
+          text: segment.text,
+          type: segment.type,
+          reason: segment.reason || ''
+        })),
+        taskId: taskId.value,
+        documentId: documentId.value
+      }
+    })
+  } finally {
+    aiRelationRunning.value = false
   }
 }
 
@@ -1644,11 +1726,23 @@ function installAiToolHandlers() {
     await saveAiWorkspace()
     return { ok: true, count: aiColumn.segments.length }
   })
-  ai.registerToolHandler('set_ai_structured_column', async (payload) => {
+  ai.registerToolHandler('set_ai_element_column', async (payload) => {
     aiColumn.elements = (payload?.elements || []).filter((item) => item && item.reason?.trim())
-    aiColumn.relations = payload?.relations || []
+    // 要素重新生成后，基于旧要素的关系建议失效
+    aiColumn.relations = []
+    aiColumn.relationContext = ''
     await saveAiWorkspace()
-    return { ok: true, elements: aiColumn.elements.length, relations: aiColumn.relations.length }
+    return { ok: true, elements: aiColumn.elements.length }
+  })
+  ai.registerToolHandler('set_ai_relation_column', async (payload) => {
+    const relations = Array.isArray(payload?.relations) ? payload.relations : []
+    aiColumn.relations = relations.filter((item) => {
+      if (!item) return false
+      const members = Array.isArray(item.members) ? item.members.filter(Boolean) : []
+      return String(item.type || '').trim() !== '' && members.length >= 2
+    })
+    await saveAiWorkspace()
+    return { ok: true, relations: aiColumn.relations.length }
   })
 }
 
@@ -1868,7 +1962,10 @@ function onGuideConfirmed() {
                 <span
                   v-if="part.segment"
                   class="paper-seg"
-                  :class="{ selected: selected.includes(part.segment.id) }"
+                  :class="{
+                    selected: selected.includes(part.segment.id),
+                    active: effectiveRound === 'STRUCTURED' && activeSegmentId === part.segment.id
+                  }"
                   :data-seg="part.segment.id"
                   @click="onPaperSegmentClick(part.segment)"
                 >{{ part.text }}</span>
@@ -1998,7 +2095,14 @@ function onGuideConfirmed() {
             <div class="ai-split">
               <div class="human-pane">
                 <div class="seg-list elem-list panel-scroll">
-                  <div v-for="s in segments" :key="s.id" class="elem-row">
+                  <div
+                    v-for="s in segments"
+                    :key="s.id"
+                    class="elem-row"
+                    :class="{ active: activeSegmentId === s.id }"
+                    :data-seg="s.id"
+                    @click="selectStructuredSegment(s.id)"
+                  >
                     <div class="elem-main">
                       <span class="seg-id">{{ s.id }}</span>
                       <span class="seg-text">{{ s.text }}</span>
@@ -2024,17 +2128,17 @@ function onGuideConfirmed() {
               <aside class="ai-panel">
                 <div class="ai-panel-head">
                   <div class="ai-panel-heading">
-                    <div class="ai-panel-title">AI 要素与关系</div>
+                    <div class="ai-panel-title">AI 要素标注</div>
                     <div class="ai-panel-sub">点击卡片上的「应用到 P×」即可把类型、子类型、理由一起填入对应段落，无需拖动</div>
                   </div>
                   <el-button
                     type="primary"
                     size="small"
                     class="ai-generate-btn"
-                    :loading="aiRunning"
-                    :disabled="!taskId"
-                    @click="runAiStructured"
-                  >AI 生成标注</el-button>
+                    :loading="aiElementRunning"
+                    :disabled="!taskId || aiElementRunning || aiRelationRunning"
+                    @click="runAiElements"
+                  >AI 生成要素</el-button>
                 </div>
                 <div class="ai-element-list panel-scroll">
                   <div
@@ -2056,25 +2160,9 @@ function onGuideConfirmed() {
                     </div>
                   </div>
                   <div v-if="!aiColumn.elements.length" class="ai-inline-empty">
-                    尚无 AI 要素建议，点击上方「AI 生成标注」
+                    尚无 AI 要素建议，点击上方「AI 生成要素」
                   </div>
                 </div>
-                <template v-if="aiColumn.relations.length">
-                  <div class="ai-subhead">AI 关系建议（{{ aiColumn.relations.length }}）</div>
-                  <div class="ai-relation-list panel-scroll ai-relation-list-short">
-                    <div
-                      v-for="(relation, index) in aiColumn.relations"
-                      :key="'air-' + index"
-                      class="ai-relation-card"
-                    >
-                      <RelationExpression :relation="relation" :segments="segments" :word="relationWord(relation)" />
-                      <div class="ai-relation-formal">AI 关系：{{ relation.formal || relation.type }}</div>
-                      <div class="ai-card-foot">
-                        <el-button size="small" type="primary" plain :disabled="!canEdit" @click="applyAiRelation(relation)">添加关系</el-button>
-                      </div>
-                    </div>
-                  </div>
-                </template>
               </aside>
             </div>
           </el-tab-pane>
@@ -2137,28 +2225,49 @@ function onGuideConfirmed() {
               <div v-for="r in relations" :key="r.id" class="rel-row">
                 <span class="rid">{{ r.id }}</span>
                 <div class="rel-row-main">
-                  <RelationExpression :relation="r" :segments="segments" :word="relationWord(r)" />
+                  <RelationExpression :relation="r" :segments="segments" :word="relationWord(r)" :active-id="activeSegmentId" @pick="selectStructuredSegment" />
                   <div class="rel-formal-code"><code>{{ r.formal }}</code></div>
                 </div>
                 <el-button link type="danger" size="small" :disabled="!canEdit" @click="deleteRelation(r.id)">删除</el-button>
               </div>
               <div v-if="relations.length === 0" class="rel-list-empty">尚未建立关系</div>
             </div>
-            <div v-if="aiColumn.relations.length" class="ai-panel ai-relations-panel">
+            <div class="ai-panel ai-relations-panel">
               <div class="ai-panel-head">
-                <div class="ai-panel-title">AI 关系建议（点击「添加关系」加入上方人工关系）</div>
+                <div class="ai-panel-heading">
+                  <div class="ai-panel-title">AI 关系建议</div>
+                  <div class="ai-panel-sub">
+                    {{ aiRelationsReady
+                      ? '基于「要素」页已填好的要素类型与原文生成关系建议，点击「添加关系」加入上方人工关系'
+                      : (aiElementsReady
+                        ? '请先在「要素」页至少将两个段落标为命题类型，再让 AI 生成关系'
+                        : '请先在「要素」页为所有段落填好要素类型，再让 AI 生成关系') }}
+                  </div>
+                </div>
+                <el-button
+                  type="primary"
+                  size="small"
+                  class="ai-generate-btn"
+                  :loading="aiRelationRunning"
+                  :disabled="!taskId || !canEdit || !aiRelationsReady || aiRelationRunning || aiElementRunning"
+                  @click="runAiRelations"
+                >AI 生成关系</el-button>
               </div>
-              <div class="ai-relation-list panel-scroll">
+              <div v-if="aiColumn.relations.length" class="ai-relation-list panel-scroll">
                 <div
                   v-for="(relation, index) in aiColumn.relations"
                   :key="'air2-' + index"
                   class="ai-relation-card"
                 >
-                  <RelationExpression :relation="relation" :segments="segments" :word="relationWord(relation)" />
+                  <RelationExpression :relation="relation" :segments="segments" :word="relationWord(relation)" :active-id="activeSegmentId" @pick="selectStructuredSegment" />
+                  <div class="ai-relation-formal">AI 关系：{{ relation.formal || relation.type }}</div>
                   <div class="ai-card-foot">
                     <el-button size="small" type="primary" plain :disabled="!canEdit" @click="applyAiRelation(relation)">添加关系</el-button>
                   </div>
                 </div>
+              </div>
+              <div v-else class="ai-inline-empty">
+                {{ aiRelationsReady ? '尚无 AI 关系建议，点击上方「AI 生成关系」' : '请先在「要素」页填好要素类型（并至少标出两个命题），再生成关系建议' }}
               </div>
             </div>
           </el-tab-pane>
@@ -2169,7 +2278,7 @@ function onGuideConfirmed() {
               <div class="tab-tip">按关系区生成论证图示，支持拖动节点与缩放；节点内显示命题摘要。</div>
               <el-button size="small" type="primary" :disabled="!canEdit" @click="regenerate">重新生成</el-button>
             </div>
-            <ArgumentDiagram :diagrams="diagram" :segments="segments" :rules="diagramRules" :readonly="!canEdit" @change="onDiagramChange" />
+            <ArgumentDiagram :diagrams="diagram" :segments="segments" :rules="diagramRules" :readonly="!canEdit" :active-node-id="activeSegmentId" @change="onDiagramChange" />
           </el-tab-pane>
         </el-tabs>
       </section>
@@ -2376,6 +2485,10 @@ function onGuideConfirmed() {
 }
 .paper-seg:hover { background: #f1dfc3; }
 .paper-seg.selected { background: #e9d2ab; box-shadow: 0 0 0 1px rgba(176, 130, 81, .34); }
+.paper-seg.active { background: #e4b97f; box-shadow: 0 0 0 2px rgba(160, 110, 55, .42); }
+.elem-row.active { background: #f7ead6; border-radius: 8px; box-shadow: inset 3px 0 0 var(--accent); }
+.ai-relations-panel { max-height: 280px; }
+.ai-relations-panel .ai-panel-head { align-items: flex-start; }
 .paper-empty { color: var(--faint); font-family: var(--font-sans); font-size: 13px; }
 .paper-foot { margin-top: auto; padding-top: 28px; text-align: center; font-family: var(--font-sans); font-size: 11.5px; color: #a29a8d; letter-spacing: .14em; }
 .paper-selection-bar { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 8px 12px; border-top: 1px solid var(--line); background: #fffdf9; }

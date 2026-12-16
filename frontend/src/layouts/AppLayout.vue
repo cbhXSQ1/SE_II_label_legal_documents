@@ -3,14 +3,18 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { useAuthStore } from '@/store/auth'
+import { useAiStore } from '@/store/ai'
 import { authApi } from '@/api'
 import { navFor } from '@/utils/nav'
 import NotificationBell from '@/components/NotificationBell.vue'
 import AiAssistantDrawer from '@/components/AiAssistantDrawer.vue'
 
 const auth = useAuthStore()
+const ai = useAiStore()
 const router = useRouter()
 const route = useRoute()
+// 每次进入主框架（登录或切换身份后）默认回到“网站介绍与法律咨询”上下文
+ai.resetForLayout()
 
 const SIDEBAR_KEY = 'seii.sidebarCollapsed'
 const storedSidebar = localStorage.getItem(SIDEBAR_KEY)

@@ -1,6 +1,8 @@
 import { defineStore } from 'pinia'
 import { collabApi } from '@/api'
 
+let chatLoadSeq = 0
+
 export const useChatStore = defineStore('chat', {
   state: () => ({
     taskId: '',
@@ -13,6 +15,7 @@ export const useChatStore = defineStore('chat', {
   }),
   actions: {
     reset() {
+      chatLoadSeq += 1
       this.taskId = ''
       this.taskName = ''
       this.messages = []
@@ -38,13 +41,16 @@ export const useChatStore = defineStore('chat', {
       }
       this.loading = true
       this.error = ''
+      const seq = ++chatLoadSeq
       try {
         const list = await collabApi.chatMessages({ taskId }, { silent: true })
+        if (seq !== chatLoadSeq || this.taskId !== taskId) return
         this.messages = Array.isArray(list) ? list : []
       } catch (e) {
+        if (seq !== chatLoadSeq || this.taskId !== taskId) return
         this.error = e?.message || '任务讨论加载失败'
       } finally {
-        this.loading = false
+        if (seq === chatLoadSeq && this.taskId === taskId) this.loading = false
       }
     },
     setQuote(quote) {
@@ -80,9 +86,11 @@ export const useChatStore = defineStore('chat', {
           form.append('quoteJson', JSON.stringify({ documentId, start, end, text: quoteText }))
         }
         list.forEach((file) => form.append('files', file))
+        const sentTaskId = this.taskId
         await collabApi.sendChatMessage(form, { silent: false })
-        this.pendingQuote = null
-        const latest = await collabApi.chatMessages({ taskId: this.taskId }, { silent: true })
+        if (this.taskId === sentTaskId) this.pendingQuote = null
+        const latest = await collabApi.chatMessages({ taskId: sentTaskId }, { silent: true })
+        if (this.taskId !== sentTaskId) return false
         this.messages = Array.isArray(latest) ? latest : []
         return true
       } catch (e) {

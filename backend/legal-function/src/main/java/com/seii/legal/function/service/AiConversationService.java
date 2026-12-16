@@ -55,13 +55,26 @@ public class AiConversationService {
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final String PROMPT_VERSION = "v1";
     private static final String GUIDE_ACTION = "GUIDE_CONTEXT";
+    private static final String SITE_SCOPE_TYPE = "SITE";
+    private static final String SITE_SCOPE_ID = "site";
+    private static final String SITE_SCOPE_NAME = "网站介绍与法律咨询";
+    private static final String SITE_CONTEXT_ACTION = "SITE_CONTEXT";
     private static final int GUIDE_TEXT_LIMIT = 60_000;
+    private static final int TASK_DOCUMENT_TEXT_LIMIT = 40_000;
 
     private static final String SYSTEM_PROMPT = """
             你是“法律论证标注与教学支持系统”的 AI 助手。
-            必须严格依据当前绑定指南内容推理，不能编造指南中没有的规则；指南不明确时明确说明“指南未明确”，不要硬猜。
+            当前用户正在具体任务或练习中工作，请结合当前任务信息、原文、绑定指南与页面上下文回答，必须严格依据当前绑定指南内容推理，不能编造指南中没有的规则；指南不明确时明确说明“指南未明确”，不要硬猜。
             你只提供建议或通过工具填写当前页面表单/AI 标注栏，不能直接提交、最终确认或修改人工栏业务数据。
             回答使用中文，简洁说明理由；需要修改页面内容时调用已提供的工具，参数必须使用上下文中的真实 ID。
+            """;
+
+    private static final String SITE_SYSTEM_PROMPT = """
+            你是“法律论证标注与教学支持系统”的 AI 助手，当前用户不在具体任务中。
+            你的初始上下文是网站介绍，请据此帮助用户了解系统定位、身份角色、功能入口、任务流程与操作方式。
+            你也可以进行一般法律问题的咨询与讨论：回答应清晰、审慎，区分法律规定、学理观点与一般信息，不编造法律条文、案例或系统功能；涉及具体案件结论时提醒用户咨询执业律师并仅供参考。
+            当前没有任务上下文，不能调用任务工具，也不能修改任何业务数据。
+            回答使用中文，条理清晰。
             """;
 
     private final AuthActionTemplate authTemplate;
@@ -122,7 +135,7 @@ public class AiConversationService {
                             ctx.user().identity().name(), scope.scopeType(), scope.scopeId(),
                             titleFor(scope, request.action(), request.message()), now, now, now);
                     aiRepository.saveConversation(conversation);
-                    ensureGuideContext(id, credential, scope, ctx);
+                    ensureInitialContext(id, credential, scope, ctx);
                 } else if (!scope.scopeType().equals(conversation.scopeType())
                         || !scope.scopeId().equals(conversation.scopeId())) {
                     return AppResult.fail("对话与当前任务/练习不匹配");
@@ -192,7 +205,7 @@ public class AiConversationService {
                 model, provider.enabled(), provider.globalDefault(), provider.extraConfigJson(),
                 provider.createdBy(), provider.createdAt(), provider.updatedAt());
         List<ChatMessage> wire = buildWireMessages(conversation, scope, ctx);
-        List<ToolSpec> tools = "EXERCISE".equals(conversation.scopeType()) ? List.of() : toolSpecs();
+        List<ToolSpec> tools = "TASK".equals(conversation.scopeType()) ? toolSpecs() : List.of();
         Completion completion = aiGateway.complete(effective, resolved.apiKey(), wire, tools);
         String assistantId = "aim_" + UUID.randomUUID().toString().replace("-", "");
         String toolCallsJson = completion.toolCalls() == null || completion.toolCalls().isEmpty()
@@ -211,12 +224,14 @@ public class AiConversationService {
 
     private List<ChatMessage> buildWireMessages(AiConversation conversation, ScopeInfo scope, AuthContext ctx) {
         List<ChatMessage> wire = new ArrayList<>();
-        wire.add(ChatMessage.system(SYSTEM_PROMPT));
+        boolean siteScope = SITE_SCOPE_TYPE.equals(conversation.scopeType()) || SITE_SCOPE_TYPE.equals(scope.scopeType());
+        wire.add(ChatMessage.system(siteScope ? SITE_SYSTEM_PROMPT : SYSTEM_PROMPT));
         List<AiMessage> history = aiRepository.findMessages(conversation.conversationId());
         int total = 0;
         List<ChatMessage> converted = new ArrayList<>();
         for (AiMessage message : history) {
-            if ("system".equals(message.role()) && GUIDE_ACTION.equals(message.action())) {
+            if ("system".equals(message.role())
+                    && (GUIDE_ACTION.equals(message.action()) || SITE_CONTEXT_ACTION.equals(message.action()))) {
                 converted.add(ChatMessage.system(message.content() == null ? "" : message.content()));
             } else if ("user".equals(message.role())) {
                 String content = message.content() == null ? "" : message.content();
@@ -256,18 +271,115 @@ public class AiConversationService {
         return wire;
     }
 
-    private void ensureGuideContext(String conversationId, String credential, ScopeInfo scope, AuthContext ctx) {
+    private void ensureInitialContext(String conversationId, String credential, ScopeInfo scope, AuthContext ctx) {
         List<AiMessage> existing = aiRepository.findMessages(conversationId);
-        boolean hasGuide = existing.stream().anyMatch(message -> GUIDE_ACTION.equals(message.action()));
-        if (hasGuide) {
+        boolean hasContext = existing.stream().anyMatch(message ->
+                GUIDE_ACTION.equals(message.action()) || SITE_CONTEXT_ACTION.equals(message.action()));
+        if (hasContext) {
             return;
         }
-        String guideText = buildGuideContext(credential, scope.guideVersion());
+        boolean site = SITE_SCOPE_TYPE.equals(scope.scopeType());
+        String contextText;
+        String action;
+        if (site) {
+            contextText = buildSiteContext();
+            action = SITE_CONTEXT_ACTION;
+        } else {
+            contextText = buildGuideContext(credential, scope.guideVersion());
+            if ("TASK".equals(scope.scopeType())) {
+                String taskContext = buildTaskContext(scope.scopeId(), ctx);
+                if (!taskContext.isBlank()) {
+                    contextText = taskContext + "\n\n" + contextText;
+                }
+            }
+            action = GUIDE_ACTION;
+        }
         LocalDateTime now = TimeFormats.now();
         aiRepository.saveMessage(new AiMessage(
                 "aim_" + UUID.randomUUID().toString().replace("-", ""), conversationId,
-                aiRepository.nextMessageSeq(conversationId), "system", guideText, GUIDE_ACTION,
+                aiRepository.nextMessageSeq(conversationId), "system", contextText, action,
                 null, null, null, null, null, null, PROMPT_VERSION, null, now));
+    }
+
+    private String buildSiteContext() {
+        return """
+                【网站介绍：法律论证标注与教学支持系统】
+                一、系统定位
+                本系统面向法律论证标注、裁定复核、专家咨询与法律教学，围绕裁判文书原文，对切分、命题要素、非命题要素、命题关系与论证图示进行结构化标注、仲裁与结果确认，并提供教学练习与 AI 辅助。
+                二、身份与主要职责
+                - 标注员：在标注任务中完成原文切分、要素标注（命题/非命题类型、子类型与理由）、命题关系标注与论证图示，提交本轮结果并接收退回修改通知。
+                - 仲裁员：在裁定任务中比对标注差异并裁定、生成与修订裁定图示、进行图示审查与最终确认，必要时提交专家问题并查看专家回复。
+                - 任务管理者：创建、发布、撤回与重开任务，维护任务指南与文书，查看全部任务与导出结果。
+                - 领域专家：在专家问题页查看待回复问题，结合原文、标注结果、指南条款与裁定图示给出专家意见。
+                - 教师与学生：教师维护知识点、学习材料与练习任务并查看班级学情；学生完成学习材料与练习作答，可获得 AI 切分点评（是否开启以练习设置为准）。
+                - 管理员/单位管理员/教学管理员：维护账号申请与审批、单位与成员、标注指南、总体情况、班级与教学账号等。
+                三、主要功能与流程
+                - 标注指南：包含非命题要素、命题要素、关系类型与图示规则，任务可绑定指南版本；任务参与者可在页面中查看指南或完整指南。
+                - 任务流程：一般经历切分与结构化标注轮次、全员提交后进入待裁定、裁定或退回修改、图示审查、最终确认；确认后结果只读。不同任务可按自身工作流启用免切分或直接结构化等流程。
+                - 公共资源：所有身份可查看“资料阅读”（指南版本与规则速查）、“疑难问题文档”（按指南处理分歧的经验记录）与自己的“AI对话记录”；管理员可维护指南与疑难问题文档。
+                - 协作交流：每个任务有讨论群，任务参与方可在群内发消息、引用原文片段与上传附件；AI 助手可辅助理解指南、分析标注内容、生成建议（结果需人工确认，不会直接提交或修改人工业务数据）。
+                四、使用提示
+                - 当用户进入具体任务工作页时，AI 助手会接入当前任务的任务信息、绑定指南与原文上下文，并结合页面提供的标注数据回答或生成建议。
+                - 当用户不在具体任务中（如工作台、资料阅读、通知、管理页面等）时，AI 助手使用本网站介绍作为初始上下文，用于帮助了解系统功能与使用方式，也可进行一般法律问题的咨询和讨论。
+                - AI 生成内容仅供参考，不替代正式法律意见；法律咨询请以现行法律法规与权威解释为准，涉及具体案件建议咨询执业律师。
+                """;
+    }
+
+    private String buildTaskContext(String taskId, AuthContext ctx) {
+        AnnotationTask task = taskRepository.findById(taskId).orElse(null);
+        if (task == null) {
+            return "";
+        }
+        StringBuilder text = new StringBuilder("【当前任务上下文】\n");
+        text.append("任务名称：").append(isBlank(task.name()) ? "未命名任务" : task.name()).append("\n");
+        if (!isBlank(task.description())) {
+            text.append("任务说明：").append(task.description()).append("\n");
+        }
+        text.append("当前身份：").append(identityLabel(ctx.user().identity())).append("\n");
+        text.append("指南版本：").append(isBlank(task.guideVersion()) ? "未绑定" : task.guideVersion()).append("\n");
+        if (task.status() != null) {
+            text.append("任务状态：").append(task.status().name()).append("\n");
+        }
+        if (task.deadline() != null) {
+            text.append("截止时间：").append(TimeFormats.format(task.deadline())).append("\n");
+        }
+        String documentId = task.documentId();
+        if (!isBlank(documentId)) {
+            Document doc = documentRepository.findById(documentId).orElse(null);
+            if (doc != null) {
+                text.append("文书标题：").append(isBlank(doc.title()) ? documentId : doc.title()).append("\n");
+                if (!isBlank(doc.caseNo())) text.append("案号：").append(doc.caseNo()).append("\n");
+                if (!isBlank(doc.documentType())) text.append("文书类型：").append(doc.documentType()).append("\n");
+                String body = !isBlank(doc.reasonText()) ? doc.reasonText() : doc.content();
+                if (!isBlank(body)) {
+                    String trimmed = body.length() > TASK_DOCUMENT_TEXT_LIMIT
+                            ? body.substring(0, TASK_DOCUMENT_TEXT_LIMIT) + "\n…（原文过长已截断）"
+                            : body;
+                    text.append("\n【文书原文（裁判理由）】\n").append(trimmed).append("\n");
+                }
+            }
+        }
+        return text.toString();
+    }
+
+    private static String identityLabel(com.seii.legal.common.enums.IdentityType identity) {
+        if (identity == null) return "未知身份";
+        return switch (identity.name()) {
+            case "ADMIN" -> "总管理员";
+            case "UNIT_ADMIN" -> "单位管理员";
+            case "TEACHING_ADMIN" -> "教学管理员";
+            case "TASK_MANAGER" -> "任务管理者";
+            case "ANNOTATOR" -> "标注员";
+            case "ARBITER" -> "仲裁员";
+            case "EXPERT" -> "领域专家";
+            case "TEACHER" -> "教师";
+            case "STUDENT" -> "学生";
+            default -> identity.name();
+        };
+    }
+
+    private static boolean isBlank(String value) {
+        return value == null || value.isBlank();
     }
 
     private String buildGuideContext(String credential, String version) {
@@ -296,6 +408,15 @@ public class AiConversationService {
     private ScopeInfo resolveScope(String credential, AuthContext ctx, String scopeType, String scopeId, String action) {
         String type = scopeType == null ? "" : scopeType.trim().toUpperCase();
         String id = scopeId == null ? "" : scopeId.trim();
+        if (SITE_SCOPE_TYPE.equals(type)) {
+            if (!id.isEmpty() && !SITE_SCOPE_ID.equalsIgnoreCase(id)) {
+                return ScopeInfo.error("无效的对话上下文");
+            }
+            if (action != null && !action.isBlank()) {
+                return ScopeInfo.error("当前不在任务中，不能执行任务 AI 操作");
+            }
+            return ScopeInfo.site();
+        }
         if ("TASK".equals(type)) {
             AnnotationTask task = taskRepository.findById(id).orElse(null);
             if (task == null) return ScopeInfo.error("任务不存在");
@@ -360,7 +481,8 @@ public class AiConversationService {
         if (action == null) return "请根据当前上下文回答用户问题。";
         return switch (action) {
             case "CUTTING_ANNOTATE" -> "请阅读原文和任务指南，只依据原文内容独立完成切分，为每个切分段写切分理由，并调用 set_ai_cutting_column 工具返回完整切分结果。切分必须覆盖原文，不要参考或修改人工标注栏。";
-            case "STRUCTURED_ANNOTATE" -> "请基于原文、任务指南和任务统一切分段落，为每个段落判断要素类型与子类型并填写理由，同时给出命题之间的关系，调用 set_ai_structured_column 工具返回。不要生成图示。";
+            case "ELEMENT_ANNOTATE", "STRUCTURED_ANNOTATE" -> "请基于原文、任务指南和任务统一切分段落，为每个固定段落判断要素类型（type）与子类型（subtype）并填写理由，只生成要素标注，不要生成任何命题关系，不要生成图示。调用 set_ai_element_column 工具返回 elements。不要参考或修改人工标注栏。";
+            case "RELATION_ANNOTATE" -> "请基于任务指南和任务统一切分段落，并使用 pageContext.segments 中标注员已经填好的要素类型（type）与理由（reason）作为上下文，只为其中已标为命题的段落生成命题之间的关系（如支持/反对/组合/匹配/同一）。不要重新判断、生成或修改要素类型，不要生成或修改图示；关系成员 members 必须使用已有命题段落 ID（如 P1、P2），且只能调用 set_ai_relation_column 工具返回 relations。";
             case "ARBITRATION_REASON" -> "请依据任务指南分析当前冲突的标注差异，判断应采用的结果或需要说明的结论，并调用 fill_decision_draft 工具填写建议结果与裁定理由。";
             case "EXPERT_REPORT" -> "请依据任务指南和当前冲突信息生成提交专家的问题报告，调用 fill_expert_question 工具填写指南条款、冲突标签、标注员结果、备注和裁定理由。";
             case "STUDENT_CUT_REVIEW" -> "请依据指南和原文点评学生的切分作答：指出做得好的地方、遗漏或多余的切分点、与规则不一致之处以及改进建议；只点评，不直接修改答案。";
@@ -372,7 +494,8 @@ public class AiConversationService {
         String name = scope.name() == null ? "" : scope.name();
         String label = switch (action == null ? "" : action) {
             case "CUTTING_ANNOTATE" -> "切分 AI 标注";
-            case "STRUCTURED_ANNOTATE" -> "结构化 AI 标注";
+            case "ELEMENT_ANNOTATE", "STRUCTURED_ANNOTATE" -> "要素 AI 标注";
+            case "RELATION_ANNOTATE" -> "关系 AI 标注";
             case "ARBITRATION_REASON" -> "AI 裁定理由";
             case "EXPERT_REPORT" -> "专家问题报告";
             case "STUDENT_CUT_REVIEW" -> "AI 切分点评";
@@ -404,20 +527,24 @@ public class AiConversationService {
                                 property("text", "string", "原文片段文本"),
                                 property("cutReason", "string", "切分理由（必填）")))
                 ), List.of("segments"))));
-        tools.add(new ToolSpec("set_ai_structured_column",
-                "将 AI 生成的结构化标注写入 AI 标注栏：每个固定段落给出类型、子类型和理由，relations 给出关系。",
+        tools.add(new ToolSpec("set_ai_element_column",
+                "将 AI 独立生成的要素标注建议写入 AI 要素栏（只返回 elements，不生成关系、不修改人工标注栏）。每个固定段落必须给出 segmentId、type 和 reason。",
                 schema(Map.of(
                         "elements", mapOf("type", "array", "items", objectSchema(
                                 property("segmentId", "string", "段落 ID"),
-                                property("type", "string", "要素代码，如 SF/GF/SM/SM-C/GM/GM-L/GM-I/GM-U/GM-M/GM-O"),
-                                property("subtype", "string", "子类型代码，可为空字符串"),
-                                property("reason", "string", "标注理由（必填）"))),
+                                property("type", "string", "要素基础代码，如 SF/GF/SM/GM 或非命题代码 IS/AS/SS/JG/JD/Non-O"),
+                                property("subtype", "string", "最终要素/子类型代码，可为空字符串"),
+                                property("reason", "string", "标注理由（必填）")))
+                ), List.of("elements"))));
+        tools.add(new ToolSpec("set_ai_relation_column",
+                "将 AI 根据已填好的要素上下文生成的命题关系建议写入 AI 关系栏（只返回 relations，不修改要素、不生成图示）。members 必须是已存在的命题段落 ID 数组（至少 2 个）。",
+                schema(Map.of(
                         "relations", mapOf("type", "array", "items", objectSchema(
                                 property("id", "string", "关系编号，可空"),
                                 property("type", "string", "关系类型 S/A/J/M/I"),
                                 mapOf("members", mapOf("type", "array", "items", Map.of("type", "string"))),
                                 property("formal", "string", "形式化表达")))
-                ), List.of("elements", "relations"))));
+                ), List.of("relations"))));
         tools.add(new ToolSpec("fill_decision_draft",
                 "把 AI 对当前冲突的裁定建议填入仲裁员当前打开的裁定表单（用户仍需自行确认保存）。",
                 schema(Map.of(
@@ -586,6 +713,9 @@ public class AiConversationService {
         if ("EXERCISE".equals(scopeType)) {
             return teachingRepository.findExercise(scopeId).map(Exercise::name).orElse(scopeId);
         }
+        if (SITE_SCOPE_TYPE.equals(scopeType)) {
+            return SITE_SCOPE_NAME;
+        }
         return scopeId;
     }
 
@@ -654,6 +784,19 @@ public class AiConversationService {
         static ScopeInfo exercise(Exercise exercise) {
             return new ExerciseScope(exercise);
         }
+
+        static ScopeInfo site() {
+            return new SiteScope();
+        }
+    }
+
+    private record SiteScope() implements ScopeInfo {
+        public boolean ok() { return true; }
+        public String error() { return ""; }
+        public String scopeType() { return SITE_SCOPE_TYPE; }
+        public String scopeId() { return SITE_SCOPE_ID; }
+        public String name() { return SITE_SCOPE_NAME; }
+        public String guideVersion() { return null; }
     }
 
     private record ErrorScope(String error) implements ScopeInfo {

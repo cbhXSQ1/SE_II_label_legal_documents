@@ -69,7 +69,10 @@ async function download(row) {
 }
 
 function scopeLabel(row) {
-  return `${row.scopeType === 'EXERCISE' ? '练习' : '任务'} · ${row.scopeName || row.scopeId}`
+  const type = String(row?.scopeType || '').toUpperCase()
+  if (type === 'SITE') return '网站介绍与法律咨询'
+  if (type === 'EXERCISE') return `练习 · ${row.scopeName || row.scopeId}`
+  return `任务 · ${row.scopeName || row.scopeId}`
 }
 
 function onPageChange(next) {

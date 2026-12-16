@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { annotationApi, adjudicationApi } from '@/api'
 import { normalizeGuideContent } from '@/utils/guide'
@@ -258,7 +258,18 @@ async function onReply() {
   }
 }
 
+// 列表页本身不绑定具体任务：打开问题弹窗时才进入对应任务上下文，关闭全部弹窗后回到网站介绍上下文
+watch(
+  () => [replyVisible.value, detailVisible.value, difficultVisible.value],
+  ([reply, detail, difficult]) => {
+    if (!reply && !detail && !difficult) ai.resetToSite()
+  }
+)
+
 onMounted(load)
+onBeforeUnmount(() => {
+  ai.resetToSite()
+})
 </script>
 
 <template>
@@ -308,12 +319,11 @@ onMounted(load)
             <div class="sub">回复 {{ fmtDateTime(row.repliedAt) || '—' }}</div>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="170">
+        <el-table-column label="操作" width="120">
           <template #default="{ row }">
             <div class="row-actions">
               <el-button v-if="!isReplied(row)" type="primary" size="small" @click="openReply(row)">回复</el-button>
               <el-button v-else link type="primary" size="small" @click="openDetail(row)">查看</el-button>
-              <el-button link type="primary" size="small" @click="openDifficult(row)">疑难问题</el-button>
             </div>
           </template>
         </el-table-column>
@@ -339,7 +349,6 @@ onMounted(load)
         <div class="card-actions">
           <el-button v-if="!isReplied(row)" type="primary" size="small" @click="openReply(row)">回复</el-button>
           <el-button v-else size="small" @click="openDetail(row)">查看</el-button>
-          <el-button size="small" @click="openDifficult(row)">疑难问题</el-button>
         </div>
       </div>
     </div>
@@ -458,9 +467,6 @@ onMounted(load)
         <div v-if="replyDiagram.length" class="diagram-block">
           <div class="diagram-title">裁定图示</div>
           <ArgumentDiagram :diagrams="replyDiagram" :segments="replySegments" :rules="guideContent.diagramRules" readonly />
-        </div>
-        <div class="dialog-extra">
-          <el-button link type="primary" size="small" @click="openDifficult(current)">疑难问题</el-button>
         </div>
       </div>
     </div>

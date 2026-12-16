@@ -1,6 +1,7 @@
 package com.seii.legal.function.controller;
 
 import com.seii.legal.common.result.AppResult;
+import com.seii.legal.function.dto.collab.ChatGroupView;
 import com.seii.legal.function.dto.collab.ChatMessageView;
 import com.seii.legal.function.dto.collab.DifficultQuestionCommand;
 import com.seii.legal.function.dto.collab.DifficultQuestionView;
@@ -61,6 +62,12 @@ public class CollaborationController {
             @RequestHeader("Authorization") String credential,
             @PathVariable String questionId) {
         return collaborationAppService.deleteDifficultQuestion(credential, questionId);
+    }
+
+    @GetMapping("/chat/groups")
+    public AppResult<List<ChatGroupView>> chatGroups(
+            @RequestHeader("Authorization") String credential) {
+        return collaborationAppService.chatGroups(credential);
     }
 
     @GetMapping("/chat/messages")

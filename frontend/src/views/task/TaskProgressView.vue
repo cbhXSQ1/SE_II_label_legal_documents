@@ -1,8 +1,9 @@
 <script setup>
-import { ref, computed, onMounted, watch } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { taskApi } from '@/api'
 import { useAuthStore } from '@/store/auth'
+import { useAiStore } from '@/store/ai'
 import {
   MY_SUBMISSION,
   documentsOf,
@@ -19,6 +20,7 @@ import { describeLoadError } from '@/composables/useLoadState'
 const route = useRoute()
 const router = useRouter()
 const auth = useAuthStore()
+const ai = useAiStore()
 const taskId = computed(() => route.query.taskId || '')
 const loading = ref(false)
 const progress = ref(null)
@@ -198,6 +200,7 @@ async function load() {
   taskDetail.value = null
   arbitrateDocumentId.value = ''
   if (!taskId.value) {
+    await ai.resetToSite()
     loading.value = true
     try { tasks.value = (await fetchAllMyTasks()).tasks || [] } catch (e) { /* 拦截器已提示 */ } finally { loading.value = false }
     return
@@ -210,6 +213,7 @@ async function load() {
     ])
     progress.value = progressData
     taskDetail.value = detailData
+    ai.setScope('TASK', taskId.value, detailData?.name || progressData?.taskName || progressData?.name || '')
     const docs = progressData?.documents?.length ? progressData.documents : documentsOf(detailData)
     arbitrateDocumentId.value = docs[0]?.id || ''
   } catch (e) {
@@ -255,6 +259,9 @@ function backToSelect() {
 }
 
 onMounted(load)
+onBeforeUnmount(() => {
+  ai.resetToSite()
+})
 watch(taskId, load)
 </script>
 

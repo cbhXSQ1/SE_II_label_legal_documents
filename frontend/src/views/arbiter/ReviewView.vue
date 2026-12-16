@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, onMounted, watch } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { taskApi, annotationApi, adjudicationApi } from '@/api'
@@ -8,6 +8,7 @@ import GuideReferenceDialog from '@/components/GuideReferenceDialog.vue'
 import { normalizeGuideContent } from '@/utils/guide'
 import { presentTasks } from '@/utils/taskPresentation'
 import { useAuthStore } from '@/store/auth'
+import { useAiStore } from '@/store/ai'
 import { TASK_STATUS } from '@/utils/dict'
 import { fmtDateTime } from '@/utils/format'
 import { fetchAllMyTasks } from '@/utils/tasks'
@@ -15,6 +16,7 @@ import { fetchAllMyTasks } from '@/utils/tasks'
 const route = useRoute()
 const router = useRouter()
 const auth = useAuthStore()
+const ai = useAiStore()
 const isArbiter = computed(() => auth.identity === 'ARBITER')
 const taskId = computed(() => route.query.taskId || '')
 const documentId = computed(() => route.query.documentId || '')
@@ -252,6 +254,7 @@ function extractReviews(ann, content) {
 }
 
 function invalid(message) {
+  ai.resetToSite()
   loadError.value = message || '任务/文书不存在或缺少参数'
   taskInfo.value = null
   relations.value = []
@@ -328,6 +331,7 @@ function goPicker() {
 async function load() {
   loadError.value = ''
   if (needsPicker.value) {
+    await ai.resetToSite()
     loading.value = true
     try { pickerTasks.value = (await fetchAllMyTasks()).tasks || [] } catch (e) { pickerTasks.value = [] } finally { loading.value = false }
     return
@@ -374,6 +378,7 @@ async function load() {
     return
   }
   taskInfo.value = task
+  ai.setScope('TASK', taskId.value, task.name || '')
   const guideRes = await annotationApi
     .guide(taskId.value, { silent: true })
     .catch(() => null)
@@ -490,6 +495,9 @@ async function onReturn() {
 }
 
 onMounted(load)
+onBeforeUnmount(() => {
+  ai.resetToSite()
+})
 watch([taskId, documentId], load)
 </script>
 

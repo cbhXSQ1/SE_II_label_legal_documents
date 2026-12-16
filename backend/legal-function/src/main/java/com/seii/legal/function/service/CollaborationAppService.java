@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.seii.legal.common.enums.AccountStatus;
 import com.seii.legal.common.enums.IdentityType;
 import com.seii.legal.common.enums.LoginUser;
+import com.seii.legal.common.page.PageResult;
 import com.seii.legal.common.result.AppResult;
 import com.seii.legal.data.entity.Account;
 import com.seii.legal.data.entity.AnnotationTask;
@@ -11,6 +12,7 @@ import com.seii.legal.data.repository.AccountRepository;
 import com.seii.legal.data.repository.SessionRepository;
 import com.seii.legal.data.repository.TaskRepository;
 import com.seii.legal.function.dto.collab.ChatAttachmentView;
+import com.seii.legal.function.dto.collab.ChatGroupView;
 import com.seii.legal.function.dto.collab.ChatMessageView;
 import com.seii.legal.function.dto.collab.ChatQuote;
 import com.seii.legal.function.dto.collab.DifficultQuestionCommand;
@@ -272,6 +274,15 @@ public class CollaborationAppService {
         if (isBlank(docId) || !docId.equals(task.documentId())) {
             return "请选择当前任务对应的文书";
         }
+        // 专家只能在待回复的专家问题上下文中填写疑难问题记录；问题回复后不再允许新增/修改
+        if (actor.user().identity() == IdentityType.EXPERT) {
+            Integer pending = jdbc.queryForObject(
+                    "SELECT COUNT(*) FROM expert_question WHERE task_id=? AND expert_id=? AND status='PENDING'",
+                    Integer.class, command.taskId(), actor.account().accountId());
+            if (pending == null || pending <= 0) {
+                return "该任务没有待回复的专家问题，不能填写或修改疑难问题记录";
+            }
+        }
         if (isBlank(command.sourceText())) {
             return "请填写原文段";
         }
@@ -381,6 +392,45 @@ public class CollaborationAppService {
     }
 
     // ==================== 任务讨论 ====================
+
+    /** 当前账号可进入的任务讨论群：只返回自己实际参与的任务，不暴露其他任务群。 */
+    @Transactional(readOnly = true)
+    public AppResult<List<ChatGroupView>> chatGroups(String credential) {
+        Actor actor = actor(credential);
+        if (actor == null) {
+            return AppResult.fail("登录失效，请重新登录");
+        }
+        String accountId = actor.account().accountId();
+        IdentityType identity = actor.user().identity();
+        Map<String, ChatGroupView> groups = new LinkedHashMap<>();
+        if (identity == IdentityType.ARBITER) {
+            addChatGroups(groups, actor, taskRepository.findByArbiter(accountId, 1, 100));
+        } else if (identity == IdentityType.ANNOTATOR) {
+            addChatGroups(groups, actor, taskRepository.findByAnnotator(accountId, 1, 100));
+        } else if (identity == IdentityType.EXPERT) {
+            List<String> taskIds = jdbc.queryForList(
+                    "SELECT DISTINCT task_id FROM expert_question WHERE expert_id=? ORDER BY task_id",
+                    String.class, accountId);
+            for (String taskId : taskIds) {
+                if (isBlank(taskId)) continue;
+                taskRepository.findById(taskId).ifPresent(task -> addChatGroup(groups, actor, task));
+            }
+        }
+        return AppResult.ok(new ArrayList<>(groups.values()));
+    }
+
+    private void addChatGroups(Map<String, ChatGroupView> groups, Actor actor, PageResult<AnnotationTask> page) {
+        if (page == null || page.records() == null) return;
+        for (AnnotationTask task : page.records()) {
+            addChatGroup(groups, actor, task);
+        }
+    }
+
+    private void addChatGroup(Map<String, ChatGroupView> groups, Actor actor, AnnotationTask task) {
+        if (task == null || isBlank(task.taskId()) || groups.containsKey(task.taskId())) return;
+        String name = isBlank(task.name()) ? task.taskId() : task.name();
+        groups.put(task.taskId(), new ChatGroupView(task.taskId(), name, roleLabel(actor, task)));
+    }
 
     @Transactional(readOnly = true)
     public AppResult<List<ChatMessageView>> chatMessages(String credential, String taskId) {

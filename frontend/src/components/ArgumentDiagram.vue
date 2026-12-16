@@ -8,7 +8,8 @@ const props = defineProps({
   diagrams: { type: Array, required: true },
   segments: { type: Array, default: () => [] },
   rules: { type: Object, default: null },
-  readonly: { type: Boolean, default: false }
+  readonly: { type: Boolean, default: false },
+  activeNodeId: { type: String, default: '' }
 })
 const emit = defineEmits(['change'])
 
@@ -109,6 +110,12 @@ function fillColor(style) {
 }
 function textColor(style) {
   return style.fill === 'solid' ? '#fff' : style.color
+}
+function nodeFill(node) {
+  if (node && node.id && node.id === props.activeNodeId) {
+    return mixWithWhite(nodeStyle(node).color, 0.32)
+  }
+  return '#fffefb'
 }
 
 function legendColor(index) {
@@ -383,7 +390,7 @@ onBeforeUnmount(() => {
             <title>{{ n.id }} · {{ n.type }} {{ segmentText(n.id) }}</title>
             <template v-if="nodeStyle(n).shape === 'circle'">
               <circle :cx="n.x" :cy="n.y" :r="REL_R + 6" :fill="nodeStyle(n).color" fill-opacity=".12" />
-              <circle :cx="n.x" :cy="n.y" r="22" fill="#fff" :stroke="nodeStyle(n).color" stroke-width="2" />
+              <circle :cx="n.x" :cy="n.y" r="22" :fill="n.id === activeNodeId ? mixWithWhite(nodeStyle(n).color, 0.32) : '#fff'" :stroke="nodeStyle(n).color" :stroke-width="n.id === activeNodeId ? 3 : 2" />
               <text :x="n.x" :y="n.y + 1" text-anchor="middle" dominant-baseline="central" font-size="15" font-weight="700"
                     :fill="nodeStyle(n).color">{{ n.id }}</text>
             </template>
@@ -391,7 +398,7 @@ onBeforeUnmount(() => {
               <rect :x="n.x - NODE_W / 2 + 2" :y="n.y - NODE_H / 2 + 4" :width="NODE_W" :height="NODE_H" rx="14"
                     fill="#3a2c18" fill-opacity=".08" />
               <rect :x="n.x - NODE_W / 2" :y="n.y - NODE_H / 2" :width="NODE_W" :height="NODE_H" rx="14"
-                    fill="#fffefb" :stroke="nodeStyle(n).color" stroke-width="1.8" />
+                    :fill="nodeFill(n)" :stroke="nodeStyle(n).color" :stroke-width="n.id === activeNodeId ? 3 : 1.8" />
               <rect :x="n.x - NODE_W / 2" :y="n.y - NODE_H / 2 + 14" width="5" :height="NODE_H - 28" rx="2.5"
                     :fill="nodeStyle(n).color" />
               <rect :x="n.x - NODE_W / 2 + 18" :y="n.y - NODE_H / 2 - 11" height="22" rx="11"
@@ -411,7 +418,7 @@ onBeforeUnmount(() => {
       <details v-if="dg.nodes.length" class="node-index">
         <summary>命题索引（{{ dg.nodes.length }}）</summary>
         <div class="node-index-grid">
-          <div v-for="n in dg.nodes" :key="'idx-' + n.id" class="node-index-item">
+          <div v-for="n in dg.nodes" :key="'idx-' + n.id" class="node-index-item" :class="{ active: n.id === activeNodeId }">
             <span class="idx-id">{{ n.id }}</span>
             <span class="idx-type">{{ n.type || '命题' }}</span>
             <span class="idx-text">{{ segmentText(n.id) || '未填写命题内容' }}</span>
@@ -458,6 +465,7 @@ onBeforeUnmount(() => {
 .node-index summary:hover { color: var(--ink); }
 .node-index-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 6px 18px; margin-top: 8px; }
 .node-index-item { display: flex; gap: 8px; font-size: 12px; line-height: 1.55; }
+.node-index-item.active { background: #f7ead6; border-radius: 5px; box-shadow: inset 3px 0 0 var(--accent); }
 .idx-id { color: var(--accent); font-weight: 600; flex: none; }
 .idx-type { color: var(--faint); flex: none; }
 .idx-text { color: var(--ink-2); word-break: break-all; }

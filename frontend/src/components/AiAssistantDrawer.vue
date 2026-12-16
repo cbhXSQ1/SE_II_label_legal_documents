@@ -9,6 +9,9 @@ import { fmtDateTime } from '@/utils/format'
 const ai = useAiStore()
 const chat = useChatStore()
 const auth = useAuthStore()
+// 重新登录/切换身份后清理上一个会话残留的任务群讨论状态
+chat.reset()
+
 const chatInput = ref('')
 const files = ref([])
 const fileInput = ref(null)
@@ -16,13 +19,70 @@ const chatScrollRef = ref(null)
 const attachmentUrls = reactive({})
 let pollTimer = null
 
-const isTaskScope = computed(() => ai.scope.type === 'TASK' && !!ai.scope.id)
+const selectedGroupId = ref('')
+const chatGroups = ref([])
+const chatGroupsLoading = ref(false)
+const chatGroupsError = ref('')
+let chatGroupsLoadedKey = ''
+let groupsRequestSeq = 0
+
 const visibleMessages = computed(() => (ai.messages || []).filter((m) => m.role !== 'system'))
-const title = computed(() => ai.scope.name || (ai.scope.type === 'EXERCISE' ? '练习 AI 对话' : 'AI 对话'))
-const chatTitle = computed(() => ai.scope.name || chat.taskName || '任务讨论')
+const scopeLabel = computed(() => {
+  if (ai.scope.type === 'TASK') return '任务'
+  if (ai.scope.type === 'EXERCISE') return '练习'
+  return '网站介绍'
+})
+const aiSubTitle = computed(() => {
+  if (ai.scope.type === 'SITE') return `网站介绍与法律咨询 · ${auth.identityName}`
+  if (ai.scope.type === 'EXERCISE') return `${ai.scope.name || '练习 AI 对话'} · ${auth.identityName}`
+  return `${ai.scope.name || '当前任务'} · ${auth.identityName}`
+})
+const aiContextHint = computed(() => {
+  if (ai.scope.type === 'TASK') {
+    return '已接入当前任务上下文：任务信息、绑定指南、原文与页面标注内容'
+  }
+  if (ai.scope.type === 'EXERCISE') {
+    return '已接入当前练习与绑定指南上下文'
+  }
+  return '当前以网站介绍为上下文，不读取任何任务数据；可了解系统功能或进行一般法律咨询讨论'
+})
+const aiEmptyText = computed(() => {
+  if (ai.scope.type === 'TASK') return '向 AI 提问，或使用页面上的 AI 按钮'
+  if (ai.scope.type === 'EXERCISE') return '向 AI 提问'
+  return '可以问我系统角色、功能入口和操作流程，也可以咨询或讨论法律问题'
+})
+const aiPlaceholder = computed(() => {
+  if (ai.scope.type === 'TASK') return '基于当前任务、指南和页面内容提问。Enter 发送，Shift+Enter 换行'
+  if (ai.scope.type === 'EXERCISE') return '基于当前练习与指南提问。Enter 发送，Shift+Enter 换行'
+  return '询问系统功能与使用方式，或进行一般法律问题咨询与讨论。Enter 发送，Shift+Enter 换行'
+})
+
+const chatGroupOptions = computed(() => {
+  const list = (chatGroups.value || []).map((item) => ({
+    taskId: item.taskId,
+    taskName: item.taskName || item.taskId,
+    role: item.role || ''
+  }))
+  if (ai.scope.type === 'TASK' && ai.scope.id && !list.some((item) => item.taskId === ai.scope.id)) {
+    list.unshift({ taskId: ai.scope.id, taskName: ai.scope.name || '当前任务群', role: '' })
+  }
+  return list
+})
+function groupLabel(group) {
+  if (!group) return ''
+  return group.role ? `${group.taskName} · ${group.role}` : `${group.taskName} · 任务群`
+}
+function groupName(taskId) {
+  if (!taskId) return ''
+  const found = chatGroupOptions.value.find((item) => item.taskId === taskId)
+  if (found?.taskName) return found.taskName
+  if (ai.scope.type === 'TASK' && ai.scope.id === taskId) return ai.scope.name || '当前任务群'
+  return ''
+}
+const chatTitle = computed(() => (selectedGroupId.value ? (groupName(selectedGroupId.value) || '任务讨论') : '未选择任务群'))
 
 function currentTab() {
-  return isTaskScope.value ? ai.drawerTab : 'ai'
+  return ai.drawerTab === 'chat' ? 'chat' : 'ai'
 }
 
 async function sendMessage() {
@@ -39,9 +99,34 @@ function onKeydown(event) {
   }
 }
 
+async function loadChatGroups(force = false) {
+  const key = String(auth.accountId || auth.name || '')
+  if (!key) return
+  if (!force && chatGroupsLoadedKey === key) return
+  const seq = ++groupsRequestSeq
+  chatGroupsLoading.value = true
+  chatGroupsError.value = ''
+  try {
+    const list = await collabApi.chatGroups()
+    if (seq !== groupsRequestSeq) return
+    chatGroups.value = Array.isArray(list) ? list : []
+    chatGroupsLoadedKey = key
+  } catch (e) {
+    if (seq !== groupsRequestSeq) return
+    chatGroups.value = []
+    chatGroupsError.value = e?.message || '任务群加载失败'
+  } finally {
+    if (seq === groupsRequestSeq) chatGroupsLoading.value = false
+  }
+}
+
 async function loadChat() {
-  if (!isTaskScope.value) return
-  await chat.load(ai.scope.id, ai.scope.name || '')
+  const id = selectedGroupId.value
+  if (!id) {
+    if (chat.taskId) chat.reset()
+    return
+  }
+  await chat.load(id, groupName(id))
   await loadAttachmentUrls()
 }
 
@@ -99,8 +184,13 @@ function removeFile(index) {
 }
 
 async function sendChat() {
-  if (chat.sending) return
-  const ok = await chat.send(chatInput.value, files.value)
+  if (chat.sending || !selectedGroupId.value) return
+  if (chat.taskId !== selectedGroupId.value) {
+    await loadChat()
+  }
+  const content = chatInput.value
+  const pendingFiles = files.value
+  const ok = await chat.send(content, pendingFiles)
   if (ok) {
     chatInput.value = ''
     files.value = []
@@ -121,17 +211,58 @@ function scrollChatToBottom() {
   if (el) el.scrollTop = el.scrollHeight
 }
 
-function onSelectTab(tab) {
-  ai.drawerTab = tab
-  if (tab === 'chat') {
-    loadChat().then(scrollChatToBottom)
+// 当前 AI 上下文变化：进入任务时默认选中当前任务群；离开任务/练习后不保留任何任务群选择。
+watch(
+  () => [ai.scope.type, ai.scope.id],
+  ([type, id]) => {
+    loadChatGroups()
+    if (type === 'TASK' && id) {
+      if (selectedGroupId.value !== id) selectedGroupId.value = id
+    } else if (selectedGroupId.value) {
+      selectedGroupId.value = ''
+    } else if (chat.taskId) {
+      chat.reset()
+    }
+  },
+  { immediate: true }
+)
+
+// 手动切换任务群或作用域自动切换后，只有在讨论页签打开时才加载消息；
+// 未打开时清空旧群消息，避免把上一个任务群的讨论内容展示成当前群的讨论。
+watch(selectedGroupId, async (id, oldId) => {
+  if (!id) {
+    if (chat.taskId || chat.messages.length) chat.reset()
+    return
   }
-}
+  if (ai.open && currentTab() === 'chat') {
+    await loadChat()
+    await nextTick()
+    scrollChatToBottom()
+  } else if (chat.taskId !== id) {
+    if (chat.taskId || chat.messages.length) chat.reset()
+  }
+})
+
+// 通过页面“引用到讨论”打开时，待发送引用带有明确 taskId，自动切换到对应任务群。
+watch(
+  () => chat.pendingQuote?.taskId,
+  (taskId) => {
+    if (taskId && taskId !== selectedGroupId.value) {
+      selectedGroupId.value = taskId
+    }
+  }
+)
 
 watch(
-  () => [ai.open, ai.drawerTab, ai.scope.type, ai.scope.id],
+  () => [ai.open, ai.drawerTab],
   ([open, tab]) => {
-    if (open && tab === 'chat' && isTaskScope.value) {
+    if (!open || tab !== 'chat') return
+    const quoteTaskId = chat.pendingQuote?.taskId
+    if (quoteTaskId && quoteTaskId !== selectedGroupId.value) {
+      selectedGroupId.value = quoteTaskId
+      return
+    }
+    if (selectedGroupId.value) {
       loadChat().then(() => nextTick(scrollChatToBottom))
     }
   }
@@ -149,9 +280,9 @@ watch(
 
 onMounted(() => {
   pollTimer = setInterval(() => {
-    if (ai.open && currentTab() === 'chat' && isTaskScope.value && !chat.sending) {
-      chat.load(ai.scope.id, ai.scope.name || '').catch(() => {})
-    }
+    if (!ai.open || currentTab() !== 'chat' || !selectedGroupId.value || chat.sending) return
+    if (chat.taskId !== selectedGroupId.value) return
+    chat.load(selectedGroupId.value, groupName(selectedGroupId.value)).catch(() => {})
   }, 5000)
 })
 
@@ -171,14 +302,14 @@ onBeforeUnmount(() => {
         <div class="ai-head">
           <div class="ai-title-wrap">
             <div class="ai-title">{{ currentTab() === 'chat' ? '任务讨论' : 'AI 助手' }}</div>
-            <div class="ai-sub">{{ (currentTab() === 'chat' ? chatTitle : title) }} · {{ auth.identityName }}</div>
+            <div class="ai-sub">{{ currentTab() === 'chat' ? `${chatTitle} · ${auth.identityName}` : aiSubTitle }}</div>
           </div>
           <el-button text circle @click="ai.open = false">×</el-button>
         </div>
 
-        <div v-if="isTaskScope" class="drawer-tabs">
-          <button type="button" class="drawer-tab" :class="{ active: currentTab() === 'ai' }" @click="onSelectTab('ai')">AI 助手</button>
-          <button type="button" class="drawer-tab" :class="{ active: currentTab() === 'chat' }" @click="onSelectTab('chat')">
+        <div class="drawer-tabs">
+          <button type="button" class="drawer-tab" :class="{ active: currentTab() === 'ai' }" @click="ai.drawerTab = 'ai'">AI 助手</button>
+          <button type="button" class="drawer-tab" :class="{ active: currentTab() === 'chat' }" @click="ai.drawerTab = 'chat'">
             任务讨论
             <span v-if="chat.pendingQuote && currentTab() !== 'chat'" class="tab-dot"></span>
           </button>
@@ -186,7 +317,7 @@ onBeforeUnmount(() => {
 
         <template v-if="currentTab() === 'ai'">
           <div class="ai-scope">
-            <el-tag size="small" type="info">{{ ai.scope.type === 'EXERCISE' ? '练习' : '任务' }}</el-tag>
+            <el-tag size="small" :type="ai.scope.type === 'SITE' ? 'success' : 'info'">{{ scopeLabel }}</el-tag>
             <el-select
               :model-value="ai.conversationId"
               size="small"
@@ -204,10 +335,14 @@ onBeforeUnmount(() => {
             </el-select>
             <el-button size="small" @click="ai.startNewConversation">新对话</el-button>
           </div>
+          <div class="ai-context-note" :class="'ctx-' + ai.scope.type.toLowerCase()">
+            <span class="ctx-dot"></span>
+            <span>{{ aiContextHint }}</span>
+          </div>
           <div v-if="ai.lastAction" class="ai-action">执行动作：{{ ai.lastAction }}</div>
 
           <div class="ai-messages">
-            <el-empty v-if="!visibleMessages.length" :image-size="50" description="向 AI 提问，或使用页面上的 AI 按钮" />
+            <el-empty v-if="!visibleMessages.length" :image-size="50" :description="aiEmptyText" />
             <div v-for="message in visibleMessages" :key="message.messageId" class="ai-message" :class="message.role">
               <div class="ai-role">{{ message.role === 'user' ? '我' : message.role === 'tool' ? '工具' : 'AI' }}</div>
               <div class="ai-content">{{ message.content || (message.toolCalls?.length ? '已生成建议，请查看页面…' : '') }}</div>
@@ -225,7 +360,7 @@ onBeforeUnmount(() => {
               type="textarea"
               :rows="3"
               resize="none"
-              placeholder="基于当前任务、指南和页面内容提问。Enter 发送，Shift+Enter 换行"
+              :placeholder="aiPlaceholder"
               @keydown="onKeydown"
             />
             <div class="ai-input-bar">
@@ -236,82 +371,116 @@ onBeforeUnmount(() => {
         </template>
 
         <template v-else>
-          <div class="chat-messages" ref="chatScrollRef">
-            <el-empty v-if="!chat.loading && !chat.messages.length" :image-size="50" description="暂无讨论消息，发一条消息开始交流" />
-            <div v-for="message in chat.messages" :key="message.messageId" class="chat-item" :class="{ mine: message.senderId === auth.accountId }">
-              <div class="chat-head">
-                <span class="chat-sender">{{ message.senderName || message.senderId }}</span>
-                <span v-if="message.senderRole" class="chat-role">{{ message.senderRole }}</span>
-                <span class="chat-time">{{ fmtDateTime(message.createdAt) || '' }}</span>
-              </div>
-              <div class="chat-bubble">
-                <div v-if="message.quote?.text" class="chat-quote">
-                  <div class="chat-quote-label">引用原文</div>
-                  {{ message.quote.text }}
-                </div>
-                <div v-if="message.content" class="chat-text">{{ message.content }}</div>
-                <div v-if="message.attachments?.length" class="chat-attachments">
-                  <template v-for="attachment in message.attachments" :key="attachment.attachmentId">
-                    <a
-                      v-if="isImage(attachment) && attachmentUrls[attachment.attachmentId]"
-                      class="chat-image-link"
-                      :href="attachmentUrls[attachment.attachmentId]"
-                      target="_blank"
-                      rel="noopener"
-                    >
-                      <img :src="attachmentUrls[attachment.attachmentId]" :alt="attachment.fileName" class="chat-image" />
-                    </a>
-                    <a
-                      v-else
-                      class="chat-file"
-                      :href="attachmentUrls[attachment.attachmentId] || '#'"
-                      :download="attachment.fileName"
-                      @click="!attachmentUrls[attachment.attachmentId] && $event.preventDefault()"
-                    >
-                      {{ attachment.fileName }}
-                      <span class="file-size">{{ formatSize(attachment.fileSize) }}</span>
-                    </a>
-                  </template>
-                </div>
-              </div>
-            </div>
-            <div v-if="chat.loading && !chat.messages.length" class="ai-thinking">正在加载讨论…</div>
+          <div class="chat-group-bar">
+            <span class="chat-group-label">任务群</span>
+            <el-select
+              v-model="selectedGroupId"
+              size="small"
+              filterable
+              placeholder="选择要进入的任务群"
+              style="flex: 1;"
+              :loading="chatGroupsLoading"
+            >
+              <el-option
+                v-for="group in chatGroupOptions"
+                :key="group.taskId"
+                :label="groupLabel(group)"
+                :value="group.taskId"
+              />
+            </el-select>
           </div>
+          <el-alert v-if="chatGroupsError" type="error" :closable="false" show-icon :title="chatGroupsError" class="ai-error" />
 
-          <el-alert v-if="chat.error" type="error" :closable="false" show-icon :title="chat.error" class="ai-error" />
-          <div class="chat-compose">
-            <div v-if="chat.pendingQuote" class="pending-quote">
-              <div class="pending-label">引用原文</div>
-              <div class="pending-text">{{ chat.pendingQuote.text }}</div>
-              <button type="button" class="pending-remove" @click="chat.clearQuote()">移除</button>
-            </div>
-            <div v-if="files.length" class="pending-files">
-              <span v-for="(file, index) in files" :key="index" class="file-chip">
-                {{ file.name }}
-                <button type="button" @click="removeFile(index)">×</button>
-              </span>
-            </div>
-            <el-input
-              v-model="chatInput"
-              type="textarea"
-              :rows="3"
-              resize="none"
-              placeholder="输入讨论内容。Enter 发送，Shift+Enter 换行"
-              @keydown="onChatKeydown"
-            />
-            <div class="ai-input-bar">
-              <div class="chat-tools">
-                <input ref="fileInput" type="file" multiple class="file-input" @change="onFilesPicked" />
-                <el-button size="small" @click="triggerFilePick">图片 / 文件</el-button>
-                <span class="ai-hint">最多 5 个，单文件 8MB</span>
+          <template v-if="selectedGroupId">
+            <div class="chat-messages" ref="chatScrollRef">
+              <el-empty v-if="!chat.loading && !chat.messages.length" :image-size="50" description="暂无讨论消息，发一条消息开始交流" />
+              <div v-for="message in chat.messages" :key="message.messageId" class="chat-item" :class="{ mine: message.senderId === auth.accountId }">
+                <div class="chat-head">
+                  <span class="chat-sender">{{ message.senderName || message.senderId }}</span>
+                  <span v-if="message.senderRole" class="chat-role">{{ message.senderRole }}</span>
+                  <span class="chat-time">{{ fmtDateTime(message.createdAt) || '' }}</span>
+                </div>
+                <div class="chat-bubble">
+                  <div v-if="message.quote?.text" class="chat-quote">
+                    <div class="chat-quote-label">引用原文</div>
+                    {{ message.quote.text }}
+                  </div>
+                  <div v-if="message.content" class="chat-text">{{ message.content }}</div>
+                  <div v-if="message.attachments?.length" class="chat-attachments">
+                    <template v-for="attachment in message.attachments" :key="attachment.attachmentId">
+                      <a
+                        v-if="isImage(attachment) && attachmentUrls[attachment.attachmentId]"
+                        class="chat-image-link"
+                        :href="attachmentUrls[attachment.attachmentId]"
+                        target="_blank"
+                        rel="noopener"
+                      >
+                        <img :src="attachmentUrls[attachment.attachmentId]" :alt="attachment.fileName" class="chat-image" />
+                      </a>
+                      <a
+                        v-else
+                        class="chat-file"
+                        :href="attachmentUrls[attachment.attachmentId] || '#'"
+                        :download="attachment.fileName"
+                        @click="!attachmentUrls[attachment.attachmentId] && $event.preventDefault()"
+                      >
+                        {{ attachment.fileName }}
+                        <span class="file-size">{{ formatSize(attachment.fileSize) }}</span>
+                      </a>
+                    </template>
+                  </div>
+                </div>
               </div>
-              <el-button
-                type="primary"
-                size="small"
-                :loading="chat.sending"
-                :disabled="!chatInput.trim() && !chat.pendingQuote && !files.length"
-                @click="sendChat"
-              >发送</el-button>
+              <div v-if="chat.loading && !chat.messages.length" class="ai-thinking">正在加载讨论…</div>
+            </div>
+
+            <el-alert v-if="chat.error" type="error" :closable="false" show-icon :title="chat.error" class="ai-error" />
+            <div class="chat-compose">
+              <div v-if="chat.pendingQuote" class="pending-quote">
+                <div class="pending-label">引用原文</div>
+                <div class="pending-text">{{ chat.pendingQuote.text }}</div>
+                <button type="button" class="pending-remove" @click="chat.clearQuote()">移除</button>
+              </div>
+              <div v-if="files.length" class="pending-files">
+                <span v-for="(file, index) in files" :key="index" class="file-chip">
+                  {{ file.name }}
+                  <button type="button" @click="removeFile(index)">×</button>
+                </span>
+              </div>
+              <el-input
+                v-model="chatInput"
+                type="textarea"
+                :rows="3"
+                resize="none"
+                placeholder="输入讨论内容。Enter 发送，Shift+Enter 换行"
+                @keydown="onChatKeydown"
+              />
+              <div class="ai-input-bar">
+                <div class="chat-tools">
+                  <input ref="fileInput" type="file" multiple class="file-input" @change="onFilesPicked" />
+                  <el-button size="small" @click="triggerFilePick">图片 / 文件</el-button>
+                  <span class="ai-hint">最多 5 个，单文件 8MB</span>
+                </div>
+                <el-button
+                  type="primary"
+                  size="small"
+                  :loading="chat.sending"
+                  :disabled="!chatInput.trim() && !chat.pendingQuote && !files.length"
+                  @click="sendChat"
+                >发送</el-button>
+              </div>
+            </div>
+          </template>
+
+          <div v-else class="chat-no-group">
+            <el-empty
+              :image-size="58"
+              :description="chatGroupsLoading
+                ? '正在加载任务群…'
+                : (chatGroupOptions.length ? '请先选择一个任务群' : '你当前还没有可参与的任务群')"
+            />
+            <div v-if="!chatGroupsLoading && chatGroupOptions.length" class="chat-group-hint">
+              只有选择了具体任务群，才会加载并允许发送该任务的讨论消息。
             </div>
           </div>
         </template>
@@ -324,14 +493,21 @@ onBeforeUnmount(() => {
 .ai-fab { position: fixed; right: 22px; bottom: 26px; z-index: 2200; width: 46px; height: 46px; font-weight: 700; box-shadow: 0 6px 20px rgba(0, 0, 0, .18); }
 :deep(.el-drawer__body) { padding: 0; overflow: hidden; overscroll-behavior: contain; }
 .ai-panel { height: 100%; min-height: 0; display: flex; flex-direction: column; gap: 10px; padding: 18px; overflow: hidden; }
-.ai-head { display: flex; justify-content: space-between; align-items: flex-start; }
+.ai-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+.ai-title-wrap { min-width: 0; }
 .ai-title { font-family: var(--font-display); font-size: 18px; font-weight: 600; }
-.ai-sub { margin-top: 3px; color: var(--faint); font-size: 12px; }
+.ai-sub { margin-top: 3px; color: var(--faint); font-size: 12px; word-break: break-word; }
 .drawer-tabs { display: flex; gap: 6px; border-bottom: 1px solid var(--line); padding-bottom: 8px; }
 .drawer-tab { position: relative; flex: 1; border: 1px solid var(--line); background: #faf8f3; color: var(--muted); border-radius: 7px; padding: 6px 0; font-size: 13px; cursor: pointer; transition: all .15s ease; }
 .drawer-tab.active { background: var(--ink); border-color: var(--ink); color: #fff; font-weight: 600; }
 .tab-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: #e6a23c; margin-left: 4px; vertical-align: middle; }
 .ai-scope { display: flex; gap: 6px; align-items: center; }
+.ai-context-note { display: flex; align-items: flex-start; gap: 6px; padding: 7px 9px; border-radius: 7px; font-size: 12px; line-height: 1.55; border: 1px solid var(--line); background: #faf8f3; color: var(--muted); }
+.ai-context-note .ctx-dot { width: 6px; height: 6px; border-radius: 50%; flex: none; margin-top: 5px; background: var(--accent); }
+.ai-context-note.ctx-site { background: #f2f8f3; border-color: #dbe9dd; color: #4b6b52; }
+.ai-context-note.ctx-site .ctx-dot { background: #6f9f79; }
+.ai-context-note.ctx-exercise { background: #f2f6fb; border-color: #dbe5f2; color: #4b6482; }
+.ai-context-note.ctx-exercise .ctx-dot { background: #6f8fb5; }
 .ai-action { font-size: 12px; color: var(--accent); background: #f7f1e7; border-radius: 6px; padding: 5px 8px; }
 .ai-messages, .chat-messages {
   flex: 1;
@@ -345,7 +521,7 @@ onBeforeUnmount(() => {
 }
 .ai-message { margin-bottom: 12px; }
 .ai-role { font-size: 11px; color: var(--faint); margin-bottom: 4px; }
-.ai-content { white-space: pre-wrap; line-height: 1.7; font-size: 13px; background: #faf8f3; border-radius: 8px; padding: 9px 11px; color: var(--ink); }
+.ai-content { white-space: pre-wrap; word-break: break-word; line-height: 1.7; font-size: 13px; background: #faf8f3; border-radius: 8px; padding: 9px 11px; color: var(--ink); }
 .ai-message.user .ai-content { background: #f0f5ff; }
 .ai-message.tool .ai-content { color: var(--muted); font-size: 12px; }
 .ai-tools { margin-top: 4px; }
@@ -355,6 +531,11 @@ onBeforeUnmount(() => {
 .ai-input { flex: none; }
 .ai-input-bar { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 6px; flex-wrap: wrap; }
 .ai-hint { color: var(--faint); font-size: 11px; }
+.chat-group-bar { display: flex; align-items: center; gap: 8px; flex: none; }
+.chat-group-label { flex: none; font-size: 12px; color: var(--muted); font-weight: 600; }
+.chat-group-hint { font-size: 12px; line-height: 1.6; color: var(--faint); padding: 2px 4px 0; }
+.chat-no-group { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); padding: 12px 8px; text-align: center; }
+.chat-no-group :deep(.el-empty) { padding: 12px 0 6px; }
 .chat-item { margin-bottom: 12px; display: flex; flex-direction: column; }
 .chat-item.mine { align-items: flex-end; }
 .chat-head { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; flex-wrap: wrap; }

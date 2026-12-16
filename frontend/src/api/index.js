@@ -230,6 +230,7 @@ export const collabApi = {
   createDifficultQuestion: (payload) => request.post('/collab/difficult-questions', payload),
   updateDifficultQuestion: (questionId, payload) => request.put(`/collab/difficult-questions/${encodeURIComponent(questionId)}`, payload),
   deleteDifficultQuestion: (questionId) => request.delete(`/collab/difficult-questions/${encodeURIComponent(questionId)}`),
+  chatGroups: (config = {}) => request.get('/collab/chat/groups', { silent: true, ...config }),
   chatMessages: (params, config) => request.get('/collab/chat/messages', { params, ...(config || {}) }),
   sendChatMessage: (formData, config = {}) => request.post('/collab/chat/messages', formData, { timeout: 60000, ...config }),
   chatAttachment: (attachmentId, config = {}) => request.get(`/collab/chat/attachments/${encodeURIComponent(attachmentId)}`,

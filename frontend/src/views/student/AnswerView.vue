@@ -309,6 +309,7 @@ async function loadGuideContent() {
 
 async function load() {
   if (!exerciseId.value) {
+    await ai.resetToSite()
     exercise.value = null
     submittedResult.value = null
     loading.value = false
@@ -485,6 +486,7 @@ onBeforeUnmount(() => {
   tickTimer = null
   // 离开页面时兜底自动保存一次，避免 30 秒自动保存间隔内丢失作答
   if (isDirty.value && !submitted.value && !overdue.value) persistDraft(true)
+  ai.resetToSite()
 })
 </script>
 

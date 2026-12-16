@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { adjudicationApi, annotationApi, collabApi, taskApi } from '@/api'
@@ -176,6 +176,7 @@ async function loadPicker() {
 
 async function load() {
   if (needsPicker.value) {
+    await ai.resetToSite()
     pendingPickerRows.value = []
     confirmedPickerRows.value = []
     await loadPicker()
@@ -234,6 +235,7 @@ async function load() {
     }
     decisionRecords.value = records
   } catch (e) {
+    ai.resetToSite()
     loadError.value = e?.message || '最终结果加载失败'
   } finally {
     loading.value = false
@@ -264,6 +266,9 @@ async function onConfirm() {
 }
 
 onMounted(load)
+onBeforeUnmount(() => {
+  ai.resetToSite()
+})
 watch(() => [taskId.value, documentId.value], load)
 </script>
 

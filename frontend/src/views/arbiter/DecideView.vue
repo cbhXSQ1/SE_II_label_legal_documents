@@ -450,6 +450,7 @@ function detailForDecide(item) {
 
 // 深链校验：参数缺失/任务不存在/文书不匹配时给出明确提示，而不是空白页。
 function invalid(message) {
+  ai.resetToSite()
   loadError.value = message || '任务/文书不存在或缺少参数'
   taskInfo.value = null
   data.value = emptyData()
@@ -551,6 +552,7 @@ let conflictSeq = 0
 async function load(keepRound = false) {
   loadError.value = ''
   if (needsPicker.value) {
+    await ai.resetToSite()
     loading.value = true
     try {
       pickerTasks.value = (await fetchAllMyTasks()).tasks || []
@@ -1115,6 +1117,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   ai.removeToolHandler('fill_decision_draft')
   ai.removeToolHandler('fill_expert_question')
+  ai.resetToSite()
 })
 watch([taskId, documentId], () => load(false))
 </script>
