@@ -2,6 +2,23 @@ import { defineStore } from 'pinia'
 import { authApi } from '@/api'
 import { getSession, saveSession, clearSession } from '@/utils/session'
 
+// 同一浏览器内其他标签页监听登录广播：同一账号在新页面登录后，旧页面立即退出。
+const SESSION_CHANNEL = 'seii.session.single'
+function announceLogin(session) {
+  if (typeof BroadcastChannel === 'undefined') return
+  try {
+    const channel = new BroadcastChannel(SESSION_CHANNEL)
+    channel.postMessage({
+      type: 'login',
+      accountId: session?.accountId || '',
+      credential: session?.credential || ''
+    })
+    channel.close()
+  } catch (e) {
+    // 浏览器不支持或禁用 BroadcastChannel 时依赖服务端会话失效与聚焦校验
+  }
+}
+
 export const useAuthStore = defineStore('auth', {
   state: () => {
     const s = getSession() || {}
@@ -34,7 +51,12 @@ export const useAuthStore = defineStore('auth', {
     async login(account, password) {
       const data = await authApi.login(account, password)
       this.applySession(data)
+      announceLogin(data)
       return data
+    },
+    logoutLocal() {
+      clearSession()
+      this.$reset()
     },
     async select(system, identity) {
       const data = await authApi.select(system, identity)

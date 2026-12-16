@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { useAuthStore } from '@/store/auth'
+import { authApi } from '@/api'
 import { navFor } from '@/utils/nav'
 import NotificationBell from '@/components/NotificationBell.vue'
 import AiAssistantDrawer from '@/components/AiAssistantDrawer.vue'
@@ -38,8 +39,39 @@ function onMenuSelect() {
     localStorage.setItem(SIDEBAR_KEY, '1')
   }
 }
-onMounted(() => window.addEventListener('resize', onResize))
-onBeforeUnmount(() => window.removeEventListener('resize', onResize))
+let sessionChannel = null
+function onSessionBroadcast(event) {
+  const payload = event?.data || {}
+  if (payload.type !== 'login' || !payload.accountId) return
+  if (payload.accountId === auth.accountId && payload.credential && payload.credential !== auth.credential) {
+    auth.logoutLocal()
+    router.replace({ path: '/login', query: { replaced: '1' } })
+  }
+}
+function validateSessionOnFocus() {
+  if (!auth.credential || document.visibilityState === 'hidden') return
+  authApi.options({ silent: true }).catch(() => {})
+}
+onMounted(() => {
+  window.addEventListener('resize', onResize)
+  window.addEventListener('focus', validateSessionOnFocus)
+  if (typeof BroadcastChannel !== 'undefined') {
+    try {
+      sessionChannel = new BroadcastChannel('seii.session.single')
+      sessionChannel.addEventListener('message', onSessionBroadcast)
+    } catch (e) {
+      sessionChannel = null
+    }
+  }
+})
+onBeforeUnmount(() => {
+  window.removeEventListener('resize', onResize)
+  window.removeEventListener('focus', validateSessionOnFocus)
+  if (sessionChannel) {
+    try { sessionChannel.close() } catch (e) { /* ignore */ }
+    sessionChannel = null
+  }
+})
 
 const ICONS = {
   账号申请: 'UserFilled', 账号列表: 'User', 标注指南: 'Document', 总体情况: 'DataAnalysis',

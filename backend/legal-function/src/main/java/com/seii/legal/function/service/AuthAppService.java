@@ -134,6 +134,9 @@ public class AuthAppService {
         }
         boolean single = options.size() == 1;
         IdentityRule.IdentityOption only = single ? options.get(0) : null;
+        // 锁定账号行，串行化同一账号的并发登录；随后清理旧会话，保证同一账号同一时间只有一个有效页面。
+        accountRepository.findByAccountForUpdate(account.account());
+        sessionRepository.deleteByAccount(account.accountId());
         LoginUser session = new LoginUser(
                 account.accountId(),
                 single ? only.system() : null,

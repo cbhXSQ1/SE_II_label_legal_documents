@@ -70,6 +70,17 @@ class AuthAppServiceTest {
     }
 
     @Test
+    void loginReplacesPreviousSessionOfSameAccount() {
+        AppResult<SessionView> first = service.login(new LoginCommand("alice", "pw"));
+        AppResult<SessionView> second = service.login(new LoginCommand("alice", "pw"));
+
+        assertTrue(first.success());
+        assertTrue(second.success());
+        assertTrue(sessions.findByCredential(first.data().credential()).isEmpty());
+        assertTrue(sessions.findByCredential(second.data().credential()).isPresent());
+    }
+
+    @Test
     void loginRejectsWrongPassword() {
         AppResult<SessionView> result = service.login(new LoginCommand("alice", "bad"));
 
@@ -341,11 +352,16 @@ class AuthAppServiceTest {
 
     private static final class FakeSessionRepository implements SessionRepository {
         private final Map<String, LoginUser> saved = new HashMap<>();
+        private long sequence = 0;
 
         @Override
         public String save(LoginUser user) {
-            String credential = user.credential() == null || user.credential().isBlank()
-                    ? "cred-" + (saved.size() + 1) : user.credential();
+            String credential = user.credential();
+            if (credential == null || credential.isBlank()) {
+                do {
+                    credential = "cred-" + (++sequence);
+                } while (saved.containsKey(credential));
+            }
             saved.put(credential, new LoginUser(user.accountId(), user.system(), user.identity(),
                     credential, user.expiresAt()));
             return credential;
@@ -359,6 +375,13 @@ class AuthAppServiceTest {
         @Override
         public void delete(String credential) {
             saved.remove(credential);
+        }
+
+        @Override
+        public int deleteByAccount(String accountId) {
+            int before = saved.size();
+            saved.entrySet().removeIf(entry -> accountId != null && accountId.equals(entry.getValue().accountId()));
+            return before - saved.size();
         }
     }
 

@@ -44,6 +44,12 @@ public class JdbcAccountRepository implements AccountRepository {
     }
 
     @Override
+    public Optional<Account> findByAccountForUpdate(String account) {
+        return jdbc.query("SELECT * FROM user_account WHERE login_name=? FOR UPDATE",
+                ACCOUNT, account).stream().findFirst();
+    }
+
+    @Override
     public Optional<Account> findByAccount(String account) {
         return jdbc.query("SELECT * FROM user_account WHERE login_name=?",
                 ACCOUNT, account).stream().findFirst();

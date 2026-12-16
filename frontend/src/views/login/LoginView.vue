@@ -116,7 +116,11 @@ onMounted(() => {
   // 登录页固定为视口大小，禁止外层页面随滚轮/触控板滚动或回弹
   document.body.classList.add('login-lock')
   loadUnits()
-  if (route.query.expired) {
+  if (route.query.replaced) {
+    ElMessage.warning('该账号已在其他页面登录，当前页面已自动退出')
+    const { replaced, ...rest } = route.query
+    router.replace({ path: route.path, query: rest })
+  } else if (route.query.expired) {
     ElMessage.error('登录已失效，请重新登录')
     // 提示一次后清掉 expired 参数，避免刷新页面时重复弹出
     const { expired, ...rest } = route.query

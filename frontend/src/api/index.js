@@ -8,7 +8,7 @@ export const authApi = {
   apply: (form) => request.post('/auth/apply', form),
   applicationStatus: (params) => request.get('/auth/application', { params }),
   units: () => request.get('/auth/units', { silent: true }),
-  options: () => request.get('/auth/options')
+  options: (config) => request.get('/auth/options', config || {})
 }
 
 export const profileApi = {
