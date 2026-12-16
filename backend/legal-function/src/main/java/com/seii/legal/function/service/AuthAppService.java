@@ -80,6 +80,17 @@ public class AuthAppService {
     private record LoginAttempt(int failures, LocalDateTime lockedUntil) {
     }
 
+    private static String remainingLockText(LocalDateTime now, LocalDateTime lockedUntil) {
+        long millis = java.time.Duration.between(now, lockedUntil).toMillis();
+        long totalSeconds = Math.max(1, (millis + 999) / 1000);
+        long minutes = totalSeconds / 60;
+        long seconds = totalSeconds % 60;
+        if (minutes > 0) {
+            return seconds > 0 ? minutes + " 分 " + seconds + " 秒" : minutes + " 分钟";
+        }
+        return seconds + " 秒";
+    }
+
     @Transactional
     public AppResult<SessionView> login(LoginCommand command) {
         if (command.account() == null || command.account().isBlank()
@@ -88,9 +99,11 @@ public class AuthAppService {
         }
         String attemptKey = command.account().trim().toLowerCase(java.util.Locale.ROOT);
         LoginAttempt attempt = loginAttempts.get(attemptKey);
+        LocalDateTime now = LocalDateTime.now();
         if (attempt != null && attempt.lockedUntil() != null
-                && attempt.lockedUntil().isAfter(LocalDateTime.now())) {
-            return AppResult.fail("账号或密码错误次数过多，请稍后再试");
+                && attempt.lockedUntil().isAfter(now)) {
+            return AppResult.fail("账号或密码错误次数过多，请 "
+                    + remainingLockText(now, attempt.lockedUntil()) + "后再试");
         }
         Account account = accountRepository.findByAccount(command.account()).orElse(null);
         // 账号不存在时也对假哈希做一次等价校验，保持与“密码错误”近似恒时；

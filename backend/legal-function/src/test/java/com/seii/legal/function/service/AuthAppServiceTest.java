@@ -79,6 +79,19 @@ class AuthAppServiceTest {
     }
 
     @Test
+    void loginLockMessageShowsRemainingTime() {
+        for (int i = 0; i < 5; i++) {
+            AppResult<SessionView> failed = service.login(new LoginCommand("alice", "bad"));
+            assertFalse(failed.success());
+        }
+        AppResult<SessionView> locked = service.login(new LoginCommand("alice", "pw"));
+
+        assertFalse(locked.success());
+        assertTrue(locked.message().matches(
+                "^账号或密码错误次数过多，请 (\\d+ 分钟|\\d+ 秒|\\d+ 分 \\d+ 秒)后再试$"));
+    }
+
+    @Test
     void loginUsesSamePasswordVerificationForUnknownAccount() {
         String verifier = AccountPasswords.encode("secret");
         FakeAccountRepository encodedAccounts = new FakeAccountRepository(account(
