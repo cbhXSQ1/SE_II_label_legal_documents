@@ -52,9 +52,9 @@ const chatHasUnread = computed(() => chatUnreadTaskIds.value.length > 0)
 const hasAnyUnread = computed(() => !!ai.unread || chatHasUnread.value)
 const fabTitle = computed(() => {
   const notes = []
-  if (ai.unread) notes.push('AI 助手有新回复')
+  if (ai.unread) notes.push('AI 问答有新回复')
   if (chatHasUnread.value) notes.push(`${chatUnreadTaskIds.value.length} 个任务群有新消息`)
-  return notes.length ? notes.join('，') : '打开 AI 助手 / 任务讨论'
+  return notes.length ? notes.join('，') : '打开问答与讨论'
 })
 
 function markGroupSeen(taskId, messageId) {
@@ -457,8 +457,8 @@ onBeforeUnmount(() => {
         </svg>
       </span>
       <span class="ai-fab-copy">
-        <span class="ai-fab-label">AI 助手</span>
-        <span class="ai-fab-sub">答疑 · 任务讨论</span>
+        <span class="ai-fab-label">问答与讨论</span>
+        <span class="ai-fab-sub">AI 答疑 · 任务群聊</span>
       </span>
       <span v-if="hasAnyUnread" class="ai-fab-dot" aria-hidden="true"></span>
     </button>
