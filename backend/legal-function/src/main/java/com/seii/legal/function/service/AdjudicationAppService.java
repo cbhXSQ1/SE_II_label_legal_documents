@@ -744,10 +744,34 @@ public class AdjudicationAppService implements ConflictStatsProvider {
             return AppResult.fail("当前轮次不存在");
         }
         if (roundFrozen(task, round)) {
+            // 兼容修复：历史数据可能已记录切分轮提交，但因旧版忽略专家裁定而未推进阶段。
+            if (command.round() == RoundType.CUTTING && task.status() == TaskStatus.CUTTING_PENDING) {
+                tryAdvanceToStructured(task, auth.actor().user().accountId(), LocalDateTime.now(),
+                        cuttingHighAgreement(round, command.documentId()));
+            }
             return AppResult.ok(null);
         }
         LocalDateTime now = LocalDateTime.now();
         if (command.round() == RoundType.CUTTING) {
+            if (!pendingExpertConflictIds(task, round).isEmpty()) {
+                return AppResult.fail("仍有待回复的专家问题，请等待专家回复后再提交");
+            }
+            boolean highAgreement = cuttingHighAgreement(round, command.documentId());
+            TaskWorkflow workflow = workflowOf(task);
+            if (workflow.arbitrationRequired() && !highAgreement) {
+                Set<String> conflicts;
+                try {
+                    conflicts = currentConflictIds(round, command.documentId());
+                } catch (RuntimeException failure) {
+                    conflicts = Set.of();
+                }
+                Map<String, AdjudicationRecord> decisions = decisionsOf(round.roundId());
+                for (String conflictId : conflicts) {
+                    if (!effectiveDecision(decisions.get(conflictId))) {
+                        return AppResult.fail("还有未裁定的切分冲突，请先完成裁定");
+                    }
+                }
+            }
             AppResult<UnifiedCutView> unified = unifiedCut(credential,
                     new UnifiedCutCommand(command.taskId(), command.documentId(), null));
             if (!unified.success()) {
@@ -755,12 +779,14 @@ public class AdjudicationAppService implements ConflictStatsProvider {
             }
             taskRepository.markRoundSubmitted(round.roundId(), task.taskId(), command.documentId(),
                     RoundType.CUTTING.name(), auth.actor().user().accountId(), now);
-            tryAdvanceToStructured(task, auth.actor().user().accountId(), now, false);
             return AppResult.ok(null, List.of("生成统一切分"));
         }
         if (command.round() == RoundType.STRUCTURED) {
             if (validSubmissions(annotationRepository.findSubmissionsByRound(round.roundId(), null)).isEmpty()) {
                 return AppResult.fail("当前尚无标注轮提交的分歧");
+            }
+            if (!pendingExpertConflictIds(task, round).isEmpty()) {
+                return AppResult.fail("仍有待回复的专家问题，请等待专家回复后再提交");
             }
             Set<String> conflicts;
             try {
@@ -1459,6 +1485,11 @@ public class AdjudicationAppService implements ConflictStatsProvider {
                 .orElse(null);
         if (existing != null) {
             // 幂等：统一切分已存在时直接返回成功，重复点击不会产生多份版本。
+            // 若本轮冲突已全部裁定，补齐阶段推进（历史数据中统一切分可能早于提交裁定生成）。
+            if (round.type() == RoundType.CUTTING) {
+                tryAdvanceToStructured(task, auth.actor().user().accountId(),
+                        LocalDateTime.now(), cuttingHighAgreement(round, command.documentId()));
+            }
             // 同时尽量回填来源标注员，便于最终确认页展示“采用谁的结果”。
             SourceCut matched = matchingSource(task, round, existing);
             return new AppResult<>(true, "统一切分已存在",
@@ -1983,9 +2014,12 @@ public class AdjudicationAppService implements ConflictStatsProvider {
         if (decision == null || isBlank(decision.result())) {
             return false;
         }
-        String method = decision.method() == null ? "" : decision.method();
-        String result = decision.result();
-        return !method.contains("专家") && !result.contains("专家");
+        // 兼容旧版“提交专家”挂起记录：只有尚未关联专家回复的挂起占位才不算有效裁定。
+        // 专家回复后仲裁员采用专家意见形成的正式裁定（如“采用专家：…”）必须视为有效。
+        if (isBlank(decision.expertReplyId()) && expertSuspended(decision)) {
+            return false;
+        }
+        return true;
     }
 
     @Transactional
@@ -2290,13 +2324,26 @@ public class AdjudicationAppService implements ConflictStatsProvider {
         return conflicts;
     }
 
-    /** 旧记录通过“提交专家”挂起，方法或结果中带有“专家”标记。 */
+    /** 旧记录通过“提交专家”挂起：方法为“提交专家”或结果为“专家裁定”占位。 */
     private static boolean expertSuspended(AdjudicationRecord decision) {
         if (decision == null || isBlank(decision.result())) {
             return false;
         }
         String method = decision.method() == null ? "" : decision.method();
-        return method.contains("专家") || decision.result().contains("专家");
+        String result = decision.result();
+        return method.contains("提交专家") || method.contains("专家裁定") || result.contains("专家裁定");
+    }
+
+    /** 切分轮任意一对标注员一致度超过 80% 时免逐条裁定冲突。 */
+    private boolean cuttingHighAgreement(TaskRound round, String documentId) {
+        if (round == null || round.type() != RoundType.CUTTING) {
+            return false;
+        }
+        List<Submission> submissions = validSubmissions(
+                annotationRepository.findSubmissionsByRound(round.roundId(), null));
+        List<PairAgreement> pairs = pairAgreements(submissions, documentId);
+        return !pairs.isEmpty()
+                && pairs.stream().allMatch(pair -> pair.agreement() > 80.0);
     }
 
     private static DiagramReview latestReview(List<DiagramReview> reviews) {

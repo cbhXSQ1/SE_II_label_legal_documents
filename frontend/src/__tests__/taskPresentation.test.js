@@ -195,4 +195,47 @@ describe('taskPresentation', () => {
     expect(view.nextStep.actionLabel).toBe('去裁定')
     expect(view.nextStep.query).toEqual({ taskId: 't1', documentId: 'd1' })
   })
+
+  it('只有本轮全员已提交且未提交裁定的任务才算待裁定', () => {
+    const notAllSubmitted = presentTask({
+      ...baseTask,
+      status: 'CUTTING_PENDING',
+      annotatorsSubmitted: false,
+      roundSubmitted: false,
+      pendingArbitration: false
+    }, { identity: 'ARBITER' })
+    expect(notAllSubmitted.pendingArbitration).toBe(false)
+    expect(notAllSubmitted.entry.path).toBe('/task/progress')
+    expect(notAllSubmitted.nextStep.path).toBe('/task/progress')
+    expect(notAllSubmitted.nextStep.text).toContain('未结项')
+
+    const ready = presentTask({
+      ...baseTask,
+      status: 'CUTTING_PENDING',
+      annotatorsSubmitted: true,
+      roundSubmitted: false,
+      pendingArbitration: true
+    }, { identity: 'ARBITER' })
+    expect(ready.pendingArbitration).toBe(true)
+    expect(ready.entry.path).toBe('/arbiter/decide')
+    expect(ready.nextStep.actionLabel).toBe('去裁定')
+  })
+
+  it('标注轮裁定提交后转入待最终确认，不再显示为待裁定', () => {
+    const submitted = presentTask({
+      ...baseTask,
+      status: 'STRUCTURED_PENDING',
+      annotatorsSubmitted: true,
+      roundSubmitted: true,
+      pendingArbitration: false
+    }, { identity: 'ARBITER' })
+
+    expect(submitted.pendingArbitration).toBe(false)
+    expect(submitted.statusLabel).toBe('标注已提交')
+    expect(submitted.statusTag).toBe('success')
+    expect(submitted.stageLabel).toBe('待最终确认')
+    expect(submitted.entry.path).toBe('/arbiter/final')
+    expect(submitted.entry.label).toBe('去确认')
+    expect(submitted.nextStep.path).toBe('/arbiter/final')
+  })
 })

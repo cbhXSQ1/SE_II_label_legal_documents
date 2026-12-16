@@ -1210,6 +1210,37 @@ class AdjudicationAppServiceTest {
     }
 
     @Test
+    void submitCuttingRoundAdvancesWithExistingUnifiedCutAndExpertDecision() {
+        login("u-arb", IdentityType.ARBITER);
+        annotator("a1", "刘标注");
+        annotator("a2", "陈标注");
+        workflowTask("t1", "u-arb", TaskStatus.CUTTING_PENDING, List.of("d1"),
+                new TaskWorkflow("FULL", true, true, true, true));
+        round("r-cut", "t1", "d1", RoundType.CUTTING);
+        annotations.submissions = List.of(
+                submission("s1", "t1", "d1", RoundType.CUTTING, "r-cut", "a1", "{\"segments\":[]}"),
+                submission("s2", "t1", "d1", RoundType.CUTTING, "r-cut", "a2", "{\"segments\":[]}"));
+        annotations.unifiedCutsByRound.put("r-cut", new CutVersion("cut-existing", "t1", "d1", null,
+                RoundType.CUTTING, "r-cut", List.of("2"), List.of("P1", "P2"), NOW));
+        intervalRule.result = new IntervalResult(50.0, 50.0, List.of(new IntervalBlock(0, 2, "甲乙",
+                List.of(new IntervalCell("a1", "刘标注", "切分", true, 0, 2),
+                        new IntervalCell("a2", "陈标注", "", false, null, null)))));
+        adjudications.decisionsByRound = List.of(new AdjudicationRecord(
+                "dec-i-0-2", "t1", "d1", RoundType.CUTTING, "r-cut", "i-0-2",
+                "切分", "0:2", "切分 [0,2)", "", "按专家回复", "采用专家：乙的切分",
+                "u-arb", NOW, null, null, null, "按专家回复裁定", "rep-1"));
+
+        AppResult<Void> submitted = service.submitRound("cred",
+                new RoundSubmitCommand("t1", "d1", RoundType.CUTTING));
+
+        assertTrue(submitted.success());
+        assertEquals(TaskStatus.CUTTING_CONFIRMED, tasks.tasks.get("t1").status());
+        assertTrue(tasks.isRoundSubmitted("r-cut"));
+        assertTrue(tasks.findCurrentRound("t1", "d1", RoundType.CUTTING).isEmpty());
+        assertTrue(tasks.findCurrentRound("t1", "d1", RoundType.STRUCTURED).isPresent());
+    }
+
+    @Test
     void submitStructuredRoundFreezesUntilWithdrawn() {
         login("u-arb", IdentityType.ARBITER);
         annotator("a1", "刘标注");

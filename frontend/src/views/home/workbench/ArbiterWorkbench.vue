@@ -9,52 +9,42 @@ import WorkbenchPanel from '@/components/workbench/WorkbenchPanel.vue'
 import WorkItemList from '@/components/workbench/WorkItemList.vue'
 import { presentTasks } from '@/utils/taskPresentation'
 
-const DECIDE_STATUSES = ['CUTTING_PENDING', 'STRUCTURED_PENDING', 'REOPENED']
 const { loading, data, error: loadError, warning: refreshWarning, run } = useLoadState({ tasks: [] })
 const conflictCounts = ref({})
 const countsLoading = ref(false)
 
 const rows = computed(() => presentTasks(data.value.tasks, { identity: 'ARBITER' }))
-const decideRows = computed(() => rows.value.filter((row) => DECIDE_STATUSES.includes(row.status)))
+// 待裁定 = 当前轮所有标注员均已提交且本轮裁定尚未提交；未做完标注的任务只算未结项任务。
+const pendingArbitrationRows = computed(() => rows.value.filter((row) => row.pendingArbitration === true))
+const readyFinalRows = computed(() => rows.value.filter((row) => row.status === 'STRUCTURED_PENDING' && row.roundSubmitted === true))
 const confirmedRows = computed(() => rows.value.filter((row) => row.status === 'CONFIRMED').slice(0, 6))
-const waitingRows = computed(() => rows.value.filter((row) => ['PUBLISHED', 'CUTTING_CONFIRMED'].includes(row.status)))
-
-const pendingConflictRows = computed(() => decideRows.value.filter((row) => {
-  const count = conflictCounts.value[row.id]
-  // 重开的任务需要仲裁员确认下一步，先归入待处理，避免统计卡漏项。
-  if (row.status === 'REOPENED') return true
-  // 切分轮冲突已处理完但仍未生成统一切分：仍需仲裁员处理
-  if (row.status === 'CUTTING_PENDING' && count === 0) return true
-  // 结构化轮冲突已处理完：转入“最终确认”
-  if (row.status === 'STRUCTURED_PENDING' && count === 0) return false
-  return count === undefined || count === null || count > 0
-}))
-const readyFinalRows = computed(() => decideRows.value.filter((row) => {
-  const count = conflictCounts.value[row.id]
-  return row.status === 'STRUCTURED_PENDING' && count === 0
+const waitingRows = computed(() => rows.value.filter((row) => {
+  if (row.pendingArbitration) return false
+  if (row.status === 'STRUCTURED_PENDING' && row.roundSubmitted) return false
+  return ['PUBLISHED', 'CUTTING_PENDING', 'CUTTING_CONFIRMED', 'STRUCTURED_PENDING', 'REOPENED'].includes(row.status)
 }))
 
 const stats = computed(() => [
   { key: 'total', label: '全部任务', value: rows.value.length, hint: '当前账号参与的全部任务', tone: 'default', to: '/arbiter/decide' },
-  { key: 'decide', label: '待裁定', value: pendingConflictRows.value.length, hint: '待裁定冲突或生成统一切分', tone: 'warning', to: '/arbiter/decide' },
-  { key: 'final', label: '待最终确认', value: readyFinalRows.value.length, hint: '冲突已处理，可审查确认', tone: 'primary', to: '/arbiter/final' },
-  { key: 'waiting', label: '等待标注', value: waitingRows.value.length, hint: '已发布或切分已统一，等待标注员提交', tone: 'default', to: '/arbiter/decide' },
+  { key: 'decide', label: '待裁定', value: pendingArbitrationRows.value.length, hint: '当前轮全员已提交且尚未提交裁定', tone: 'warning', to: '/arbiter/decide' },
+  { key: 'final', label: '待最终确认', value: readyFinalRows.value.length, hint: '本轮裁定已提交，待图示审查与确认', tone: 'primary', to: '/arbiter/final' },
+  { key: 'waiting', label: '未结项', value: waitingRows.value.length, hint: '尚在标注中或等待标注员提交', tone: 'default', to: '/arbiter/decide' },
   { key: 'done', label: '已确认', value: rows.value.filter((row) => row.status === 'CONFIRMED').length, hint: '历史最终版本', tone: 'success', to: '/arbiter/final' },
   { key: 'withdrawn', label: '已撤回', value: rows.value.filter((row) => row.status === 'WITHDRAWN').length, hint: '已停止提交，历史保留只读', tone: 'info', to: '/arbiter/decide' }
 ])
 
 const allTodos = computed(() => {
   const list = []
-  for (const row of pendingConflictRows.value) {
+  for (const row of pendingArbitrationRows.value) {
     const count = conflictCounts.value[row.id]
-    const isCutReady = row.status === 'CUTTING_PENDING' && count === 0
+    const readyToSubmit = count === 0
     list.push({
       key: 'decide-' + row.id,
-      title: (isCutReady ? '生成统一切分：' : '裁定冲突：') + row.name,
-      meta: `${row.currentRoundLabel} · ${row.documentText}${isCutReady ? ' · 冲突已处理，可生成统一切分' : (typeof count === 'number' ? ` · ${count} 条待裁定` : '')}`,
-      tag: { text: isCutReady ? '待统一' : '待裁定', type: 'warning' },
-      actionLabel: isCutReady ? '去统一切分' : '去裁定',
-      to: isCutReady ? '/arbiter/final' : '/arbiter/decide',
+      title: (readyToSubmit ? '提交本轮裁定：' : '裁定冲突：') + row.name,
+      meta: `${row.currentRoundLabel} · ${row.documentText}${readyToSubmit ? ' · 冲突已处理，待提交本轮裁定' : (typeof count === 'number' ? ` · ${count} 条待裁定` : '')}`,
+      tag: { text: '待裁定', type: 'warning' },
+      actionLabel: '去裁定',
+      to: '/arbiter/decide',
       query: { taskId: row.id, documentId: row.documents?.[0]?.id },
       tone: 'primary'
     })
@@ -63,7 +53,7 @@ const allTodos = computed(() => {
     list.push({
       key: 'final-' + row.id,
       title: '审查并确认：' + row.name,
-      meta: `${row.documentText} · 冲突已处理，待图示审查与最终确认`,
+      meta: `${row.documentText} · 本轮裁定已提交，待图示审查与最终确认`,
       tag: { text: '待确认', type: 'primary' },
       actionLabel: '去确认',
       to: '/arbiter/final',
@@ -79,7 +69,7 @@ const todoMoreText = computed(() => {
 })
 const waitingMoreText = computed(() => {
   const hidden = waitingRows.value.length - 6
-  return hidden > 0 ? `还有 ${hidden} 条等待标注，去任务选择页查看` : ''
+  return hidden > 0 ? `还有 ${hidden} 条未结项任务，去任务选择页查看` : ''
 })
 const confirmedMoreText = computed(() => {
   const hidden = rows.value.filter((row) => row.status === 'CONFIRMED').length - confirmedRows.value.length
@@ -87,15 +77,16 @@ const confirmedMoreText = computed(() => {
 })
 
 async function loadConflictCounts() {
-  const targets = decideRows.value
+  const targets = pendingArbitrationRows.value
   if (!targets.length) { conflictCounts.value = {}; return }
   countsLoading.value = true
   const results = await Promise.all(targets.map(async (row) => {
     const documentId = row.documents?.[0]?.id || row.raw?.documentId
     if (!documentId) return [row.id, null]
     try {
+      const round = row.currentRoundType || defaultRound(row.status)
       const response = await adjudicationApi.intervalConflicts(
-        { taskId: row.id, documentId, round: defaultRound(row.status) },
+        { taskId: row.id, documentId, round },
         { silent: true }
       )
       const pending = (response?.conflicts || []).filter((item) => !item.decided).length
@@ -142,19 +133,19 @@ onMounted(load)
 
       <div class="two-col stagger">
         <WorkbenchPanel
-          title="等待标注员提交"
+          title="未结项任务（等待标注员提交）"
           action-text="全部任务"
           action-to="/arbiter/decide"
           :more-text="waitingMoreText"
           :loading="loading"
           :empty="waitingRows.length === 0"
-          empty-text="没有等待标注提交的任务"
+          empty-text="没有未结项的标注任务"
         >
           <WorkItemList
             :items="waitingRows.slice(0, 6).map((row) => ({
               key: row.id,
               title: row.name,
-              meta: `${row.currentRoundLabel} · ${row.documentText} · ${row.status === 'PUBLISHED' ? '尚未开始标注' : '切分已统一'}`,
+              meta: `${row.currentRoundLabel} · ${row.documentText} · ${row.status === 'PUBLISHED' ? '尚未开始标注' : (row.status === 'CUTTING_CONFIRMED' ? '切分已统一，等待结构化标注' : '等待标注员提交本轮标注')}`,
               tag: { text: row.statusLabel, type: row.statusTag },
               actionLabel: '查看进度',
               to: '/task/progress',

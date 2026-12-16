@@ -28,11 +28,28 @@ public record TaskProgressView(
         RoundType currentRoundType,
         Integer currentRoundSequence,
         List<TaskDocumentView> documents,
-        TaskStatus status
+        TaskStatus status,
+        boolean annotatorsSubmitted,
+        boolean roundSubmitted,
+        boolean pendingArbitration
 ) {
     public TaskProgressView(int due, int submitted, int unsubmitted, int conflictCount,
                             int confirmedCount, List<AnnotatorProgress> annotators) {
         this(due, submitted, unsubmitted, conflictCount, confirmedCount, annotators,
-                conflictCount, 0, due, 1, submitted, 0, null, null, List.of(), null);
+                conflictCount, 0, due, 1, submitted, 0, null, null, List.of(), null,
+                false, false, false);
+    }
+
+    /** 兼容旧调用：未提供轮次提交状态时按传统状态口径不标记待裁定。 */
+    public TaskProgressView(int due, int submitted, int unsubmitted, int conflictCount,
+                            int confirmedCount, List<AnnotatorProgress> annotators,
+                            int adjudicatedConflicts, int pendingConflicts, int annotatorCount,
+                            int documentCount, int submissionCount, int confirmedDocumentCount,
+                            RoundType currentRoundType, Integer currentRoundSequence,
+                            List<TaskDocumentView> documents, TaskStatus status) {
+        this(due, submitted, unsubmitted, conflictCount, confirmedCount, annotators,
+                adjudicatedConflicts, pendingConflicts, annotatorCount, documentCount,
+                submissionCount, confirmedDocumentCount, currentRoundType,
+                currentRoundSequence, documents, status, false, false, false);
     }
 }

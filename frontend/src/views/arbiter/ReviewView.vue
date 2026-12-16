@@ -59,6 +59,11 @@ const showPickerHistory = ref(false)
 const pickerRows = computed(() => presentTasks(pickerTasks.value, { identity: 'ARBITER' }))
 const PICKER_REVIEW_STATUSES = ['STRUCTURED_PENDING', 'REOPENED']
 const pendingPickerRows = computed(() => pickerRows.value.filter((row) => {
+  const raw = row.raw || {}
+  if (typeof raw.pendingArbitration === 'boolean') {
+    // 只有标注轮已由仲裁员提交冻结后才进入图示审查；尚在标注或尚未提交裁定的不算。
+    return row.status === 'STRUCTURED_PENDING' && raw.roundSubmitted === true
+  }
   if (PICKER_REVIEW_STATUSES.includes(row.status)) return true
   // 免切分的任务在结构化阶段也可能停留在 CUTTING_CONFIRMED。
   return row.status === 'CUTTING_CONFIRMED' && !row.workflow?.cuttingRequired

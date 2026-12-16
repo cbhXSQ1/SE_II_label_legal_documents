@@ -10,7 +10,9 @@ import java.util.List;
  *
  * <p>{@code currentRoundType/currentRoundSequence/currentRoundId} 是后端统一推导的当前轮次，
  * {@code mySubmissionStatus} 为查看者本人的提交状态（已提交/未提交/无轮次），
- * {@code documents} 提供每篇文书的标题与案号，前端不再自行猜测状态或只展示第一篇文书。</p>
+ * {@code documents} 提供每篇文书的标题与案号，前端不再自行猜测状态或只展示第一篇文书。
+ * {@code annotatorsSubmitted} 表示当前轮全部标注员均已提交，{@code roundSubmitted} 表示本轮裁定已由仲裁员提交冻结，
+ * {@code pendingArbitration} 才表示真正等待仲裁员裁定的任务（全员已提交且本轮尚未提交裁定）。</p>
  */
 public record TaskListItem(
         String id,
@@ -29,7 +31,10 @@ public record TaskListItem(
         String currentRoundId,
         String mySubmissionStatus,
         String mySubmissionAt,
-        List<TaskDocumentView> documents
+        List<TaskDocumentView> documents,
+        boolean annotatorsSubmitted,
+        boolean roundSubmitted,
+        boolean pendingArbitration
 ) {
     public TaskListItem {
         if (workflow == null) {

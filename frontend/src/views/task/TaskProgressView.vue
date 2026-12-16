@@ -42,14 +42,25 @@ const pickerStatusOptions = computed(() => Object.entries(TASK_STATUS)
   .map(([value, label]) => ({ value, label })))
 const stats = computed(() => presentProgress(progress.value))
 const currentRoundText = computed(() => stats.value?.currentRoundLabel || '—')
-// 有未裁定冲突或处于待裁定轮次时，仲裁员可以直接进入裁定页。
+// 只有当前轮所有标注员均已提交且本轮裁定未提交时，仲裁员才可进入裁定页。
 const ARBITRATE_STATUSES = ['CUTTING_PENDING', 'STRUCTURED_PENDING', 'REOPENED']
 const canArbitrate = computed(() => {
   if (!stats.value) return false
   if (auth.identity !== 'ARBITER') return false
-  // 后端返回状态时严格判断；Mock/旧数据缺状态时保留入口，由裁定页自行校验。
+  if (typeof stats.value.pendingArbitration === 'boolean') return stats.value.pendingArbitration
+  // Mock/旧数据缺状态时保留入口，由裁定页自行校验。
   if (stats.value.status) return ARBITRATE_STATUSES.includes(stats.value.status)
   return true
+})
+const canFinalConfirm = computed(() => auth.identity === 'ARBITER'
+  && stats.value?.status === 'STRUCTURED_PENDING'
+  && stats.value?.roundSubmitted === true)
+const statusText = computed(() => {
+  const current = stats.value
+  if (!current) return ''
+  if (current.roundSubmitted && current.status === 'STRUCTURED_PENDING') return '标注已提交待确认'
+  if (current.roundSubmitted && current.status === 'CUTTING_PENDING') return '切分已提交'
+  return TASK_STATUS[current.status] || taskDetail.value?.status || current.status || ''
 })
 const progressDocuments = computed(() => stats.value?.documents || [])
 const visibleAnnotators = computed(() => {
@@ -83,7 +94,10 @@ const nextStep = computed(() => nextStepOf({
   workflow: progress.value?.workflow,
   documents: progressDocuments.value,
   currentRoundType: stats.value?.currentRoundType,
-  currentRoundSequence: stats.value?.currentRoundSequence
+  currentRoundSequence: stats.value?.currentRoundSequence,
+  annotatorsSubmitted: stats.value?.annotatorsSubmitted,
+  roundSubmitted: stats.value?.roundSubmitted,
+  pendingArbitration: stats.value?.pendingArbitration
 }, auth.identity))
 
 async function load() {
@@ -123,6 +137,14 @@ function toArbitrate() {
     return
   }
   router.push({ path: '/arbiter/decide', query: { taskId: taskId.value, documentId: arbitrateDocumentId.value } })
+}
+
+function toFinal() {
+  if (!taskId.value) return
+  router.push({
+    path: '/arbiter/final',
+    query: { taskId: taskId.value, ...(arbitrateDocumentId.value ? { documentId: arbitrateDocumentId.value } : {}) }
+  })
 }
 
 // 任务管理者可以只读查看自己任务的图示审查，便于核对最终产物。
@@ -213,7 +235,7 @@ watch(taskId, load)
               <div class="task-head">
                 <span class="title">{{ taskDetail?.name || '任务进度' }}</span>
                 <span v-if="taskDetail" class="task-meta">
-                  {{ TASK_STATUS[stats.status] || taskDetail.status }} · 指南 {{ taskDetail.guideVersion || '—' }} ·
+                  {{ statusText }} · 指南 {{ taskDetail.guideVersion || '—' }} ·
                   仲裁员 {{ taskDetail.arbiter || '—' }} · 截止 {{ timeText(taskDetail.deadline) }}
                   <template v-if="remaining">（{{ remaining }}）</template>
                 </span>
@@ -230,6 +252,7 @@ watch(taskId, load)
                   <el-option v-for="doc in progressDocuments" :key="doc.id" :label="doc.title" :value="doc.id" />
                 </el-select>
                 <el-button v-if="canArbitrate" type="primary" size="small" @click="toArbitrate">去裁定</el-button>
+                <el-button v-if="canFinalConfirm" type="primary" size="small" @click="toFinal">去最终确认</el-button>
                 <el-button v-if="auth.identity === 'TASK_MANAGER' && progressDocuments.length" size="small" @click="toReview">查看图示审查</el-button>
               </div>
             </div>

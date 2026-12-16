@@ -185,6 +185,9 @@ export function documentsOf(task) {
 
 function statusLabelOf(task, workflow) {
   const status = task?.status
+  const roundSubmitted = task?.roundSubmitted === true
+  if (roundSubmitted && status === 'STRUCTURED_PENDING') return '标注已提交'
+  if (roundSubmitted && status === 'CUTTING_PENDING') return '切分已提交'
   const base = TASK_STATUS[status] || status || '—'
   // 直接标注任务没有切分轮，CUTTING_CONFIRMED 不应显示成“切分已确认”
   if (!workflow.cuttingRequired && (status === 'CUTTING_CONFIRMED' || status === 'CUTTING_PENDING')) {
@@ -195,19 +198,22 @@ function statusLabelOf(task, workflow) {
 
 function statusTagOf(task, workflow) {
   const status = task?.status
+  if (task?.roundSubmitted === true && (status === 'STRUCTURED_PENDING' || status === 'CUTTING_PENDING')) {
+    return 'success'
+  }
   if (!workflow.cuttingRequired && (status === 'CUTTING_CONFIRMED' || status === 'CUTTING_PENDING')) {
     return 'warning'
   }
   return TASK_STATUS_TAG[status] || 'info'
 }
 
-function stageLabelOf(status, workflow) {
+function stageLabelOf(status, workflow, roundSubmitted = false) {
   switch (status) {
     case 'DRAFT': return '准备发布'
     case 'PUBLISHED': return workflow.cuttingRequired ? '切分阶段' : '标注阶段'
-    case 'CUTTING_PENDING': return '切分待裁定'
+    case 'CUTTING_PENDING': return roundSubmitted ? '待标注' : '切分待裁定'
     case 'CUTTING_CONFIRMED': return workflow.cuttingRequired ? '标注阶段' : '标注中'
-    case 'STRUCTURED_PENDING': return '标注待裁定'
+    case 'STRUCTURED_PENDING': return roundSubmitted ? '待最终确认' : '标注待裁定'
     case 'REOPENED': return '新一轮进行中'
     case 'WITHDRAWN': return '已撤回（历史只读）'
     case 'CONFIRMED': return '已完成'
@@ -236,11 +242,21 @@ function entryOf(task, identity, roundType, documents) {
     return { label: ACTION_LABELS.progress, path: '/task/progress', query: { taskId: task.id } }
   }
   if (identity === 'ARBITER') {
-    // 只有存在可裁定/可处理轮次时才给裁定入口
+    if (task.status === 'CONFIRMED') return { label: ACTION_LABELS.final, path: '/arbiter/final', query }
+    if (task.status === 'STRUCTURED_PENDING' && task.roundSubmitted === true) {
+      return { label: '去确认', path: '/arbiter/final', query }
+    }
+    // 新后端显式下发 pendingArbitration：仅当前轮全员已提交且本轮裁定未提交时为待裁定。
+    if (typeof task.pendingArbitration === 'boolean') {
+      if (task.pendingArbitration) {
+        return { label: ACTION_LABELS.decide, path: '/arbiter/decide', query }
+      }
+      return { label: ACTION_LABELS.progress, path: '/task/progress', query: { taskId: task.id } }
+    }
+    // 兼容旧后端/Mock：只有存在可裁定/可处理轮次时才给裁定入口
     if (ARBITER_ACTIONABLE_STATUSES.includes(task.status) && roundType) {
       return { label: ACTION_LABELS.decide, path: '/arbiter/decide', query }
     }
-    if (task.status === 'CONFIRMED') return { label: ACTION_LABELS.final, path: '/arbiter/final', query }
     return { label: ACTION_LABELS.progress, path: '/task/progress', query: { taskId: task.id } }
   }
   if (task.status === 'CONFIRMED') return { label: ACTION_LABELS.final, path: '/task/progress', query: { taskId: task.id } }
@@ -260,6 +276,11 @@ export function presentTask(task, options = {}) {
   const documents = documentsOf(task)
   const roundType = resolveRoundType(task)
   const roundSequence = task.currentRoundSequence ?? null
+  const roundSubmitted = task.roundSubmitted === true
+  const annotatorsSubmitted = task.annotatorsSubmitted === true
+  const pendingArbitration = typeof task.pendingArbitration === 'boolean'
+    ? task.pendingArbitration
+    : ['CUTTING_PENDING', 'STRUCTURED_PENDING', 'REOPENED'].includes(task.status)
   const submissionStatus = normalizeSubmissionStatus(task.mySubmissionStatus)
   // 后端未返回提交字段且没有任何轮次信息（旧数据/Mock）时显示占位符，避免误报“无轮次”
   const submissionKnown = task.mySubmissionStatus != null
@@ -283,7 +304,10 @@ export function presentTask(task, options = {}) {
     status,
     statusLabel: statusLabelOf(task, workflow),
     statusTag: statusTagOf(task, workflow),
-    stageLabel: stageLabelOf(status, workflow),
+    stageLabel: stageLabelOf(status, workflow, roundSubmitted),
+    roundSubmitted,
+    annotatorsSubmitted,
+    pendingArbitration,
     workflow,
     documents,
     documentText: documents.map((doc) => doc.title).filter(Boolean).join('、') || '—',
@@ -360,8 +384,23 @@ export function nextStepOf(task, identity = '') {
   }
 
   if (identity === 'ARBITER') {
-    if (['CUTTING_PENDING', 'STRUCTURED_PENDING', 'REOPENED'].includes(status)) {
-      return { text: `${roundName}轮存在待处理冲突，请逐条裁定`, actionLabel: ACTION_LABELS.decide, path: '/arbiter/decide', query }
+    const pendingKnown = typeof task.pendingArbitration === 'boolean'
+    const pendingArbitration = pendingKnown
+      ? task.pendingArbitration
+      : ['CUTTING_PENDING', 'STRUCTURED_PENDING', 'REOPENED'].includes(status)
+    if (status === 'STRUCTURED_PENDING' && task.roundSubmitted === true) {
+      return {
+        text: '标注轮裁定已提交，可进行图示审查并确认最终版本',
+        actionLabel: '去确认',
+        path: '/arbiter/final',
+        query
+      }
+    }
+    if (pendingArbitration) {
+      return { text: `${roundName}轮所有标注员已提交，存在待处理冲突，请逐条裁定`, actionLabel: ACTION_LABELS.decide, path: '/arbiter/decide', query }
+    }
+    if (pendingKnown && ['CUTTING_PENDING', 'STRUCTURED_PENDING', 'REOPENED'].includes(status)) {
+      return { text: '当前轮次标注员尚未全部提交，属于未结项任务，等待标注完成', ...progress }
     }
     if (status === 'CUTTING_CONFIRMED') {
       return { text: '切分已统一，等待标注员提交标注和图示', ...progress }
@@ -426,6 +465,9 @@ export function presentProgress(progress) {
     confirmedDocumentCount: progress.confirmedDocumentCount ?? progress.confirmedCount ?? 0,
     pendingConflicts: progress.pendingConflicts ?? 0,
     adjudicatedConflicts: progress.adjudicatedConflicts ?? progress.conflictCount ?? 0,
+    annotatorsSubmitted: progress.annotatorsSubmitted,
+    roundSubmitted: progress.roundSubmitted,
+    pendingArbitration: progress.pendingArbitration,
     annotators: progress.annotators || [],
     documents: documentsOf(progress)
   }

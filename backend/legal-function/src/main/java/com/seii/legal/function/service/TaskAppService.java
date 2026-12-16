@@ -623,6 +623,10 @@ public class TaskAppService {
                 pending = Math.max(0, countConflictingRounds(submissions) - adjudicated);
             }
             TaskRound currentRound = rounds.isEmpty() ? null : rounds.get(0);
+            boolean annotatorsSubmitted = allAnnotatorsSubmitted(task, rounds);
+            boolean roundSubmitted = allRoundsSubmitted(rounds);
+            boolean pendingArbitration = pendingArbitration(task, rounds,
+                    annotatorsSubmitted, roundSubmitted);
             TaskProgressView view = new TaskProgressView(
                     due, submissionCount, Math.max(0, due - submissionCount),
                     adjudicated + pending, confirmed, annotators, adjudicated, pending,
@@ -630,7 +634,8 @@ public class TaskAppService {
                     confirmedDocumentCount,
                     currentRound == null ? null : currentRound.type(),
                     currentRound == null ? null : currentRound.sequence(),
-                    taskDocuments(task), task.status());
+                    taskDocuments(task), task.status(),
+                    annotatorsSubmitted, roundSubmitted, pendingArbitration);
             return AppResult.ok(view, ACTIONS.resolve(task.status(), ctx.user().identity()));
         });
     }
@@ -705,9 +710,14 @@ public class TaskAppService {
     }
 
     private TaskListItem toListItem(AnnotationTask task, IdentityType identity, String accountId) {
-        TaskRound currentRound = currentRoundOf(task);
+        List<TaskRound> rounds = roundPolicy.currentRounds(taskRepository, task);
+        TaskRound currentRound = rounds.isEmpty() ? null : rounds.get(0);
         MySubmission mySubmission = identity == IdentityType.ANNOTATOR
                 ? mySubmission(task, accountId) : MySubmission.none();
+        boolean annotatorsSubmitted = allAnnotatorsSubmitted(task, rounds);
+        boolean roundSubmitted = allRoundsSubmitted(rounds);
+        boolean pendingArbitration = pendingArbitration(task, rounds,
+                annotatorsSubmitted, roundSubmitted);
         return new TaskListItem(task.taskId(), task.name(), task.guideVersion(),
                 formatTime(task.deadline()), task.status(), task.system() == SystemType.TEACHING,
                 displayNames(task.annotatorIds()), displayName(task.arbiterId()),
@@ -718,7 +728,70 @@ public class TaskAppService {
                 currentRound == null ? null : currentRound.roundId(),
                 mySubmission.status(), mySubmission.submittedAt() == null
                         ? null : formatTime(mySubmission.submittedAt()),
-                taskDocuments(task));
+                taskDocuments(task),
+                annotatorsSubmitted, roundSubmitted, pendingArbitration);
+    }
+
+    /**
+     * 当前轮次所有标注员均已有效提交（多文书需每篇都齐全），且当前轮仍为开放轮。
+     */
+    private boolean allAnnotatorsSubmitted(AnnotationTask task, List<TaskRound> rounds) {
+        if (task == null || rounds == null || rounds.isEmpty()) {
+            return false;
+        }
+        List<String> annotators = task.annotatorIds() == null ? List.of()
+                : task.annotatorIds().stream()
+                        .filter(id -> id != null && !id.isBlank())
+                        .distinct()
+                        .toList();
+        if (annotators.isEmpty()) {
+            return false;
+        }
+        for (TaskRound round : rounds) {
+            if (round == null || round.closedAt() != null) {
+                return false;
+            }
+            for (String annotatorId : annotators) {
+                if (!roundPolicy.hasActiveSubmission(annotationRepository, round.roundId(), annotatorId)) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    /** 当前轮次是否已被仲裁员提交冻结（多文书需全部轮次均已提交）。 */
+    private boolean allRoundsSubmitted(List<TaskRound> rounds) {
+        if (rounds == null || rounds.isEmpty()) {
+            return false;
+        }
+        for (TaskRound round : rounds) {
+            if (round == null || round.closedAt() != null
+                    || !taskRepository.isRoundSubmitted(round.roundId())) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * 待裁定：任务处于可裁定阶段，当前轮所有标注员均已提交，且本轮裁定尚未提交冻结。
+     * 仅“还没做完标注”的任务不算待裁定，最多算未结项任务。
+     */
+    private boolean pendingArbitration(AnnotationTask task, List<TaskRound> rounds,
+                                       boolean annotatorsSubmitted, boolean roundSubmitted) {
+        if (task == null || task.status() == null) {
+            return false;
+        }
+        TaskStatus status = task.status();
+        boolean inStage = status == TaskStatus.CUTTING_PENDING
+                || status == TaskStatus.STRUCTURED_PENDING
+                || status == TaskStatus.REOPENED
+                || status == TaskStatus.CUTTING_CONFIRMED;
+        if (!inStage || rounds == null || rounds.isEmpty()) {
+            return false;
+        }
+        return annotatorsSubmitted && !roundSubmitted;
     }
 
     private TaskRound currentRoundOf(AnnotationTask task) {

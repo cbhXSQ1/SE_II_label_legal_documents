@@ -32,11 +32,14 @@ const ai = useAiStore()
 
 const pickerTasks = ref([])
 const showPickerHistory = ref(false)
-// 裁定入口只列当前轮需要处理的任务；已确认任务折叠为历史。
+// 待裁定只包含“当前轮所有标注员均已提交、且仲裁员尚未提交本轮裁定”的任务；
+// 尚未做完标注的任务属于未结项任务，折叠到下方列表。
 const pickerRows = computed(() => presentTasks(pickerTasks.value, { identity: 'ARBITER' }))
-const PICKER_DECIDE_STATUSES = ['CUTTING_PENDING', 'STRUCTURED_PENDING', 'REOPENED']
-const pendingPickerRows = computed(() => pickerRows.value.filter((row) => PICKER_DECIDE_STATUSES.includes(row.status)))
-const historyPickerRows = computed(() => pickerRows.value.filter((row) => !PICKER_DECIDE_STATUSES.includes(row.status)))
+const pendingPickerRows = computed(() => pickerRows.value.filter((row) => row.pendingArbitration === true))
+const historyPickerRows = computed(() => pickerRows.value.filter((row) => row.pendingArbitration !== true))
+function isAwaitingFinal(row) {
+  return row?.status === 'STRUCTURED_PENDING' && row?.roundSubmitted === true
+}
 const loading = ref(false)
 const round = ref('CUTTING')
 const taskInfo = ref(null)
@@ -915,7 +918,7 @@ watch([taskId, documentId], () => load(false))
     <template #header>
       <div class="picker-head">
         <span class="title">待裁定任务</span>
-        <span class="picker-sub">只列当前轮需要处理的冲突；已确认任务在下方历史中查看。</span>
+        <span class="picker-sub">只列当前轮所有标注员均已提交、且尚未提交裁定的任务；未结项与历史任务在下方查看。</span>
       </div>
     </template>
     <el-table :data="pendingPickerRows" empty-text="当前没有待裁定任务">
@@ -936,9 +939,9 @@ watch([taskId, documentId], () => load(false))
 
     <div v-if="historyPickerRows.length" class="history-toggle">
       <el-switch v-model="showPickerHistory" size="small" />
-      <span>显示历史与其他任务（{{ historyPickerRows.length }}）</span>
+      <span>显示未结项、历史与已完成任务（{{ historyPickerRows.length }}）</span>
     </div>
-    <el-table v-if="showPickerHistory" :data="historyPickerRows" empty-text="暂无历史任务">
+    <el-table v-if="showPickerHistory" :data="historyPickerRows" empty-text="暂无其他任务">
       <el-table-column prop="name" label="任务名称" min-width="220" />
       <el-table-column prop="documentText" label="文书" min-width="160" show-overflow-tooltip />
       <el-table-column label="状态" width="120">
@@ -948,7 +951,8 @@ watch([taskId, documentId], () => load(false))
       </el-table-column>
       <el-table-column label="操作" width="130">
         <template #default="{ row }">
-          <el-button size="small" @click="router.push({ path: '/task/progress', query: { taskId: row.id } })">查看进度</el-button>
+          <el-button v-if="isAwaitingFinal(row)" type="primary" size="small" @click="router.push({ path: '/arbiter/final', query: { taskId: row.id, documentId: row.documents?.[0]?.id || row.raw?.documentId } })">去最终确认</el-button>
+          <el-button v-else size="small" @click="router.push({ path: '/task/progress', query: { taskId: row.id } })">查看进度</el-button>
         </template>
       </el-table-column>
     </el-table>
