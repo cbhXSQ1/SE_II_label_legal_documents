@@ -22,14 +22,16 @@ const textRef = ref(null)
 const boxes = ref([])
 let resizeObserver = null
 
-// 高对比度、彼此区分明显的纯色，用于原文区域标注员的圆角框。
+// 高对比度、彼此区分明显的纯色，用于原文区域标注员的圆角框（支持多标注员）。
 const PALETTE = [
   { hex: '#2563eb', rgb: '37, 99, 235' },
   { hex: '#dc2626', rgb: '220, 38, 38' },
   { hex: '#7c3aed', rgb: '124, 58, 237' },
   { hex: '#15803d', rgb: '21, 128, 61' },
   { hex: '#c2410c', rgb: '194, 65, 12' },
-  { hex: '#0f766e', rgb: '15, 118, 110' }
+  { hex: '#0f766e', rgb: '15, 118, 110' },
+  { hex: '#be185d', rgb: '190, 24, 93' },
+  { hex: '#4d7c0f', rgb: '77, 124, 15' }
 ]
 
 const normalizedSegments = computed(() => {
@@ -156,6 +158,73 @@ function locateOffset(root, offset) {
   return last
 }
 
+// 同一标注员的多个片段/多行框不能互相重叠：按标注员分组后分别做水平与垂直边界收敛。
+function resolveSameAnnotatorOverlaps(rawBoxes) {
+  const groups = new Map()
+  for (const box of rawBoxes) {
+    if (!groups.has(box.annotatorId)) groups.set(box.annotatorId, [])
+    groups.get(box.annotatorId).push(box)
+  }
+  for (const group of groups.values()) {
+    // 1) 同一行内的相邻/相近片段：在两者边界处切开，保证框不重叠。
+    const lines = []
+    const sortedByTop = group.slice().sort((a, b) => a.rawTop - b.rawTop || a.rawLeft - b.rawLeft)
+    for (const box of sortedByTop) {
+      const center = (box.rawTop + box.rawBottom) / 2
+      let line = lines.find((item) => Math.abs(item.center - center) <= 4)
+      if (!line) {
+        line = { center, items: [] }
+        lines.push(line)
+      }
+      line.items.push(box)
+    }
+    for (const line of lines) {
+      line.items.sort((a, b) => a.rawLeft - b.rawLeft)
+      for (let i = 0; i < line.items.length - 1; i++) {
+        const left = line.items[i]
+        const right = line.items[i + 1]
+        if (left.right <= right.left) continue
+        const boundary = (left.rawRight + right.rawLeft) / 2
+        left.right = Math.min(left.right, boundary)
+        right.left = Math.max(right.left, boundary)
+      }
+    }
+    // 2) 不同行但水平范围重叠的框：在行间边界处切开，避免跨行重叠。
+    const sortedByLine = group.slice().sort((a, b) => a.rawTop - b.rawTop || a.rawLeft - b.rawLeft)
+    for (let i = 0; i < sortedByLine.length; i++) {
+      const upper = sortedByLine[i]
+      for (let j = i + 1; j < sortedByLine.length; j++) {
+        const lower = sortedByLine[j]
+        if (Math.abs(lower.rawTop - upper.rawTop) <= 4) continue
+        const xOverlap = Math.min(upper.right, lower.right) - Math.max(upper.left, lower.left)
+        if (xOverlap <= 0.5) continue
+        if (upper.bottom <= lower.top) continue
+        const boundary = (upper.rawBottom + lower.rawTop) / 2
+        upper.bottom = Math.min(upper.bottom, boundary)
+        lower.top = Math.max(lower.top, boundary)
+      }
+    }
+  }
+  return rawBoxes.map((box) => {
+    const left = Math.min(box.left, box.right)
+    const top = Math.min(box.top, box.bottom)
+    return {
+      key: box.key,
+      annotatorId: box.annotatorId,
+      rangeStart: box.rangeStart,
+      rangeEnd: box.rangeEnd,
+      style: {
+        left: `${left}px`,
+        top: `${top}px`,
+        width: `${Math.max(1, box.right - box.left)}px`,
+        height: `${Math.max(1, box.bottom - box.top)}px`,
+        '--seg-rgb': box.rgb,
+        '--seg-hex': box.hex
+      }
+    }
+  })
+}
+
 function measureBoxes() {
   const host = segHostRef.value
   const textEl = textRef.value
@@ -167,7 +236,7 @@ function measureBoxes() {
   const hasConflictRanges = conflicts.length > 0
   const orderIndex = new Map(annotatorOrder.value.map((item, index) => [item.id, index]))
   const hostRect = host.getBoundingClientRect()
-  const next = []
+  const raw = []
   let seq = 0
   for (const seg of normalizedSegments.value) {
     // 只绘制差异区间涉及的标注段；共同一致的部分保持纯正文。
@@ -184,26 +253,35 @@ function measureBoxes() {
       .filter((rect) => rect.width > 0.5 && rect.height > 0.5)
     const idx = orderIndex.get(seg.id) ?? 0
     const color = colorById.value.get(seg.id) || PALETTE[0]
-    const extra = idx * 4
+    // 多标注员嵌套偏移有上限：水平最多 8 级，垂直最多 8px，避免跨行挤压与溢出。
+    const extra = Math.min(idx, 7) * 3
+    const padX = 2 + extra
+    const padY = Math.min(1 + extra, 8)
     for (const rect of rects) {
       seq += 1
-      next.push({
+      const rawLeft = rect.left - hostRect.left
+      const rawRight = rect.right - hostRect.left
+      const rawTop = rect.top - hostRect.top
+      const rawBottom = rect.bottom - hostRect.top
+      raw.push({
         key: `${seg.id}-${seg.start}-${seg.end}-${seq}`,
         annotatorId: seg.id,
         rangeStart: seg.start,
         rangeEnd: seg.end,
-        style: {
-          left: `${rect.left - hostRect.left - 2 - extra}px`,
-          top: `${rect.top - hostRect.top - 1 - extra}px`,
-          width: `${rect.width + 4 + extra * 2}px`,
-          height: `${rect.height + 2 + extra * 2}px`,
-          '--seg-rgb': color.rgb,
-          '--seg-hex': color.hex
-        }
+        rgb: color.rgb,
+        hex: color.hex,
+        rawLeft,
+        rawRight,
+        rawTop,
+        rawBottom,
+        left: rawLeft - padX,
+        right: rawRight + padX,
+        top: rawTop - padY,
+        bottom: rawBottom + padY
       })
     }
   }
-  boxes.value = next
+  boxes.value = resolveSameAnnotatorOverlaps(raw)
 }
 
 function isBoxActive(box) {
@@ -302,6 +380,7 @@ function expand() {
                 class="seg-rect"
                 :class="{ active: isBoxActive(box) }"
                 :style="box.style"
+                :data-annotator="box.annotatorId"
               ></div>
               <span ref="textRef" class="paper-text">{{ text }}</span>
             </div>
@@ -454,8 +533,8 @@ function expand() {
   z-index: 2;
   border-width: 2px;
   border-color: rgb(var(--seg-rgb));
-  background-color: rgba(var(--seg-rgb), .15);
-  box-shadow: 0 0 0 1.5px rgba(var(--seg-rgb), .20);
+  background-color: rgba(var(--seg-rgb), .18);
+  box-shadow: inset 0 0 0 1px rgba(var(--seg-rgb), .25);
 }
 .paper-hit {
   background: #f6e8d2;
