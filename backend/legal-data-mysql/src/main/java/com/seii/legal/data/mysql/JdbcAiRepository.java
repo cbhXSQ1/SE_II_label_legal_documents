@@ -183,7 +183,9 @@ public class JdbcAiRepository implements AiRepository {
     public int countChatMessages(String conversationId) {
         Integer count = jdbc.queryForObject("""
                 SELECT COUNT(*) FROM ai_message
-                WHERE conversation_id = ? AND role <> 'system' AND (action IS NULL OR action <> 'GUIDE_CONTEXT')
+                WHERE conversation_id = ? AND role IN ('user', 'assistant')
+                  AND (role <> 'assistant' OR (content IS NOT NULL AND content <> ''))
+                  AND (action IS NULL OR action <> 'GUIDE_CONTEXT')
                 """, Integer.class, conversationId);
         return count == null ? 0 : count;
     }

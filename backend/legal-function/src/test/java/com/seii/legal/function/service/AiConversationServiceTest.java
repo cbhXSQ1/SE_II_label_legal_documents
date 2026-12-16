@@ -25,6 +25,8 @@ import com.seii.legal.data.repository.TeachingAdminRepository;
 import com.seii.legal.data.repository.TeachingRepository;
 import com.seii.legal.function.dto.ai.AiAssistantDtos.ChatRequest;
 import com.seii.legal.function.dto.ai.AiAssistantDtos.ChatResponse;
+import com.seii.legal.function.dto.ai.AiAssistantDtos.ConversationDetail;
+import com.seii.legal.function.dto.ai.AiAssistantDtos.MessageView;
 import com.seii.legal.function.dto.ai.AiAssistantDtos.SaveWorkspaceCommand;
 import com.seii.legal.function.dto.ai.AiAssistantDtos.ToolResultRequest;
 import com.seii.legal.function.dto.ai.AiAssistantDtos.WorkspaceView;
@@ -606,6 +608,45 @@ class AiConversationServiceTest {
         assertTrue(deleted.success(), deleted.message());
         assertFalse(repository.conversations.containsKey("aiconv_del"));
         assertTrue(repository.messages.isEmpty());
+    }
+
+    @Test
+    void conversationDetailAndExportHideToolCallsAndInternalMessages() {
+        seedConversation("aiconv_clean", "u1", "ANNOTATOR", "SITE", "site");
+        seedMessage("aiconv_clean", "user", "帮我起草", null, null, null);
+        seedMessage("aiconv_clean", "assistant", null, "ASSISTANT",
+                "[{\"id\":\"call_1\",\"name\":\"fill_decision_draft\",\"arguments\":\"{}\"}]", null);
+        seedMessage("aiconv_clean", "tool", "{\"ok\":true}", "TOOL_RESULT", null, "call_1");
+        seedMessage("aiconv_clean", "assistant", "已为你生成裁定理由草稿，请核对后保存。", "ASSISTANT", null, null);
+
+        seedConversation("aiconv_clean_action", "u1", "ANNOTATOR", "TASK", "t1");
+        seedMessage("aiconv_clean_action", "user", "内部指令：调用 set_ai_element_column 工具", "ELEMENT_ANNOTATE", null, null);
+        seedMessage("aiconv_clean_action", "assistant", "已完成要素标注建议。", "ASSISTANT", null, null);
+
+        AppResult<ConversationDetail> detail = service.detail("cred", "aiconv_clean");
+        assertTrue(detail.success(), detail.message());
+        List<MessageView> messages = detail.data().messages();
+        assertEquals(2, messages.size());
+        assertEquals("user", messages.get(0).role());
+        assertEquals("assistant", messages.get(1).role());
+        assertEquals("已为你生成裁定理由草稿，请核对后保存。", messages.get(1).content());
+        assertTrue(messages.get(1).toolCalls().isEmpty());
+        assertNull(messages.get(1).toolCallId());
+        assertTrue(messages.stream().noneMatch(message -> "tool".equals(message.role())));
+
+        AppResult<ConversationDetail> actionDetail = service.detail("cred", "aiconv_clean_action");
+        assertTrue(actionDetail.success(), actionDetail.message());
+        assertEquals(2, actionDetail.data().messages().size());
+        assertEquals("要素 AI 标注", actionDetail.data().messages().get(0).content());
+        assertFalse(actionDetail.data().messages().get(0).content().contains("set_ai_element_column"));
+
+        AppResult<Map<String, Object>> exported = service.exportConversation("cred", "aiconv_clean");
+        assertTrue(exported.success(), exported.message());
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> exportMessages = (List<Map<String, Object>>) exported.data().get("messages");
+        assertEquals(2, exportMessages.size());
+        assertTrue(exportMessages.stream().noneMatch(item -> "tool".equals(item.get("role"))));
+        assertTrue(exportMessages.stream().noneMatch(item -> item.containsKey("toolCalls") || item.containsKey("toolCallId")));
     }
 
     /** 事务记录/快照替身：用于验证模型调用在事务外以及回滚补偿行为。 */

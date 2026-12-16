@@ -460,7 +460,25 @@ public class AdjudicationAppService implements ConflictStatsProvider {
                 round.roundId(), composed.baseAnnotatorId(), composed.relationAnnotatorId(),
                 composed.snapshot().elements().size(), composed.snapshot().relations().size(),
                 decided, Math.max(0, conflicts.size() - decided), diagram, segments,
+                relationRows(composed.snapshot().relations()),
                 authoritative == null ? null : authoritative.diagramId()));
+    }
+
+    // 与最终结果确认保持一致的关系行结构，供图示审查页展示与当前权威图示同源的语法树。
+    private List<Map<String, Object>> relationRows(List<Relation> relations) {
+        List<Map<String, Object>> relationRows = new ArrayList<>();
+        if (relations == null) return relationRows;
+        for (Relation relation : relations) {
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("id", !isBlank(relation.relationNo()) ? relation.relationNo() : relation.relationId());
+            row.put("relationId", relation.relationId());
+            row.put("type", relation.type());
+            row.put("members", relation.elementIds());
+            row.put("formal", relation.formalExpression());
+            row.put("direction", relation.direction());
+            relationRows.add(row);
+        }
+        return relationRows;
     }
 
     @Transactional
@@ -529,6 +547,7 @@ public class AdjudicationAppService implements ConflictStatsProvider {
                 composed == null ? 0 : composed.snapshot().elements().size(),
                 composed == null ? 0 : composed.snapshot().relations().size(),
                 0, 0, diagram, segments,
+                composed == null ? List.of() : relationRows(composed.snapshot().relations()),
                 authoritative == null ? null : authoritative.diagramId()));
     }
 

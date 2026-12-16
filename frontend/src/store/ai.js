@@ -65,6 +65,7 @@ export const useAiStore = defineStore('ai', {
     notice: '',
     lastAction: '',
     pending: null,
+    unread: false,
     activeRequestId: 0,
     toolHandlers: {},
     pageContextProviders: {}
@@ -120,6 +121,7 @@ export const useAiStore = defineStore('ai', {
       this.notice = ''
       this.lastAction = ''
       this.pending = null
+      this.unread = false
       this.inputDraft = ''
       if (!sameOwner) {
         this.open = false
@@ -157,6 +159,7 @@ export const useAiStore = defineStore('ai', {
       this.notice = ''
       this.lastAction = ''
       this.pending = null
+      this.unread = false
       this.inputDraft = ''
       if (nextAccountId) await this.loadConversations()
     },
@@ -185,6 +188,7 @@ export const useAiStore = defineStore('ai', {
       this.notice = ''
       this.lastAction = ''
       this.pending = null
+      this.unread = false
       this.activeRequestId = 0
       this.toolHandlers = {}
       this.pageContextProviders = {}
@@ -211,6 +215,7 @@ export const useAiStore = defineStore('ai', {
       this.notice = ''
       this.lastAction = ''
       this.pending = null
+      this.unread = false
       this.activeRequestId = 0
       this.open = false
       this.drawerTab = 'ai'
@@ -221,10 +226,16 @@ export const useAiStore = defineStore('ai', {
     openDrawer(tab = 'ai') {
       this.open = true
       if (tab === 'ai' || tab === 'chat') this.drawerTab = tab
+      if (this.drawerTab === 'ai') this.unread = false
       if (this.scope.id && this.accountId && !this.conversationsLoaded
           && !this.conversationsLoading && !this.conversationsError) {
         this.loadConversations()
       }
+    },
+    setDrawerTab(tab) {
+      if (tab !== 'ai' && tab !== 'chat') return
+      this.drawerTab = tab
+      if (tab === 'ai' && this.open) this.unread = false
     },
     openTab(tab = 'ai') {
       this.openDrawer(tab)
@@ -334,7 +345,16 @@ export const useAiStore = defineStore('ai', {
       try {
         const data = await aiApi.conversation(conversationId)
         if (seq !== messagesRequestSeq || this.conversationId !== conversationId || !contextMatches(this, ctx)) return false
-        this.messages = Array.isArray(data?.messages) ? data.messages : []
+        const previousLast = (this.messages || []).length
+          ? this.messages[this.messages.length - 1]?.messageId : ''
+        const list = Array.isArray(data?.messages) ? data.messages : []
+        this.messages = list
+        const latestAssistant = [...list].reverse().find((item) =>
+          item?.role === 'assistant' && String(item?.content || '').trim() !== '')
+        const viewingAi = this.open && this.drawerTab === 'ai'
+        if (latestAssistant && !viewingAi && latestAssistant.messageId !== previousLast) {
+          this.unread = true
+        }
         const summaryTitle = conversationDisplayTitle(data?.summary, '')
         if (summaryTitle) this.conversationTitle = summaryTitle
         return true
@@ -359,6 +379,7 @@ export const useAiStore = defineStore('ai', {
       this.error = ''
       this.notice = ''
       this.pending = null
+      this.unread = false
       this.sending = false
       this.loading = false
     },

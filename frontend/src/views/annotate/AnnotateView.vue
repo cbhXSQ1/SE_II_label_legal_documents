@@ -10,8 +10,7 @@ import {
   AI_FIELD_LIMITS,
   boundedFieldText,
   clampText,
-  notifyTruncated,
-  takeBoundedText
+  collectFieldLimitErrors
 } from '@/utils/ai'
 import {
   normalizeGuideContent,
@@ -115,6 +114,13 @@ const nonPropOptions = computed(() => guideContent.value.nonProps)
 const propOptions = computed(() => basePropTypes(guideContent.value))
 const relationOptions = computed(() => guideContent.value.relations)
 const diagramRules = computed(() => guideContent.value.diagramRules)
+const relationNameMap = computed(() => Object.fromEntries(
+  (guideContent.value.relations || []).map((item) => [String(item.code || '').toUpperCase(), item.name])
+))
+const segmentTypeNameMap = computed(() => Object.fromEntries(
+  [...(guideContent.value.nonProps || []), ...(guideContent.value.props || [])]
+    .map((item) => [String(item.code || ''), item.name])
+))
 const taskName = computed(() => taskInfo.value?.name || '')
 const taskDescription = computed(() => taskInfo.value?.description || '')
 const taskRoundLabel = computed(() => {
@@ -1802,36 +1808,43 @@ function annotatePageContext() {
 
 function installAiToolHandlers() {
   ai.registerToolHandler('set_ai_cutting_column', async (payload) => {
-    const labels = []
     const cards = (Array.isArray(payload?.segments) ? payload.segments : []).map((card) => ({
       ...(card || {}),
-      cutReason: takeBoundedText(
-        String(card?.cutReason || '').trim(),
-        AI_FIELD_LIMITS.cutReason,
-        '切分理由',
-        labels
-      )
+      cutReason: String(card?.cutReason || '').trim()
     }))
+    const check = collectFieldLimitErrors(cards.map((card, index) => ({
+      field: `segments[${index}].cutReason`,
+      label: `第 ${index + 1} 段切分理由`,
+      value: card.cutReason,
+      maxLength: AI_FIELD_LIMITS.cutReason
+    })))
+    if (!check.ok) {
+      ElMessage.warning(`AI 生成的切分理由超出字数上限，未写入 AI 标注栏：${check.summary}；已返回校验失败，等待模型精简后重试`)
+      return { ok: false, error: check.error, violations: check.violations }
+    }
     aiColumn.segments = normalizeAiCuts(cards)
-    notifyTruncated(labels)
     await saveAiWorkspace()
     return { ok: true, count: aiColumn.segments.length }
   })
   ai.registerToolHandler('set_ai_element_column', async (payload) => {
-    const labels = []
-    aiColumn.elements = (Array.isArray(payload?.elements) ? payload.elements : [])
+    const rawElements = (Array.isArray(payload?.elements) ? payload.elements : [])
+      .filter((item) => item && typeof item === 'object')
+    const check = collectFieldLimitErrors(rawElements.map((item, index) => ({
+      field: `elements[${index}].reason`,
+      label: `要素 ${item.segmentId || index + 1} 理由`,
+      value: item.reason,
+      maxLength: AI_FIELD_LIMITS.elementReason
+    })))
+    if (!check.ok) {
+      ElMessage.warning(`AI 生成的要素理由超出字数上限，未写入 AI 标注栏：${check.summary}；已返回校验失败，等待模型精简后重试`)
+      return { ok: false, error: check.error, violations: check.violations }
+    }
+    aiColumn.elements = rawElements
       .map((item) => {
-        if (!item || typeof item !== 'object') return null
-        const reason = takeBoundedText(
-          String(item.reason || '').trim(),
-          AI_FIELD_LIMITS.elementReason,
-          '要素理由',
-          labels
-        )
+        const reason = String(item.reason || '').trim()
         return reason ? { ...item, reason } : null
       })
       .filter(Boolean)
-    notifyTruncated(labels)
     // 要素重新生成后，基于旧要素的关系建议失效
     aiColumn.relations = []
     aiColumn.relationContext = ''
@@ -2343,8 +2356,7 @@ function onGuideConfirmed() {
               <div v-for="r in relations" :key="r.id" class="rel-row">
                 <span class="rid">{{ r.id }}</span>
                 <div class="rel-row-main">
-                  <RelationExpression :relation="r" :segments="segments" :word="relationWord(r)" :active-id="activeSegmentId" @pick="selectStructuredSegment" />
-                  <div class="rel-formal-code"><code>{{ r.formal }}</code></div>
+                  <RelationExpression :relation="r" :relations="relations" :segments="segments" :word="relationWord(r)" :names="relationNameMap" :type-names="segmentTypeNameMap" :active-id="activeSegmentId" @pick="selectStructuredSegment" />
                 </div>
                 <el-button link type="danger" size="small" :disabled="!canEdit" @click="deleteRelation(r.id)">删除</el-button>
               </div>
@@ -2377,8 +2389,7 @@ function onGuideConfirmed() {
                   :key="'air2-' + index"
                   class="ai-relation-card"
                 >
-                  <RelationExpression :relation="relation" :segments="segments" :word="relationWord(relation)" :active-id="activeSegmentId" @pick="selectStructuredSegment" />
-                  <div class="ai-relation-formal">AI 关系：{{ relation.formal || relation.type }}</div>
+                  <RelationExpression :relation="relation" :relations="aiColumn.relations" :segments="segments" :word="relationWord(relation)" :names="relationNameMap" :type-names="segmentTypeNameMap" :active-id="activeSegmentId" @pick="selectStructuredSegment" />
                   <div class="ai-card-foot">
                     <el-button size="small" type="primary" plain :disabled="!canEdit" @click="applyAiRelation(relation)">添加关系</el-button>
                   </div>
@@ -2524,8 +2535,6 @@ function onGuideConfirmed() {
 .rel-row:last-child { border-bottom: none; }
 .rid { font-weight: 700; color: #e6a23c; padding-top: 2px; flex: none; }
 .rel-row-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
-.rel-formal-code { color: var(--faint); font-size: 11.5px; }
-.rel-formal-code code { font-family: ui-monospace, Consolas, monospace; }
 .rel-row > .el-button { flex: none; margin-left: 0; }
 .rel-form :deep(.el-radio-group) { flex: 1 1 100%; }
 .rel-operand-select { flex: 1 1 220px; min-width: 180px; max-width: 330px; }
@@ -2667,7 +2676,6 @@ function onGuideConfirmed() {
 .ai-card-foot { display: flex; align-items: center; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
 .ai-card-foot .el-button { margin-left: 0; }
 .ai-applied-tag { font-size: 11.5px; color: #3f6b4f; background: #e9f0ea; border-radius: 999px; padding: 2px 8px; line-height: 1.5; }
-.ai-relation-formal { word-break: break-word; }
 .ai-relation-card :deep(.rel-expression) { margin-bottom: 2px; }
 .cut-empty { border: 1px dashed var(--line-strong); border-radius: 10px; padding: 18px; display: flex; flex-direction: column; gap: 10px; align-items: flex-start; background: #fffdf9; }
 .cut-empty-title { font-size: 14px; font-weight: 600; color: var(--ink); }

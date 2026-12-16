@@ -88,6 +88,48 @@ export function notifyTruncated(labels) {
   ElMessage.warning(`AI 生成内容超出字段上限，已自动截断：${labels.join('、')}`)
 }
 
+// AI 工具填入字段长度校验：不静默截断，返回结构化错误结果给模型，让模型精简后重试。
+// 长度口径与后端 FieldLimits.exceeds 一致：trim 后的字符数。
+export function checkFieldLimit(value, maxLength) {
+  const text = value == null ? '' : String(value).trim()
+  const limit = Number(maxLength)
+  const actualLength = text.length
+  const exceeded = Number.isFinite(limit) && limit > 0 && actualLength > limit
+  return {
+    actualLength,
+    maxLength: Number.isFinite(limit) && limit > 0 ? limit : 0,
+    exceeded,
+    remaining: exceeded ? 0 : Math.max(0, (Number.isFinite(limit) && limit > 0 ? limit : actualLength) - actualLength)
+  }
+}
+
+export function collectFieldLimitErrors(fields) {
+  const violations = []
+  for (const item of fields || []) {
+    const result = checkFieldLimit(item?.value, item?.maxLength)
+    if (!result.exceeded) continue
+    violations.push({
+      field: String(item?.field || ''),
+      label: String(item?.label || item?.field || '字段'),
+      actualLength: result.actualLength,
+      maxLength: result.maxLength
+    })
+  }
+  if (!violations.length) return { ok: true, violations: [], summary: '', error: '' }
+  const summary = violations
+    .map((item) => `${item.label} ${item.actualLength}/${item.maxLength} 字`)
+    .join('、')
+  const detail = violations
+    .map((item) => `${item.label}${item.field ? `[${item.field}]` : ''} ${item.actualLength}/${item.maxLength} 字`)
+    .join('；')
+  return {
+    ok: false,
+    violations,
+    summary,
+    error: `字段超出字数上限：${detail}。内容未写入，请精简到上限内后重新调用工具。`
+  }
+}
+
 // 单字段便利函数：截断并立即 ElMessage 提示
 export function boundedFieldText(value, maxLength, label) {
   const labels = []

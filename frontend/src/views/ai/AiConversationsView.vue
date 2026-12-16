@@ -5,7 +5,7 @@ import { aiApi } from '@/api'
 import request from '@/api/request'
 import { fmtDateTime } from '@/utils/format'
 import { IDENTITIES, identityName } from '@/utils/dict'
-import { readableErrorMessage, toolLabel } from '@/utils/ai'
+import { readableErrorMessage } from '@/utils/ai'
 
 const loading = ref(false)
 const loadError = ref('')
@@ -189,9 +189,14 @@ onMounted(load)
           <el-descriptions-item label="消息数">{{ detail.summary.messageCount }}</el-descriptions-item>
         </el-descriptions>
         <div class="message-list">
-          <div v-for="message in detail.messages" :key="message.messageId" class="message" :class="message.role">
-            <div class="role">{{ message.role === 'user' ? '用户' : message.role === 'assistant' ? 'AI' : '工具' }}</div>
-            <div class="body">{{ message.content || (message.toolCalls?.length ? '工具调用：' + message.toolCalls.map(x => toolLabel(x.name)).join('、') : '') }}</div>
+          <div
+            v-for="message in detail.messages.filter((item) => item.role === 'user' || item.role === 'assistant')"
+            :key="message.messageId"
+            class="message"
+            :class="message.role"
+          >
+            <div class="role">{{ message.role === 'user' ? '用户' : 'AI' }}</div>
+            <div class="body">{{ message.content }}</div>
           </div>
         </div>
       </template>
@@ -213,7 +218,6 @@ onMounted(load)
 .message-list { margin-top: 14px; max-height: 420px; overflow: auto; display: flex; flex-direction: column; gap: 10px; }
 .message { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; background: #fff; }
 .message.user { background: #f0f5ff; }
-.message.tool { background: #f7f7f7; }
 .role { font-size: 11px; color: var(--faint); margin-bottom: 4px; }
 .body { white-space: pre-wrap; line-height: 1.7; color: var(--ink); font-size: 13px; }
 .ai-table { width: 100%; }

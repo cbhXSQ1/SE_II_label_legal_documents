@@ -14,6 +14,7 @@ public record ResolvedDiagramView(
         int pendingConflicts,
         List<Map<String, Object>> diagram,
         List<Map<String, Object>> segments,
+        List<Map<String, Object>> relations,
         String diagramId
 ) {
 }

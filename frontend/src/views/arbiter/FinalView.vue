@@ -148,11 +148,19 @@ function relationView(relation) {
     id: relation.relationId || relation.id,
     relationNo: relation.relationNo || relation.id,
     type: relation.type,
-    members: relation.members || [],
-    formal: relation.formal || '',
+    members: relation.members || relation.elementIds || relation.memberIds || [],
+    formal: relation.formal || relation.formalExpression || '',
     name: relationWord(relation.type)
   }
 }
+const relationViews = computed(() => relations.value.map(relationView))
+const relationNames = computed(() => Object.fromEntries(
+  (guideContent.value?.relations || []).map((item) => [String(item.code || '').toUpperCase(), item.name])
+))
+const segmentTypeNames = computed(() => Object.fromEntries(
+  [...(guideContent.value?.nonProps || []), ...(guideContent.value?.props || [])]
+    .map((item) => [String(item.code || ''), item.name])
+))
 
 function goPicker() {
   router.push({ path: '/arbiter/final' })
@@ -467,14 +475,17 @@ watch(() => [taskId.value, documentId.value], load)
           </el-tab-pane>
 
           <el-tab-pane label="关系" name="relations">
-            <el-empty v-if="!relations.length" description="暂无关系结果" :image-size="56" />
+            <el-empty v-if="!relationViews.length" description="暂无关系结果" :image-size="56" />
             <div v-else class="relation-list">
-              <div v-for="rel in relations" :key="rel.relationId || rel.id" class="relation-card">
-                <span class="relation-id">{{ rel.id }}</span>
+              <div v-for="rel in relationViews" :key="rel.id || rel.relationNo" class="relation-card">
+                <span class="relation-id">{{ rel.id || rel.relationNo }}</span>
                 <RelationExpression
-                  :relation="relationView(rel)"
+                  :relation="rel"
+                  :relations="relationViews"
                   :segments="segments"
-                  :word="relationWord(rel.type)"
+                  :word="rel.name"
+                  :names="relationNames"
+                  :type-names="segmentTypeNames"
                 />
               </div>
             </div>

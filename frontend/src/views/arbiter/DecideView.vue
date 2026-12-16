@@ -10,9 +10,8 @@ import { isArbiterTodoRow, isArbiterWaitingRow, isConfirmedRow } from '@/utils/w
 import { percent, fmtDateTime } from '@/utils/format'
 import {
   AI_FIELD_LIMITS,
-  notifyTruncated,
-  readableErrorMessage,
-  takeBoundedText
+  collectFieldLimitErrors,
+  readableErrorMessage
 } from '@/utils/ai'
 import IntervalDiffTable from '@/components/IntervalDiffTable.vue'
 import ArgumentDiagram from '@/components/ArgumentDiagram.vue'
@@ -1222,64 +1221,39 @@ function installAiHandlers() {
     if (payload?.conflictId && current.value?.conflictId && payload.conflictId !== current.value.conflictId) {
       return { ok: false, error: '当前裁定冲突已切换，请重新发起 AI 建议' }
     }
-    const labels = []
-    if (payload?.reason) {
-      const nextReason = takeBoundedText(
-        String(payload.reason).trim(),
-        AI_FIELD_LIMITS.reason,
-        '裁定理由',
-        labels
-      )
-      if (nextReason) reason.value = nextReason
+    const rawReason = String(payload?.reason || '').trim()
+    const check = collectFieldLimitErrors([
+      { field: 'reason', label: '裁定理由', value: rawReason, maxLength: AI_FIELD_LIMITS.reason }
+    ])
+    if (!check.ok) {
+      ElMessage.warning(`AI 生成的裁定理由超出字数上限，未填入表单：${check.summary}；已返回校验失败，等待模型精简后重试`)
+      return { ok: false, error: check.error, violations: check.violations }
     }
-    notifyTruncated(labels)
-    return { ok: true, filled: 'reason' }
+    if (rawReason) reason.value = rawReason
+    return { ok: true, filled: 'reason', length: rawReason.length, maxLength: AI_FIELD_LIMITS.reason }
   })
   ai.registerToolHandler('fill_expert_question', (payload) => {
-    if (!payload) return { ok: false }
-    const labels = []
-    if (payload.guideClause) {
-      expertForm.guideClause = takeBoundedText(
-        String(payload.guideClause).trim(),
-        AI_FIELD_LIMITS.guideClause,
-        '指南条款',
-        labels
-      )
+    if (!payload) return { ok: false, error: '缺少专家问题字段' }
+    const entries = [
+      { field: 'guideClause', label: '指南条款', value: String(payload.guideClause || '').trim(), maxLength: AI_FIELD_LIMITS.guideClause },
+      { field: 'conflictLabel', label: '冲突标签', value: String(payload.conflictLabel || '').trim(), maxLength: AI_FIELD_LIMITS.conflictLabel },
+      { field: 'annotatorResults', label: '标注员结果/理由', value: String(payload.annotatorResults || '').trim(), maxLength: AI_FIELD_LIMITS.annotatorResults },
+      { field: 'note', label: '备注', value: String(payload.note || '').trim(), maxLength: AI_FIELD_LIMITS.note },
+      { field: 'reason', label: '裁定理由', value: String(payload.reason || '').trim(), maxLength: AI_FIELD_LIMITS.expertReason }
+    ]
+    const check = collectFieldLimitErrors(entries.filter((item) => item.value))
+    if (!check.ok) {
+      ElMessage.warning(`AI 生成的专家问题字段超出字数上限，未填入表单：${check.summary}；已返回校验失败，等待模型精简后重试`)
+      return { ok: false, error: check.error, violations: check.violations }
     }
-    if (payload.conflictLabel) {
-      expertForm.conflictLabel = takeBoundedText(
-        String(payload.conflictLabel).trim(),
-        AI_FIELD_LIMITS.conflictLabel,
-        '冲突标签',
-        labels
-      )
+    for (const item of entries) {
+      if (!item.value) continue
+      if (item.field === 'guideClause') expertForm.guideClause = item.value
+      else if (item.field === 'conflictLabel') expertForm.conflictLabel = item.value
+      else if (item.field === 'annotatorResults') expertForm.annotatorResults = item.value
+      else if (item.field === 'note') expertForm.note = item.value
+      else if (item.field === 'reason') reason.value = item.value
     }
-    if (payload.annotatorResults) {
-      expertForm.annotatorResults = takeBoundedText(
-        String(payload.annotatorResults).trim(),
-        AI_FIELD_LIMITS.annotatorResults,
-        '标注员结果/理由',
-        labels
-      )
-    }
-    if (payload.note) {
-      expertForm.note = takeBoundedText(
-        String(payload.note).trim(),
-        AI_FIELD_LIMITS.note,
-        '备注',
-        labels
-      )
-    }
-    if (payload.reason) {
-      const nextReason = takeBoundedText(
-        String(payload.reason).trim(),
-        AI_FIELD_LIMITS.expertReason,
-        '裁定理由',
-        labels
-      )
-      if (nextReason) reason.value = nextReason
-    }
-    notifyTruncated(labels)
     return { ok: true }
   })
 }
