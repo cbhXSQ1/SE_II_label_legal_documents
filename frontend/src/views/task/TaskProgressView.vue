@@ -217,6 +217,19 @@ async function load() {
   arbitrateDocumentId.value = ''
   if (!taskId.value) {
     await ai.resetToSite()
+    if (auth.identity === 'ANNOTATOR') {
+      const presetMap = {
+        'annotator-todo': 'todo',
+        'annotator-submitted': 'submitted',
+        'annotator-confirmed': 'confirmed',
+        'annotator-overdue': 'overdue'
+      }
+      const rawTab = String(route.query.tab || '').trim()
+      const mapped = presetMap[String(route.query.preset || '').trim()] || rawTab
+      const tab = ['todo', 'submitted', 'confirmed', 'overdue', 'all'].includes(mapped) ? mapped : 'todo'
+      router.replace({ path: '/annotate', query: { tab } })
+      return
+    }
     loading.value = true
     try { tasks.value = (await fetchAllMyTasks()).tasks || [] } catch (e) { /* 拦截器已提示 */ } finally { loading.value = false }
     return

@@ -26,7 +26,30 @@ const gateError = ref('')
 const pickerLoading = ref(false)
 const pendingPickerRows = ref([])
 const confirmedPickerRows = ref([])
-const showPickerHistory = ref(false)
+const FINAL_TAB_DEFS = [
+  { key: 'pending', label: '待最终确认' },
+  { key: 'confirmed', label: '已确认' },
+  { key: 'all', label: '全部' }
+]
+const finalPickerTab = computed(() => {
+  const raw = String(route.query.tab || route.query.preset || '').trim()
+  const mapped = raw === 'arbiter-confirmed' ? 'confirmed' : raw
+  return FINAL_TAB_DEFS.some((tab) => tab.key === mapped) ? mapped : 'pending'
+})
+const finalPickerRows = computed(() => ({
+  pending: pendingPickerRows.value,
+  confirmed: confirmedPickerRows.value,
+  all: [...pendingPickerRows.value, ...confirmedPickerRows.value]
+}))
+const finalPickerTabs = computed(() => FINAL_TAB_DEFS.map((tab) => ({
+  ...tab,
+  count: finalPickerRows.value[tab.key]?.length || 0
+})))
+const currentFinalPickerRows = computed(() => finalPickerRows.value[finalPickerTab.value] || [])
+function setFinalPickerTab(key) {
+  if (key === finalPickerTab.value) return
+  router.replace({ path: '/arbiter/final', query: { tab: key } })
+}
 const PHASE_LABELS = {
   DRAFT: '草稿',
   CUTTING_ANNOTATING: '切分标注中',
@@ -310,34 +333,27 @@ watch(() => [taskId.value, documentId.value], load)
       <div class="head picker-head">
         <div>
           <span class="title">最终结果确认</span>
-          <div class="picker-sub">只列当前待最终确认的任务；已确认任务在下方历史中查看。</div>
+          <div class="picker-sub">按工作台语义筛选待最终确认与已确认任务。</div>
         </div>
         <el-button size="small" :loading="pickerLoading" @click="loadPicker">刷新</el-button>
       </div>
     </template>
-    <el-table :data="pendingPickerRows" empty-text="当前没有待最终确认的任务">
-      <el-table-column prop="name" label="任务名称" min-width="220" />
-      <el-table-column label="文书" min-width="180" show-overflow-tooltip>
-        <template #default="{ row }">{{ row.documentTitle || '—' }}</template>
-      </el-table-column>
-      <el-table-column label="状态" width="140">
-        <template #default="{ row }">
-          <el-tag size="small" :type="row.statusTag">{{ row.statusLabel }}</el-tag>
-        </template>
-      </el-table-column>
-      <el-table-column label="操作" width="130">
-        <template #default="{ row }">
-          <el-button type="primary" size="small" @click="openPickerTask(row)">去确认</el-button>
-        </template>
-      </el-table-column>
-    </el-table>
-
-    <div v-if="confirmedPickerRows.length" class="history-toggle">
-      <el-button link type="primary" class="history-toggle-btn" @click="showPickerHistory = !showPickerHistory">
-        {{ showPickerHistory ? '收起已确认任务' : `展开已确认（历史）任务（${confirmedPickerRows.length}）` }}
-      </el-button>
+    <div class="picker-tabs" role="tablist" aria-label="最终确认任务筛选">
+      <button
+        v-for="tab in finalPickerTabs"
+        :key="tab.key"
+        type="button"
+        role="tab"
+        class="picker-tab"
+        :class="{ active: finalPickerTab === tab.key }"
+        :aria-selected="finalPickerTab === tab.key"
+        @click="setFinalPickerTab(tab.key)"
+      >
+        {{ tab.label }}
+        <span class="picker-tab-count">{{ tab.count }}</span>
+      </button>
     </div>
-    <el-table v-if="showPickerHistory" :data="confirmedPickerRows" empty-text="暂无已确认任务">
+    <el-table :data="currentFinalPickerRows" :empty-text="finalPickerTab === 'confirmed' ? '暂无已确认任务' : (finalPickerTab === 'pending' ? '当前没有待最终确认的任务' : '暂无任务')">
       <el-table-column prop="name" label="任务名称" min-width="220" />
       <el-table-column label="文书" min-width="180" show-overflow-tooltip>
         <template #default="{ row }">{{ row.documentTitle || '—' }}</template>
@@ -349,7 +365,11 @@ watch(() => [taskId.value, documentId.value], load)
       </el-table-column>
       <el-table-column label="操作" width="130">
         <template #default="{ row }">
-          <el-button size="small" @click="openPickerTask(row)">查看最终版本</el-button>
+          <el-button
+            :type="row.pendingFinalConfirm ? 'primary' : undefined"
+            size="small"
+            @click="openPickerTask(row)"
+          >{{ row.pendingFinalConfirm ? '去确认' : '查看最终版本' }}</el-button>
         </template>
       </el-table-column>
     </el-table>
@@ -543,6 +563,12 @@ watch(() => [taskId.value, documentId.value], load)
 .head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
 .picker-head { align-items: flex-start; }
 .picker-sub { color: var(--faint); font-size: 12px; margin-top: 4px; font-weight: 400; }
+.picker-tabs { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+.picker-tab { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line); background: #faf8f3; color: var(--muted); border-radius: 8px; padding: 6px 12px; font-size: 13px; cursor: pointer; transition: all .15s ease; }
+.picker-tab:hover { color: var(--ink); border-color: var(--line-strong); }
+.picker-tab.active { background: var(--ink); border-color: var(--ink); color: #fff; font-weight: 600; }
+.picker-tab-count { display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 18px; padding: 0 5px; border-radius: 9px; background: rgba(0, 0, 0, .07); font-size: 11px; font-weight: 600; }
+.picker-tab.active .picker-tab-count { background: rgba(255, 255, 255, .2); }
 .history-toggle { display: flex; align-items: center; gap: 8px; margin: 14px 0 8px; color: var(--muted); font-size: 13px; }
 .history-toggle-btn { padding: 0; height: auto; }
 .title { font-weight: 600; }

@@ -30,17 +30,17 @@ const confirmedRows = computed(() => rows.value.filter((row) => row.phase === 'C
 const confirmedAllRows = computed(() => rows.value.filter((row) => row.phase === 'CONFIRMED'))
 
 const stats = computed(() => [
-  { key: 'todo', label: '待我标注', value: todoRows.value.length, hint: '含待完成、重开继续标注与已退回待重交', tone: 'warning', to: '/task/progress', query: { preset: 'annotator-todo' } },
-  { key: 'submitted', label: '已提交待处理', value: submittedRows.value.length, hint: '等待裁定、图示审查或最终确认', tone: 'primary', to: '/task/progress', query: { preset: 'annotator-submitted' } },
-  { key: 'confirmed', label: '已完成', value: confirmedAllRows.value.length, hint: '任务已最终确认', tone: 'success', to: '/task/progress', query: { preset: 'annotator-confirmed' } },
+  { key: 'todo', label: '待我标注', value: todoRows.value.length, hint: '含待完成、重开继续标注与已退回待重交', tone: 'warning', to: '/annotate', query: { tab: 'todo' } },
+  { key: 'submitted', label: '已提交待处理', value: submittedRows.value.length, hint: '等待裁定、图示审查或最终确认', tone: 'primary', to: '/annotate', query: { tab: 'submitted' } },
+  { key: 'confirmed', label: '已完成', value: confirmedAllRows.value.length, hint: '任务已最终确认', tone: 'success', to: '/annotate', query: { tab: 'confirmed' } },
   {
     key: 'overdue',
     label: '已逾期',
     value: rows.value.filter(isAnnotatorOverdueRow).length,
     hint: '逾期后为只读',
     tone: 'danger',
-    to: '/task/progress',
-    query: { preset: 'annotator-overdue' }
+    to: '/annotate',
+    query: { tab: 'overdue' }
   }
 ])
 
@@ -103,14 +103,14 @@ onMounted(load)
         action-text="打开标注任务"
         action-to="/annotate"
         :more-text="todoMoreText"
-        more-to="/task/progress"
-        :more-query="{ preset: 'annotator-todo' }"
+        more-to="/annotate"
+        :more-query="{ tab: 'todo' }"
         :loading="loading"
         :empty="todos.length === 0"
         :empty-text="rows.length === 0 ? '还没有分配给你的任务，请联系任务管理者' : '当前没有待提交的标注任务'"
         empty-action-text="查看全部任务"
-        empty-action-to="/task/progress"
-        :empty-action-query="{ preset: 'annotator-todo' }"
+        empty-action-to="/annotate"
+        :empty-action-query="{ tab: 'todo' }"
       >
         <WorkItemList :items="todos" />
       </WorkbenchPanel>
@@ -119,8 +119,8 @@ onMounted(load)
         <WorkbenchPanel
           title="已提交，等待处理"
           action-text="查看全部任务"
-          action-to="/task/progress"
-          :action-query="{ preset: 'annotator-submitted' }"
+          action-to="/annotate"
+          :action-query="{ tab: 'submitted' }"
           :more-text="submittedMoreText"
           :loading="loading"
           :empty="submittedRows.length === 0"
@@ -142,8 +142,8 @@ onMounted(load)
         <WorkbenchPanel
           title="最近完成"
           action-text="查看全部任务"
-          action-to="/task/progress"
-          :action-query="{ preset: 'annotator-confirmed' }"
+          action-to="/annotate"
+          :action-query="{ tab: 'confirmed' }"
           :more-text="confirmedMoreText"
           :loading="loading"
           :empty="confirmedRows.length === 0"

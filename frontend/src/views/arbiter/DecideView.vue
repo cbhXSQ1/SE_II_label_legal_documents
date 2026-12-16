@@ -6,6 +6,7 @@ import { annotationApi, taskApi, adjudicationApi, userApi, documentApi } from '@
 import { normalizeGuideContent } from '@/utils/guide'
 import { fetchAllMyTasks } from '@/utils/tasks'
 import { presentTasks } from '@/utils/taskPresentation'
+import { isArbiterTodoRow, isArbiterWaitingRow, isConfirmedRow } from '@/utils/workbenchFilters'
 import { percent, fmtDateTime } from '@/utils/format'
 import {
   AI_FIELD_LIMITS,
@@ -57,7 +58,6 @@ const ARBITRATING_PHASES = ['CUTTING_ARBITRATING', 'STRUCTURED_ARBITRATING']
 const SUBMITTED_PHASES = ['DIAGRAM_REVIEW_PENDING', 'FINAL_CONFIRM_PENDING']
 
 const pickerTasks = ref([])
-const showPickerHistory = ref(false)
 function rowPhase(row) { return String(row?.raw?.phase || row?.phase || '').toUpperCase() }
 function rowPhaseLabel(row) {
   const p = rowPhase(row)
@@ -71,23 +71,63 @@ function rowDocumentId(row) {
   return row?.documents?.[0]?.id || row?.raw?.documentId
     || row?.raw?.documents?.[0]?.documentId || row?.raw?.documents?.[0]?.id || ''
 }
-// 待裁定只包含“当前轮所有标注员均已提交、且仲裁员尚未提交本轮裁定”的任务；
-// 尚未做完标注的任务属于未结项任务，折叠到下方列表。
+// 裁定任务中心页签与仲裁员工作台语义分组保持一致：待裁定/待我处理/未结项/已确认/全部。
+const DECIDE_TAB_DEFS = [
+  { key: 'arbitration', label: '待裁定', match: (row) => row?.pendingArbitration === true },
+  { key: 'todo', label: '待我处理', match: isArbiterTodoRow },
+  { key: 'waiting', label: '未结项', match: isArbiterWaitingRow },
+  { key: 'confirmed', label: '已确认', match: isConfirmedRow },
+  { key: 'all', label: '全部', match: () => true }
+]
+const DECIDE_TAB_ALIASES = {
+  'arbiter-todo': 'todo',
+  'arbiter-waiting': 'waiting',
+  'arbiter-confirmed': 'confirmed'
+}
+function resolveDecideTab(value) {
+  const raw = String(value || '').trim()
+  const mapped = DECIDE_TAB_ALIASES[raw] || raw
+  return DECIDE_TAB_DEFS.some((tab) => tab.key === mapped) ? mapped : 'arbitration'
+}
 const pickerRows = computed(() => presentTasks(pickerTasks.value, { identity: 'ARBITER' })
   .filter((row) => {
     const raw = row.raw || {}
-    const p = String(raw.phase || '').toUpperCase()
+    const p = String(raw.phase || row.phase || '').toUpperCase()
     return !['WITHDRAWN', 'DRAFT'].includes(p) && !['WITHDRAWN', 'DRAFT'].includes(raw.status)
   }))
-const pendingPickerRows = computed(() => pickerRows.value.filter((row) => (row.raw || {}).pendingArbitration === true))
-const confirmedPickerRows = computed(() => pickerRows.value.filter((row) => rowPhase(row) === 'CONFIRMED'))
-const unfinishedPickerRows = computed(() => pickerRows.value.filter((row) =>
-  !pendingPickerRows.value.includes(row) && !confirmedPickerRows.value.includes(row)))
+const decideTab = computed(() => resolveDecideTab(route.query.tab || route.query.preset))
+const decideTabRows = computed(() => {
+  const groups = { arbitration: [], todo: [], waiting: [], confirmed: [], all: pickerRows.value }
+  for (const row of pickerRows.value) {
+    if (row?.pendingArbitration === true) groups.arbitration.push(row)
+    if (isArbiterTodoRow(row)) groups.todo.push(row)
+    if (isArbiterWaitingRow(row)) groups.waiting.push(row)
+    if (isConfirmedRow(row)) groups.confirmed.push(row)
+  }
+  return groups
+})
+const decideTabs = computed(() => DECIDE_TAB_DEFS.map((tab) => ({
+  ...tab,
+  count: decideTabRows.value[tab.key]?.length || 0
+})))
+const currentDecideRows = computed(() => decideTabRows.value[decideTab.value] || [])
+function setDecideTab(key) {
+  if (key === decideTab.value) return
+  router.replace({ path: '/arbiter/decide', query: { tab: key } })
+}
 function pickerEntry(row) {
   const p = rowPhase(row)
   const query = { taskId: row.id, ...(rowDocumentId(row) ? { documentId: rowDocumentId(row) } : {}) }
-  if (p === 'DIAGRAM_REVIEW_PENDING') return { label: '去图示审查', path: '/arbiter/review', query }
-  if (p === 'FINAL_CONFIRM_PENDING' || p === 'CONFIRMED') return { label: '去最终确认', path: '/arbiter/final', query }
+  if (row?.pendingArbitration === true || p === 'CUTTING_ARBITRATING' || p === 'STRUCTURED_ARBITRATING') {
+    return { label: '去裁定', path: '/arbiter/decide', query }
+  }
+  if (row?.pendingDiagramReview === true || p === 'DIAGRAM_REVIEW_PENDING') {
+    return { label: '去图示审查', path: '/arbiter/review', query }
+  }
+  if (p === 'CONFIRMED') return { label: '查看最终版本', path: '/arbiter/final', query }
+  if (row?.pendingFinalConfirm === true || p === 'FINAL_CONFIRM_PENDING') {
+    return { label: '去最终确认', path: '/arbiter/final', query }
+  }
   return { label: '查看进度', path: '/task/progress', query: { taskId: row.id } }
 }
 function openPickerRow(row) {
@@ -1302,39 +1342,28 @@ watch([taskId, documentId], () => load(false))
     <el-card shadow="never" class="picker-card">
       <template #header>
         <div class="picker-head">
-          <span class="title">待裁定任务</span>
-          <span class="picker-sub">只列当前轮所有标注员均已提交、且尚未提交裁定的任务；其他未结项任务与历史已结项任务在下方分类查看。</span>
+          <div>
+            <div class="title">裁定任务</div>
+            <div class="picker-sub">按工作台语义筛选任务，并按阶段进入裁定、图示审查或最终确认。</div>
+          </div>
         </div>
       </template>
-      <el-table :data="pendingPickerRows" empty-text="当前没有待裁定任务">
-        <el-table-column prop="name" label="任务名称" min-width="220" />
-        <el-table-column prop="documentText" label="文书" min-width="160" show-overflow-tooltip />
-        <el-table-column prop="currentRoundLabel" label="轮次" width="110" />
-        <el-table-column label="状态" width="140">
-          <template #default="{ row }">
-            <el-tag size="small" :type="rowPhaseTag(row)">{{ rowPhaseLabel(row) }}</el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column label="操作" width="120">
-          <template #default="{ row }">
-            <el-button
-              type="primary"
-              size="small"
-              @click="router.push({ path: '/arbiter/decide', query: { taskId: row.id, ...(rowDocumentId(row) ? { documentId: rowDocumentId(row) } : {}) } })"
-            >去裁定</el-button>
-          </template>
-        </el-table-column>
-      </el-table>
-    </el-card>
-
-    <el-card shadow="never" class="picker-card">
-      <template #header>
-        <div class="picker-head">
-          <span class="title">未结项任务</span>
-          <span class="picker-sub">尚未最终确认的流程任务（标注中、待图示审查、待最终确认等），可按阶段继续处理或查看进度。</span>
-        </div>
-      </template>
-      <el-table :data="unfinishedPickerRows" empty-text="暂无其他未结项任务">
+      <div class="picker-tabs" role="tablist" aria-label="裁定任务筛选">
+        <button
+          v-for="tab in decideTabs"
+          :key="tab.key"
+          type="button"
+          role="tab"
+          class="picker-tab"
+          :class="{ active: decideTab === tab.key }"
+          :aria-selected="decideTab === tab.key"
+          @click="setDecideTab(tab.key)"
+        >
+          {{ tab.label }}
+          <span class="picker-tab-count">{{ tab.count }}</span>
+        </button>
+      </div>
+      <el-table :data="currentDecideRows" :empty-text="pickerRows.length ? '当前筛选下没有任务' : '没有分配给你的任务'">
         <el-table-column prop="name" label="任务名称" min-width="220" />
         <el-table-column prop="documentText" label="文书" min-width="160" show-overflow-tooltip />
         <el-table-column prop="currentRoundLabel" label="轮次" width="110" />
@@ -1354,32 +1383,6 @@ watch([taskId, documentId], () => load(false))
         </el-table-column>
       </el-table>
     </el-card>
-
-    <div v-if="confirmedPickerRows.length" class="history-toggle">
-      <el-button link type="primary" class="history-toggle-btn" @click="showPickerHistory = !showPickerHistory">
-        {{ showPickerHistory ? '收起历史已结项任务' : `展开历史已结项任务（${confirmedPickerRows.length}）` }}
-      </el-button>
-      <span class="history-toggle-hint">仅包含已最终确认的历史任务</span>
-    </div>
-    <el-table v-if="showPickerHistory" :data="confirmedPickerRows" empty-text="暂无历史已结项任务" class="picker-history-table">
-      <el-table-column prop="name" label="任务名称" min-width="220" />
-      <el-table-column prop="documentText" label="文书" min-width="160" show-overflow-tooltip />
-      <el-table-column prop="currentRoundLabel" label="轮次" width="110" />
-      <el-table-column label="状态" width="140">
-        <template #default="{ row }">
-          <el-tag size="small" :type="rowPhaseTag(row)">{{ rowPhaseLabel(row) }}</el-tag>
-        </template>
-      </el-table-column>
-      <el-table-column label="操作" width="130">
-        <template #default="{ row }">
-          <el-button
-            :type="pickerEntry(row).path === '/task/progress' ? undefined : 'primary'"
-            size="small"
-            @click="openPickerRow(row)"
-          >{{ pickerEntry(row).label }}</el-button>
-        </template>
-      </el-table-column>
-    </el-table>
   </div>
 
   <el-card v-else-if="loadError" shadow="never">
@@ -1826,6 +1829,12 @@ watch([taskId, documentId], () => load(false))
 .picker-sub { color: var(--faint); font-size: 12px; font-weight: 400; }
 .picker-card { margin-bottom: 14px; }
 .picker-card :deep(.el-card__body) { padding-top: 8px; }
+.picker-tabs { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+.picker-tab { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line); background: #faf8f3; color: var(--muted); border-radius: 8px; padding: 6px 12px; font-size: 13px; cursor: pointer; transition: all .15s ease; }
+.picker-tab:hover { color: var(--ink); border-color: var(--line-strong); }
+.picker-tab.active { background: var(--ink); border-color: var(--ink); color: #fff; font-weight: 600; }
+.picker-tab-count { display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 18px; padding: 0 5px; border-radius: 9px; background: rgba(0, 0, 0, .07); font-size: 11px; font-weight: 600; }
+.picker-tab.active .picker-tab-count { background: rgba(255, 255, 255, .2); }
 .picker-history-table { margin-top: 8px; }
 .history-toggle { display: flex; align-items: center; gap: 8px; margin: 14px 0 8px; color: var(--muted); font-size: 13px; flex-wrap: wrap; }
 .history-toggle-btn { padding: 0; height: auto; }

@@ -8,7 +8,12 @@ import LoadError from '@/components/LoadError.vue'
 import { presentTask, presentTasks } from '@/utils/taskPresentation'
 import { fetchAllMyTasks } from '@/utils/tasks'
 import { TASK_PHASE } from '@/utils/dict'
-import { TASK_LIST_PRESETS } from '@/utils/workbenchFilters'
+import {
+  isManagerActiveRow,
+  isManagerConfirmedRow,
+  isManagerTodoRow,
+  isWithdrawnRow
+} from '@/utils/workbenchFilters'
 import {
   WORKFLOW_TEMPLATES,
   DEFAULT_WORKFLOW_TEMPLATE,
@@ -45,13 +50,42 @@ const tasks = computed(() => data.value.tasks)
 const keyword = ref('')
 const initialPhase = String(route.query.phase || '').trim().toUpperCase()
 const statusFilter = ref(initialPhase && TASK_PHASE[initialPhase] ? initialPhase : 'ALL')
-const taskPresetKey = computed(() => String(route.query.preset || '').trim())
-const taskPreset = computed(() => TASK_LIST_PRESETS[taskPresetKey.value] || null)
+const TASK_TAB_DEFS = [
+  { key: 'all', label: '全部任务', match: () => true },
+  { key: 'todo', label: '待办', match: isManagerTodoRow },
+  { key: 'draft', label: '待发布', match: (row) => row?.status === 'DRAFT' },
+  { key: 'active', label: '进行中', match: isManagerActiveRow },
+  { key: 'confirmed', label: '已确认', match: isManagerConfirmedRow },
+  { key: 'withdrawn', label: '已撤回', match: isWithdrawnRow }
+]
+const TASK_TAB_ALIASES = {
+  'manager-todo': 'todo',
+  'manager-draft': 'draft',
+  'manager-active': 'active',
+  'manager-confirmed': 'confirmed',
+  'manager-withdrawn': 'withdrawn'
+}
+function resolveTaskTab(value) {
+  const raw = String(value || '').trim()
+  const mapped = TASK_TAB_ALIASES[raw] || raw
+  return TASK_TAB_DEFS.some((tab) => tab.key === mapped) ? mapped : 'all'
+}
+const taskTab = computed(() => resolveTaskTab(route.query.tab || route.query.preset))
 const page = ref(1)
 const size = ref(10)
 
-function clearTaskPreset() {
+function setTaskTab(key) {
+  if (key === taskTab.value) return
   const query = { ...route.query }
+  delete query.preset
+  delete query.phase
+  if (key !== 'all') query.tab = key
+  else delete query.tab
+  router.replace({ path: '/task/list', query })
+}
+function clearTaskTab() {
+  const query = { ...route.query }
+  delete query.tab
   delete query.preset
   delete query.phase
   router.replace({ path: '/task/list', query })
@@ -59,10 +93,19 @@ function clearTaskPreset() {
 
 // 列表行统一由 presenter 输出：状态、阶段、当前轮次、我的提交、允许动作、倒计时。
 const allRows = computed(() => presentTasks(tasks.value, { identity: 'TASK_MANAGER' }))
+const taskTabCounts = computed(() => Object.fromEntries(TASK_TAB_DEFS.map((tab) => [
+  tab.key,
+  allRows.value.filter((row) => tab.match(row)).length
+])))
+const taskTabs = computed(() => TASK_TAB_DEFS.map((tab) => ({
+  ...tab,
+  count: taskTabCounts.value[tab.key] || 0
+})))
 const rows = computed(() => {
   const search = keyword.value.trim().toLowerCase()
+  const activeDef = TASK_TAB_DEFS.find((tab) => tab.key === taskTab.value) || TASK_TAB_DEFS[0]
   return allRows.value.filter((row) => {
-    if (taskPreset.value && !taskPreset.value.match(row)) return false
+    if (!activeDef.match(row)) return false
     if (statusFilter.value !== 'ALL' && row.phase !== statusFilter.value) return false
     if (!search) return true
     return [row.name, row.description, row.documentText, row.currentRoundLabel, row.phaseLabel]
@@ -160,15 +203,14 @@ function onResetSearch() {
   keyword.value = ''
   statusFilter.value = 'ALL'
   page.value = 1
-  if (taskPreset.value || route.query.phase) {
-    clearTaskPreset()
-    return
+  if (taskTab.value !== 'all' || route.query.phase || route.query.tab || route.query.preset) {
+    clearTaskTab()
   }
 }
 
 watch(
-  () => [route.query.preset, route.query.phase],
-  ([preset, phase]) => {
+  () => [route.query.tab, route.query.preset, route.query.phase],
+  ([tab, preset, phase]) => {
     const nextPhase = String(phase || '').trim().toUpperCase()
     statusFilter.value = nextPhase && TASK_PHASE[nextPhase] ? nextPhase : 'ALL'
     keyword.value = ''
@@ -456,9 +498,20 @@ onMounted(load)
       <el-button type="primary" @click="onSearch">查询</el-button>
       <el-button @click="onResetSearch">重置</el-button>
     </div>
-    <div v-if="taskPreset" class="preset-bar">
-      <span>当前筛选：<b>{{ taskPreset.label }}</b>（{{ rows.length }} 条）</span>
-      <el-button link type="primary" size="small" @click="clearTaskPreset">清除筛选</el-button>
+    <div class="picker-tabs" role="tablist" aria-label="任务筛选">
+      <button
+        v-for="tab in taskTabs"
+        :key="tab.key"
+        type="button"
+        role="tab"
+        class="picker-tab"
+        :class="{ active: taskTab === tab.key }"
+        :aria-selected="taskTab === tab.key"
+        @click="setTaskTab(tab.key)"
+      >
+        {{ tab.label }}
+        <span class="picker-tab-count">{{ tab.count }}</span>
+      </button>
     </div>
     <div class="mobile-hint">窄屏下可左右滑动表格查看完整内容；更多操作在“更多”菜单中</div>
     <LoadError
@@ -797,7 +850,12 @@ onMounted(load)
 @media (max-width: 760px) {
   .config-tags { display: none; }
 }
-.preset-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; padding: 7px 10px; border-radius: 7px; background: #f7f1e7; color: var(--muted); font-size: 12px; }
+.picker-tabs { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+.picker-tab { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line); background: #faf8f3; color: var(--muted); border-radius: 8px; padding: 6px 12px; font-size: 13px; cursor: pointer; transition: all .15s ease; }
+.picker-tab:hover { color: var(--ink); border-color: var(--line-strong); }
+.picker-tab.active { background: var(--ink); border-color: var(--ink); color: #fff; font-weight: 600; }
+.picker-tab-count { display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 18px; padding: 0 5px; border-radius: 9px; background: rgba(0, 0, 0, .07); font-size: 11px; font-weight: 600; }
+.picker-tab.active .picker-tab-count { background: rgba(255, 255, 255, .2); }
 .mobile-status { display: flex; align-items: center; gap: 6px; margin: 4px 0; color: var(--faint); font-size: 12px; }
 @media (max-width: 760px) {
   .mobile-hint { display: block; }

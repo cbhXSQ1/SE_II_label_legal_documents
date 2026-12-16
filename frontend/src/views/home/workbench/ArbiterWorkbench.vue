@@ -33,11 +33,11 @@ const waitingRows = computed(() => rows.value.filter((row) => {
 }))
 
 const stats = computed(() => [
-  { key: 'decide', label: '待裁定', value: pendingArbitrationRows.value.length, hint: '当前轮全员已提交且尚未提交裁定', tone: 'warning', to: '/arbiter/decide' },
-  { key: 'review', label: '待图示审查', value: pendingDiagramReviewRows.value.length, hint: '本轮裁定已提交，待审查图示', tone: 'warning', to: '/arbiter/review' },
-  { key: 'final', label: '待最终确认', value: pendingFinalRows.value.length, hint: '图示审查已通过，待确认最终版本', tone: 'primary', to: '/arbiter/final' },
-  { key: 'waiting', label: '未结项', value: waitingRows.value.length, hint: '尚在标注中或等待标注员提交', tone: 'default', to: '/arbiter/decide' },
-  { key: 'done', label: '已确认', value: confirmedAllRows.value.length, hint: '历史最终版本', tone: 'success', to: '/arbiter/final' }
+  { key: 'decide', label: '待裁定', value: pendingArbitrationRows.value.length, hint: '当前轮全员已提交且尚未提交裁定', tone: 'warning', to: '/arbiter/decide', query: { tab: 'arbitration' } },
+  { key: 'review', label: '待图示审查', value: pendingDiagramReviewRows.value.length, hint: '本轮裁定已提交，待审查图示', tone: 'warning', to: '/arbiter/review', query: { tab: 'review' } },
+  { key: 'final', label: '待最终确认', value: pendingFinalRows.value.length, hint: '图示审查已通过，待确认最终版本', tone: 'primary', to: '/arbiter/final', query: { tab: 'pending' } },
+  { key: 'waiting', label: '未结项', value: waitingRows.value.length, hint: '尚在标注中或等待标注员提交', tone: 'default', to: '/arbiter/decide', query: { tab: 'waiting' } },
+  { key: 'done', label: '已确认', value: confirmedAllRows.value.length, hint: '历史最终版本', tone: 'success', to: '/arbiter/final', query: { tab: 'confirmed' } }
 ])
 
 function taskTarget(row, path) {
@@ -147,16 +147,16 @@ onMounted(load)
 
       <WorkbenchPanel
         title="待我处理"
-        action-text="裁定任务"
+        action-text="查看全部待办"
         action-to="/arbiter/decide"
+        :action-query="{ tab: 'todo' }"
         :more-text="todoMoreText"
-        more-to="/task/progress"
-        :more-query="{ preset: 'arbiter-todo' }"
         :loading="loading || countsLoading"
         :empty="todos.length === 0"
         empty-text="当前没有待裁定、待图示审查或待最终确认的任务"
         empty-action-text="查看裁定任务"
         empty-action-to="/arbiter/decide"
+        :empty-action-query="{ tab: 'arbitration' }"
       >
         <WorkItemList :items="todos" />
       </WorkbenchPanel>
@@ -164,11 +164,10 @@ onMounted(load)
       <div class="two-col stagger">
         <WorkbenchPanel
           title="未结项任务（等待标注员提交）"
-          action-text="裁定任务"
+          action-text="查看全部未结项"
           action-to="/arbiter/decide"
+          :action-query="{ tab: 'waiting' }"
           :more-text="waitingMoreText"
-          more-to="/task/progress"
-          :more-query="{ preset: 'arbiter-waiting' }"
           :loading="loading"
           :empty="waitingRows.length === 0"
           empty-text="没有未结项的标注任务"
@@ -190,9 +189,8 @@ onMounted(load)
           title="已确认"
           action-text="查看最终版本"
           action-to="/arbiter/final"
+          :action-query="{ tab: 'confirmed' }"
           :more-text="confirmedMoreText"
-          more-to="/task/progress"
-          :more-query="{ preset: 'arbiter-confirmed' }"
           :loading="loading"
           :empty="confirmedRows.length === 0"
           empty-text="还没有已确认的任务"

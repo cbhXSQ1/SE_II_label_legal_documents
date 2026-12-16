@@ -65,20 +65,20 @@ async function loadProgress() {
 }
 
 const stats = computed(() => [
-  { key: 'draft', label: '待发布', value: countBy(['DRAFT']), hint: '草稿任务需发布后生效', tone: 'warning', to: '/task/list' },
+  { key: 'draft', label: '待发布', value: countBy(['DRAFT']), hint: '草稿任务需发布后生效', tone: 'warning', to: '/task/list', query: { tab: 'draft' } },
   {
     key: 'active',
     label: '等待标注',
     value: countBy(['PUBLISHED', 'CUTTING_CONFIRMED']) + unsubmittedPendingTasks.value.length,
     hint: '已发布/切分已统一，或重开轮仍有标注员未提交',
     tone: 'primary',
-    to: '/task/progress',
-    query: { preset: 'manager-active' }
+    to: '/task/list',
+    query: { tab: 'active' }
   },
-  { key: 'pending', label: '待裁定冲突', value: conflictTasks.value.length, hint: '确有未裁定冲突，等待仲裁员逐项裁定', tone: 'warning', to: '/task/progress' },
-  { key: 'ready', label: '待统一 / 确认', value: readyPendingTasks.value.length + unknownPendingTasks.value.length, hint: '无未裁定冲突，等待生成统一切分或最终确认（含状态待确认）', tone: 'primary', to: '/task/progress' },
-  { key: 'confirmed', label: '已确认', value: countBy(['CONFIRMED']), hint: '可导出标注结果', tone: 'success', to: '/export' },
-  { key: 'withdrawn', label: '已撤回', value: countBy(['WITHDRAWN']), hint: '可重新发布，旧提交保留为历史', tone: 'info', to: '/task/list' }
+  { key: 'pending', label: '待裁定冲突', value: conflictTasks.value.length, hint: '确有未裁定冲突，等待仲裁员逐项裁定', tone: 'warning', to: '/task/list', query: { tab: 'active' } },
+  { key: 'ready', label: '待统一 / 确认', value: readyPendingTasks.value.length + unknownPendingTasks.value.length, hint: '无未裁定冲突，等待生成统一切分或最终确认（含状态待确认）', tone: 'primary', to: '/task/list', query: { tab: 'active' } },
+  { key: 'confirmed', label: '已确认', value: countBy(['CONFIRMED']), hint: '可导出标注结果', tone: 'success', to: '/task/list', query: { tab: 'confirmed' } },
+  { key: 'withdrawn', label: '已撤回', value: countBy(['WITHDRAWN']), hint: '可重新发布，旧提交保留为历史', tone: 'info', to: '/task/list', query: { tab: 'withdrawn' } }
 ])
 
 const allTodos = computed(() => {
@@ -225,7 +225,7 @@ function go(path) { router.push(path) }
           action-to="/task/list"
           :more-text="todoMoreText"
           more-to="/task/list"
-          :more-query="{ preset: 'manager-todo' }"
+          :more-query="{ tab: 'todo' }"
           :loading="loading"
           :empty="todos.length === 0"
           empty-text="当前没有需要你处理的事项"
@@ -239,7 +239,7 @@ function go(path) { router.push(path) }
           title="进行中的任务"
           action-text="全部任务"
           action-to="/task/list"
-          :action-query="{ preset: 'manager-active' }"
+          :action-query="{ tab: 'active' }"
           :more-text="activeMoreText"
           :loading="loading"
           :empty="activeRows.length === 0"

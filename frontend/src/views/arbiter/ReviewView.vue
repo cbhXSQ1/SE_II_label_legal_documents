@@ -79,16 +79,46 @@ function switchDocument(id) {
 }
 
 const pickerTasks = ref([])
-const showPickerHistory = ref(false)
 const pickerRows = computed(() => presentTasks(pickerTasks.value, { identity: 'ARBITER' }).filter((row) => {
   const raw = row.raw || {}
-  const p = String(raw.phase || '').toUpperCase()
+  const p = String(raw.phase || row.phase || '').toUpperCase()
   return !['WITHDRAWN', 'DRAFT'].includes(p) && !['WITHDRAWN', 'DRAFT'].includes(raw.status)
 }))
-const pendingPickerRows = computed(() => pickerRows.value.filter((row) => (row.raw || {}).pendingDiagramReview === true))
+const pendingPickerRows = computed(() => pickerRows.value.filter((row) => row?.pendingDiagramReview === true || (row.raw || {}).pendingDiagramReview === true))
 const confirmedPickerRows = computed(() => pickerRows.value.filter((row) => rowPhase(row) === 'CONFIRMED'))
 const unfinishedPickerRows = computed(() => pickerRows.value.filter((row) =>
   !pendingPickerRows.value.includes(row) && !confirmedPickerRows.value.includes(row)))
+const REVIEW_TAB_DEFS = [
+  { key: 'review', label: '待图示审查' },
+  { key: 'unfinished', label: '未结项' },
+  { key: 'confirmed', label: '已确认' },
+  { key: 'all', label: '全部' }
+]
+const reviewPickerTab = computed(() => {
+  const raw = String(route.query.tab || '').trim()
+  return REVIEW_TAB_DEFS.some((tab) => tab.key === raw) ? raw : 'review'
+})
+const reviewPickerRows = computed(() => ({
+  review: pendingPickerRows.value,
+  unfinished: unfinishedPickerRows.value,
+  confirmed: confirmedPickerRows.value,
+  all: pickerRows.value
+}))
+const reviewTabs = computed(() => REVIEW_TAB_DEFS.map((tab) => ({
+  ...tab,
+  count: reviewPickerRows.value[tab.key]?.length || 0
+})))
+const currentReviewPickerRows = computed(() => reviewPickerRows.value[reviewPickerTab.value] || [])
+function setReviewPickerTab(key) {
+  if (key === reviewPickerTab.value) return
+  router.replace({ path: '/arbiter/review', query: { tab: key } })
+}
+function pickerAction(row) {
+  if (row?.pendingDiagramReview === true || (row.raw || {}).pendingDiagramReview === true || rowPhase(row) === 'DIAGRAM_REVIEW_PENDING') {
+    return { label: '去审查', primary: true, run: () => openPickerReview(row) }
+  }
+  return { label: '查看进度', primary: false, run: () => router.push({ path: '/task/progress', query: { taskId: row.id } }) }
+}
 function rowPhase(row) { return String(row?.raw?.phase || row?.phase || '').toUpperCase() }
 function rowPhaseLabel(row) {
   const p = rowPhase(row)
@@ -540,11 +570,28 @@ watch([taskId, documentId], load)
     <el-card shadow="never" class="picker-card">
       <template #header>
         <div class="picker-head">
-          <span class="title">待审查图示的任务</span>
-          <span class="picker-sub">只列当前待图示审查的任务；其他未结项任务与历史已结项任务在下方分类查看。</span>
+          <div>
+            <div class="title">图示审查</div>
+            <div class="picker-sub">按阶段查看待图示审查、未结项与已确认任务；点击去审查进入当前任务图示审查页。</div>
+          </div>
         </div>
       </template>
-      <el-table :data="pendingPickerRows" empty-text="当前没有待图示审查的任务">
+      <div class="picker-tabs" role="tablist" aria-label="图示审查任务筛选">
+        <button
+          v-for="tab in reviewTabs"
+          :key="tab.key"
+          type="button"
+          role="tab"
+          class="picker-tab"
+          :class="{ active: reviewPickerTab === tab.key }"
+          :aria-selected="reviewPickerTab === tab.key"
+          @click="setReviewPickerTab(tab.key)"
+        >
+          {{ tab.label }}
+          <span class="picker-tab-count">{{ tab.count }}</span>
+        </button>
+      </div>
+      <el-table :data="currentReviewPickerRows" :empty-text="pickerRows.length ? '当前筛选下没有任务' : '没有分配给你的任务'">
         <el-table-column prop="name" label="任务名称" min-width="220" />
         <el-table-column prop="documentText" label="文书" min-width="160" show-overflow-tooltip />
         <el-table-column prop="currentRoundLabel" label="轮次" width="110" />
@@ -553,59 +600,17 @@ watch([taskId, documentId], load)
             <el-tag size="small" :type="rowPhaseTag(row)">{{ rowPhaseLabel(row) }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="120">
+        <el-table-column label="操作" width="130">
           <template #default="{ row }">
-            <el-button type="primary" size="small" @click="openPickerReview(row)">去审查</el-button>
+            <el-button
+              :type="pickerAction(row).primary ? 'primary' : undefined"
+              size="small"
+              @click="pickerAction(row).run()"
+            >{{ pickerAction(row).label }}</el-button>
           </template>
         </el-table-column>
       </el-table>
     </el-card>
-
-    <el-card shadow="never" class="picker-card">
-      <template #header>
-        <div class="picker-head">
-          <span class="title">未结项任务</span>
-          <span class="picker-sub">尚未最终确认的流程任务（标注中、待裁定、待最终确认等），可查看当前进度。</span>
-        </div>
-      </template>
-      <el-table :data="unfinishedPickerRows" empty-text="暂无其他未结项任务">
-        <el-table-column prop="name" label="任务名称" min-width="220" />
-        <el-table-column prop="documentText" label="文书" min-width="160" show-overflow-tooltip />
-        <el-table-column prop="currentRoundLabel" label="轮次" width="110" />
-        <el-table-column label="状态" width="140">
-          <template #default="{ row }">
-            <el-tag size="small" :type="rowPhaseTag(row)">{{ rowPhaseLabel(row) }}</el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column label="操作" width="120">
-          <template #default="{ row }">
-            <el-button size="small" @click="router.push({ path: '/task/progress', query: { taskId: row.id } })">查看进度</el-button>
-          </template>
-        </el-table-column>
-      </el-table>
-    </el-card>
-
-    <div v-if="confirmedPickerRows.length" class="history-toggle">
-      <el-button link type="primary" class="history-toggle-btn" @click="showPickerHistory = !showPickerHistory">
-        {{ showPickerHistory ? '收起历史已结项任务' : `展开历史已结项任务（${confirmedPickerRows.length}）` }}
-      </el-button>
-      <span class="history-toggle-hint">仅包含已最终确认的历史任务</span>
-    </div>
-    <el-table v-if="showPickerHistory" :data="confirmedPickerRows" empty-text="暂无历史已结项任务" class="picker-history-table">
-      <el-table-column prop="name" label="任务名称" min-width="220" />
-      <el-table-column prop="documentText" label="文书" min-width="160" show-overflow-tooltip />
-      <el-table-column prop="currentRoundLabel" label="轮次" width="110" />
-      <el-table-column label="状态" width="140">
-        <template #default="{ row }">
-          <el-tag size="small" :type="rowPhaseTag(row)">{{ rowPhaseLabel(row) }}</el-tag>
-        </template>
-      </el-table-column>
-      <el-table-column label="操作" width="130">
-        <template #default="{ row }">
-          <el-button size="small" @click="router.push({ path: '/task/progress', query: { taskId: row.id } })">查看进度</el-button>
-        </template>
-      </el-table-column>
-    </el-table>
   </div>
 
   <el-card v-else-if="loadError" shadow="never">
@@ -779,6 +784,12 @@ watch([taskId, documentId], load)
 .task-desc { margin-top: 4px; color: var(--muted); font-size: 13px; }
 .picker-card { margin-bottom: 14px; }
 .picker-card :deep(.el-card__body) { padding-top: 8px; }
+.picker-tabs { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+.picker-tab { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line); background: #faf8f3; color: var(--muted); border-radius: 8px; padding: 6px 12px; font-size: 13px; cursor: pointer; transition: all .15s ease; }
+.picker-tab:hover { color: var(--ink); border-color: var(--line-strong); }
+.picker-tab.active { background: var(--ink); border-color: var(--ink); color: #fff; font-weight: 600; }
+.picker-tab-count { display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 18px; padding: 0 5px; border-radius: 9px; background: rgba(0, 0, 0, .07); font-size: 11px; font-weight: 600; }
+.picker-tab.active .picker-tab-count { background: rgba(255, 255, 255, .2); }
 .picker-history-table { margin-top: 8px; }
 .picker-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
 .picker-sub { color: var(--faint); font-size: 12px; font-weight: 400; }
