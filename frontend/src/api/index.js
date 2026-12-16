@@ -108,6 +108,9 @@ export const adjudicationApi = {
   reviewDiagram: (params, config) => request.get('/adjudication/review-diagram', { params, ...(config || {}) }),
   saveArbiterDiagram: (payload) => request.post('/adjudication/arbiter-diagram', payload),
   decide: (payload) => request.post('/adjudication/decide', payload),
+  roundSubmit: (payload) => request.post('/adjudication/round-submit', payload),
+  roundWithdraw: (payload) => request.post('/adjudication/round-withdraw', payload),
+  finalResult: (params, config) => request.get('/adjudication/final-result', { params, ...(config || {}) }),
   expertQuestion: (payload) => request.post('/adjudication/expert-question', payload),
   expertQuestions: (params) => request.get('/adjudication/expert-questions', { params }),
   // 仲裁员按任务查询专家问题与回复
@@ -218,6 +221,18 @@ export const aiApi = {
   workspace: (params) => request.get('/ai/workspace', { params, silent: true }),
   saveWorkspace: (payload) => request.post('/ai/workspace', payload),
   exercisePolicy: (exerciseId) => request.get('/ai/exercise-policy', { params: { exerciseId }, silent: true })
+}
+
+// ==================== 任务协作（手工疑难问题 / 任务讨论） ====================
+export const collabApi = {
+  difficultQuestions: (params, config) => request.get('/collab/difficult-questions', { params, ...(config || {}) }),
+  createDifficultQuestion: (payload) => request.post('/collab/difficult-questions', payload),
+  updateDifficultQuestion: (questionId, payload) => request.put(`/collab/difficult-questions/${encodeURIComponent(questionId)}`, payload),
+  deleteDifficultQuestion: (questionId) => request.delete(`/collab/difficult-questions/${encodeURIComponent(questionId)}`),
+  chatMessages: (params, config) => request.get('/collab/chat/messages', { params, ...(config || {}) }),
+  sendChatMessage: (formData, config = {}) => request.post('/collab/chat/messages', formData, { timeout: 60000, ...config }),
+  chatAttachment: (attachmentId, config = {}) => request.get(`/collab/chat/attachments/${encodeURIComponent(attachmentId)}`,
+    { responseType: 'blob', silent: true, ...config })
 }
 
 export const notificationApi = {

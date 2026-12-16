@@ -5,6 +5,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { documentApi, annotationApi, taskApi, adjudicationApi, aiApi } from '@/api'
 import { useAuthStore } from '@/store/auth'
 import { useAiStore } from '@/store/ai'
+import { useChatStore } from '@/store/chat'
 import {
   normalizeGuideContent,
   basePropTypes,
@@ -19,9 +20,11 @@ import ArgumentDiagram from '@/components/ArgumentDiagram.vue'
 import RelationExpression from '@/components/RelationExpression.vue'
 import GuideDiagramRulesPanel from '@/components/GuideDiagramRulesPanel.vue'
 import GuideDocumentPreview from '@/components/GuideDocumentPreview.vue'
+import DifficultQuestionsDialog from '@/components/DifficultQuestionsDialog.vue'
 
 const auth = useAuthStore()
 const ai = useAiStore()
+const chat = useChatStore()
 const route = useRoute()
 const router = useRouter()
 
@@ -70,6 +73,7 @@ const origDiagram = ref([])
 const docVisible = ref(true)
 const paperBodyRef = ref(null)
 const pendingSelection = ref(null)
+const difficultVisible = ref(false)
 const activeTab = ref('cut')
 // 先按切分轮兜底，加载后以 annotationApi.load 返回的 round 为准
 const round = ref('CUTTING')
@@ -1158,9 +1162,8 @@ function applySelectionRange(start, end) {
     : `已完成切分（共 ${segments.value.length} 段）`)
 }
 
-// 在原文中拖选文字后先记录选区，点击“确认切分”后才切分为独立段落
+// 在原文中拖选文字后记录选区：切分轮可确认切分，所有轮次可引用到 AI / 任务讨论
 function capturePaperSelection() {
-  if (!canEdit.value || effectiveRound.value !== 'CUTTING') return
   const selection = window.getSelection?.()
   if (!selection || selection.rangeCount === 0 || selection.isCollapsed) {
     pendingSelection.value = null
@@ -1168,7 +1171,10 @@ function capturePaperSelection() {
   }
   const range = selection.getRangeAt(0)
   const root = paperBodyRef.value
-  if (!root || !root.contains(range.commonAncestorContainer)) return
+  if (!root || !root.contains(range.commonAncestorContainer)) {
+    pendingSelection.value = null
+    return
+  }
   let start = pointOffsetInRoot(root, range.startContainer, range.startOffset)
   let end = pointOffsetInRoot(root, range.endContainer, range.endOffset)
   if (start > end) [start, end] = [end, start]
@@ -1179,9 +1185,39 @@ function capturePaperSelection() {
     pendingSelection.value = null
     return
   }
-  suppressPaperClick = true
-  setTimeout(() => { suppressPaperClick = false }, 0)
-  pendingSelection.value = { start, end, text: source.slice(start, end) }
+  if (canEdit.value && effectiveRound.value === 'CUTTING') {
+    suppressPaperClick = true
+    setTimeout(() => { suppressPaperClick = false }, 0)
+  }
+  const rect = range.getBoundingClientRect()
+  const left = Math.min(Math.max(8, rect.left + rect.width / 2 - 108), Math.max(8, window.innerWidth - 232))
+  const top = Math.max(8, rect.top - 46)
+  pendingSelection.value = { start, end, text: source.slice(start, end), top, left }
+}
+
+function quoteSelectionAi() {
+  const selection = pendingSelection.value
+  if (!selection) return
+  ai.quoteToAi({ text: selection.text, title: doc.value?.title || '' })
+  clearPaperSelection()
+}
+
+function quoteSelectionChat() {
+  const selection = pendingSelection.value
+  if (!selection) return
+  if (ai.scope.type !== 'TASK' || !ai.scope.id) {
+    ElMessage.warning('请先进入具体任务后再引用到任务讨论')
+    return
+  }
+  chat.setQuote({
+    taskId: taskId.value,
+    documentId: documentId.value,
+    start: selection.start,
+    end: selection.end,
+    text: selection.text
+  })
+  ai.openTab('chat')
+  clearPaperSelection()
 }
 
 function confirmPaperSelection() {
@@ -1706,6 +1742,7 @@ async function onConfirmGuide() {
       <div class="actions">
         <el-tag v-if="isDirty" size="small" type="warning" effect="plain">未保存</el-tag>
         <el-button @click="openGuide">指南 {{ guideInfo.version }}{{ guideInfo.confirmed ? '（已确认）' : '' }}</el-button>
+        <el-button @click="difficultVisible = true">疑难问题</el-button>
         <el-button :disabled="!canSaveDraft || savingDraft" :loading="savingDraft" @click="saveDraft">保存草稿</el-button>
         <el-button type="primary" :disabled="readOnly || !canSubmit || submitting" :loading="submitting" @click="submit()">{{ submitButtonText }}</el-button>
       </div>
@@ -1767,8 +1804,7 @@ async function onConfirmGuide() {
             <div class="paper-rule"></div>
             <div
               ref="paperBodyRef"
-              class="paper-body"
-              :class="{ selectable: canEdit && effectiveRound === 'CUTTING' }"
+              class="paper-body selectable"
               @mouseup="capturePaperSelection"
               @keyup="capturePaperSelection"
             >
@@ -2153,10 +2189,51 @@ async function onConfirmGuide() {
         <el-button type="primary" @click="problemVisible = false">知道了</el-button>
       </template>
     </el-dialog>
+    <div
+      v-if="pendingSelection && taskId && !missingDocument"
+      class="quote-pop"
+      :style="{ top: pendingSelection.top + 'px', left: pendingSelection.left + 'px' }"
+      @mousedown.prevent
+    >
+      <button type="button" @click="quoteSelectionAi">引用到 AI</button>
+      <span class="quote-sep"></span>
+      <button type="button" @click="quoteSelectionChat">引用到讨论</button>
+    </div>
+    <DifficultQuestionsDialog
+      v-model="difficultVisible"
+      :task-id="taskId"
+      :documents="documentOptions"
+      :default-document-id="documentId"
+      :default-source-text="pendingSelection?.text || ''"
+    />
   </div>
 </template>
 
 <style scoped>
+.quote-pop {
+  position: fixed;
+  z-index: 2600;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 6px;
+  border-radius: 8px;
+  background: #1f1d1a;
+  color: #fff;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, .22);
+  white-space: nowrap;
+}
+.quote-pop button {
+  border: none;
+  background: transparent;
+  color: #f7f4ed;
+  font-size: 12px;
+  padding: 4px 7px;
+  cursor: pointer;
+  border-radius: 5px;
+}
+.quote-pop button:hover { background: rgba(255, 255, 255, .14); }
+.quote-sep { width: 1px; height: 14px; background: rgba(255, 255, 255, .22); }
 .workbench { display: flex; flex-direction: column; height: 100%; min-width: 0; }
 .task-heading { background: #fff; border-radius: 8px; padding: 12px 16px 10px; margin-bottom: 10px; }
 .task-heading-main { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }

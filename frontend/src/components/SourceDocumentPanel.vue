@@ -1,10 +1,14 @@
 <script setup>
 import { computed, ref, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
+import { ElMessage } from 'element-plus'
+import { useAiStore } from '@/store/ai'
+import { useChatStore } from '@/store/chat'
 
 const props = defineProps({
   text: { type: String, default: '' },
   title: { type: String, default: '' },
   caseNo: { type: String, default: '' },
+  documentId: { type: String, default: '' },
   subtitle: { type: String, default: '裁判理由原文' },
   highlights: { type: Array, default: () => [] },
   segments: { type: Array, default: () => [] },
@@ -17,9 +21,13 @@ const props = defineProps({
 const collapsed = ref(false)
 const scrollRef = ref(null)
 const sheetRef = ref(null)
+const paperBodyRef = ref(null)
 const segHostRef = ref(null)
 const textRef = ref(null)
 const boxes = ref([])
+const quoteSelection = ref(null)
+const ai = useAiStore()
+const chat = useChatStore()
 let resizeObserver = null
 
 // 高对比度、彼此区分明显的纯色，用于原文区域标注员的圆角框（支持多标注员）。
@@ -341,6 +349,77 @@ onBeforeUnmount(() => {
   if (resizeObserver) resizeObserver.disconnect()
 })
 
+function offsetAt(root, container, offset) {
+  try {
+    const range = document.createRange()
+    range.selectNodeContents(root)
+    range.setEnd(container, offset)
+    return range.toString().length
+  } catch (e) {
+    return 0
+  }
+}
+
+function captureQuoteSelection() {
+  const selection = window.getSelection?.()
+  if (!selection || selection.rangeCount === 0 || selection.isCollapsed) {
+    quoteSelection.value = null
+    return
+  }
+  const root = paperBodyRef.value
+  const range = selection.getRangeAt(0)
+  if (!root || !root.contains(range.commonAncestorContainer)) {
+    quoteSelection.value = null
+    return
+  }
+  let start = offsetAt(root, range.startContainer, range.startOffset)
+  let end = offsetAt(root, range.endContainer, range.endOffset)
+  if (start > end) [start, end] = [end, start]
+  const text = String(selection.toString() || '').replace(/^\s+|\s+$/g, '')
+  if (!text) {
+    quoteSelection.value = null
+    return
+  }
+  const rect = range.getBoundingClientRect()
+  const left = Math.min(Math.max(8, rect.left + rect.width / 2 - 108), Math.max(8, window.innerWidth - 232))
+  const top = Math.max(8, rect.top - 46)
+  quoteSelection.value = {
+    start,
+    end,
+    text,
+    style: { top: `${top}px`, left: `${left}px` }
+  }
+}
+
+function clearQuoteSelection() {
+  quoteSelection.value = null
+}
+
+function quoteToAi() {
+  const quote = quoteSelection.value
+  if (!quote) return
+  ai.quoteToAi({ text: quote.text, title: props.title || '' })
+  clearQuoteSelection()
+}
+
+function quoteToChat() {
+  const quote = quoteSelection.value
+  if (!quote) return
+  if (ai.scope.type !== 'TASK' || !ai.scope.id) {
+    ElMessage.warning('请先进入具体任务后再引用到任务讨论')
+    return
+  }
+  chat.setQuote({
+    taskId: ai.scope.id,
+    documentId: props.documentId || '',
+    start: quote.start,
+    end: quote.end,
+    text: quote.text
+  })
+  ai.openTab('chat')
+  clearQuoteSelection()
+}
+
 function expand() {
   if (props.collapsible) collapsed.value = false
 }
@@ -364,7 +443,7 @@ function expand() {
         </div>
         <button v-if="collapsible" type="button" class="collapse-btn" @click="collapsed = true">« 收起</button>
       </div>
-      <div ref="scrollRef" class="pdf-scroll">
+      <div ref="scrollRef" class="pdf-scroll" @scroll="clearQuoteSelection">
         <article ref="sheetRef" class="paper-sheet">
           <header class="paper-head">
             <div v-if="caseNo" class="paper-case">{{ caseNo }}</div>
@@ -372,7 +451,7 @@ function expand() {
             <div class="paper-sub">{{ subtitle || '裁判理由原文' }}</div>
           </header>
           <div class="paper-rule"></div>
-          <div class="paper-body">
+          <div ref="paperBodyRef" class="paper-body" @mouseup="captureQuoteSelection" @keyup="captureQuoteSelection">
             <div v-if="segmented" ref="segHostRef" class="seg-body">
               <div
                 v-for="box in boxes"
@@ -412,6 +491,16 @@ function expand() {
       <span class="rail-text">裁判理由原文</span>
     </button>
   </aside>
+  <div
+    v-if="quoteSelection"
+    class="quote-pop"
+    :style="quoteSelection.style"
+    @mousedown.prevent
+  >
+    <button type="button" @click="quoteToAi">引用到 AI</button>
+    <span class="quote-sep"></span>
+    <button type="button" @click="quoteToChat">引用到讨论</button>
+  </div>
 </template>
 
 <style scoped>
@@ -577,6 +666,30 @@ function expand() {
 .source-rail:hover { background: #f7f1e6; }
 .rail-arrow { font-size: 16px; color: var(--accent); line-height: 1; }
 .rail-text { writing-mode: vertical-rl; letter-spacing: .28em; font-size: 13px; color: var(--muted); }
+.quote-pop {
+  position: fixed;
+  z-index: 2600;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 6px;
+  border-radius: 8px;
+  background: #1f1d1a;
+  color: #fff;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, .22);
+  white-space: nowrap;
+}
+.quote-pop button {
+  border: none;
+  background: transparent;
+  color: #f7f4ed;
+  font-size: 12px;
+  padding: 4px 7px;
+  cursor: pointer;
+  border-radius: 5px;
+}
+.quote-pop button:hover { background: rgba(255, 255, 255, .14); }
+.quote-sep { width: 1px; height: 14px; background: rgba(255, 255, 255, .22); }
 @media (max-width: 1100px) {
   .source-shell:not(.embedded) { --source-expanded: 100%; width: 100%; height: 400px; }
   .source-shell:not(.embedded) .source-pane { width: 100%; }

@@ -11,6 +11,8 @@ function parseArgs(value) {
 export const useAiStore = defineStore('ai', {
   state: () => ({
     open: false,
+    drawerTab: 'ai',
+    inputDraft: '',
     scope: { type: '', id: '', name: '' },
     conversations: [],
     conversationId: '',
@@ -44,9 +46,25 @@ export const useAiStore = defineStore('ai', {
       this.conversationId = ''
       this.messages = []
       this.open = false
+      this.drawerTab = 'ai'
+      this.inputDraft = ''
     },
-    openDrawer() {
-      if (this.scope.id) this.open = true
+    openDrawer(tab = 'ai') {
+      if (!this.scope.id) return
+      this.open = true
+      if (tab === 'ai' || tab === 'chat') this.drawerTab = tab
+    },
+    openTab(tab = 'ai') {
+      this.openDrawer(tab)
+    },
+    quoteToAi(quote) {
+      const text = String(quote?.text || '').trim()
+      if (!text) return
+      const title = String(quote?.title || '').trim()
+      const prefix = `【引用原文${title ? '·' + title : ''}】\n> ${text.replace(/\r?\n/g, '\n> ')}\n\n`
+      this.inputDraft = prefix + String(this.inputDraft || '')
+      this.drawerTab = 'ai'
+      this.open = true
     },
     registerToolHandler(name, handler) {
       this.toolHandlers = { ...this.toolHandlers, [name]: handler }

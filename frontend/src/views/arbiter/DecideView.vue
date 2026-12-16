@@ -1,7 +1,7 @@
 <script setup>
 import { ref, reactive, computed, onMounted, onBeforeUnmount, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { annotationApi, taskApi, adjudicationApi, userApi, documentApi } from '@/api'
 import { normalizeGuideContent } from '@/utils/guide'
 import {
@@ -16,6 +16,7 @@ import IntervalDiffTable from '@/components/IntervalDiffTable.vue'
 import ArgumentDiagram from '@/components/ArgumentDiagram.vue'
 import SourceDocumentPanel from '@/components/SourceDocumentPanel.vue'
 import GuideReferenceDialog from '@/components/GuideReferenceDialog.vue'
+import DifficultQuestionsDialog from '@/components/DifficultQuestionsDialog.vue'
 import { useAiStore } from '@/store/ai'
 
 const route = useRoute()
@@ -76,7 +77,8 @@ function emptyData() {
   return {
     annotators: [], agreement: null, difference: null, documentText: '',
     conflicts: [], warnings: [], pairAgreements: [], maxAgreement: null,
-    averageAgreement: null, allPairsAboveEighty: false, annotatorSegments: []
+    averageAgreement: null, allPairsAboveEighty: false, annotatorSegments: [],
+    hasSubmissions: true, roundSubmitted: false
   }
 }
 const data = ref(emptyData())
@@ -181,7 +183,9 @@ const readOnly = computed(() => taskInfo.value?.status === 'CONFIRMED')
 const stageReady = computed(() => CONFLICT_STAGE_STATUSES.includes(taskInfo.value?.status))
 const availableRounds = computed(() => {
   if (!taskInfo.value) return []
-  return STRUCTURED_STATUSES.includes(taskInfo.value.status) ? ['STRUCTURED'] : ['CUTTING']
+  const workflow = taskInfo.value.workflow || {}
+  const cuttingRequired = workflow.cuttingRequired !== false && workflow.mode !== 'DIRECT_STRUCTURED'
+  return cuttingRequired ? ['CUTTING', 'STRUCTURED'] : ['STRUCTURED']
 })
 const statusHint = computed(() => {
   if (loadError.value) return loadError.value
@@ -199,6 +203,13 @@ const tableAnnotators = computed(() => {
 })
 const decidedCount = computed(() => (data.value.conflicts || []).filter((item) => item.decided).length)
 const undecidedCount = computed(() => (data.value.conflicts || []).filter((item) => !item.decided).length)
+const roundFrozen = computed(() => readOnly.value || !!data.value.roundSubmitted)
+const roundWaiting = computed(() => stageReady.value && !data.value.hasSubmissions
+  && (data.value.conflicts || []).length === 0)
+const waitingText = computed(() => (round.value === 'STRUCTURED'
+  ? '当前尚无标注轮提交的分歧' : '当前尚无切分轮提交的分歧'))
+const roundBusy = ref(false)
+const difficultVisible = ref(false)
 
 const documentFullText = computed(() => data.value.documentText
   || documentMeta.value?.reasonText || '')
@@ -367,7 +378,7 @@ function baseDecidePayload(row, selectedId = '', selectedValue = '') {
 let taskEpoch = 0
 let conflictSeq = 0
 
-async function load() {
+async function load(keepRound = false) {
   loadError.value = ''
   if (needsPicker.value) {
     loading.value = true
@@ -420,10 +431,16 @@ async function load() {
     ai.setScope('TASK', taskId.value, task.name || '')
     const guideRes = await annotationApi.guide(taskId.value, { silent: true }).catch(() => null)
     guideContent.value = normalizeGuideContent(guideRes)
-    // 根据任务状态选中真实存在的轮次，避免默认值触发“当前轮次不存在”。
+    // 切分轮提交后停留在切分轮只读结果页；仅进入标注轮任务时默认标注轮。
     const preferred = route.query.round
-    round.value = availableRounds.value.includes(preferred) ? preferred : defaultRound(task.status)
-    if (!availableRounds.value.includes(round.value)) {
+    const fallback = ['STRUCTURED_PENDING', 'CONFIRMED'].includes(task.status) ? 'STRUCTURED' : 'CUTTING'
+    if (keepRound && availableRounds.value.includes(round.value)) {
+      // 保留当前选择，不因提交后的状态变化自动跳轮次
+    } else if (preferred && availableRounds.value.includes(preferred)) {
+      round.value = preferred
+    } else if (availableRounds.value.includes(fallback)) {
+      round.value = fallback
+    } else {
       round.value = availableRounds.value[0] || 'CUTTING'
     }
     data.value = emptyData()
@@ -553,7 +570,7 @@ async function loadConflicts(epoch = taskEpoch) {
       taskId: taskId.value,
       documentId: documentId.value,
       round: round.value
-    })
+    }, { silent: true })
     // 只接受当前任务 + 最后一次请求的响应，防止快速切换轮次时旧数据覆盖新数据。
     if (seq !== conflictSeq || epoch !== taskEpoch) return
     data.value = {
@@ -567,7 +584,9 @@ async function loadConflicts(epoch = taskEpoch) {
       maxAgreement: res?.maxAgreement ?? null,
       averageAgreement: res?.averageAgreement ?? null,
       allPairsAboveEighty: !!res?.allPairsAboveEighty,
-      annotatorSegments: Array.isArray(res?.annotatorSegments) ? res.annotatorSegments : []
+      annotatorSegments: Array.isArray(res?.annotatorSegments) ? res.annotatorSegments : [],
+      hasSubmissions: res?.hasSubmissions !== false,
+      roundSubmitted: !!res?.roundSubmitted
     }
   } catch (e) {
     if (seq !== conflictSeq || epoch !== taskEpoch) return
@@ -577,6 +596,8 @@ async function loadConflicts(epoch = taskEpoch) {
 
 function onRoundChange() {
   if (!availableRounds.value.includes(round.value)) return
+  phaseNotice.value = ''
+  activeConflictId.value = ''
   // 先清空旧轮次的行，再发请求，避免旧行短暂出现在新轮次下。
   data.value = emptyData()
   loadConflicts()
@@ -585,25 +606,33 @@ function onRoundChange() {
 }
 
 function openRow(row, nextMode, options = {}) {
-  if (readOnly.value || !stageReady.value) {
-    ElMessage.warning(readOnly.value ? '任务已确认，当前为只读状态，不能继续裁定冲突' : '任务尚未进入裁定阶段')
+  if (!stageReady.value) {
+    ElMessage.warning('任务尚未进入裁定阶段')
+    return
+  }
+  if (roundFrozen.value) {
+    ElMessage.warning(readOnly.value ? '任务已确认，当前为只读状态' : '本轮裁定已提交，当前不可修改')
     return
   }
   focusConflict(row)
   current.value = row
   mode.value = nextMode
-  reason.value = ''
+  // 修改已裁定项时回填原选择与理由
+  reason.value = row?.decided ? String(row.reason || '') : ''
   // 存在专家回复时自动带上 expertReplyId，允许专家回复后重新裁定
   const replied = questionsByConflict.value.get(row.conflictId)
   expertReplyId.value = options.expertReplyId
     || (replied && isReplied(replied) ? replyIdOf(replied) : '')
+  const existing = row?.decided && row.selectedAnnotatorId
+    && (row.values || []).some((item) => item.annotatorId === row.selectedAnnotatorId)
+    ? row.selectedAnnotatorId : ''
   // 跨行元素只用于展示，默认值必须排除，避免把“覆盖更大区间”误当成当前行结果。
   const preferred = (row.values || []).find(
     (item) => item.covered !== false && item.crossRow !== true && adoptValue(item)
   )
     || (row.values || []).find((item) => item.covered !== false && adoptValue(item))
     || (row.values || [])[0]
-  selectedAnnotatorId.value = preferred?.annotatorId || ''
+  selectedAnnotatorId.value = existing || preferred?.annotatorId || ''
   Object.assign(expertForm, {
     expertId: experts.value.length === 1 ? experts.value[0].id : '',
     guideClause: '',
@@ -673,7 +702,6 @@ async function onDecide() {
   const name = picked.annotatorName || annotatorName(picked.annotatorId)
   submitting.value = true
   try {
-    const decidedRound = round.value
     await adjudicationApi.decide({
       ...baseDecidePayload(current.value, picked.annotatorId, result),
       valueA: result,
@@ -683,26 +711,78 @@ async function onDecide() {
       ...(expertReplyId.value ? { expertReplyId: expertReplyId.value } : {})
     })
     decideVisible.value = false
-    ElMessage.success('已保存裁定结果')
-    // 最后一条冲突裁定可能推进阶段并关闭当前轮；重新加载任务后再取冲突，
-    // 避免继续用已关闭轮次请求导致“当前轮次不存在”。
-    await load()
-    if (decidedRound === 'CUTTING' && taskInfo.value?.status !== 'CUTTING_PENDING') {
-      phaseNotice.value = '切分阶段已完成，已进入标注阶段'
-    } else if (decidedRound === 'STRUCTURED' && taskInfo.value?.status === 'STRUCTURED_PENDING') {
-      phaseNotice.value = ''
-    }
+    ElMessage.success(current.value?.decided ? '已更新裁定结果' : '已保存裁定结果')
+    // 保持当前轮次，不自动跳轮次；全部裁定后由底部按钮显式提交。
+    await load(true)
   } catch (e) {
-    // 拦截器已提示（如“该冲突已经裁定”）
+    // 拦截器已提示
   } finally {
     submitting.value = false
   }
 }
 
+async function submitCurrentRound() {
+  if (roundBusy.value || roundFrozen.value) return
+  if (undecidedCount.value > 0) {
+    ElMessage.warning(`还有 ${undecidedCount.value} 项分歧未裁定`)
+    return
+  }
+  const label = round.value === 'CUTTING' ? '切分轮裁定' : '标注轮裁定'
+  try {
+    await ElMessageBox.confirm(
+      `确认提交${label}？提交后本轮裁定将冻结，不再允许直接修改。`,
+      '提交本轮裁定',
+      { type: 'warning', confirmButtonText: '提交', cancelButtonText: '取消' }
+    )
+  } catch (e) {
+    return
+  }
+  roundBusy.value = true
+  try {
+    await adjudicationApi.roundSubmit({
+      taskId: taskId.value,
+      documentId: documentId.value,
+      round: round.value
+    })
+    const submittedRound = round.value
+    await load(true)
+    round.value = submittedRound
+    phaseNotice.value = ''
+    ElMessage.success(`${label}已提交`)
+  } catch (e) {
+    // 拦截器已提示
+  } finally {
+    roundBusy.value = false
+  }
+}
+
+async function withdrawCurrentRound() {
+  if (roundBusy.value || round.value !== 'STRUCTURED') return
+  try {
+    await ElMessageBox.confirm('撤回后可继续修改本轮裁定，是否撤回提交？', '撤回本轮提交', { type: 'warning' })
+  } catch (e) {
+    return
+  }
+  roundBusy.value = true
+  try {
+    await adjudicationApi.roundWithdraw({
+      taskId: taskId.value,
+      documentId: documentId.value,
+      round: round.value
+    })
+    ElMessage.success('已撤回本轮提交')
+    await load(true)
+  } catch (e) {
+    // 拦截器已提示
+  } finally {
+    roundBusy.value = false
+  }
+}
+
 async function onAskExpert() {
   if (submitting.value || !current.value) return
-  if (readOnly.value) {
-    ElMessage.warning('任务已确认，当前为只读状态，不能继续提交领域专家')
+  if (roundFrozen.value) {
+    ElMessage.warning(readOnly.value ? '任务已确认，当前为只读状态，不能继续提交领域专家' : '本轮裁定已提交，当前不可修改')
     return
   }
   if (currentWaiting.value) {
@@ -827,7 +907,7 @@ onBeforeUnmount(() => {
   ai.removeToolHandler('fill_decision_draft')
   ai.removeToolHandler('fill_expert_question')
 })
-watch([taskId, documentId], load)
+watch([taskId, documentId], () => load(false))
 </script>
 
 <template>
@@ -887,6 +967,7 @@ watch([taskId, documentId], load)
       :text="documentFullText"
       :title="documentTitle"
       :case-no="documentMeta?.caseNo || ''"
+      :document-id="documentId"
       subtitle="裁判理由原文"
       :highlights="conflictHighlights"
       :segments="round === 'CUTTING' ? data.annotatorSegments : []"
@@ -897,9 +978,10 @@ watch([taskId, documentId], load)
     <div v-if="taskInfo" class="task-banner">
       <div class="task-banner-main">
         <span class="task-name">{{ taskInfo.name }}</span>
-        <el-tag size="small" :type="readOnly ? 'info' : 'warning'">{{ readOnly ? '已确认，只读' : '裁定中' }}</el-tag>
+        <el-tag size="small" :type="readOnly ? 'info' : (roundFrozen ? 'success' : 'warning')">{{ readOnly ? '已确认，只读' : (roundFrozen ? '已提交' : '裁定中') }}</el-tag>
         <span class="task-meta">{{ round === 'CUTTING' ? '切分轮' : '标注轮' }} · 文书 {{ documentOptions.find((doc) => doc.id === documentId)?.title || documentId }}</span>
         <el-button size="small" @click="guideVisible = true">查看标注指南</el-button>
+        <el-button size="small" @click="difficultVisible = true">疑难问题</el-button>
       </div>
       <div v-if="taskInfo.description" class="task-desc">{{ taskInfo.description }}</div>
     </div>
@@ -917,7 +999,7 @@ watch([taskId, documentId], load)
       <template #header>
         <div class="head">
           <span class="title">
-            裁定冲突
+            裁定概览
             <el-radio-group v-model="round" size="small" class="round-group" :disabled="!stageReady" @change="onRoundChange">
               <el-radio-button value="CUTTING" :disabled="!availableRounds.includes('CUTTING')">切分轮</el-radio-button>
               <el-radio-button value="STRUCTURED" :disabled="!availableRounds.includes('STRUCTURED')">标注轮</el-radio-button>
@@ -933,73 +1015,78 @@ watch([taskId, documentId], load)
           >
             <el-option v-for="doc in documentOptions" :key="doc.id" :label="doc.title" :value="doc.id" />
           </el-select>
-          <span class="stat">
+          <span v-if="!roundWaiting" class="stat">
             已裁定 <b class="green">{{ decidedCount }}</b>　未裁定 <b class="red">{{ undecidedCount }}</b>
           </span>
         </div>
       </template>
-      <el-alert
-        v-if="statusHint"
-        :type="readOnly ? 'info' : 'warning'"
-        :closable="false"
-        show-icon
-        :title="statusHint"
-        class="mb"
-      />
-      <el-alert
-        v-if="phaseNotice"
-        type="success"
-        :closable="false"
-        show-icon
-        :title="phaseNotice"
-        class="mb"
-      />
-      <el-alert
-        v-if="!readOnly && stageReady && undecidedCount === 0 && data.conflicts.length"
-        type="success"
-        :closable="false"
-        show-icon
-        class="mb"
-        :title="round === 'CUTTING' ? '本轮冲突已全部裁定，可生成统一切分' : '本轮冲突已全部裁定，可进入最终确认'"
-      >
-        <el-button link type="primary" @click="goFinal">
-          {{ round === 'CUTTING' ? '去生成统一切分' : '去最终确认' }}
-        </el-button>
-      </el-alert>
-      <div class="stat-row">
-        <div class="stat-block">
-          <div class="stat-label">整体一致度</div>
-          <div class="stat-value green">{{ percent(data.agreement) }}</div>
-        </div>
-        <div class="stat-block">
-          <div class="stat-label">整体差异度</div>
-          <div class="stat-value red">{{ percent(data.difference) }}</div>
-        </div>
-        <div class="stat-block annotators">
-          <div class="stat-label">参与标注员</div>
-          <div class="tags">
-            <el-tag v-for="a in tableAnnotators" :key="a.id" size="small" effect="plain">{{ a.name }}</el-tag>
+      <div v-if="roundWaiting" class="waiting-state">{{ waitingText }}</div>
+      <template v-else>
+        <el-alert
+          v-if="statusHint"
+          :type="readOnly ? 'info' : 'warning'"
+          :closable="false"
+          show-icon
+          :title="statusHint"
+          class="mb"
+        />
+        <el-alert
+          v-if="phaseNotice"
+          type="success"
+          :closable="false"
+          show-icon
+          :title="phaseNotice"
+          class="mb"
+        />
+        <el-alert
+          v-if="roundFrozen && stageReady && !readOnly"
+          type="success"
+          :closable="false"
+          show-icon
+          :title="round === 'CUTTING' ? '切分轮裁定已提交，结果已冻结' : '标注轮裁定已提交，结果已冻结'"
+          class="mb"
+        >
+          <div class="frozen-actions">
+            <template v-if="round === 'CUTTING'">
+              <el-button size="small" type="primary" plain @click="round = 'STRUCTURED'; onRoundChange()">切换到标注轮</el-button>
+            </template>
+            <template v-else>
+              <el-button size="small" type="primary" @click="goFinal">进入最终结果确认</el-button>
+              <el-button size="small" :loading="roundBusy" @click="withdrawCurrentRound">撤回本轮提交</el-button>
+            </template>
+          </div>
+        </el-alert>
+        <div class="stat-row">
+          <div class="stat-block">
+            <div class="stat-label">整体一致度</div>
+            <div class="stat-value green">{{ percent(data.agreement) }}</div>
+          </div>
+          <div class="stat-block">
+            <div class="stat-label">整体差异度</div>
+            <div class="stat-value red">{{ percent(data.difference) }}</div>
+          </div>
+          <div class="stat-block annotators">
+            <div class="stat-label">参与标注员</div>
+            <div class="tags">
+              <el-tag v-for="a in tableAnnotators" :key="a.id" size="small" effect="plain">{{ a.name }}</el-tag>
+            </div>
           </div>
         </div>
-      </div>
-      <div v-if="data.pairAgreements.length" class="pair-row">
-        <span class="stat-label">逐对一致度</span>
-        <el-tag
-          v-for="pair in data.pairAgreements"
-          :key="pair.annotatorAId + '-' + pair.annotatorBId"
-          size="small"
-          :type="pair.agreement > 80 ? 'success' : 'warning'"
-          effect="plain"
-        >{{ pair.annotatorAName || pair.annotatorAId }} / {{ pair.annotatorBName || pair.annotatorBId }}：{{ percent(pair.agreement) }}</el-tag>
-        <span class="pair-summary">最大 {{ percent(data.maxAgreement) }} · 平均 {{ percent(data.averageAgreement) }}</span>
-        <el-tag v-if="data.allPairsAboveEighty" size="small" type="success">全部超过 80%，可直接确认统一切分</el-tag>
-      </div>
-      <div v-if="data.pairAgreements.length" class="agreement-hint">
-        整体一致度由区间差异引擎合并全部提交计算；逐对一致度是每两位标注员单独比较。两者口径不同，免裁定以“逐对都超过 80%”为准。
-      </div>
+        <div v-if="data.pairAgreements.length" class="pair-row">
+          <span class="stat-label">逐对一致度</span>
+          <el-tag
+            v-for="pair in data.pairAgreements"
+            :key="pair.annotatorAId + '-' + pair.annotatorBId"
+            size="small"
+            :type="pair.agreement > 80 ? 'success' : 'warning'"
+            effect="plain"
+          >{{ pair.annotatorAName || pair.annotatorAId }} / {{ pair.annotatorBName || pair.annotatorBId }}：{{ percent(pair.agreement) }}</el-tag>
+          <span class="pair-summary">最大 {{ percent(data.maxAgreement) }} · 平均 {{ percent(data.averageAgreement) }}</span>
+        </div>
+      </template>
     </el-card>
 
-    <el-card v-if="round === 'STRUCTURED' && submissionDiagrams.length" shadow="never" class="mb">
+    <el-card v-if="!roundWaiting && round === 'STRUCTURED' && submissionDiagrams.length" shadow="never" class="mb">
       <template #header>
         <div class="head">
           <span class="title">标注员提交的图示</span>
@@ -1021,7 +1108,7 @@ watch([taskId, documentId], load)
       />
     </el-card>
 
-    <el-card v-if="round === 'STRUCTURED'" shadow="never" v-loading="resolvedLoading" class="mb">
+    <el-card v-if="!roundWaiting && round === 'STRUCTURED'" shadow="never" v-loading="resolvedLoading" class="mb">
       <template #header>
         <div class="head">
           <span class="title">裁定图示（按已裁定要素 / 关系实时生成）</span>
@@ -1029,13 +1116,13 @@ watch([taskId, documentId], load)
             要素 {{ resolvedMeta.elementCount }} · 关系 {{ resolvedMeta.relationCount }} ·
             已裁定 {{ resolvedMeta.decidedConflicts }} / 未裁定 {{ resolvedMeta.pendingConflicts }}
           </span>
-          <el-button v-if="!readOnly && resolvedDiagram.length" size="small" type="primary" plain :loading="savingResolvedDiagram" @click="saveResolvedDiagram">
+          <el-button v-if="!roundFrozen && resolvedDiagram.length" size="small" type="primary" plain :loading="savingResolvedDiagram" @click="saveResolvedDiagram">
             保存裁定图示
           </el-button>
         </div>
       </template>
       <div class="table-hint diagram-explain">
-        根据本任务全部标注员提交的要素、关系，按你的逐项裁定结果实时合成；保存后最终确认将采用该图示。
+        根据已提交的要素、关系与裁定结果实时合成
       </div>
       <div v-if="resolvedBaseText" class="base-note">{{ resolvedBaseText }}</div>
       <ArgumentDiagram
@@ -1049,22 +1136,17 @@ watch([taskId, documentId], load)
       <el-empty v-else :description="resolvedError || '当前没有可生成的裁定图示'" :image-size="70" />
     </el-card>
 
-    <el-card shadow="never">
+    <el-card v-if="!roundWaiting" shadow="never">
       <template #header>
         <div class="head">
-          <span class="title">区间对照（按原文位置对齐）</span>
-          <span class="table-hint">
-            {{ round === 'CUTTING'
-              ? '各标注员列直接展示其划分出的原文；左侧原文按标注员着色，点击任意行可定位当前冲突'
-              : '点击任意行可在左侧原文高亮定位；表格较宽时可左右滑动查看' }}
-          </span>
+          <span class="title">需裁定的分歧</span>
         </div>
       </template>
       <IntervalDiffTable
         :annotators="tableAnnotators"
         :conflicts="data.conflicts"
         :document-text="data.documentText"
-        :readonly="readOnly || !stageReady"
+        :readonly="readOnly || !stageReady || roundFrozen"
         :show-action="true"
         :show-expert="true"
         :active-id="activeConflictId"
@@ -1073,9 +1155,20 @@ watch([taskId, documentId], load)
         @expert="openExpert"
         @focus="focusConflict"
       />
+      <div v-if="stageReady && data.hasSubmissions && !roundFrozen" class="round-submit-bar">
+        <span class="submit-count">已裁定 <b class="green">{{ decidedCount }}</b> / 共 {{ data.conflicts.length }} 项</span>
+        <el-button
+          type="primary"
+          :loading="roundBusy"
+          :disabled="undecidedCount > 0"
+          @click="submitCurrentRound"
+        >
+          {{ round === 'CUTTING' ? '提交切分轮裁定' : '提交标注轮裁定' }}
+        </el-button>
+      </div>
     </el-card>
 
-    <el-card shadow="never" v-loading="expertLoading">
+    <el-card v-if="!roundWaiting" shadow="never" v-loading="expertLoading">
       <template #header>
         <div class="head">
           <span class="title">本任务专家问题</span>
@@ -1122,7 +1215,7 @@ watch([taskId, documentId], load)
               type="primary"
               link
               size="small"
-              :disabled="readOnly || !stageReady"
+              :disabled="readOnly || !stageReady || roundFrozen"
               @click="reDecideFromQuestion(row)"
             >重新裁定</el-button>
             <span v-else class="muted">等待专家</span>
@@ -1133,7 +1226,7 @@ watch([taskId, documentId], load)
     </div>
   </div>
 
-  <el-dialog v-model="decideVisible" title="裁定区间差异" width="min(660px, 94vw)" top="6vh">
+  <el-dialog v-model="decideVisible" :title="current?.decided ? '修改裁定' : '裁定区间差异'" width="min(660px, 94vw)" top="6vh">
     <template v-if="current">
       <div class="dialog-block">
         <div class="dialog-label">区间</div>
@@ -1226,11 +1319,18 @@ watch([taskId, documentId], load)
     </template>
     <template #footer>
       <el-button :disabled="submitting" @click="decideVisible = false">取消</el-button>
-      <el-button type="primary" :loading="submitting" :disabled="mode === 'expert' && currentWaiting" @click="onSubmit">{{ mode === 'expert' ? '提交专家' : '保存裁定' }}</el-button>
+      <el-button type="primary" :loading="submitting" :disabled="mode === 'expert' && currentWaiting" @click="onSubmit">{{ mode === 'expert' ? '提交专家' : (current?.decided ? '保存修改' : '保存裁定') }}</el-button>
     </template>
   </el-dialog>
 
   <GuideReferenceDialog v-model="guideVisible" :task-id="taskId" />
+  <DifficultQuestionsDialog
+    v-model="difficultVisible"
+    :task-id="taskId"
+    :documents="documentOptions"
+    :default-document-id="documentId"
+    :default-source-text="current?.text || ''"
+  />
 </template>
 
 <style scoped>
@@ -1248,7 +1348,11 @@ watch([taskId, documentId], load)
 .task-desc { margin-top: 4px; color: var(--muted); font-size: 13px; }
 .pair-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
 .pair-summary { color: var(--faint); font-size: 12px; }
-.agreement-hint { margin-top: 8px; color: var(--faint); font-size: 12px; line-height: 1.6; }
+.waiting-state { padding: 42px 12px; text-align: center; color: var(--muted); font-size: 14px; }
+.frozen-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+.round-submit-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
+.submit-count { color: var(--muted); font-size: 13px; }
+.submit-count b { font-size: 15px; }
 .mb { margin-bottom: 14px; }
 .round-group { margin-left: 12px; }
 .stat { color: var(--muted); }

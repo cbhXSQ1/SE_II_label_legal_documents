@@ -50,6 +50,11 @@ public class ExpertQuestionReadModel {
         ExpertReply reply = adjudicationRepository.findLatestExpertReply(question.questionId())
                 .orElse(null);
         boolean replied = question.repliedAt() != null && reply != null;
+        QuestionStatus effectiveStatus = question.status() == QuestionStatus.PENDING
+                ? QuestionStatus.PENDING : QuestionStatus.REPLIED;
+        if (replied) {
+            effectiveStatus = QuestionStatus.REPLIED;
+        }
         int[] range = rangeOf(question);
         String guideClause = firstNonBlank(question.guideClause(),
                 contentPart(question.content(), "指南条款"));
@@ -62,7 +67,7 @@ public class ExpertQuestionReadModel {
                 question.conflictId(),
                 question.expertId(),
                 question.content(),
-                question.status(),
+                effectiveStatus,
                 question.askedAt(),
                 question.repliedAt(),
                 question.questionId(),
@@ -76,7 +81,7 @@ public class ExpertQuestionReadModel {
                 range == null ? null : range[0],
                 range == null ? null : range[1],
                 conflictText,
-                statusLabel(question.status()),
+                statusLabel(effectiveStatus),
                 diagramJson(question),
                 documentFullText(question));
     }
@@ -114,8 +119,8 @@ public class ExpertQuestionReadModel {
         return switch (status) {
             case PENDING -> "待回复";
             case REPLIED -> "已回复";
-            case NEED_MORE -> "需要补充信息";
-            case UNANSWERABLE -> "无法判断";
+            case NEED_MORE -> "已回复";
+            case UNANSWERABLE -> "已回复";
         };
     }
 

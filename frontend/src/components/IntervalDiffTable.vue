@@ -278,14 +278,14 @@ function expertReplied(row) {
     :row-class-name="rowClassName"
     @row-click="onRowClick"
   >
-    <el-table-column label="区间" width="96">
+    <el-table-column label="区间" width="84">
       <template #default="{ row }">
         <div class="range">[{{ row.start }}, {{ row.end }})</div>
         <div class="range-length">长度 {{ Math.max(0, Number(row.end) - Number(row.start) || 0) }}</div>
       </template>
     </el-table-column>
 
-    <el-table-column v-if="!cuttingRound" label="原文" min-width="210">
+    <el-table-column v-if="!cuttingRound" label="原文" min-width="150">
       <template #default="{ row }">
         <el-button v-if="row.text" link type="primary" class="source-text" :title="row.text || ''" @click="openContext(row)">
           {{ summaryText(row.text, row) }}
@@ -298,7 +298,7 @@ function expertReplied(row) {
       v-for="annotator in columns"
       :key="annotator.id"
       :label="annotator.name || annotator.id"
-      :min-width="cuttingRound ? 180 : 140"
+      :min-width="cuttingRound ? 150 : 130"
     >
       <template #default="{ row }">
         <template v-if="valueOf(row, annotator.id)">
@@ -334,13 +334,7 @@ function expertReplied(row) {
       </template>
     </el-table-column>
 
-    <el-table-column label="情况" width="126" align="center">
-      <template #default="{ row }">
-        <el-tag size="small" :type="situationType(row)" class="situation-tag">{{ situation(row) }}</el-tag>
-      </template>
-    </el-table-column>
-
-    <el-table-column label="裁定结果 / 操作" min-width="210">
+    <el-table-column label="裁定结果 / 操作" min-width="150">
       <template #default="{ row }">
         <div v-if="expertWaiting(row) || expertReplied(row)" class="expert-state">
           <el-tag v-if="expertWaiting(row)" size="small" type="warning">等待专家</el-tag>
@@ -350,6 +344,14 @@ function expertReplied(row) {
           <div class="decided-head">
             <el-tag size="small" type="success">{{ row.selectedValue || '—' }}</el-tag>
             <span class="decided-by">采用 {{ decidedBy(row) }}</span>
+            <el-button
+              v-if="!readonly && showAction"
+              link
+              type="primary"
+              size="small"
+              class="edit-decision-btn"
+              @click.stop="onDecide(row)"
+            >修改裁定</el-button>
           </div>
           <div v-if="row.method" class="decided-meta">{{ row.method }}</div>
           <div v-if="row.decidedByName" class="decided-meta">裁定人：{{ row.decidedByName }}</div>

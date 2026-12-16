@@ -101,6 +101,31 @@ public class JdbcTaskRepository implements TaskRepository {
     }
 
     @Override
+    public boolean isRoundSubmitted(String roundId) {
+        if (roundId == null || roundId.isBlank()) {
+            return false;
+        }
+        Integer count = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM round_submission WHERE round_id=?", Integer.class, roundId);
+        return count != null && count > 0;
+    }
+
+    @Override
+    public void markRoundSubmitted(String roundId, String taskId, String documentId,
+                                   String roundType, String submittedBy, LocalDateTime time) {
+        jdbc.update("""
+                INSERT INTO round_submission(round_id, task_id, document_id, round_type, submitted_by, submitted_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                ON DUPLICATE KEY UPDATE submitted_by=VALUES(submitted_by), submitted_at=VALUES(submitted_at)
+                """, roundId, taskId, documentId, roundType, submittedBy, time);
+    }
+
+    @Override
+    public void withdrawRoundSubmission(String roundId, LocalDateTime time) {
+        jdbc.update("DELETE FROM round_submission WHERE round_id=?", roundId);
+    }
+
+    @Override
     public String save(AnnotationTask task) {
         String id = JdbcRows.id(task.taskId());
         jdbc.update("""

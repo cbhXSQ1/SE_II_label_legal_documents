@@ -13,6 +13,8 @@ import com.seii.legal.function.dto.adjudication.ExpertReplyCommand;
 import com.seii.legal.function.dto.adjudication.FinalConfirmCommand;
 import com.seii.legal.function.dto.adjudication.FinalConfirmTaskCommand;
 import com.seii.legal.function.dto.adjudication.FinalQuery;
+import com.seii.legal.function.dto.adjudication.FinalResultView;
+import com.seii.legal.function.dto.adjudication.RoundSubmitCommand;
 import com.seii.legal.function.dto.adjudication.FinalReadinessView;
 import com.seii.legal.function.dto.adjudication.FinalVersionView;
 import com.seii.legal.function.dto.adjudication.IntervalConflictList;
@@ -102,6 +104,28 @@ public class AdjudicationController {
             @RequestHeader("Authorization") String credential,
             @RequestBody DecideCommand command) {
         return adjudicationAppService.decide(credential, command);
+    }
+
+    @PostMapping("/round-submit")
+    public AppResult<Void> submitRound(
+            @RequestHeader("Authorization") String credential,
+            @RequestBody RoundSubmitCommand command) {
+        return adjudicationAppService.submitRound(credential, command);
+    }
+
+    @PostMapping("/round-withdraw")
+    public AppResult<Void> withdrawRound(
+            @RequestHeader("Authorization") String credential,
+            @RequestBody RoundSubmitCommand command) {
+        return adjudicationAppService.withdrawRound(credential, command);
+    }
+
+    @GetMapping("/final-result")
+    public AppResult<FinalResultView> finalResult(
+            @RequestHeader("Authorization") String credential,
+            @RequestParam String taskId,
+            @RequestParam String documentId) {
+        return adjudicationAppService.finalResult(credential, taskId, documentId);
     }
 
     @PostMapping("/expert-question")
