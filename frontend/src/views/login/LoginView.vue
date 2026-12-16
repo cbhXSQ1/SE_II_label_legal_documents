@@ -1,11 +1,17 @@
 <script setup>
-import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
+import { ref, reactive, computed, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { useAuthStore } from '@/store/auth'
 import { authApi } from '@/api'
 import { SYSTEMS, IDENTITIES, IDENTITY_SYSTEM } from '@/utils/dict'
 import { canAccessPath } from '@/utils/nav'
+import {
+  loadLoginHistory,
+  saveLoginRecord,
+  removeLoginRecord,
+  clearLoginHistory
+} from '@/utils/loginHistory'
 
 const auth = useAuthStore()
 const router = useRouter()
@@ -14,15 +20,105 @@ const route = useRoute()
 const form = reactive({ account: '', password: '' })
 const loading = ref(false)
 const mobileLoginOpen = ref(false)
+const showPassword = ref(false)
+const rememberPassword = ref(false)
+const passwordInputRef = ref(null)
+
+// ====== 历史登录记录下拉框 ======
+const historyRecords = ref([])
+const historyOpen = ref(false)
+const historyRef = ref(null)
+const selectedHistoryItem = computed(() =>
+  historyRecords.value.find((item) => item.account === form.account.trim()) || null
+)
+
+function toggleHistoryMenu() {
+  historyOpen.value = !historyOpen.value
+}
+
+function selectHistoryItem(item) {
+  form.account = item.account
+  if (item.savedPwd && item.password) {
+    form.password = item.password
+    rememberPassword.value = true
+  } else {
+    form.password = ''
+    rememberPassword.value = false
+    nextTick(() => passwordInputRef.value?.focus())
+  }
+  historyOpen.value = false
+}
+
+function onDeleteHistory(account, event) {
+  event.stopPropagation()
+  historyRecords.value = removeLoginRecord(account)
+  ElMessage.success(`已移除记录 ${account}`)
+}
+
+function onClearHistory() {
+  if (!historyRecords.value.length) return
+  historyRecords.value = clearLoginHistory()
+  ElMessage.success('已清空历史登录记录')
+}
+
+function handleDocumentClick(event) {
+  if (historyRef.value && !historyRef.value.contains(event.target)) {
+    historyOpen.value = false
+  }
+}
+
+// ====== 随机法律名言（排法一：左栏中部） ======
+const LEGAL_QUOTES = [
+  { text: '法律的理性，即法律的灵魂。', author: '普通法格言' },
+  { text: '法律是善良与公正的艺术。', author: '塞尔苏斯' },
+  { text: '法律的生命从来不是逻辑，而是经验。', author: '霍姆斯' },
+  { text: '正义不仅应当实现，而且应当以看得见的方式实现。', author: '休厄特' },
+  { text: '法者，天下之程式也，万事之仪表也。', author: '《管子》' },
+  { text: '一次不公正的审判，其恶果甚至超过十次犯罪。', author: '培根' }
+]
+const quoteIndex = ref(Math.floor(Math.random() * LEGAL_QUOTES.length))
+const currentQuote = computed(() => LEGAL_QUOTES[quoteIndex.value])
+
+function pickRandomQuote() {
+  if (LEGAL_QUOTES.length <= 1) return
+  let next = Math.floor(Math.random() * LEGAL_QUOTES.length)
+  if (next === quoteIndex.value) {
+    next = (quoteIndex.value + 1) % LEGAL_QUOTES.length
+  }
+  quoteIndex.value = next
+}
+
+function openLoginPanel() {
+  pickRandomQuote()
+  historyOpen.value = false
+  mobileLoginOpen.value = true
+}
+
+function closeLoginPanel() {
+  historyOpen.value = false
+  mobileLoginOpen.value = false
+}
 
 async function onLogin() {
-  if (!form.account || !form.password) {
+  const account = form.account.trim()
+  if (!account || !form.password) {
     ElMessage.warning('请输入账号和密码')
     return
   }
   loading.value = true
   try {
-    const data = await auth.login(form.account, form.password)
+    const data = await auth.login(account, form.password)
+    const identityLabel = data?.identityName
+      || (data?.identity ? IDENTITIES[data.identity] : '')
+      || (data?.single === false ? '多身份账号' : '')
+    const meta = [data?.name, identityLabel].filter(Boolean).join(' · ')
+    historyRecords.value = saveLoginRecord({
+      account,
+      meta,
+      password: form.password,
+      rememberPassword: rememberPassword.value
+    })
+
     const rawRedirect = typeof route.query.redirect === 'string'
       && route.query.redirect.startsWith('/')
       && !route.query.redirect.startsWith('//')
@@ -43,6 +139,192 @@ async function onLogin() {
   }
 }
 
+// ====== 克制微光封面：低幅视差 + Canvas 彩色粒子 ======
+const stageRef = ref(null)
+const canvasRef = ref(null)
+const parallaxOffset = reactive({ nx: 0, ny: 0 })
+
+function parallaxStyle(depth) {
+  return {
+    transform: `translate3d(${(-parallaxOffset.nx * depth).toFixed(2)}px, ${(-parallaxOffset.ny * depth).toFixed(2)}px, 0)`
+  }
+}
+
+const PARTICLE_PALETTE = [
+  '230, 195, 161',
+  '146, 203, 169',
+  '162, 178, 224',
+  '224, 169, 155',
+  '247, 244, 237'
+]
+let particles = []
+let ambientDust = []
+let canvasWidth = 0
+let canvasHeight = 0
+let rafId = 0
+let lastMouse = { x: -999, y: -999, hasMoved: false }
+
+function initAmbientDust() {
+  ambientDust = Array.from({ length: 14 }, () => ({
+    x: Math.random() * canvasWidth,
+    y: Math.random() * canvasHeight,
+    r: 0.9 + Math.random() * 1.4,
+    vx: (Math.random() - 0.5) * 0.16,
+    vy: -0.08 - Math.random() * 0.14,
+    color: PARTICLE_PALETTE[Math.floor(Math.random() * PARTICLE_PALETTE.length)],
+    phase: Math.random() * Math.PI * 2
+  }))
+}
+
+function resizeCanvas() {
+  const canvas = canvasRef.value
+  if (!canvas) return
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return
+  const dpr = Math.min(window.devicePixelRatio || 1, 2)
+  canvasWidth = window.innerWidth
+  canvasHeight = window.innerHeight
+  canvas.width = canvasWidth * dpr
+  canvas.height = canvasHeight * dpr
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+  initAmbientDust()
+}
+
+function spawnParticle(x, y, speedX, speedY, burst = false) {
+  if (particles.length >= 42) particles.shift()
+  const angle = Math.random() * Math.PI * 2
+  const spread = burst ? (0.8 + Math.random() * 1.4) : (0.15 + Math.random() * 0.55)
+  particles.push({
+    x: x + (Math.random() - 0.5) * 8,
+    y: y + (Math.random() - 0.5) * 8,
+    vx: Math.cos(angle) * spread + speedX * 0.08,
+    vy: Math.sin(angle) * spread + speedY * 0.08 - 0.25,
+    r: burst ? (1.6 + Math.random() * 1.8) : (1.3 + Math.random() * 1.9),
+    life: 0,
+    maxLife: burst ? (46 + Math.random() * 24) : (40 + Math.random() * 28),
+    alpha: 0.58 * (0.65 + Math.random() * 0.35),
+    color: PARTICLE_PALETTE[Math.floor(Math.random() * PARTICLE_PALETTE.length)],
+    isSpark: Math.random() < 0.25
+  })
+}
+
+function drawStar(ctx, x, y, r, rgba) {
+  ctx.save()
+  ctx.translate(x, y)
+  ctx.fillStyle = rgba
+  ctx.beginPath()
+  const s = r * 1.5
+  ctx.moveTo(0, -s)
+  ctx.quadraticCurveTo(0, 0, s, 0)
+  ctx.quadraticCurveTo(0, 0, 0, s)
+  ctx.quadraticCurveTo(0, 0, -s, 0)
+  ctx.quadraticCurveTo(0, 0, 0, -s)
+  ctx.fill()
+  ctx.restore()
+}
+
+function tickParticles(now) {
+  const canvas = canvasRef.value
+  const ctx = canvas?.getContext('2d')
+  if (!ctx) return
+
+  ctx.clearRect(0, 0, canvasWidth, canvasHeight)
+
+  for (const d of ambientDust) {
+    d.x += d.vx
+    d.y += d.vy
+    if (d.y < -10) d.y = canvasHeight + 10
+    if (d.x < -10) d.x = canvasWidth + 10
+    if (d.x > canvasWidth + 10) d.x = -10
+    const pulse = 0.16 + 0.14 * Math.sin(now * 0.0015 + d.phase)
+    ctx.beginPath()
+    ctx.arc(d.x, d.y, d.r, 0, Math.PI * 2)
+    ctx.fillStyle = `rgba(${d.color}, ${pulse.toFixed(3)})`
+    ctx.fill()
+  }
+
+  for (let i = particles.length - 1; i >= 0; i--) {
+    const p = particles[i]
+    p.life += 1
+    if (p.life >= p.maxLife) {
+      particles.splice(i, 1)
+      continue
+    }
+    p.x += p.vx
+    p.y += p.vy
+    p.vx *= 0.97
+    p.vy *= 0.97
+
+    const progress = p.life / p.maxLife
+    const fade = progress < 0.15 ? progress / 0.15 : Math.pow(1 - (progress - 0.15) / 0.85, 1.4)
+    const a = p.alpha * fade
+
+    const glow = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, p.r * 3.2)
+    glow.addColorStop(0, `rgba(${p.color}, ${(a * 0.42).toFixed(3)})`)
+    glow.addColorStop(1, `rgba(${p.color}, 0)`)
+    ctx.fillStyle = glow
+    ctx.beginPath()
+    ctx.arc(p.x, p.y, p.r * 3.2, 0, Math.PI * 2)
+    ctx.fill()
+
+    if (p.isSpark) {
+      drawStar(ctx, p.x, p.y, p.r, `rgba(${p.color}, ${a.toFixed(3)})`)
+    } else {
+      ctx.beginPath()
+      ctx.arc(p.x, p.y, p.r * 0.72, 0, Math.PI * 2)
+      ctx.fillStyle = `rgba(${p.color}, ${a.toFixed(3)})`
+      ctx.fill()
+    }
+  }
+
+  rafId = requestAnimationFrame(tickParticles)
+}
+
+function onStageMouseMove(e) {
+  const stage = stageRef.value
+  if (!stage) return
+  const rect = stage.getBoundingClientRect()
+  const x = e.clientX - rect.left
+  const y = e.clientY - rect.top
+  parallaxOffset.nx = (x / rect.width - 0.5) * 2
+  parallaxOffset.ny = (y / rect.height - 0.5) * 2
+
+  if (!lastMouse.hasMoved) {
+    lastMouse = { x, y, hasMoved: true }
+    return
+  }
+  const dx = x - lastMouse.x
+  const dy = y - lastMouse.y
+  const dist = Math.hypot(dx, dy)
+  if (dist >= 16) {
+    const count = dist > 55 ? 2 : 1
+    for (let i = 0; i < count; i++) {
+      spawnParticle(x, y, Math.max(-8, Math.min(8, dx * 0.25)), Math.max(-8, Math.min(8, dy * 0.25)))
+    }
+    lastMouse.x = x
+    lastMouse.y = y
+  }
+}
+
+function onStageMouseLeave() {
+  lastMouse.hasMoved = false
+  parallaxOffset.nx = 0
+  parallaxOffset.ny = 0
+}
+
+function onStageMouseDown(e) {
+  if (e.target.closest('.auth-card, .el-dialog')) return
+  const stage = stageRef.value
+  if (!stage) return
+  const rect = stage.getBoundingClientRect()
+  const x = e.clientX - rect.left
+  const y = e.clientY - rect.top
+  for (let i = 0; i < 6; i++) {
+    spawnParticle(x, y, 0, 0, true)
+  }
+}
+
+// ====== 账号申请与结果查询（保持原有逻辑） ======
 const applyVisible = ref(false)
 const unitOptions = ref([])
 const unitsLoading = ref(false)
@@ -121,9 +403,16 @@ async function onQueryApplication() {
     queryLoading.value = false
   }
 }
+
 onMounted(() => {
   // 登录页固定为视口大小，禁止外层页面随滚轮/触控板滚动或回弹
   document.body.classList.add('login-lock')
+  historyRecords.value = loadLoginHistory()
+  document.addEventListener('click', handleDocumentClick)
+  window.addEventListener('resize', resizeCanvas)
+  resizeCanvas()
+  rafId = requestAnimationFrame(tickParticles)
+
   loadUnits()
   if (route.query.replaced) {
     ElMessage.warning('该账号已在其他页面登录，当前页面已自动退出')
@@ -136,8 +425,12 @@ onMounted(() => {
     router.replace({ path: route.path, query: rest })
   }
 })
+
 onBeforeUnmount(() => {
   document.body.classList.remove('login-lock')
+  document.removeEventListener('click', handleDocumentClick)
+  window.removeEventListener('resize', resizeCanvas)
+  if (rafId) cancelAnimationFrame(rafId)
 })
 
 async function loadUnits() {
@@ -245,16 +538,90 @@ async function onSubmitApply() {
 </script>
 
 <template>
-  <div class="login-page">
+  <div
+    ref="stageRef"
+    class="login-page"
+    :class="{ 'login-open': mobileLoginOpen }"
+    @mousemove="onStageMouseMove"
+    @mouseleave="onStageMouseLeave"
+    @mousedown="onStageMouseDown"
+  >
+    <!-- 背景氛围与图谱舞台 -->
     <aside class="brand-panel">
       <div class="orb orb-a"></div>
       <div class="orb orb-b"></div>
+
+      <div class="graph-stage" aria-hidden="true">
+        <svg class="graph-svg" viewBox="0 0 1440 900" preserveAspectRatio="none">
+          <defs>
+            <path id="loginEdgeLeft" d="M 220 265 C 220 420, 250 480, 260 610" />
+            <path id="loginEdgeRight" d="M 1200 260 C 1200 410, 1170 490, 1165 605" />
+          </defs>
+          <use href="#loginEdgeLeft" class="graph-edge" />
+          <path class="graph-edge solid" d="M 300 245 C 460 280, 520 350, 620 410" />
+          <use href="#loginEdgeRight" class="graph-edge" />
+          <path class="graph-edge solid" d="M 1110 240 C 960 290, 900 360, 820 410" />
+          <circle r="2.4" fill="#e6c3a1" opacity="0.58">
+            <animateMotion dur="6.5s" repeatCount="indefinite">
+              <mpath href="#loginEdgeLeft" />
+            </animateMotion>
+          </circle>
+          <circle r="2.4" fill="#a8d5b8" opacity="0.55">
+            <animateMotion dur="7.5s" repeatCount="indefinite" begin="1.5s">
+              <mpath href="#loginEdgeRight" />
+            </animateMotion>
+          </circle>
+        </svg>
+
+        <div class="parallax-wrap wrap-node-1" :style="parallaxStyle(3.5)">
+          <div class="arg-node">
+            <div class="arg-node-tag tag-sf">P1 · SF 案件事实</div>
+            <div class="arg-node-text">双方签订劳动合同，原告已依约履行全部劳务义务。</div>
+          </div>
+        </div>
+        <div class="parallax-wrap wrap-node-2" :style="parallaxStyle(4.5)">
+          <div class="arg-node">
+            <div class="arg-node-tag tag-sm">P3 · SM 裁判结论</div>
+            <div class="arg-node-text">被告未按期足额支付报酬，依法应承担违约责任。</div>
+          </div>
+        </div>
+        <div class="parallax-wrap wrap-node-3" :style="parallaxStyle(3.8)">
+          <div class="arg-node">
+            <div class="arg-node-tag tag-gml">P2 · GM-L 法律规范</div>
+            <div class="arg-node-text">《民法典》第577条：当事人不履行合同义务应承担继续履行等责任。</div>
+          </div>
+        </div>
+        <div class="parallax-wrap wrap-node-4" :style="parallaxStyle(4.8)">
+          <div class="arg-node">
+            <div class="arg-node-tag tag-sm">P4 · 教学反馈</div>
+            <div class="arg-node-text">双标一致性校验通过 · 支持关系链条完整。</div>
+          </div>
+        </div>
+
+        <div class="parallax-wrap wrap-rel-left" :style="parallaxStyle(5.5)">
+          <div class="rel-pill">
+            <span class="rel-dot"></span>
+            <span>S(P1, P3) 支持</span>
+          </div>
+        </div>
+        <div class="parallax-wrap wrap-rel-right" :style="parallaxStyle(5.5)">
+          <div class="rel-pill">
+            <span class="rel-dot"></span>
+            <span>A(P1+P2 → P3)</span>
+          </div>
+        </div>
+      </div>
+
+      <canvas ref="canvasRef" class="particle-canvas"></canvas>
 
       <div class="brand-top">
         <div class="brand-mark">法</div>
         <div class="brand-name">法律论证标注与教学支持系统</div>
       </div>
+    </aside>
 
+    <!-- 第一屏封面 -->
+    <section class="cover-layer" aria-hidden="false">
       <div class="brand-copy">
         <div class="brand-eyebrow reveal" style="--i: 1">LEGAL ARGUMENTATION</div>
         <h1 class="brand-title reveal" style="--i: 2">把裁判理由<br />拆成可验证的论证</h1>
@@ -262,49 +629,193 @@ async function onSubmitApply() {
           切分 · 要素 · 关系 · 图示<br />
           一条从文书标注到教学反馈的完整链路。
         </p>
+        <div class="pipeline-pills reveal" style="--i: 4" aria-hidden="true">
+          <span class="pill-item"><span class="pill-num">01</span> 句读切分</span>
+          <span class="pill-arrow">→</span>
+          <span class="pill-item"><span class="pill-num">02</span> 要素识别</span>
+          <span class="pill-arrow">→</span>
+          <span class="pill-item"><span class="pill-num">03</span> 论证关系</span>
+          <span class="pill-arrow">→</span>
+          <span class="pill-item"><span class="pill-num">04</span> 图示裁定</span>
+        </div>
       </div>
 
-      <div class="brand-foot reveal" style="--i: 4">
-        <span>多版本指南 · 按任务选择版本</span>
-        <span>标注 / 裁定 / 教学</span>
-      </div>
-    </aside>
-
-    <main class="form-panel" :class="{ 'mobile-login-open': mobileLoginOpen }">
-      <div class="mobile-entry">
+      <div class="mobile-entry reveal" style="--i: 5">
         <div class="mobile-actions">
-          <el-button type="primary" size="large" class="mobile-action-btn mobile-login-btn" @click="mobileLoginOpen = true">登录</el-button>
-          <el-button size="large" class="mobile-action-btn mobile-register-btn" @click="openApply">申请账号</el-button>
+          <button type="button" class="action-btn action-primary" @click="openLoginPanel">登录</button>
+          <button type="button" class="action-btn action-ghost" @click="openApply">申请账号</button>
         </div>
-        <div class="mobile-query">
-          <el-link underline="never" @click="queryVisible = true">查询申请结果</el-link>
-        </div>
+        <button type="button" class="query-link" @click="queryVisible = true">
+          <span>查询申请结果</span>
+          <span class="query-arrow">→</span>
+        </button>
       </div>
-      <div class="form-wrap reveal" style="--i: 1">
-        <div class="form-head">
-          <el-link class="mobile-back" type="primary" underline="never" @click="mobileLoginOpen = false">← 返回</el-link>
+    </section>
+
+    <!-- 点击「登录」后：方案 C 横向双栏暗色磨砂卡片（排法一） -->
+    <main class="auth-overlay">
+      <div class="auth-card">
+        <aside class="split-aside">
+          <div class="split-head">
+            <div class="split-kicker">LEGAL ARGUMENTATION</div>
+            <div class="split-title">欢迎回到<br />论证工作台</div>
+            <p class="split-desc">从句读切分到图示推演，让裁判理由的逻辑链条清晰可验。</p>
+          </div>
+
+          <div class="quote-box" @click="pickRandomQuote">
+            <div class="quote-text">「{{ currentQuote.text }}」</div>
+            <div class="quote-author">—— {{ currentQuote.author }}</div>
+          </div>
+
+          <div class="split-foot">
+            <span>切分</span><span class="split-foot-dot">·</span>
+            <span>标注</span><span class="split-foot-dot">·</span>
+            <span>关系</span><span class="split-foot-dot">·</span>
+            <span>裁定</span>
+          </div>
+        </aside>
+
+        <section class="auth-main">
+          <div class="card-top-row">
+            <button type="button" class="back-link" @click="closeLoginPanel">← 返回首页</button>
+            <span class="card-badge">账号认证</span>
+          </div>
+
           <div class="form-title">登录</div>
           <div class="form-sub">使用系统分配的账号进入工作台</div>
-        </div>
-        <el-form label-position="top" @keyup.enter="onLogin">
-          <el-form-item label="账号">
-            <el-input v-model="form.account" size="large" placeholder="请输入账号" />
-          </el-form-item>
-          <el-form-item label="密码">
-            <el-input v-model="form.password" size="large" type="password" show-password placeholder="请输入密码" />
-          </el-form-item>
-          <el-button type="primary" size="large" class="w-full login-btn" :loading="loading" @click="onLogin">登录</el-button>
-        </el-form>
-        <div class="foot">
-          <span class="hint">请使用系统分配的账号登录</span>
-          <div class="form-query">
-            <el-link underline="never" @click="queryVisible = true">查询申请结果</el-link>
+
+          <!-- 历史登录记录下拉框 -->
+          <div class="field-group">
+            <div class="field-label-row">
+              <span class="field-label">历史登录记录</span>
+              <span class="field-tip">点击即填入</span>
+            </div>
+            <div ref="historyRef" class="history-dropdown" :class="{ open: historyOpen }">
+              <div
+                class="history-trigger"
+                tabindex="0"
+                role="button"
+                @click.stop="toggleHistoryMenu"
+                @keydown.enter.prevent="toggleHistoryMenu"
+              >
+                <div class="history-trigger-left">
+                  <template v-if="selectedHistoryItem">
+                    <span class="history-selected-acc">{{ selectedHistoryItem.account }}</span>
+                    <span v-if="selectedHistoryItem.meta" class="history-selected-meta">· {{ selectedHistoryItem.meta }}</span>
+                  </template>
+                  <span v-else class="history-placeholder">
+                    {{ historyRecords.length ? '选择最近登录过的账号...' : '暂无历史记录（登录后自动保存）' }}
+                  </span>
+                </div>
+                <span class="history-chevron">▼</span>
+              </div>
+
+              <div class="history-menu">
+                <div v-if="!historyRecords.length" class="history-empty">
+                  暂无保存的登录记录，登录成功后会自动出现在这里
+                </div>
+                <div
+                  v-for="item in historyRecords"
+                  :key="item.account"
+                  class="history-option"
+                  :class="{ selected: selectedHistoryItem && selectedHistoryItem.account === item.account }"
+                  @click="selectHistoryItem(item)"
+                >
+                  <div class="history-opt-main">
+                    <div class="history-avatar">{{ item.account.slice(0, 1).toUpperCase() }}</div>
+                    <div class="history-info">
+                      <div class="history-acc">{{ item.account }}</div>
+                      <div v-if="item.meta" class="history-meta">{{ item.meta }}</div>
+                    </div>
+                  </div>
+                  <div class="history-opt-right">
+                    <span v-if="item.savedPwd" class="saved-tag">已记密码</span>
+                    <span v-else class="account-only-tag">仅账号</span>
+                    <button
+                      type="button"
+                      class="history-del"
+                      title="删除此记录"
+                      @click="onDeleteHistory(item.account, $event)"
+                    >
+                      ×
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
           </div>
-        </div>
+
+          <form @submit.prevent="onLogin">
+            <div class="field-group">
+              <div class="field-label-row">
+                <label class="field-label" for="loginAccountInput">账号</label>
+              </div>
+              <div class="dark-input-wrap">
+                <input
+                  id="loginAccountInput"
+                  v-model="form.account"
+                  class="dark-input"
+                  type="text"
+                  placeholder="请输入账号"
+                  autocomplete="username"
+                />
+              </div>
+            </div>
+
+            <div class="field-group">
+              <div class="field-label-row">
+                <label class="field-label" for="loginPasswordInput">密码</label>
+              </div>
+              <div class="dark-input-wrap">
+                <input
+                  id="loginPasswordInput"
+                  ref="passwordInputRef"
+                  v-model="form.password"
+                  class="dark-input dark-input-pwd"
+                  :type="showPassword ? 'text' : 'password'"
+                  placeholder="请输入密码"
+                  autocomplete="current-password"
+                />
+                <button
+                  type="button"
+                  class="pwd-toggle"
+                  @click="showPassword = !showPassword"
+                >
+                  {{ showPassword ? '隐藏' : '显示' }}
+                </button>
+              </div>
+            </div>
+
+            <div class="remember-row">
+              <label class="checkbox-label">
+                <input v-model="rememberPassword" type="checkbox" />
+                <span>记住密码（下次选中自动填入）</span>
+              </label>
+              <button
+                type="button"
+                class="clear-records-btn"
+                :disabled="!historyRecords.length"
+                @click="onClearHistory"
+              >
+                清空记录
+              </button>
+            </div>
+
+            <button type="submit" class="submit-btn" :disabled="loading">
+              {{ loading ? '登录中...' : '登 录' }}
+            </button>
+          </form>
+
+          <div class="card-foot">
+            <button type="button" class="card-foot-link" @click="openApply">还没有账号？去申请</button>
+            <button type="button" class="card-foot-link" @click="queryVisible = true">查询申请结果 →</button>
+          </div>
+        </section>
       </div>
     </main>
 
-    <el-dialog v-model="applyVisible" title="申请账号" width="min(460px, 94vw)" :close-on-click-modal="!applying">
+    <!-- 申请账号弹窗（保持原有业务流程） -->
+    <el-dialog v-model="applyVisible" align-center class="warm-paper-dialog" title="申请账号" width="min(490px, 94vw)" :close-on-click-modal="!applying">
       <div class="apply-tip">
         提交后由对应管理员审批：已有单位由该单位管理员审批；选择“其他”时由总管理员审批并决定是否创建新单位。<br />
         登录账号由系统在审批通过时统一生成，可在「查询申请结果」中查看。
@@ -357,7 +868,8 @@ async function onSubmitApply() {
       </template>
     </el-dialog>
 
-    <el-dialog v-model="appliedVisible" title="申请已提交" width="min(480px, 94vw)">
+    <!-- 申请已提交提示弹窗 -->
+    <el-dialog v-model="appliedVisible" align-center class="warm-paper-dialog" title="申请已提交" width="min(490px, 94vw)">
       <el-alert type="success" :closable="false" show-icon title="请保存申请编号，用于查询审批结果与获取账号" />
       <div class="apply-id">
         <span class="apply-id-label">申请编号</span>
@@ -381,7 +893,8 @@ async function onSubmitApply() {
       </template>
     </el-dialog>
 
-    <el-dialog v-model="queryVisible" title="查询申请结果" width="min(500px, 94vw)">
+    <!-- 查询申请结果弹窗 -->
+    <el-dialog v-model="queryVisible" align-center class="warm-paper-dialog" title="查询申请结果" width="min(500px, 94vw)">
       <el-form label-width="90px">
         <el-form-item label="申请编号">
           <el-input v-model="queryForm.applicationId" placeholder="申请时返回的申请编号" />
@@ -445,149 +958,803 @@ async function onSubmitApply() {
   min-height: 0;
   overflow: hidden;
   overscroll-behavior: none;
-  background: #151412;
+  background: radial-gradient(circle at 50% 42%, #191714 0%, #11100e 68%, #0c0b0a 100%);
+  color: #faf8f2;
 }
 
 .brand-panel {
   position: absolute;
   inset: 0;
+  color: #f7f4ed;
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
+.orb {
+  position: absolute;
+  border-radius: 50%;
+  filter: blur(82px);
+  pointer-events: none;
+  opacity: .58;
+  z-index: 0;
+}
+.orb-a {
+  width: clamp(280px, 40vw, 540px);
+  height: clamp(280px, 40vw, 540px);
+  right: -13%;
+  top: -18%;
+  background: #7a4c34;
+  animation: float-a 18s ease-in-out infinite;
+}
+.orb-b {
+  width: clamp(240px, 32vw, 440px);
+  height: clamp(240px, 32vw, 440px);
+  left: -11%;
+  bottom: -20%;
+  background: #3c5847;
+  animation: float-b 22s ease-in-out infinite;
+}
+@keyframes float-a { 0%, 100% { transform: translate3d(0, 0, 0); } 50% { transform: translate3d(-12px, 14px, 0); } }
+@keyframes float-b { 0%, 100% { transform: translate3d(0, 0, 0); } 50% { transform: translate3d(12px, -10px, 0); } }
+
+.graph-stage {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 1;
+  transition: opacity .45s ease, filter .45s ease;
+}
+.login-open .graph-stage {
+  opacity: .45;
+  filter: blur(2.5px);
+}
+
+.graph-svg { width: 100%; height: 100%; display: block; }
+.graph-edge {
+  fill: none;
+  stroke: rgba(178, 138, 103, .24);
+  stroke-width: 1.3;
+  stroke-dasharray: 5 5;
+  animation: edge-flow 28s linear infinite;
+}
+.graph-edge.solid {
+  stroke-dasharray: none;
+  stroke: rgba(255, 255, 255, .11);
+}
+@keyframes edge-flow {
+  from { stroke-dashoffset: 120; }
+  to { stroke-dashoffset: 0; }
+}
+
+.parallax-wrap {
+  position: absolute;
+  transition: transform .5s cubic-bezier(.22, 1, .36, 1);
+  will-change: transform;
+}
+.wrap-node-1 { left: 6%; top: 21%; }
+.wrap-node-2 { left: 9%; bottom: 19%; }
+.wrap-node-3 { right: 7%; top: 19%; }
+.wrap-node-4 { right: 8%; bottom: 20%; }
+.wrap-rel-left { left: 15.5%; top: 49%; }
+.wrap-rel-right { right: 16.5%; top: 48%; }
+
+.arg-node {
+  width: 214px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: rgba(28, 26, 23, .56);
+  border: 1px solid rgba(255, 255, 255, .08);
+  backdrop-filter: blur(8px);
+  color: rgba(250, 248, 242, .72);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, .25);
+  animation: node-drift-a 12s ease-in-out infinite;
+}
+.wrap-node-2 .arg-node { animation: node-drift-b 13.5s ease-in-out infinite; }
+.wrap-node-3 .arg-node { animation: node-drift-b 14s ease-in-out infinite; }
+.wrap-node-4 .arg-node { animation: node-drift-a 13s ease-in-out infinite reverse; }
+
+@keyframes node-drift-a { 0%, 100% { transform: translate3d(0, 0, 0); } 50% { transform: translate3d(1.5px, -3.5px, 0); } }
+@keyframes node-drift-b { 0%, 100% { transform: translate3d(0, 0, 0); } 50% { transform: translate3d(-1.5px, 3px, 0); } }
+
+.arg-node-tag {
+  display: inline-flex;
+  align-items: center;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: .08em;
+  padding: 2px 7px;
+  border-radius: 999px;
+  margin-bottom: 7px;
+}
+.tag-sf { background: rgba(63, 90, 72, .35); color: #a8d5b8; border: 1px solid rgba(168, 213, 184, .22); }
+.tag-gml { background: rgba(178, 138, 103, .24); color: #e6c3a1; border: 1px solid rgba(230, 195, 161, .22); }
+.tag-sm { background: rgba(255, 255, 255, .1); color: #faf8f2; border: 1px solid rgba(255, 255, 255, .18); }
+.arg-node-text { font-size: 12px; line-height: 1.55; color: rgba(207, 201, 191, .78); }
+
+.rel-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 11px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  letter-spacing: .06em;
+  color: rgba(207, 201, 191, .72);
+  background: rgba(24, 22, 19, .42);
+  border: 1px solid rgba(178, 138, 103, .16);
+  backdrop-filter: blur(6px);
+  animation: rel-flow-left 10s ease-in-out infinite;
+}
+.wrap-rel-right .rel-pill { animation: rel-flow-right 11s ease-in-out infinite; }
+.rel-dot {
+  width: 4.5px;
+  height: 4.5px;
+  border-radius: 50%;
+  background: rgba(216, 181, 148, .7);
+  opacity: .55;
+  animation: rel-pulse 3s ease-in-out infinite;
+}
+@keyframes rel-flow-left {
+  0%, 100% { transform: translate3d(0, -3.5px, 0); opacity: .36; }
+  50% { transform: translate3d(2px, 4px, 0); opacity: .56; }
+}
+@keyframes rel-flow-right {
+  0%, 100% { transform: translate3d(0, 3.5px, 0); opacity: .36; }
+  50% { transform: translate3d(-2px, -4px, 0); opacity: .56; }
+}
+@keyframes rel-pulse {
+  0%, 100% { transform: scale(.9); opacity: .28; }
+  50% { transform: scale(1.15); opacity: .62; }
+}
+
+.particle-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.brand-top {
+  position: absolute;
+  top: 26px;
+  left: 32px;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.brand-mark {
+  width: 38px;
+  height: 38px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 11px;
+  background: #f4f2ec;
+  color: #151412;
+  font-family: var(--font-display);
+  font-size: 21px;
+  font-weight: 600;
+}
+.brand-name { font-size: 13px; letter-spacing: .08em; color: #cfc9bf; }
+
+/* ====== 第一屏封面 ====== */
+.cover-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   padding: 24px;
-  background: #151412;
-  color: #f7f4ed;
-  overflow: hidden;
-  overscroll-behavior: none;
+  transition: opacity .32s ease, transform .4s cubic-bezier(.22, 1, .36, 1), visibility .32s ease;
 }
-.orb { position: absolute; border-radius: 50%; filter: blur(70px); pointer-events: none; opacity: .55; }
-.orb-a { width: clamp(260px, 38vw, 520px); height: clamp(260px, 38vw, 520px); right: -16%; top: -20%; background: #6d4430; animation: float-a 14s ease-in-out infinite; }
-.orb-b { width: clamp(220px, 30vw, 420px); height: clamp(220px, 30vw, 420px); left: -14%; bottom: -22%; background: #3f5a48; animation: float-b 18s ease-in-out infinite; }
-@keyframes float-a { 0%, 100% { transform: translate3d(0, 0, 0); } 50% { transform: translate3d(-24px, 30px, 0); } }
-@keyframes float-b { 0%, 100% { transform: translate3d(0, 0, 0); } 50% { transform: translate3d(26px, -22px, 0); } }
-
-.brand-top { position: absolute; top: 28px; left: 32px; right: 32px; z-index: 1; display: flex; align-items: center; gap: 12px; }
-.brand-mark {
-  width: 38px; height: 38px; flex: none; display: grid; place-items: center;
-  border-radius: 11px; background: #f4f2ec; color: #151412;
-  font-family: var(--font-display); font-size: 21px; font-weight: 600;
+.login-open .cover-layer {
+  opacity: 0;
+  transform: scale(.97);
+  pointer-events: none;
+  visibility: hidden;
 }
-.brand-name { font-size: 13px; letter-spacing: .08em; color: #cfc9bf; }
 
 .brand-copy {
-  position: relative;
-  z-index: 1;
-  margin: 0;
-  padding: 0;
-  max-width: 860px;
+  max-width: 820px;
   text-align: center;
   display: flex;
   flex-direction: column;
   align-items: center;
+  margin-bottom: 50px;
 }
 .brand-eyebrow { font-size: 11px; letter-spacing: .28em; color: #b28a67; font-weight: 600; }
 .brand-title {
-  margin: 18px 0 22px;
+  margin: 18px 0 20px;
   font-family: var(--font-display);
-  font-size: clamp(34px, 6vw, 64px);
+  font-size: clamp(34px, 5.6vw, 62px);
   line-height: 1.18;
   font-weight: 600;
   letter-spacing: .02em;
   color: #faf8f2;
 }
-.brand-desc { margin: 0; font-size: clamp(13px, 1.4vw, 16px); line-height: 1.95; color: #a49e94; letter-spacing: .03em; }
-.brand-foot { display: none; }
+.brand-desc { margin: 0; font-size: clamp(13px, 1.35vw, 15.5px); line-height: 1.9; color: #a49e94; letter-spacing: .03em; }
 
-.form-panel {
-  position: absolute;
-  inset: 0;
-  z-index: 2;
+.pipeline-pills {
   display: flex;
-  flex-direction: column;
   align-items: center;
-  justify-content: flex-end;
-  padding: 24px 24px clamp(52px, 10vh, 92px);
-  background: transparent;
-  overflow: hidden;
-  overscroll-behavior: none;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 22px;
 }
-.form-panel.mobile-login-open {
-  justify-content: flex-start;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  background: #151412;
-  padding-bottom: 24px;
+.pill-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  font-size: 12px;
+  color: #d8d2c7;
+  background: rgba(255, 255, 255, .045);
+  border: 1px solid rgba(255, 255, 255, .1);
+  backdrop-filter: blur(6px);
 }
-.form-panel:not(.mobile-login-open) .form-wrap { display: none; }
-.form-panel.mobile-login-open .form-wrap { margin: auto; }
-.form-panel.mobile-login-open .mobile-entry { display: none; }
+.pill-num { font-size: 10px; color: #b28a67; font-weight: 700; }
+.pill-arrow { color: rgba(164, 158, 148, .45); font-size: 12px; }
 
 .mobile-entry {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 14px;
-  width: min(360px, 100%);
-  margin: 0 auto;
+  gap: 18px;
+  width: min(320px, 100%);
 }
 .mobile-actions {
   display: flex;
   flex-direction: row;
   align-items: center;
-  gap: 12px;
+  gap: 14px;
   width: 100%;
 }
-.mobile-action-btn { flex: 1; width: auto; height: 46px; margin: 0 !important; font-size: 15px; letter-spacing: .12em; }
-.mobile-login-btn { background: #f4f2ec; border-color: #f4f2ec; color: #151412; }
-.mobile-login-btn:hover, .mobile-login-btn:focus { background: #fff; border-color: #fff; color: #151412; }
-.mobile-register-btn { background: transparent; border-color: rgba(255, 255, 255, .28); color: #f4f2ec; }
-.mobile-register-btn:hover, .mobile-register-btn:focus { background: rgba(255, 255, 255, .08); border-color: rgba(255, 255, 255, .45); color: #fff; }
-.mobile-query :deep(.el-link) { font-size: 12px; font-weight: 400; letter-spacing: .06em; color: #8d887f; }
-.mobile-query :deep(.el-link:hover) { color: #d6b08c; }
+.action-btn {
+  flex: 1;
+  height: 44px;
+  border-radius: 10px;
+  font-size: 14.5px;
+  font-weight: 600;
+  letter-spacing: .08em;
+  cursor: pointer;
+  transition: transform .18s ease, box-shadow .2s ease, background .2s ease, border-color .2s ease;
+}
+.action-btn:active { transform: translateY(1px) scale(.985); }
+.action-primary { border: none; background: #f4f2ec; color: #151412; }
+.action-primary:hover { background: #fff; box-shadow: 0 8px 24px rgba(244, 242, 236, .18); transform: translateY(-1px); }
+.action-ghost { background: rgba(255, 255, 255, .03); color: #f4f2ec; border: 1px solid rgba(255, 255, 255, .2); }
+.action-ghost:hover { background: rgba(255, 255, 255, .08); border-color: rgba(178, 138, 103, .55); transform: translateY(-1px); }
 
-.form-wrap { width: min(380px, 100%); margin: 0 auto; }
-.mobile-back { display: inline-flex; margin-bottom: 10px; font-size: 13px; color: #d6b08c; }
-.w-full { width: 100%; }
-.form-title { font-family: var(--font-display); font-size: 28px; font-weight: 600; letter-spacing: .04em; color: #faf8f2; }
-.form-sub { margin: 8px 0 24px; font-size: 13px; color: #a49e94; }
-.login-btn { width: 100%; margin-top: 4px; height: 46px; font-size: 15px; letter-spacing: .08em; background: #f4f2ec; border-color: #f4f2ec; color: #151412; }
-.login-btn:hover, .login-btn:focus { background: #fff; border-color: #fff; color: #151412; }
-.form-panel :deep(.el-form-item__label) { color: #cfc9bf; }
-.foot { margin-top: 18px; display: flex; flex-direction: column; align-items: center; gap: 8px; }
-.foot :deep(.el-link) { white-space: nowrap; }
-.hint { font-size: 12px; color: #8d887f; }
-.form-query { display: none; }
-.form-query :deep(.el-link) { font-size: 12px; font-weight: 400; letter-spacing: .04em; color: var(--faint); }
-.form-query :deep(.el-link:hover) { color: #8a5a3b; }
+.query-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 0 3px;
+  border: none;
+  border-bottom: 1px solid rgba(216, 181, 148, .42);
+  background: transparent;
+  font-size: 14px;
+  font-weight: 500;
+  letter-spacing: .05em;
+  color: #d8b594;
+  cursor: pointer;
+  transition: color .2s ease, border-color .2s ease, transform .2s ease;
+}
+.query-link:hover { color: #f5dec6; border-bottom-color: #f5dec6; transform: translateY(-1px); }
+.query-arrow { font-size: 13px; transition: transform .2s ease; }
+.query-link:hover .query-arrow { transform: translateX(2px); }
 
-.apply-tip { margin: -4px 0 16px; padding: 10px 12px; border-radius: 8px; background: #f6f3ec; color: #7a7468; font-size: 12.5px; line-height: 1.6; }
-.field-hint { width: 100%; margin-top: 4px; font-size: 12px; line-height: 1.5; color: var(--faint); }
+/* ====== 点击「登录」后的方案 C 横向双栏卡片（低调低奢四层明度） ====== */
+.auth-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: radial-gradient(circle at 50% 50%, rgba(16, 14, 12, .25) 0%, rgba(10, 9, 8, .58) 100%);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  transition: opacity .32s ease, visibility .32s ease;
+}
+.login-open .auth-overlay {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+}
+
+.auth-card {
+  position: relative;
+  width: min(780px, 94vw);
+  display: grid;
+  grid-template-columns: 296px 1fr;
+  overflow: hidden;
+  border-radius: 20px;
+  border: 1px solid rgba(222, 192, 157, .28);
+  box-shadow:
+    0 32px 84px rgba(0, 0, 0, .72),
+    0 0 42px rgba(184, 145, 106, .07),
+    inset 0 1px 0 rgba(247, 232, 208, .16);
+  backdrop-filter: blur(24px);
+  transform: translateY(14px) scale(.98);
+  transition: transform .38s cubic-bezier(.22, 1, .36, 1);
+}
+.login-open .auth-card { transform: translateY(0) scale(1); }
+
+/* 排法一：左栏深胡桃黑檀色调 + 保留副文 + 纯净名言 + 清晰底脚 */
+.split-aside {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 24px;
+  padding: 32px 26px 28px;
+  background:
+    radial-gradient(circle at 12% 10%, rgba(216, 181, 148, .14), transparent 55%),
+    radial-gradient(circle at 88% 92%, rgba(62, 92, 74, .18), transparent 55%),
+    linear-gradient(165deg, rgba(35, 31, 27, .94) 0%, rgba(24, 21, 18, .96) 100%);
+}
+.split-aside::after {
+  content: "";
+  position: absolute;
+  top: 22px;
+  bottom: 22px;
+  right: 0;
+  width: 1px;
+  background: linear-gradient(180deg, transparent, rgba(222, 192, 157, .26) 28%, rgba(222, 192, 157, .26) 72%, transparent);
+}
+
+.split-kicker { font-size: 10.5px; letter-spacing: .22em; color: #c7a078; font-weight: 600; }
+.split-title {
+  margin-top: 10px;
+  font-family: var(--font-display);
+  font-size: 24px;
+  line-height: 1.32;
+  color: #faf8f2;
+}
+.split-desc {
+  margin: 12px 0 0;
+  font-size: 12.5px;
+  line-height: 1.72;
+  color: #a9a196;
+}
+
+.quote-box {
+  position: relative;
+  padding: 8px 12px 8px 14px;
+  border-radius: 0 10px 10px 0;
+  border-left: 2px solid rgba(222, 192, 157, .62);
+  background: linear-gradient(90deg, rgba(222, 192, 157, .06), transparent);
+  cursor: pointer;
+  user-select: none;
+  transition: border-color .2s ease, background .2s ease;
+}
+.quote-box:hover {
+  border-left-color: #f5dec6;
+  background: linear-gradient(90deg, rgba(222, 192, 157, .1), transparent);
+}
+.quote-text {
+  font-family: var(--font-display);
+  font-size: 14.5px;
+  line-height: 1.75;
+  color: #f1ece3;
+  letter-spacing: .02em;
+}
+.quote-author {
+  margin-top: 8px;
+  text-align: right;
+  font-size: 12px;
+  color: #d3b28e;
+}
+
+.split-foot {
+  padding-top: 14px;
+  border-top: 1px solid rgba(222, 192, 157, .14);
+  font-size: 12.5px;
+  font-weight: 500;
+  letter-spacing: .14em;
+  color: #dfd6c7;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.split-foot-dot { color: #dec09d; font-weight: 700; }
+
+/* 右栏暖炭磨砂工作台 */
+.auth-main {
+  padding: 30px 34px 28px;
+  background:
+    radial-gradient(circle at 85% 12%, rgba(222, 192, 157, .08), transparent 48%),
+    linear-gradient(180deg, rgba(45, 41, 36, .92) 0%, rgba(33, 30, 26, .94) 100%);
+}
+.card-top-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 16px;
+}
+.back-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12.5px;
+  color: #dec09d;
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  padding: 4px 0;
+  transition: color .2s ease, transform .2s ease;
+}
+.back-link:hover { color: #faf8f2; transform: translateX(-2px); }
+.card-badge {
+  font-size: 11px;
+  color: #b6ae9f;
+  letter-spacing: .06em;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, .045);
+  border: 1px solid rgba(255, 255, 255, .08);
+}
+
+.form-title {
+  font-family: var(--font-display);
+  font-size: 26px;
+  font-weight: 600;
+  letter-spacing: .04em;
+  color: #faf8f2;
+}
+.form-sub { margin: 6px 0 20px; font-size: 12.5px; color: #aba499; }
+
+.field-group { margin-bottom: 15px; position: relative; }
+.field-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 7px;
+}
+.field-label { font-size: 12.5px; font-weight: 500; color: #e2dcd2; }
+.field-tip { font-size: 11px; color: #9c9489; }
+
+/* 定制暗色历史账号下拉框 */
+.history-dropdown { position: relative; width: 100%; }
+.history-trigger {
+  width: 100%;
+  height: 40px;
+  padding: 0 12px;
+  border-radius: 10px;
+  background: rgba(18, 17, 15, .65);
+  border: 1px solid rgba(255, 255, 255, .14);
+  color: #f0ebe2;
+  font-size: 13px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  cursor: pointer;
+  outline: none;
+  transition: border-color .2s ease, background .2s ease;
+}
+.history-trigger:hover,
+.history-dropdown.open .history-trigger {
+  border-color: rgba(222, 192, 157, .65);
+  background: rgba(18, 17, 15, .85);
+}
+.history-trigger-left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.history-selected-acc { color: #faf8f2; font-weight: 500; }
+.history-selected-meta { color: #968f84; font-size: 12px; overflow: hidden; text-overflow: ellipsis; }
+.history-placeholder { color: #968f84; overflow: hidden; text-overflow: ellipsis; }
+.history-chevron { font-size: 11px; color: #b5ad9f; transition: transform .2s ease; flex: none; }
+.history-dropdown.open .history-chevron { transform: rotate(180deg); }
+
+.history-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  right: 0;
+  z-index: 50;
+  border-radius: 12px;
+  background: #221f1b;
+  border: 1px solid rgba(222, 192, 157, .28);
+  box-shadow: 0 18px 40px rgba(0, 0, 0, .68);
+  padding: 6px;
+  display: none;
+  max-height: 220px;
+  overflow-y: auto;
+}
+.history-dropdown.open .history-menu { display: block; }
+
+.history-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: background .15s ease;
+}
+.history-option:hover { background: rgba(222, 192, 157, .12); }
+.history-option.selected { background: rgba(222, 192, 157, .18); }
+
+.history-opt-main { display: flex; align-items: center; gap: 9px; min-width: 0; }
+.history-avatar {
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  background: rgba(222, 192, 157, .2);
+  color: #ecd1b0;
+  font-size: 12px;
+  font-weight: 600;
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+.history-info { display: flex; flex-direction: column; min-width: 0; }
+.history-acc { font-size: 13px; color: #faf8f2; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.history-meta { font-size: 11px; color: #a39b90; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.history-opt-right { display: flex; align-items: center; gap: 6px; flex: none; }
+.saved-tag { font-size: 10px; padding: 2px 6px; border-radius: 5px; background: rgba(103, 194, 58, .16); color: #a6de89; border: 1px solid rgba(103, 194, 58, .28); }
+.account-only-tag { font-size: 10px; padding: 2px 6px; border-radius: 5px; background: rgba(255, 255, 255, .08); color: #aba397; }
+.history-del {
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  border: none;
+  background: transparent;
+  color: #8c8478;
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+}
+.history-del:hover { background: rgba(255, 100, 100, .16); color: #ff9c9c; }
+.history-empty { padding: 14px 10px; text-align: center; font-size: 12px; color: #8b8479; }
+
+/* 深色质感输入框 */
+.dark-input-wrap { position: relative; display: flex; align-items: center; }
+.dark-input {
+  width: 100%;
+  height: 42px;
+  padding: 0 13px;
+  border-radius: 10px;
+  background: rgba(18, 17, 15, .72);
+  border: 1px solid rgba(255, 255, 255, .14);
+  color: #faf8f2;
+  font-size: 14px;
+  outline: none;
+  transition: border-color .2s ease, box-shadow .2s ease, background .2s ease;
+}
+.dark-input-pwd { padding-right: 48px; }
+.dark-input::placeholder { color: #787167; }
+.dark-input:focus {
+  border-color: rgba(222, 192, 157, .72);
+  background: rgba(14, 13, 11, .92);
+  box-shadow: 0 0 0 3px rgba(222, 192, 157, .14);
+}
+
+.pwd-toggle {
+  position: absolute;
+  right: 10px;
+  background: transparent;
+  border: none;
+  color: #9e968a;
+  font-size: 12px;
+  cursor: pointer;
+  padding: 4px;
+}
+.pwd-toggle:hover { color: #dec09d; }
+
+.remember-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 4px 0 18px;
+  font-size: 12.5px;
+  color: #c0b9ad;
+}
+.checkbox-label { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; user-select: none; }
+.checkbox-label input { accent-color: #dec09d; width: 14px; height: 14px; cursor: pointer; }
+.clear-records-btn {
+  background: transparent;
+  border: none;
+  padding: 2px 0;
+  color: #dec09d;
+  font-size: 12.5px;
+  font-weight: 500;
+  text-decoration: none;
+  cursor: pointer;
+  transition: color .15s ease;
+}
+.clear-records-btn:hover:not(:disabled) { color: #f5dec6; }
+.clear-records-btn:disabled { color: #6b655c; cursor: not-allowed; }
+
+.submit-btn {
+  width: 100%;
+  height: 44px;
+  border: none;
+  border-radius: 10px;
+  background: linear-gradient(180deg, #faf7f1 0%, #ede6da 100%);
+  color: #171512;
+  font-size: 14.5px;
+  font-weight: 600;
+  letter-spacing: .08em;
+  cursor: pointer;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, .3), inset 0 1px 0 rgba(255, 255, 255, .9);
+  transition: transform .18s ease, box-shadow .2s ease, background .2s ease;
+}
+.submit-btn:hover:not(:disabled) {
+  background: linear-gradient(180deg, #ffffff 0%, #f5efe5 100%);
+  box-shadow: 0 10px 26px rgba(222, 192, 157, .22);
+  transform: translateY(-1px);
+}
+.submit-btn:disabled { opacity: .7; cursor: wait; }
+
+.card-foot {
+  margin-top: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12.5px;
+}
+.card-foot-link {
+  border: none;
+  background: transparent;
+  padding: 0 0 2px;
+  color: #dec09d;
+  font-size: 13px;
+  font-weight: 500;
+  border-bottom: 1px solid rgba(222, 192, 157, .42);
+  cursor: pointer;
+  transition: color .15s ease, border-color .15s ease;
+}
+.card-foot-link:hover { color: #f5dec6; border-bottom-color: #f5dec6; }
+
+/* ====== 温润宣纸居中弹窗（申请账号 / 申请已提交 / 查询申请结果） ====== */
+:deep(.el-overlay) {
+  background-color: rgba(10, 9, 8, .62);
+  backdrop-filter: blur(5px);
+}
+:deep(.warm-paper-dialog.el-dialog) {
+  background: #f2ede2;
+  border: 1px solid rgba(184, 145, 106, .38);
+  border-radius: 16px;
+  box-shadow: 0 28px 70px rgba(0, 0, 0, .62), inset 0 1px 0 rgba(255, 253, 248, .7);
+  padding: 20px 24px;
+}
+:deep(.warm-paper-dialog .el-dialog__header) {
+  padding: 0 0 14px;
+  margin-right: 0;
+  border-bottom: 1px solid rgba(138, 90, 59, .14);
+}
+:deep(.warm-paper-dialog .el-dialog__title) {
+  font-family: var(--font-display);
+  font-size: 18px;
+  font-weight: 600;
+  color: #1e1a15;
+  letter-spacing: .03em;
+}
+:deep(.warm-paper-dialog .el-dialog__headerbtn .el-dialog__close) {
+  color: #7c7366;
+}
+:deep(.warm-paper-dialog .el-dialog__headerbtn:hover .el-dialog__close) {
+  color: #24201b;
+}
+:deep(.warm-paper-dialog .el-dialog__body) {
+  padding: 16px 0 8px;
+  color: #2c261f;
+}
+:deep(.warm-paper-dialog .el-dialog__footer) {
+  padding: 14px 0 0;
+  border-top: 1px solid rgba(138, 90, 59, .14);
+}
+:deep(.warm-paper-dialog .el-form-item__label) {
+  color: #463f36;
+  font-weight: 500;
+}
+:deep(.warm-paper-dialog .el-input__wrapper),
+:deep(.warm-paper-dialog .el-select__wrapper),
+:deep(.warm-paper-dialog .el-textarea__inner) {
+  background-color: #fbf8f1;
+  box-shadow: 0 0 0 1px #d4cab8 inset;
+  color: #201c17;
+}
+:deep(.warm-paper-dialog .el-input__wrapper:hover),
+:deep(.warm-paper-dialog .el-select__wrapper:hover),
+:deep(.warm-paper-dialog .el-textarea__inner:hover) {
+  box-shadow: 0 0 0 1px #b69b7f inset;
+}
+:deep(.warm-paper-dialog .el-input__wrapper.is-focus),
+:deep(.warm-paper-dialog .el-select__wrapper.is-focused),
+:deep(.warm-paper-dialog .el-textarea__inner:focus) {
+  background-color: #fffdf8;
+  box-shadow: 0 0 0 1px #8a5a3b inset, 0 0 0 3px rgba(138, 90, 59, .14);
+}
+:deep(.warm-paper-dialog .el-input__count),
+:deep(.warm-paper-dialog .el-input__count-inner) {
+  background: transparent;
+  color: #8b8173;
+}
+:deep(.warm-paper-dialog .el-dialog__footer .el-button--default) {
+  background: #e9e2d4;
+  border-color: #cfc4b0;
+  color: #4b4338;
+}
+:deep(.warm-paper-dialog .el-dialog__footer .el-button--default:hover) {
+  background: #e1d8c7;
+  color: #1f1b16;
+}
+:deep(.warm-paper-dialog .el-dialog__footer .el-button--primary) {
+  background: #6c4630;
+  border-color: #5d3b27;
+  color: #faf7f1;
+}
+:deep(.warm-paper-dialog .el-dialog__footer .el-button--primary:hover) {
+  background: #5a3926;
+  border-color: #4f3120;
+}
+
+.apply-tip {
+  margin: 0 0 16px;
+  padding: 10px 13px;
+  border-radius: 10px;
+  background: #e7e0d2;
+  border: 1px solid rgba(138, 90, 59, .14);
+  color: #635a4e;
+  font-size: 12.5px;
+  line-height: 1.65;
+}
+.field-hint { width: 100%; margin-top: 4px; font-size: 12px; line-height: 1.5; color: #7d7365; }
 
 .dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .dialog-actions :deep(.el-button + .el-button) { margin-left: 0; }
 .apply-id { display: flex; align-items: center; gap: 8px; margin-top: 14px; }
-.apply-id-label { flex: none; color: var(--muted); font-size: 13px; }
-.hint-line { margin-top: 8px; color: var(--faint); font-size: 12px; line-height: 1.6; }
+.apply-id-label { flex: none; color: #463f36; font-size: 13px; }
+.hint-line { margin-top: 8px; color: #736a5d; font-size: 12px; line-height: 1.6; }
 .result-line { line-height: 1.9; word-break: break-all; }
-.credential-card { margin: 10px 0 8px; padding: 12px; border-radius: 10px; background: #fff; border: 1px solid #d6e6d4; }
+.credential-card { margin: 10px 0 8px; padding: 12px; border-radius: 10px; background: #fbf8f1; border: 1px solid #c9d7c5; }
 .credential-title { font-weight: 600; color: #2f6b3f; margin-bottom: 6px; }
-.credential-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 6px 0; border-bottom: 1px dashed #e7e0d4; }
+.credential-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 6px 0; border-bottom: 1px dashed #dfd6c7; }
 .credential-row:last-of-type { border-bottom: none; }
-.credential-label { color: var(--muted); font-size: 13px; flex: none; }
-.credential-value { font-family: ui-monospace, Consolas, monospace; font-size: 14px; color: var(--ink); background: #f5f1e8; padding: 3px 8px; border-radius: 6px; word-break: break-all; }
+.credential-label { color: #6c6356; font-size: 13px; flex: none; }
+.credential-value { font-family: ui-monospace, Consolas, monospace; font-size: 14px; color: #201c17; background: #efe9dc; padding: 3px 8px; border-radius: 6px; word-break: break-all; }
 
+@media (max-width: 1120px) {
+  .arg-node, .rel-pill, .graph-svg { opacity: .35; }
+}
+@media (max-width: 820px) {
+  .graph-stage { display: none; }
+  .auth-card {
+    grid-template-columns: 1fr;
+    width: min(420px, 94vw);
+  }
+  .split-aside { display: none; }
+}
 @media (max-width: 640px) {
-  .brand-top { top: 20px; left: 20px; right: 20px; }
-  .brand-panel { padding: 20px; }
+  .brand-top { top: 20px; left: 20px; }
   .brand-title { font-size: clamp(28px, 8.4vw, 40px); margin: 14px 0 16px; }
   .brand-desc { font-size: 13px; line-height: 1.8; }
-  .form-panel { padding: 20px 20px clamp(52px, 10vh, 84px); }
+  .auth-main { padding: 24px 22px 22px; }
 }
 @media (max-height: 620px) {
   .brand-title { font-size: clamp(26px, 5vw, 38px); margin: 10px 0 12px; }
   .brand-desc { line-height: 1.65; }
-  .form-panel { padding-bottom: 40px; }
 }
 </style>
-
