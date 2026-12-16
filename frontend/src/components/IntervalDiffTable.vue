@@ -10,10 +10,12 @@ const props = defineProps({
   documentText: { type: String, default: '' },
   readonly: { type: Boolean, default: false },
   showAction: { type: Boolean, default: true },
-  showExpert: { type: Boolean, default: false }
+  showExpert: { type: Boolean, default: false },
+  activeId: { type: String, default: '' },
+  cuttingRound: { type: Boolean, default: false }
 })
 
-const emit = defineEmits(['decide', 'expert'])
+const emit = defineEmits(['decide', 'expert', 'focus'])
 
 const contextVisible = ref(false)
 const contextRow = ref(null)
@@ -70,6 +72,32 @@ function isCovered(value) {
   return !!value && value.covered !== false
 }
 
+// 仅在信息不重复时展示补充说明，避免与主标签/原文列重复。
+function extraElementHint(value, row) {
+  if (!isCovered(value) || isCuttingValue(value)) return ''
+  return elementHint(value, row)
+}
+
+function cellDetail(value, row) {
+  if (!isCovered(value)) return ''
+  const detail = String(value?.detail || '').trim()
+  if (!detail) return ''
+  const rowText = String(row?.text || '').trim()
+  if (detail === rowText || detail === valueLabel(value)) return ''
+  if (isCuttingValue(value) && detail === String(value?.value || '').trim()) return ''
+  return detail
+}
+
+function rowClassName({ row }) {
+  const classes = [row?.decided ? 'row-decided' : 'row-undecided']
+  if (row?.conflictId && row.conflictId === props.activeId) classes.push('active-row')
+  return classes.join(' ')
+}
+
+function onRowClick(row) {
+  if (row?.conflictId) emit('focus', row)
+}
+
 // 兼容旧数据：没有 elementStart/elementEnd 时返回 null，不展示边界。
 function elementBound(value) {
   if (!value || value.elementStart == null || value.elementEnd == null) return null
@@ -77,6 +105,25 @@ function elementBound(value) {
   const end = Number(value.elementEnd)
   if (!Number.isFinite(start) || !Number.isFinite(end)) return null
   return { start, end }
+}
+
+// 切分轮：直接展示该标注员自己划分出的区间与原文片段。
+function cuttingRangeText(value, row) {
+  const bound = elementBound(value)
+  if (bound) return `[${bound.start}, ${bound.end})`
+  const matched = String(value?.value || '').match(/\[(\d+)\s*,\s*(\d+)\)/)
+  if (matched) return `[${matched[1]}, ${matched[2]})`
+  return `[${row.start}, ${row.end})`
+}
+
+function cuttingText(value, row) {
+  const detail = String(value?.detail || '').trim()
+  if (detail) return detail
+  const bound = elementBound(value)
+  if (bound && props.documentText) {
+    return String(props.documentText).slice(bound.start, bound.end)
+  }
+  return String(row?.text || '')
 }
 
 // 标注段与行区间不一致时给出提示；跨行元素明确标“覆盖更大区间”。
@@ -198,7 +245,7 @@ function situationType(row) {
 }
 
 function decidedBy(row) {
-  if (!row.selectedAnnotatorId) return ''
+  if (!row?.selectedAnnotatorId) return ''
   const hit = valueOf(row, row.selectedAnnotatorId)
   return hit?.annotatorName || nameOf(row.selectedAnnotatorId)
 }
@@ -217,10 +264,6 @@ function onExpert(row) {
 function expertWaiting(row) {
   return String(row?.expertStatus || '').toUpperCase() === 'WAITING_EXPERT'
 }
-
-function expertReplied(row) {
-  return String(row?.expertStatus || '').toUpperCase() === 'REPLIED'
-}
 </script>
 
 <template>
@@ -230,15 +273,17 @@ function expertReplied(row) {
     size="small"
     empty-text="暂无可对照的区间"
     class="interval-table"
+    :row-class-name="rowClassName"
+    @row-click="onRowClick"
   >
-    <el-table-column label="区间" width="96">
+    <el-table-column label="区间" width="84">
       <template #default="{ row }">
         <div class="range">[{{ row.start }}, {{ row.end }})</div>
         <div class="range-length">长度 {{ Math.max(0, Number(row.end) - Number(row.start) || 0) }}</div>
       </template>
     </el-table-column>
 
-    <el-table-column label="原文" min-width="210">
+    <el-table-column v-if="!cuttingRound" label="原文" min-width="150">
       <template #default="{ row }">
         <el-button v-if="row.text" link type="primary" class="source-text" :title="row.text || ''" @click="openContext(row)">
           {{ summaryText(row.text, row) }}
@@ -251,72 +296,76 @@ function expertReplied(row) {
       v-for="annotator in columns"
       :key="annotator.id"
       :label="annotator.name || annotator.id"
-      min-width="140"
+      :min-width="cuttingRound ? 150 : 130"
     >
       <template #default="{ row }">
         <template v-if="valueOf(row, annotator.id)">
-          <div class="value-head">
+          <template v-if="cuttingRound">
             <template v-if="isCovered(valueOf(row, annotator.id))">
-              <el-tag size="small" effect="plain">{{ valueLabel(valueOf(row, annotator.id)) }}</el-tag>
-              <span v-if="valueOf(row, annotator.id).value && valueOf(row, annotator.id).value !== valueOf(row, annotator.id).type && !isCuttingValue(valueOf(row, annotator.id))" class="value-extra">
-                {{ valueOf(row, annotator.id).value }}
-              </span>
+              <div class="value-head">
+                <el-tag size="small" effect="plain">{{ cuttingRangeText(valueOf(row, annotator.id), row) }}</el-tag>
+                <el-tag v-if="valueOf(row, annotator.id).crossRow" size="small" type="warning" effect="plain">跨区间</el-tag>
+              </div>
+              <div class="cut-text">{{ cuttingText(valueOf(row, annotator.id), row) }}</div>
             </template>
-            <el-tag v-else size="small" type="warning" effect="plain">不同切分/未覆盖</el-tag>
-          </div>
-          <div v-if="elementHint(valueOf(row, annotator.id), row)" class="value-element">
-            {{ elementHint(valueOf(row, annotator.id), row) }}
-          </div>          <div v-if="isCovered(valueOf(row, annotator.id)) && valueOf(row, annotator.id).detail" class="value-detail">
-            {{ valueOf(row, annotator.id).detail }}
-          </div>
+            <el-tag v-else size="small" type="warning" effect="plain">该区间无划分</el-tag>
+          </template>
+          <template v-else>
+            <div class="value-head">
+              <template v-if="isCovered(valueOf(row, annotator.id))">
+                <el-tag size="small" effect="plain">{{ valueLabel(valueOf(row, annotator.id)) }}</el-tag>
+                <span v-if="valueOf(row, annotator.id).value && valueOf(row, annotator.id).value !== valueOf(row, annotator.id).type && !isCuttingValue(valueOf(row, annotator.id))" class="value-extra">
+                  {{ valueOf(row, annotator.id).value }}
+                </span>
+              </template>
+              <el-tag v-else size="small" type="warning" effect="plain">不同切分/未覆盖</el-tag>
+            </div>
+            <div v-if="extraElementHint(valueOf(row, annotator.id), row)" class="value-element">
+              {{ extraElementHint(valueOf(row, annotator.id), row) }}
+            </div>
+            <div v-if="cellDetail(valueOf(row, annotator.id), row)" class="value-detail">
+              {{ cellDetail(valueOf(row, annotator.id), row) }}
+            </div>
+          </template>
         </template>
         <span v-else class="muted">未提交</span>
       </template>
     </el-table-column>
 
-    <el-table-column label="情况" width="126" align="center">
+    <el-table-column label="裁定结果 / 操作" min-width="200">
       <template #default="{ row }">
-        <el-tag size="small" :type="situationType(row)" class="situation-tag">{{ situation(row) }}</el-tag>
-      </template>
-    </el-table-column>
-
-    <el-table-column label="裁定结果 / 操作" min-width="210">
-      <template #default="{ row }">
-        <div v-if="expertWaiting(row) || expertReplied(row)" class="expert-state">
-          <el-tag v-if="expertWaiting(row)" size="small" type="warning">等待专家</el-tag>
-          <el-tag v-else size="small" type="success">专家已回复</el-tag>
-        </div>
         <div v-if="row.decided" class="decided">
           <div class="decided-head">
-            <el-tag size="small" type="success">{{ row.selectedValue || '—' }}</el-tag>
-            <span class="decided-by">采用 {{ decidedBy(row) }}</span>
+            <span class="decided-title">已裁定</span>
+            <el-button
+              v-if="!readonly && showAction"
+              link
+              type="danger"
+              size="small"
+              class="edit-decision-btn"
+              @click.stop="onDecide(row)"
+            >修改裁定</el-button>
           </div>
-          <div v-if="row.method" class="decided-meta">{{ row.method }}</div>
-          <div v-if="row.decidedByName" class="decided-meta">裁定人：{{ row.decidedByName }}</div>
-          <div v-if="row.decidedAt" class="decided-meta">裁定时间：{{ fmtDateTime(row.decidedAt) }}</div>
-          <div v-if="row.reason" class="decided-reason" :title="row.reason">理由：{{ row.reason }}</div>
+          <div class="decided-line">
+            <span class="decided-label">裁定结果：</span>
+            <span class="decided-value">{{ row.selectedValue || '—' }}</span>
+          </div>
+          <div v-if="row.method" class="decided-line"><span class="decided-label">裁定方式：</span>{{ row.method }}</div>
+          <div v-if="row.decidedByName" class="decided-line"><span class="decided-label">裁定人：</span>{{ row.decidedByName }}</div>
+          <div v-if="row.decidedAt" class="decided-line"><span class="decided-label">裁定时间：</span>{{ fmtDateTime(row.decidedAt) }}</div>
+          <div v-if="row.reason" class="decided-line decided-reason" :title="row.reason">
+            <span class="decided-label">理由：</span>{{ row.reason }}
+          </div>
         </div>
         <template v-else>
-          <div v-if="showAction" class="actions">
+          <div v-if="!readonly && showAction" class="actions">
             <el-button
               type="primary"
               size="small"
-              :disabled="readonly || expertWaiting(row)"
-              @click="onDecide(row)"
-            >
-              {{ expertReplied(row) ? '重新裁定' : '裁定' }}
-            </el-button>
-            <el-button
-              v-if="showExpert && !expertWaiting(row)"
-              link
-              type="primary"
-              size="small"
-              :disabled="readonly"
-              @click="onExpert(row)"
-            >
-              {{ expertReplied(row) ? '再次提问' : '提交专家' }}
-            </el-button>
-            <span v-if="expertWaiting(row)" class="muted">等待专家回复</span>
+              :disabled="expertWaiting(row)"
+              :title="expertWaiting(row) ? '等待专家回复' : undefined"
+              @click.stop="onDecide(row)"
+            >裁定</el-button>
           </div>
           <span v-else class="muted">未裁定</span>
         </template>
@@ -343,6 +392,14 @@ function expertReplied(row) {
 <style scoped>
 .interval-table { width: 100%; }
 .interval-table :deep(.el-table__cell) { vertical-align: top; }
+.interval-table :deep(.el-table__row) { cursor: pointer; }
+.interval-table :deep(.el-table__row.row-undecided td.el-table__cell) { background: #fffaf0; }
+.interval-table :deep(.el-table__row.row-undecided:hover td.el-table__cell) { background: #fff4dd; }
+.interval-table :deep(.el-table__row.row-decided td.el-table__cell) { background: #f9fcf8; }
+.interval-table :deep(.el-table__row.row-decided:hover td.el-table__cell) { background: #f2f8ef; }
+.interval-table :deep(.el-table__row.active-row td.el-table__cell),
+.interval-table :deep(.el-table__row.active-row:hover td.el-table__cell) { background: #fdf7ec; }
+.interval-table :deep(.row-undecided td.el-table__cell:last-child) { box-shadow: inset 3px 0 0 #f0b95b; }
 .interval-table :deep(.cell) { white-space: normal; overflow-wrap: anywhere; line-height: 1.6; }
 .range { font-family: Consolas, Monaco, monospace; color: var(--ink-2); }
 .range-length { color: var(--faint); font-size: 12px; margin-top: 2px; }
@@ -353,15 +410,18 @@ function expertReplied(row) {
 .value-extra { color: var(--muted); font-size: 12px; word-break: break-all; }
 .value-element { color: #e6a23c; font-size: 12px; line-height: 1.6; margin-top: 3px; }
 .value-detail { color: var(--faint); font-size: 12px; line-height: 1.6; margin-top: 4px; word-break: break-all; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.cut-text { margin-top: 6px; font-size: 13px; line-height: 1.75; color: var(--ink); white-space: pre-wrap; word-break: break-word; }
 .muted { color: var(--faint); font-size: 12px; }
-.decided { display: flex; flex-direction: column; gap: 3px; }
-.decided-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.decided-by { color: var(--muted); font-size: 12px; }
-.decided-meta { color: var(--faint); font-size: 12px; }
-.decided-reason { color: var(--muted); font-size: 12px; line-height: 1.6; word-break: break-all; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.decided { display: flex; flex-direction: column; gap: 4px; }
+.decided-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.decided-title { color: #1f1c18; font-weight: 700; font-size: 13px; }
+.edit-decision-btn { color: #d03050; padding: 0; height: auto; }
+.edit-decision-btn:hover { color: #b02440; }
+.decided-line { color: var(--muted); font-size: 12px; line-height: 1.65; word-break: break-word; }
+.decided-label { color: var(--faint); }
+.decided-value { color: var(--ink); font-weight: 600; }
+.decided-reason { color: var(--muted); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; word-break: break-word; }
 .actions { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
-.expert-state { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; flex-wrap: wrap; }
-.expert-question { color: var(--faint); font-size: 11px; word-break: break-all; }
 .context-meta { color: var(--muted); font-size: 13px; margin: 0 0 10px; }
 .context-body { max-height: 56vh; overflow: auto; padding: 14px 16px; background: #faf8f3; border: 1px solid var(--line); border-radius: 8px; line-height: 1.9; font-size: 14px; white-space: pre-wrap; word-break: break-word; }
 .context-text { color: var(--ink-2); }

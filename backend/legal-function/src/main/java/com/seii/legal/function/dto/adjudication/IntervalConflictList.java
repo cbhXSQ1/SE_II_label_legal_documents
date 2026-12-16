@@ -22,7 +22,10 @@ public record IntervalConflictList(
         List<PairAgreement> pairAgreements,
         double maxAgreement,
         double averageAgreement,
-        boolean allPairsAboveEighty
+        boolean allPairsAboveEighty,
+        List<AnnotatorSegment> annotatorSegments,
+        boolean hasSubmissions,
+        boolean roundSubmitted
 ) {
     public IntervalConflictList(
             List<AnnotatorSummary> annotators,
@@ -33,6 +36,41 @@ public record IntervalConflictList(
             int relationConflicts,
             List<String> warnings) {
         this(annotators, agreement, difference, documentText, conflicts, relationConflicts,
-                warnings, List.of(), agreement, agreement, false);
+                warnings, List.of(), agreement, agreement, false, List.of(), true, false);
+    }
+
+    public IntervalConflictList(
+            List<AnnotatorSummary> annotators,
+            double agreement,
+            double difference,
+            String documentText,
+            List<IntervalConflict> conflicts,
+            int relationConflicts,
+            List<String> warnings,
+            List<PairAgreement> pairAgreements,
+            double maxAgreement,
+            double averageAgreement,
+            boolean allPairsAboveEighty) {
+        this(annotators, agreement, difference, documentText, conflicts, relationConflicts,
+                warnings, pairAgreements, maxAgreement, averageAgreement, allPairsAboveEighty,
+                List.of(), true, false);
+    }
+
+    public IntervalConflictList(
+            List<AnnotatorSummary> annotators,
+            double agreement,
+            double difference,
+            String documentText,
+            List<IntervalConflict> conflicts,
+            int relationConflicts,
+            List<String> warnings,
+            List<PairAgreement> pairAgreements,
+            double maxAgreement,
+            double averageAgreement,
+            boolean allPairsAboveEighty,
+            List<AnnotatorSegment> annotatorSegments) {
+        this(annotators, agreement, difference, documentText, conflicts, relationConflicts,
+                warnings, pairAgreements, maxAgreement, averageAgreement, allPairsAboveEighty,
+                annotatorSegments, true, false);
     }
 }

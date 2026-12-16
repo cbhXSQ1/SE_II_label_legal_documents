@@ -16,7 +16,7 @@ import {
 const PAGE_SIZE = 10
 const router = useRouter()
 const auth = useAuthStore()
-// 后端通知表没有深链列，专家回复会在文案末尾附带一条可定位的裁定页链接。
+// 通知正文仍去掉“定位：...”链接片段，跳转统一交给角色感知 resolver。
 const LINK_PATTERN = NOTIFICATION_LINK_PATTERN
 
 const filter = ref('all') // all | unread
@@ -31,30 +31,21 @@ const loadFailed = ref(false)
 const hasUnread = computed(() => unreadCount.value > 0)
 const showPagination = computed(() => total.value > PAGE_SIZE)
 
-function notificationLink(content) {
-  const matched = LINK_PATTERN.exec(String(content || ''))
-  return matched ? matched[1] : ''
-}
-
 function notificationText(content) {
   return String(content || '').replace(LINK_PATTERN, '').trim()
 }
 
-function openNotificationLink(content) {
-  const link = notificationLink(content)
-  if (link) router.push(link)
+function targetOf(item) {
+  return resolveNotificationTarget(item, auth.identity)
 }
 
-// 旧版通知没有“定位：”链接时，按类型与当前身份给一个最相关的入口。
-function notificationFallback(item) {
-  const target = resolveNotificationTarget(item, auth.identity)
-  return target && !target.inline ? target : null
-}
-async function openFallback(item) {
-  const fallback = notificationFallback(item)
-  if (!fallback) return
+// 点击通知正文/按钮统一先标已读，再按 resolver 结果跳转（支持 query）。
+async function openTarget(item, target) {
+  if (!target?.path) return
   await onMarkOne(item)
-  router.push(fallback.path)
+  const query = target.query && Object.keys(target.query).length ? target.query : null
+  if (target.path === '/notifications' && !query) return
+  await router.push(query ? { path: target.path, query } : { path: target.path })
 }
 
 async function load() {
@@ -197,26 +188,20 @@ onMounted(() => {
             <span class="time">{{ item.time }}</span>
             <el-tag v-if="!item.read" size="small" type="danger" effect="plain">未读</el-tag>
           </div>
-          <div class="content">{{ notificationText(item.content) }}</div>
+          <div
+            class="content"
+            :class="{ 'content-link': !!targetOf(item) }"
+            @click="targetOf(item) && openTarget(item, targetOf(item))"
+          >{{ notificationText(item.content) }}</div>
           <el-button
-            v-if="notificationLink(item.content)"
+            v-if="targetOf(item)"
             class="link-btn"
             size="small"
             text
             type="primary"
-            @click="openNotificationLink(item.content)"
+            @click="openTarget(item, targetOf(item))"
           >
-            去处理
-          </el-button>
-          <el-button
-            v-else-if="notificationFallback(item)"
-            class="link-btn"
-            size="small"
-            text
-            type="primary"
-            @click="openFallback(item)"
-          >
-            {{ notificationFallback(item).label }}
+            {{ targetOf(item).label }}
           </el-button>
         </div>
         <el-button
@@ -259,6 +244,8 @@ onMounted(() => {
 .row-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .time { font-size: 12px; color: #a8abb2; }
 .content { margin-top: 4px; line-height: 1.6; word-break: break-word; white-space: pre-wrap; }
+.content-link { cursor: pointer; }
+.content-link:hover { color: var(--el-color-primary); text-decoration: underline; }
 .noti-row.unread .content { font-weight: 600; }
 .read-btn { flex: none; }
 .link-btn { padding: 0; height: auto; margin-top: 4px; }

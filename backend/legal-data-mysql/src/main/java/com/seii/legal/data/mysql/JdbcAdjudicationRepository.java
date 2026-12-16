@@ -156,6 +156,15 @@ public class JdbcAdjudicationRepository implements AdjudicationRepository {
 
     @Override
     @Transactional
+    public void deleteDecisionsByRound(String roundId) {
+        if (roundId == null || roundId.isBlank()) {
+            return;
+        }
+        jdbc.update("DELETE FROM adjudication_decision WHERE round_id=?", roundId);
+    }
+
+    @Override
+    @Transactional
     public String saveExpertQuestion(ExpertQuestion question) {
         String id = JdbcRows.id(question.questionId());
         try {

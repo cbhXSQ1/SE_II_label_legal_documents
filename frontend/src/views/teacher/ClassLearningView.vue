@@ -2,7 +2,7 @@
 import { ref, reactive, computed, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import { teacherApi } from '@/api'
-import { useLoadState } from '@/composables/useLoadState'
+import { describeLoadError, useLoadState } from '@/composables/useLoadState'
 import LoadError from '@/components/LoadError.vue'
 import {
   completionStatus,
@@ -25,6 +25,9 @@ const classes = ref([])
 const pointOptions = ref([])
 const exerciseOptions = ref([])
 const filters = reactive({ classId: '', studentId: '', pointId: '', exerciseId: '' })
+const classesLoading = ref(false)
+const classLoadError = ref('')
+const hasClass = computed(() => classes.value.length > 0 && !!filters.classId)
 
 const selectedExercise = computed(() =>
   exerciseOptions.value.find((item) => (item.exerciseId || item.id) === filters.exerciseId) || null)
@@ -32,18 +35,47 @@ const selectedExerciseStatus = computed(() =>
   selectedExercise.value ? exerciseStatus(selectedExercise.value) : null)
 
 async function loadClasses() {
+  classesLoading.value = true
+  classLoadError.value = ''
   try {
-    classes.value = (await teacherApi.classes()) || []
-    if (!filters.classId && classes.value.length) filters.classId = classes.value[0].classId
-  } catch (e) { /* 拦截器已提示 */ }
+    classes.value = (await teacherApi.classes({ silent: true })) || []
+    if (classes.value.length) {
+      const exists = classes.value.some((c) => c.classId === filters.classId)
+      if (!exists) filters.classId = classes.value[0].classId
+    } else {
+      filters.classId = ''
+    }
+  } catch (e) {
+    classes.value = []
+    filters.classId = ''
+    classLoadError.value = describeLoadError(e, '班级列表加载失败，请重试')
+  } finally {
+    classesLoading.value = false
+  }
 }
 async function loadOptions() {
   try {
-    pointOptions.value = (await teacherApi.points({ page: 1, size: 200 })).records || []
-    exerciseOptions.value = (await teacherApi.exercises()).records || []
-  } catch (e) { /* 拦截器已提示 */ }
+    const [points, exercises] = await Promise.all([
+      teacherApi.points({ page: 1, size: 200 }, { silent: true }).catch(() => ({ records: [] })),
+      teacherApi.exercises(undefined, { silent: true }).catch(() => ({ records: [] }))
+    ])
+    pointOptions.value = points.records || []
+    exerciseOptions.value = exercises.records || []
+  } catch (e) { /* 辅助筛选项失败不影响主列表 */ }
+}
+async function retryClasses() {
+  await loadClasses()
+  await loadOptions()
+  if (filters.classId) await load()
 }
 async function load() {
+  // 未选班级（或账号暂无班级）时不请求，避免把“请选择班级”展示成系统错误
+  if (!filters.classId) {
+    data.value = { students: [], threshold: 60 }
+    loadError.value = ''
+    refreshWarning.value = ''
+    return { ok: true, data: data.value }
+  }
   const params = {}
   if (filters.classId) params.classId = filters.classId
   if (filters.studentId) params.studentId = filters.studentId
@@ -57,6 +89,7 @@ async function load() {
   return result
 }
 async function onSaveThreshold() {
+  if (!filters.classId) { ElMessage.warning('请先选择班级'); return }
   try {
     await teacherApi.saveThreshold({ classId: filters.classId, threshold: threshold.value })
     ElMessage.success('薄弱阈值已保存')
@@ -75,17 +108,18 @@ function weakPointNames(row) {
 }
 onMounted(async () => {
   await loadClasses()
-  await Promise.all([loadOptions(), load()])
+  await loadOptions()
+  if (filters.classId) await load()
 })
 </script>
 
 <template>
-  <div v-loading="loading">
+  <div v-loading="loading || classesLoading">
     <el-card shadow="never" class="mb">
       <template #header><span class="title">班级学习情况</span></template>
       <el-form inline>
         <el-form-item label="班级">
-          <el-select v-model="filters.classId" style="width: 180px;" @change="load">
+          <el-select v-model="filters.classId" placeholder="请选择班级" style="width: 180px;" :disabled="!classes.length" @change="load">
             <el-option v-for="c in classes" :key="c.classId" :label="c.name || c.classCode" :value="c.classId" />
           </el-select>
         </el-form-item>
@@ -135,20 +169,30 @@ onMounted(async () => {
     <el-card shadow="never">
       <template #header><span class="title">学生列表</span></template>
       <LoadError
-        v-if="loadError"
-        :message="loadError"
-        :retrying="loading"
-        @retry="load"
+        v-if="classLoadError"
+        :message="classLoadError"
+        :retrying="classesLoading"
+        @retry="retryClasses"
       />
-      <LoadError
-        v-else-if="refreshWarning"
-        variant="warning"
-        :message="refreshWarning"
-        :retrying="loading"
-        retry-text="重新加载"
-        @retry="load"
-      />
-      <el-table v-if="!loadError" :data="students" empty-text="暂无学生">
+      <el-empty v-else-if="!hasClass" description="暂无班级" :image-size="72">
+        <div class="empty-tip">请先由教学管理员创建班级并分配学生，分班后即可查看班级学习情况。</div>
+      </el-empty>
+      <template v-else>
+        <LoadError
+          v-if="loadError"
+          :message="loadError"
+          :retrying="loading"
+          @retry="load"
+        />
+        <LoadError
+          v-else-if="refreshWarning"
+          variant="warning"
+          :message="refreshWarning"
+          :retrying="loading"
+          retry-text="重新加载"
+          @retry="load"
+        />
+        <el-table v-if="!loadError" :data="students" empty-text="暂无学生">
         <el-table-column prop="name" label="姓名" width="90" fixed="left" />
         <el-table-column label="完成情况" min-width="150">
           <template #default="{ row }">
@@ -195,7 +239,8 @@ onMounted(async () => {
             >{{ w }}</el-tag>
           </template>
         </el-table-column>
-      </el-table>
+        </el-table>
+      </template>
     </el-card>
   </div>
 </template>
@@ -208,4 +253,5 @@ onMounted(async () => {
 .stack-line { color: var(--ink-2); font-size: 12px; line-height: 1.65; white-space: nowrap; }
 .closed-tip { margin-top: 12px; }
 .metric-note { margin-top: 12px; color: var(--faint); font-size: 12px; line-height: 1.8; }
+.empty-tip { max-width: 420px; color: var(--faint); font-size: 13px; line-height: 1.7; text-align: center; }
 </style>

@@ -51,7 +51,8 @@ class AuthAppServiceTest {
             List.of(new IdentityRule.IdentityOption(SystemType.ANNOTATION, IdentityType.ANNOTATOR, "标注")),
             Set.of(IdentityType.ANNOTATOR));
     private final FakeUnitRepository units = new FakeUnitRepository();
-    private final AuthAppService service = new AuthAppService(sessions, accounts, applications, identities, units);
+    private final AuthAppService service = new AuthAppService(sessions, accounts, applications, identities, units,
+            new com.seii.legal.function.support.CredentialDeliveryCipher("unit-test-credential-key"));
 
     @Test
     void loginReturnsSingleIdentitySession() {
@@ -70,6 +71,17 @@ class AuthAppServiceTest {
     }
 
     @Test
+    void loginReplacesPreviousSessionOfSameAccount() {
+        AppResult<SessionView> first = service.login(new LoginCommand("alice", "pw"));
+        AppResult<SessionView> second = service.login(new LoginCommand("alice", "pw"));
+
+        assertTrue(first.success());
+        assertTrue(second.success());
+        assertTrue(sessions.findByCredential(first.data().credential()).isEmpty());
+        assertTrue(sessions.findByCredential(second.data().credential()).isPresent());
+    }
+
+    @Test
     void loginRejectsWrongPassword() {
         AppResult<SessionView> result = service.login(new LoginCommand("alice", "bad"));
 
@@ -79,13 +91,27 @@ class AuthAppServiceTest {
     }
 
     @Test
+    void loginLockMessageShowsRemainingTime() {
+        for (int i = 0; i < 5; i++) {
+            AppResult<SessionView> failed = service.login(new LoginCommand("alice", "bad"));
+            assertFalse(failed.success());
+        }
+        AppResult<SessionView> locked = service.login(new LoginCommand("alice", "pw"));
+
+        assertFalse(locked.success());
+        assertTrue(locked.message().matches(
+                "^账号或密码错误次数过多，请 (\\d+ 分钟|\\d+ 秒|\\d+ 分 \\d+ 秒)后再试$"));
+    }
+
+    @Test
     void loginUsesSamePasswordVerificationForUnknownAccount() {
         String verifier = AccountPasswords.encode("secret");
         FakeAccountRepository encodedAccounts = new FakeAccountRepository(account(
                 "u1", "alice", verifier, AccountStatus.ENABLED,
                 List.of(new Role("ANNOTATOR", "标注员", SystemType.ANNOTATION))));
         AuthAppService timingService = new AuthAppService(
-                sessions, encodedAccounts, applications, identities);
+                sessions, encodedAccounts, applications, identities, null,
+                new com.seii.legal.function.support.CredentialDeliveryCipher("unit-test-credential-key"));
 
         long existingStart = System.nanoTime();
         AppResult<SessionView> wrongPassword = timingService.login(
@@ -328,11 +354,16 @@ class AuthAppServiceTest {
 
     private static final class FakeSessionRepository implements SessionRepository {
         private final Map<String, LoginUser> saved = new HashMap<>();
+        private long sequence = 0;
 
         @Override
         public String save(LoginUser user) {
-            String credential = user.credential() == null || user.credential().isBlank()
-                    ? "cred-" + (saved.size() + 1) : user.credential();
+            String credential = user.credential();
+            if (credential == null || credential.isBlank()) {
+                do {
+                    credential = "cred-" + (++sequence);
+                } while (saved.containsKey(credential));
+            }
             saved.put(credential, new LoginUser(user.accountId(), user.system(), user.identity(),
                     credential, user.expiresAt()));
             return credential;
@@ -346,6 +377,13 @@ class AuthAppServiceTest {
         @Override
         public void delete(String credential) {
             saved.remove(credential);
+        }
+
+        @Override
+        public int deleteByAccount(String accountId) {
+            int before = saved.size();
+            saved.entrySet().removeIf(entry -> accountId != null && accountId.equals(entry.getValue().accountId()));
+            return before - saved.size();
         }
     }
 

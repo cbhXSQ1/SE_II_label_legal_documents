@@ -4,7 +4,8 @@ import { ElMessage } from 'element-plus'
 import { referenceApi } from '@/api'
 
 const props = defineProps({
-  version: { type: String, required: true }
+  version: { type: String, required: true },
+  fill: { type: Boolean, default: false }
 })
 
 const loading = ref(false)
@@ -101,7 +102,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="guide-document-preview" v-loading="loading || fileLoading">
+  <div class="guide-document-preview" :class="{ fill }" v-loading="loading || fileLoading">
     <el-alert v-if="error" type="error" :closable="false" show-icon :title="error" class="mb" />
 
     <template v-if="!error && html">
@@ -129,11 +130,31 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .guide-document-preview { min-height: 220px; }
+.guide-document-preview.fill {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  height: 100%;
+}
+.guide-document-preview.fill :deep(.el-alert) { flex: none; }
+.guide-document-preview.fill :deep(.el-empty) {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+.guide-document-preview.fill .doc-frame {
+  flex: 1;
+  min-height: 360px;
+  height: auto;
+}
 .mb { margin-bottom: 12px; }
 .doc-meta {
   display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;
   margin-bottom: 8px; font-size: 12px; color: var(--muted);
 }
+.guide-document-preview.fill .doc-meta { flex: none; }
 .guide-doc-content {
   border: 1px solid var(--line);
   border-radius: 10px;
@@ -144,6 +165,12 @@ onBeforeUnmount(() => {
   line-height: 1.85;
   color: var(--ink);
   font-size: 14px;
+}
+.guide-document-preview.fill .guide-doc-content {
+  flex: 1;
+  min-height: 0;
+  max-height: none;
+  height: auto;
 }
 .guide-doc-content :deep(h1) {
   font-family: var(--font-display);
@@ -176,6 +203,8 @@ onBeforeUnmount(() => {
 }
 .guide-doc-content :deep(table) {
   width: 100%;
+  min-width: 1000px;
+  table-layout: auto;
   border-collapse: collapse;
   margin: 12px 0 18px;
   font-size: 13px;
@@ -184,15 +213,18 @@ onBeforeUnmount(() => {
 .guide-doc-content :deep(th),
 .guide-doc-content :deep(td) {
   border: 1px solid #d8d2c6;
-  padding: 6px 8px;
+  padding: 7px 10px;
+  min-width: 80px;
   vertical-align: top;
   text-align: left;
-  word-break: break-word;
+  word-break: normal;
+  overflow-wrap: break-word;
   line-height: 1.7;
 }
 .guide-doc-content :deep(th) {
   background: #f5f1e8;
   font-weight: 600;
+  white-space: nowrap;
 }
 .guide-doc-content :deep(td p),
 .guide-doc-content :deep(th p) {

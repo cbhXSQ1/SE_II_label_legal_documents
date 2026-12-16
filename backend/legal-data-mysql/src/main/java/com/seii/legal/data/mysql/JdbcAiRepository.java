@@ -169,6 +169,11 @@ public class JdbcAiRepository implements AiRepository {
     }
 
     @Override
+    public void deleteConversation(String conversationId) {
+        jdbc.update("DELETE FROM ai_conversation WHERE conversation_id = ?", conversationId);
+    }
+
+    @Override
     public List<AiMessage> findMessages(String conversationId) {
         return jdbc.query("SELECT * FROM ai_message WHERE conversation_id = ? ORDER BY seq",
                 MESSAGE, conversationId);
@@ -196,6 +201,9 @@ public class JdbcAiRepository implements AiRepository {
 
     @Override
     public int nextMessageSeq(String conversationId) {
+        // 锁定会话行，串行化同一对话内的序号分配；调用方必须在事务中以保证锁持有到提交。
+        jdbc.queryForList("SELECT conversation_id FROM ai_conversation WHERE conversation_id = ? FOR UPDATE",
+                String.class, conversationId);
         Integer max = jdbc.queryForObject(
                 "SELECT COALESCE(MAX(seq), 0) FROM ai_message WHERE conversation_id = ?",
                 Integer.class, conversationId);
@@ -214,6 +222,12 @@ public class JdbcAiRepository implements AiRepository {
                 message.toolCallsJson(), message.toolCallId(), message.reasoningContent(),
                 message.model(), message.providerId(), message.promptVersion(), message.usageJson(),
                 message.createdAt());
+    }
+
+    @Override
+    public void deleteMessage(String conversationId, String messageId) {
+        jdbc.update("DELETE FROM ai_message WHERE conversation_id = ? AND message_id = ?",
+                conversationId, messageId);
     }
 
     @Override

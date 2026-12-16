@@ -5,6 +5,7 @@ import { ElMessage } from 'element-plus'
 import { useAuthStore } from '@/store/auth'
 import { authApi } from '@/api'
 import { SYSTEMS, IDENTITIES, IDENTITY_SYSTEM } from '@/utils/dict'
+import { canAccessPath } from '@/utils/nav'
 
 const auth = useAuthStore()
 const router = useRouter()
@@ -22,10 +23,18 @@ async function onLogin() {
   loading.value = true
   try {
     const data = await auth.login(form.account, form.password)
+    const rawRedirect = typeof route.query.redirect === 'string'
+      && route.query.redirect.startsWith('/')
+      && !route.query.redirect.startsWith('//')
+      ? route.query.redirect
+      : ''
     if (data.single) {
-      router.push(route.query.redirect || '/')
+      // 旧页面留下的 redirect 可能属于另一个身份；单身份账号无权访问时回工作台
+      const target = rawRedirect && canAccessPath(data.identity, rawRedirect) ? rawRedirect : '/'
+      router.push(target)
     } else {
-      router.push({ path: '/select', query: route.query.redirect ? { redirect: route.query.redirect } : {} })
+      // 多身份账号先到选择页，由选择具体身份后再校验 redirect
+      router.push({ path: '/select', query: rawRedirect ? { redirect: rawRedirect } : {} })
     }
   } catch (e) {
     // 错误信息已由拦截器提示
@@ -116,7 +125,11 @@ onMounted(() => {
   // 登录页固定为视口大小，禁止外层页面随滚轮/触控板滚动或回弹
   document.body.classList.add('login-lock')
   loadUnits()
-  if (route.query.expired) {
+  if (route.query.replaced) {
+    ElMessage.warning('该账号已在其他页面登录，当前页面已自动退出')
+    const { replaced, ...rest } = route.query
+    router.replace({ path: route.path, query: rest })
+  } else if (route.query.expired) {
     ElMessage.error('登录已失效，请重新登录')
     // 提示一次后清掉 expired 参数，避免刷新页面时重复弹出
     const { expired, ...rest } = route.query

@@ -50,6 +50,7 @@ public class AuthAppService {
     private final ApplicationRepository applicationRepository;
     private final IdentityRule identityRule;
     private final UnitRepository unitRepository;
+    private final CredentialDeliveryCipher credentialDeliveryCipher;
 
     @Autowired
     public AuthAppService(
@@ -57,27 +58,34 @@ public class AuthAppService {
             AccountRepository accountRepository,
             ApplicationRepository applicationRepository,
             IdentityRule identityRule,
-            UnitRepository unitRepository) {
+            UnitRepository unitRepository,
+            CredentialDeliveryCipher credentialDeliveryCipher) {
         this.sessionRepository = sessionRepository;
         this.accountRepository = accountRepository;
         this.applicationRepository = applicationRepository;
         this.identityRule = identityRule;
         this.unitRepository = unitRepository;
+        this.credentialDeliveryCipher = credentialDeliveryCipher;
     }
 
-    public AuthAppService(
-            SessionRepository sessionRepository,
-            AccountRepository accountRepository,
-            ApplicationRepository applicationRepository,
-            IdentityRule identityRule) {
-        this(sessionRepository, accountRepository, applicationRepository, identityRule, null);
-    }
+
 
     private static final int MAX_FAILURES = 5;
     private static final java.time.Duration LOCK_DURATION = java.time.Duration.ofMinutes(5);
     private final java.util.Map<String, LoginAttempt> loginAttempts = new java.util.concurrent.ConcurrentHashMap<>();
 
     private record LoginAttempt(int failures, LocalDateTime lockedUntil) {
+    }
+
+    private static String remainingLockText(LocalDateTime now, LocalDateTime lockedUntil) {
+        long millis = java.time.Duration.between(now, lockedUntil).toMillis();
+        long totalSeconds = Math.max(1, (millis + 999) / 1000);
+        long minutes = totalSeconds / 60;
+        long seconds = totalSeconds % 60;
+        if (minutes > 0) {
+            return seconds > 0 ? minutes + " 分 " + seconds + " 秒" : minutes + " 分钟";
+        }
+        return seconds + " 秒";
     }
 
     @Transactional
@@ -88,9 +96,11 @@ public class AuthAppService {
         }
         String attemptKey = command.account().trim().toLowerCase(java.util.Locale.ROOT);
         LoginAttempt attempt = loginAttempts.get(attemptKey);
+        LocalDateTime now = LocalDateTime.now();
         if (attempt != null && attempt.lockedUntil() != null
-                && attempt.lockedUntil().isAfter(LocalDateTime.now())) {
-            return AppResult.fail("账号或密码错误次数过多，请稍后再试");
+                && attempt.lockedUntil().isAfter(now)) {
+            return AppResult.fail("账号或密码错误次数过多，请 "
+                    + remainingLockText(now, attempt.lockedUntil()) + "后再试");
         }
         Account account = accountRepository.findByAccount(command.account()).orElse(null);
         // 账号不存在时也对假哈希做一次等价校验，保持与“密码错误”近似恒时；
@@ -121,6 +131,9 @@ public class AuthAppService {
         }
         boolean single = options.size() == 1;
         IdentityRule.IdentityOption only = single ? options.get(0) : null;
+        // 锁定账号行，串行化同一账号的并发登录；随后清理旧会话，保证同一账号同一时间只有一个有效页面。
+        accountRepository.findByAccountForUpdate(account.account());
+        sessionRepository.deleteByAccount(account.accountId());
         LoginUser session = new LoginUser(
                 account.accountId(),
                 single ? only.system() : null,
@@ -217,7 +230,7 @@ public class AuthAppService {
             String initialPassword = null;
             if (app.status() == ApplicationStatus.APPROVED && app.deliverySecret() != null
                     && !app.deliverySecret().isBlank()) {
-                initialPassword = CredentialDeliveryCipher.decrypt(app.deliverySecret());
+                initialPassword = credentialDeliveryCipher.decrypt(app.deliverySecret());
             }
             return AppResult.ok(ApplicationStatusView.of(app, unitName, true, initialPassword));
         }

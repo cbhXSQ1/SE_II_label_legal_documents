@@ -1,9 +1,10 @@
 <script setup>
-import { onMounted } from 'vue'
+import { computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { studentApi } from '@/api'
 import { useLoadState } from '@/composables/useLoadState'
 import LoadError from '@/components/LoadError.vue'
+import { isNotInClassMessage } from '@/utils/classEnrollment'
 import {
   completionStatus,
   exerciseStatus,
@@ -18,6 +19,7 @@ const {
   warning: refreshWarning,
   run
 } = useLoadState([])
+const notInClass = computed(() => isNotInClassMessage(loadError.value))
 
 function formatTime(value) {
   if (!value) return '—'
@@ -54,7 +56,7 @@ onMounted(load)
   <el-card shadow="never" v-loading="loading">
     <template #header><span class="title">练习任务（本班已发布）</span></template>
     <LoadError
-      v-if="loadError"
+      v-if="loadError && !notInClass"
       :message="loadError"
       :retrying="loading"
       @retry="load"
@@ -67,7 +69,10 @@ onMounted(load)
       retry-text="重新加载"
       @retry="load"
     />
-    <el-table v-if="!loadError" :data="list" empty-text="暂无练习任务">
+    <el-empty v-else-if="notInClass" description="尚未加入班级" :image-size="72">
+      <div class="empty-tip">你的账号尚未加入班级，暂时没有可查看的练习任务。请等待教学管理员完成分班，或联系任课教师 / 管理员。</div>
+    </el-empty>
+    <el-table v-else-if="!loadError" :data="list" empty-text="暂无练习任务">
       <el-table-column prop="name" label="任务名称" min-width="180" />
       <el-table-column label="截止 / 剩余" min-width="180">
         <template #default="{ row }">
@@ -101,4 +106,5 @@ onMounted(load)
 .title { font-weight: 600; }
 .sub { color: var(--faint); font-size: 12px; margin-top: 2px; }
 .text-danger { color: #f56c6c; }
+.empty-tip { max-width: 420px; color: var(--faint); font-size: 13px; line-height: 1.7; text-align: center; }
 </style>

@@ -48,15 +48,18 @@ public class GovernanceService {
     private final UnitRepository unitRepository;
     private final AccountRepository accountRepository;
     private final ApplicationRepository applicationRepository;
+    private final CredentialDeliveryCipher credentialDeliveryCipher;
 
     public GovernanceService(AuthActionTemplate authTemplate,
                              UnitRepository unitRepository,
                              AccountRepository accountRepository,
-                             ApplicationRepository applicationRepository) {
+                             ApplicationRepository applicationRepository,
+                             CredentialDeliveryCipher credentialDeliveryCipher) {
         this.authTemplate = authTemplate;
         this.unitRepository = unitRepository;
         this.accountRepository = accountRepository;
         this.applicationRepository = applicationRepository;
+        this.credentialDeliveryCipher = credentialDeliveryCipher;
     }
 
     @Transactional(readOnly = true)
@@ -133,7 +136,7 @@ public class GovernanceService {
             accountId = accountRepository.save(new Account(
                     null, login, temporaryPassword, app.name(), unit.name(), AccountStatus.ENABLED, roles,
                     unit.unitId(), Account.ORG_ROLE_MEMBER));
-            String deliverySecret = CredentialDeliveryCipher.encrypt(temporaryPassword);
+            String deliverySecret = credentialDeliveryCipher.encrypt(temporaryPassword);
             nextStatus = ApplicationStatus.APPROVED;
             message = "审批通过，系统已生成登录账号；申请人可在登录页「查询申请结果」中查看账号和初始密码。";
             applicationRepository.completeGovernanceReview(app.applicationId(), nextStatus, operatorId, now, note,
@@ -226,7 +229,7 @@ public class GovernanceService {
                     null, login, temporaryPassword, app.name(), requestedUnitName.trim(), AccountStatus.ENABLED,
                     roles, newUnitId, Account.ORG_ROLE_UNIT_ADMIN));
             unitRepository.updateAdmin(newUnitId, accountId, now);
-            String deliverySecret = CredentialDeliveryCipher.encrypt(temporaryPassword);
+            String deliverySecret = credentialDeliveryCipher.encrypt(temporaryPassword);
             applicationRepository.completeGovernanceReview(app.applicationId(), ApplicationStatus.APPROVED,
                     operatorId, now, note, login, newUnitId, accountId, deliverySecret);
             applicationRepository.saveApproval(new ApprovalRecord(
@@ -336,7 +339,7 @@ public class GovernanceService {
         String initialPassword = null;
         if (app.status() == ApplicationStatus.APPROVED && app.deliverySecret() != null
                 && !app.deliverySecret().isBlank()) {
-            initialPassword = CredentialDeliveryCipher.decrypt(app.deliverySecret());
+            initialPassword = credentialDeliveryCipher.decrypt(app.deliverySecret());
         }
         return ApplicationStatusView.of(app, unitName, true, initialPassword);
     }

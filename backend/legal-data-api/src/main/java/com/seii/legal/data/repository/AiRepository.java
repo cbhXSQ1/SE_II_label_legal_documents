@@ -40,15 +40,23 @@ public interface AiRepository {
 
     void touchConversation(String conversationId, LocalDateTime at);
 
+    void deleteConversation(String conversationId);
+
     List<AiMessage> findMessages(String conversationId);
 
     int countChatMessages(String conversationId);
 
     Optional<String> lastMessagePreview(String conversationId);
 
+    /**
+     * 取会话下一个消息序号。生产实现必须对会话行加锁（或原子递增），
+     * 且调用方需处于事务中，保证并发写入不会产生 (conversation_id, seq) 冲突。
+     */
     int nextMessageSeq(String conversationId);
 
     void saveMessage(AiMessage message);
+
+    void deleteMessage(String conversationId, String messageId);
 
     Optional<AiWorkspaceDraft> findWorkspace(
             String accountId, String identity, String taskId, String documentId, String roundType);

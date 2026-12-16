@@ -260,7 +260,7 @@ onMounted(load)
       <el-table-column prop="scope" label="适用范围" min-width="110" />
       <el-table-column prop="operator" label="操作人" width="70" />
       <el-table-column prop="importedAt" label="导入时间" width="130" />
-      <el-table-column label="标签数" width="150">
+      <el-table-column label="标签数" width="210" class-name="col-tag-count">
         <template #default="{ row }">
           <div class="label-count">
             <span>{{ Number(row.nonPropCount || 0) + Number(row.propCount || 0) + Number(row.relationCount || 0) }} 个</span>
@@ -503,8 +503,9 @@ onMounted(load)
 <style scoped>
 .title { font-weight: 600; }
 .mb { margin-bottom: 12px; }
-.label-count { display: flex; align-items: center; gap: 6px; }
-.sub { color: var(--faint); font-size: 12px; margin-top: 2px; }
+.label-count { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+.sub { color: var(--faint); font-size: 12px; margin-top: 2px; white-space: nowrap; }
+:deep(.col-tag-count .cell) { white-space: nowrap; }
 .delete-disabled { color: var(--faint); font-size: 13px; margin-left: 12px; }
 .head { display: flex; justify-content: space-between; align-items: center; }
 .head-actions { display: flex; align-items: center; gap: 12px; }

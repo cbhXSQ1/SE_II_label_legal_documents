@@ -8,7 +8,7 @@ export const authApi = {
   apply: (form) => request.post('/auth/apply', form),
   applicationStatus: (params) => request.get('/auth/application', { params }),
   units: () => request.get('/auth/units', { silent: true }),
-  options: () => request.get('/auth/options')
+  options: (config) => request.get('/auth/options', config || {})
 }
 
 export const profileApi = {
@@ -49,7 +49,7 @@ export const governanceApi = {
 export const documentApi = {
   list: (params, config) => request.get('/document/list', { params, ...(config || {}) }),
   upload: (payload) => request.post('/document/upload', payload),
-  detail: (documentId) => request.get(`/document/${documentId}`),
+  detail: (documentId, config) => request.get(`/document/${documentId}`, config || {}),
   saveCaseInfo: (documentId, payload) => request.post(`/document/${documentId}/case-info`, payload),
   updateReasonText: (documentId, payload) => request.post(`/document/${documentId}/reason-text`, payload),
   // 统一删除：未引用文书物理删除，已引用文书由后端归档并保留历史
@@ -108,6 +108,10 @@ export const adjudicationApi = {
   reviewDiagram: (params, config) => request.get('/adjudication/review-diagram', { params, ...(config || {}) }),
   saveArbiterDiagram: (payload) => request.post('/adjudication/arbiter-diagram', payload),
   decide: (payload) => request.post('/adjudication/decide', payload),
+  roundSubmit: (payload) => request.post('/adjudication/round-submit', payload),
+  roundWithdraw: (payload) => request.post('/adjudication/round-withdraw', payload),
+  roundReturn: (payload) => request.post('/adjudication/round-return', payload),
+  finalResult: (params, config) => request.get('/adjudication/final-result', { params, ...(config || {}) }),
   expertQuestion: (payload) => request.post('/adjudication/expert-question', payload),
   expertQuestions: (params) => request.get('/adjudication/expert-questions', { params }),
   // 仲裁员按任务查询专家问题与回复
@@ -161,7 +165,7 @@ export const teacherApi = {
   publishAnswers: (payload) => request.post('/teacher/exercises/answers', payload),
   classLearning: (params, config) => request.get('/teacher/class-learning', { params, ...(config || {}) }),
   saveThreshold: (payload) => request.post('/teacher/threshold', payload),
-  targeted: (params) => request.get('/teacher/targeted', { params }),
+  targeted: (params, config) => request.get('/teacher/targeted', { params, ...(config || {}) }),
   score: (payload) => request.post('/teacher/score', payload),
   feedback: (payload) => request.post('/teacher/feedback', payload),
   answers: (params) => request.get('/teacher/answers', { params }),
@@ -218,6 +222,19 @@ export const aiApi = {
   workspace: (params) => request.get('/ai/workspace', { params, silent: true }),
   saveWorkspace: (payload) => request.post('/ai/workspace', payload),
   exercisePolicy: (exerciseId) => request.get('/ai/exercise-policy', { params: { exerciseId }, silent: true })
+}
+
+// ==================== 任务协作（手工疑难问题 / 任务讨论） ====================
+export const collabApi = {
+  difficultQuestions: (params, config) => request.get('/collab/difficult-questions', { params, ...(config || {}) }),
+  createDifficultQuestion: (payload) => request.post('/collab/difficult-questions', payload),
+  updateDifficultQuestion: (questionId, payload) => request.put(`/collab/difficult-questions/${encodeURIComponent(questionId)}`, payload),
+  deleteDifficultQuestion: (questionId) => request.delete(`/collab/difficult-questions/${encodeURIComponent(questionId)}`),
+  chatGroups: (config = {}) => request.get('/collab/chat/groups', { silent: true, ...config }),
+  chatMessages: (params, config) => request.get('/collab/chat/messages', { params, ...(config || {}) }),
+  sendChatMessage: (formData, config = {}) => request.post('/collab/chat/messages', formData, { timeout: 60000, ...config }),
+  chatAttachment: (attachmentId, config = {}) => request.get(`/collab/chat/attachments/${encodeURIComponent(attachmentId)}`,
+    { responseType: 'blob', silent: true, ...config })
 }
 
 export const notificationApi = {

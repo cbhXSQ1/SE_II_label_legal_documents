@@ -4,8 +4,10 @@ import { computed } from 'vue'
 const props = defineProps({
   relation: { type: Object, required: true },
   segments: { type: Array, default: () => [] },
-  word: { type: String, default: '' }
+  word: { type: String, default: '' },
+  activeId: { type: String, default: '' }
 })
+const emit = defineEmits(['pick'])
 
 function parseType(relation) {
   const raw = relation?.type
@@ -41,14 +43,14 @@ const operatorWord = computed(() => props.word || props.relation?.name || type.v
 <template>
   <div v-if="operands.length" class="rel-expression" :class="binary ? 'is-binary' : 'is-nary'">
     <template v-if="binary">
-      <span class="rel-operand">
+      <span class="rel-operand" :class="{ active: operands[0].id === activeId }" @click.stop="emit('pick', operands[0].id)">
         <b class="rel-pid">{{ operands[0].id }}</b>
         <span class="rel-quote">「{{ operands[0].brief }}」</span>
       </span>
       <span class="rel-operator" :class="'op-' + type">
         {{ operatorWord }}<span class="rel-arrow">→</span>
       </span>
-      <span class="rel-operand">
+      <span class="rel-operand" :class="{ active: operands[1].id === activeId }" @click.stop="emit('pick', operands[1].id)">
         <b class="rel-pid">{{ operands[1].id }}</b>
         <span class="rel-quote">「{{ operands[1].brief }}」</span>
       </span>
@@ -57,7 +59,7 @@ const operatorWord = computed(() => props.word || props.relation?.name || type.v
       <span class="rel-operator rel-op-prefix" :class="'op-' + type">{{ operatorWord }}</span>
       <span class="rel-paren">(</span>
       <template v-for="(operand, index) in operands" :key="operand.id + '-' + index">
-        <span class="rel-operand">
+        <span class="rel-operand" :class="{ active: operand.id === activeId }" @click.stop="emit('pick', operand.id)">
           <b class="rel-pid">{{ operand.id }}</b>
           <span class="rel-quote">「{{ operand.brief }}」</span>
         </span>
@@ -91,6 +93,13 @@ const operatorWord = computed(() => props.word || props.relation?.name || type.v
   border: 1px solid var(--line);
   border-radius: 7px;
   background: #fffdf9;
+  cursor: pointer;
+  transition: background .15s ease, border-color .15s ease, box-shadow .15s ease;
+}
+.rel-operand.active {
+  background: #f3dfbf;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px rgba(160, 110, 55, .32);
 }
 .rel-pid { flex: none; color: var(--accent); font-weight: 700; font-size: 12px; }
 .rel-quote { min-width: 0; color: var(--ink-2); font-size: 12.5px; word-break: break-word; }

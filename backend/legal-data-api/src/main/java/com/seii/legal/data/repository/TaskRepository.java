@@ -41,6 +41,20 @@ public interface TaskRepository {
 
     void closeRound(String roundId, LocalDateTime time);
 
+    /** 本轮裁定是否已正式提交（提交后冻结修改）。默认实现兼容测试替身。 */
+    default boolean isRoundSubmitted(String roundId) {
+        return false;
+    }
+
+    /** 记录本轮裁定正式提交。 */
+    default void markRoundSubmitted(String roundId, String taskId, String documentId,
+                                    String roundType, String submittedBy, LocalDateTime time) {
+    }
+
+    /** 撤回本轮裁定提交（仅最终确认前允许）。 */
+    default void withdrawRoundSubmission(String roundId, LocalDateTime time) {
+    }
+
     PageResult<AnnotationTask> findByManager(String managerId, int page, int size);
 
     PageResult<AnnotationTask> findByArbiter(String arbiterId, int page, int size);

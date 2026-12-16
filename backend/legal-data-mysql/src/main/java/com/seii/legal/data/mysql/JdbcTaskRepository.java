@@ -101,6 +101,31 @@ public class JdbcTaskRepository implements TaskRepository {
     }
 
     @Override
+    public boolean isRoundSubmitted(String roundId) {
+        if (roundId == null || roundId.isBlank()) {
+            return false;
+        }
+        Integer count = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM round_submission WHERE round_id=?", Integer.class, roundId);
+        return count != null && count > 0;
+    }
+
+    @Override
+    public void markRoundSubmitted(String roundId, String taskId, String documentId,
+                                   String roundType, String submittedBy, LocalDateTime time) {
+        jdbc.update("""
+                INSERT INTO round_submission(round_id, task_id, document_id, round_type, submitted_by, submitted_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                ON DUPLICATE KEY UPDATE submitted_by=VALUES(submitted_by), submitted_at=VALUES(submitted_at)
+                """, roundId, taskId, documentId, roundType, submittedBy, time);
+    }
+
+    @Override
+    public void withdrawRoundSubmission(String roundId, LocalDateTime time) {
+        jdbc.update("DELETE FROM round_submission WHERE round_id=?", roundId);
+    }
+
+    @Override
     public String save(AnnotationTask task) {
         String id = JdbcRows.id(task.taskId());
         jdbc.update("""
@@ -199,7 +224,8 @@ public class JdbcTaskRepository implements TaskRepository {
 
     @Override
     public PageResult<AnnotationTask> findByArbiter(String arbiterId, int page, int size) {
-        return JdbcRows.page(jdbc, ANNOTATION_TASK, "annotation_task WHERE arbiter_id=?",
+        return JdbcRows.page(jdbc, ANNOTATION_TASK,
+                "annotation_task WHERE arbiter_id=? AND status NOT IN ('DRAFT','WITHDRAWN')",
                 "published_at DESC, task_id", page, size, arbiterId);
     }
 
@@ -210,14 +236,16 @@ public class JdbcTaskRepository implements TaskRepository {
             return findByArbiter(arbiterId, page, size);
         }
         return JdbcRows.page(jdbc, ANNOTATION_TASK,
-                "annotation_task WHERE arbiter_id=? AND (INSTR(name,?)>0 OR INSTR(description,?)>0)",
+                "annotation_task WHERE arbiter_id=? AND status NOT IN ('DRAFT','WITHDRAWN')"
+                        + " AND (INSTR(name,?)>0 OR INSTR(description,?)>0)",
                 "published_at DESC, task_id", page, size, arbiterId, query, query);
     }
 
     @Override
     public PageResult<AnnotationTask> findByAnnotator(String annotatorId, int page, int size) {
         return JdbcRows.page(jdbc, ANNOTATION_TASK,
-                "annotation_task WHERE JSON_CONTAINS(annotator_ids, JSON_QUOTE(?)) AND status <> 'DRAFT'",
+                "annotation_task WHERE JSON_CONTAINS(annotator_ids, JSON_QUOTE(?))"
+                        + " AND status NOT IN ('DRAFT','WITHDRAWN')",
                 "published_at DESC, task_id", page, size, annotatorId);
     }
 
@@ -229,7 +257,7 @@ public class JdbcTaskRepository implements TaskRepository {
         }
         return JdbcRows.page(jdbc, ANNOTATION_TASK,
                 "annotation_task WHERE JSON_CONTAINS(annotator_ids, JSON_QUOTE(?))"
-                        + " AND status <> 'DRAFT'"
+                        + " AND status NOT IN ('DRAFT','WITHDRAWN')"
                         + " AND (INSTR(name,?)>0 OR INSTR(description,?)>0)",
                 "published_at DESC, task_id", page, size, annotatorId, query, query);
     }

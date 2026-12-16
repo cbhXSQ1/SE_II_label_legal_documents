@@ -5,6 +5,7 @@ import { studentApi, notificationApi } from '@/api'
 import WorkbenchPanel from '@/components/workbench/WorkbenchPanel.vue'
 import { completionStatus, exerciseStatus, scoreText } from '@/utils/teachingPresentation'
 import { normalizeNotificationPage } from '@/utils/notification'
+import { isNotInClassMessage } from '@/utils/classEnrollment'
 
 const router = useRouter()
 const state = reactive({
@@ -14,7 +15,8 @@ const state = reactive({
   recentScores: [],
   unreadCount: 0,
   unreadItems: [],
-  failed: { exercises: false, answers: false, notifications: false }
+  failed: { exercises: false, answers: false, notifications: false },
+  notInClass: { exercises: false, answers: false, notifications: false }
 })
 
 const pendingCount = computed(() => state.pending.length)
@@ -28,6 +30,8 @@ function exerciseName(id) {
 
 async function load() {
   state.loading = true
+  state.failed = { exercises: false, answers: false, notifications: false }
+  state.notInClass = { exercises: false, answers: false, notifications: false }
   const [exercisesResult, answersResult, notificationsResult] = await Promise.allSettled([
     studentApi.exercises({ silent: true }),
     studentApi.answers({}, { silent: true }),
@@ -46,6 +50,9 @@ async function load() {
       .sort((a, b) => String(a.deadline || '').localeCompare(String(b.deadline || '')))
       .slice(0, 5)
     state.failed.exercises = false
+  } else if (isNotInClassMessage(exercisesResult.reason)) {
+    state.notInClass.exercises = true
+    state.failed.exercises = false
   } else {
     state.failed.exercises = true
   }
@@ -57,6 +64,9 @@ async function load() {
       .sort((a, b) => String(b.submittedAt || '').localeCompare(String(a.submittedAt || '')))
       .slice(0, 5)
     state.failed.answers = false
+  } else if (isNotInClassMessage(answersResult.reason)) {
+    state.notInClass.answers = true
+    state.failed.answers = false
   } else {
     state.failed.answers = true
   }
@@ -66,6 +76,9 @@ async function load() {
     const unread = page.records.filter((item) => !item.read)
     state.unreadItems = unread.slice(0, 5)
     state.unreadCount = unread.length || page.total || 0
+    state.failed.notifications = false
+  } else if (isNotInClassMessage(notificationsResult.reason)) {
+    state.notInClass.notifications = true
     state.failed.notifications = false
   } else {
     state.failed.notifications = true
@@ -83,12 +96,16 @@ onMounted(load)
       title="待做练习"
       action-text="去练习"
       action-to="/student/exercises"
-      :empty="!state.failed.exercises && state.pending.length === 0"
+      :empty="!state.notInClass.exercises && !state.failed.exercises && state.pending.length === 0"
       empty-text="暂无待做练习"
       empty-action-text="查看全部练习"
       empty-action-to="/student/exercises"
     >
-      <div v-if="state.failed.exercises" class="failed">
+      <div v-if="state.notInClass.exercises" class="enrollment-note">
+        <div class="note-title">尚未加入班级</div>
+        <div>等待教学管理员完成分班后即可查看练习；如有疑问请联系任课教师或管理员。</div>
+      </div>
+      <div v-else-if="state.failed.exercises" class="failed">
         加载失败
         <el-button link type="primary" size="small" @click="load">重试</el-button>
       </div>
@@ -113,12 +130,16 @@ onMounted(load)
       title="最近成绩"
       action-text="查看记录"
       action-to="/student/records"
-      :empty="!state.failed.answers && state.recentScores.length === 0"
+      :empty="!state.notInClass.answers && !state.failed.answers && state.recentScores.length === 0"
       empty-text="暂无已出分记录"
       empty-action-text="去作答"
       empty-action-to="/student/exercises"
     >
-      <div v-if="state.failed.answers" class="failed">
+      <div v-if="state.notInClass.answers" class="enrollment-note">
+        <div class="note-title">尚未加入班级</div>
+        <div>等待教学管理员完成分班后即可查看成绩与作答记录。</div>
+      </div>
+      <div v-else-if="state.failed.answers" class="failed">
         加载失败
         <el-button link type="primary" size="small" @click="load">重试</el-button>
       </div>
@@ -143,10 +164,14 @@ onMounted(load)
       title="未读教师反馈 / 通知"
       action-text="全部通知"
       action-to="/notifications"
-      :empty="!state.failed.notifications && state.unreadItems.length === 0"
+      :empty="!state.notInClass.notifications && !state.failed.notifications && state.unreadItems.length === 0"
       empty-text="没有未读反馈或通知"
     >
-      <div v-if="state.failed.notifications" class="failed">
+      <div v-if="state.notInClass.notifications" class="enrollment-note">
+        <div class="note-title">尚未加入班级</div>
+        <div>等待教学管理员完成分班后即可查看教师反馈与通知。</div>
+      </div>
+      <div v-else-if="state.failed.notifications" class="failed">
         加载失败
         <el-button link type="primary" size="small" @click="load">重试</el-button>
       </div>
@@ -173,4 +198,6 @@ onMounted(load)
 .muted { color: var(--faint); font-size: 12px; }
 .unread-count { color: var(--muted); font-size: 13px; margin-bottom: 8px; }
 .failed { color: var(--faint); font-size: 13px; }
+.enrollment-note { padding: 10px 12px; border-radius: 8px; background: #f7f4ee; color: var(--muted); font-size: 12.5px; line-height: 1.65; }
+.note-title { margin-bottom: 4px; font-size: 13px; font-weight: 600; color: var(--ink-2); }
 </style>

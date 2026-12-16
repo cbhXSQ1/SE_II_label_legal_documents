@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, watch, onBeforeUnmount } from 'vue'
+import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import { DEFAULT_DIAGRAM_RULES } from '@/utils/guide'
 
 // diagrams: 数组，每个 { id, title, nodes:[{id,type,x,y}], relNodes:[{id,type,kind,x,y}], edges:[{from,to,type,arrow}] }
@@ -8,12 +8,41 @@ const props = defineProps({
   diagrams: { type: Array, required: true },
   segments: { type: Array, default: () => [] },
   rules: { type: Object, default: null },
-  readonly: { type: Boolean, default: false }
+  readonly: { type: Boolean, default: false },
+  activeNodeId: { type: String, default: '' }
 })
 const emit = defineEmits(['change'])
 
 const localDiagrams = ref([])
 const zoom = ref(1)
+const rootRef = ref(null)
+const baseWidth = ref(0)
+let resizeObserver = null
+let lastDevicePixelRatio = 1
+let skipBaseWidthUntil = 0
+
+// 以当前容器宽度为基准计算像素宽度：
+// - 普通窗口宽度变化时跟随容器重新适配；
+// - 浏览器页面缩放会改变 devicePixelRatio，此时保留原基准宽度，让图示随页面一起缩放，
+//   而不是因为容器 CSS 宽度变小被反向抵消。
+function measureBaseWidth(force = false) {
+  const dpr = window.devicePixelRatio || 1
+  if (!force && Math.abs(dpr - lastDevicePixelRatio) > 0.001) {
+    lastDevicePixelRatio = dpr
+    skipBaseWidthUntil = performance.now() + 500
+    return
+  }
+  if (!force && performance.now() < skipBaseWidthUntil) return
+  lastDevicePixelRatio = dpr
+  const root = rootRef.value
+  if (!root) return
+  const scroll = root.querySelector('.svg-scroll')
+  const available = scroll ? scroll.clientWidth - 28 : root.clientWidth - 30
+  if (available > 120) baseWidth.value = Math.floor(available)
+}
+const svgWidth = computed(() => baseWidth.value > 0
+  ? `${Math.round(baseWidth.value * zoom.value)}px`
+  : `${zoom.value * 100}%`)
 const W = 1400
 const H = 1000
 const NODE_W = 252
@@ -109,6 +138,12 @@ function fillColor(style) {
 }
 function textColor(style) {
   return style.fill === 'solid' ? '#fff' : style.color
+}
+function nodeFill(node) {
+  if (node && node.id && node.id === props.activeNodeId) {
+    return mixWithWhite(nodeStyle(node).color, 0.32)
+  }
+  return '#fffefb'
 }
 
 function legendColor(index) {
@@ -314,14 +349,29 @@ function onUp() {
     emit('change', JSON.parse(JSON.stringify(localDiagrams.value)))
   }
 }
+onMounted(() => {
+  measureBaseWidth(true)
+  if (typeof ResizeObserver !== 'undefined' && rootRef.value) {
+    resizeObserver = new ResizeObserver(() => measureBaseWidth())
+    resizeObserver.observe(rootRef.value)
+  } else {
+    window.addEventListener('resize', measureBaseWidth)
+  }
+})
 onBeforeUnmount(() => {
   window.removeEventListener('mousemove', onMove)
   window.removeEventListener('mouseup', onUp)
+  if (resizeObserver) {
+    resizeObserver.disconnect()
+    resizeObserver = null
+  } else {
+    window.removeEventListener('resize', measureBaseWidth)
+  }
 })
 </script>
 
 <template>
-  <div>
+  <div ref="rootRef">
     <div class="toolbar">
       <span class="legend">
         <span v-for="(item, index) in rules.legend" :key="index" class="lg">
@@ -346,12 +396,12 @@ onBeforeUnmount(() => {
     <div v-for="(dg, di) in rendered" :key="dg.id" class="diagram-wrap">
       <div class="dg-head">
         <div class="dg-title">{{ dg.title }}</div>
-        <div class="dg-hint">拖动节点可微调布局；节点内显示命题摘要</div>
+        <div class="dg-hint">{{ readonly ? '只读查看；节点内显示命题摘要' : '拖动节点可微调布局；节点内显示命题摘要' }}</div>
       </div>
       <div class="svg-scroll">
         <svg
           class="diagram-svg"
-          :style="{ width: (zoom * 100) + '%' }"
+          :style="{ width: svgWidth }"
           :viewBox="dg.viewBox"
           preserveAspectRatio="xMidYMid meet"
         >
@@ -383,7 +433,7 @@ onBeforeUnmount(() => {
             <title>{{ n.id }} · {{ n.type }} {{ segmentText(n.id) }}</title>
             <template v-if="nodeStyle(n).shape === 'circle'">
               <circle :cx="n.x" :cy="n.y" :r="REL_R + 6" :fill="nodeStyle(n).color" fill-opacity=".12" />
-              <circle :cx="n.x" :cy="n.y" r="22" fill="#fff" :stroke="nodeStyle(n).color" stroke-width="2" />
+              <circle :cx="n.x" :cy="n.y" r="22" :fill="n.id === activeNodeId ? mixWithWhite(nodeStyle(n).color, 0.32) : '#fff'" :stroke="nodeStyle(n).color" :stroke-width="n.id === activeNodeId ? 3 : 2" />
               <text :x="n.x" :y="n.y + 1" text-anchor="middle" dominant-baseline="central" font-size="15" font-weight="700"
                     :fill="nodeStyle(n).color">{{ n.id }}</text>
             </template>
@@ -391,7 +441,7 @@ onBeforeUnmount(() => {
               <rect :x="n.x - NODE_W / 2 + 2" :y="n.y - NODE_H / 2 + 4" :width="NODE_W" :height="NODE_H" rx="14"
                     fill="#3a2c18" fill-opacity=".08" />
               <rect :x="n.x - NODE_W / 2" :y="n.y - NODE_H / 2" :width="NODE_W" :height="NODE_H" rx="14"
-                    fill="#fffefb" :stroke="nodeStyle(n).color" stroke-width="1.8" />
+                    :fill="nodeFill(n)" :stroke="nodeStyle(n).color" :stroke-width="n.id === activeNodeId ? 3 : 1.8" />
               <rect :x="n.x - NODE_W / 2" :y="n.y - NODE_H / 2 + 14" width="5" :height="NODE_H - 28" rx="2.5"
                     :fill="nodeStyle(n).color" />
               <rect :x="n.x - NODE_W / 2 + 18" :y="n.y - NODE_H / 2 - 11" height="22" rx="11"
@@ -411,7 +461,7 @@ onBeforeUnmount(() => {
       <details v-if="dg.nodes.length" class="node-index">
         <summary>命题索引（{{ dg.nodes.length }}）</summary>
         <div class="node-index-grid">
-          <div v-for="n in dg.nodes" :key="'idx-' + n.id" class="node-index-item">
+          <div v-for="n in dg.nodes" :key="'idx-' + n.id" class="node-index-item" :class="{ active: n.id === activeNodeId }">
             <span class="idx-id">{{ n.id }}</span>
             <span class="idx-type">{{ n.type || '命题' }}</span>
             <span class="idx-text">{{ segmentText(n.id) || '未填写命题内容' }}</span>
@@ -458,6 +508,7 @@ onBeforeUnmount(() => {
 .node-index summary:hover { color: var(--ink); }
 .node-index-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 6px 18px; margin-top: 8px; }
 .node-index-item { display: flex; gap: 8px; font-size: 12px; line-height: 1.55; }
+.node-index-item.active { background: #f7ead6; border-radius: 5px; box-shadow: inset 3px 0 0 var(--accent); }
 .idx-id { color: var(--accent); font-weight: 600; flex: none; }
 .idx-type { color: var(--faint); flex: none; }
 .idx-text { color: var(--ink-2); word-break: break-all; }

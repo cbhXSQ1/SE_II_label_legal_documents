@@ -31,10 +31,10 @@ const routes = [
       { path: 'library/faqs', name: 'library-faqs', component: () => import('@/views/library/FaqDocumentsView.vue'), meta: { title: '疑难问题文档' } },
       { path: 'ai/providers', name: 'ai-providers', component: () => import('@/views/ai/AiProvidersView.vue'), meta: { title: 'AI供应商' } },
       { path: 'ai/conversations', name: 'ai-conversations', component: () => import('@/views/ai/AiConversationsView.vue'), meta: { title: 'AI对话记录' } },
-      { path: 'annotate', name: 'annotate', component: () => import('@/views/annotate/AnnotateView.vue'), meta: { title: '标注工作台' } },
+      { path: 'annotate', name: 'annotate', component: () => import('@/views/annotate/AnnotateView.vue'), meta: { title: '标注任务' } },
 
       // —— 管理后台 ——
-      { path: 'admin/unit-applications', name: 'admin-unit-applications', component: () => import('@/views/admin/UnitApplicationsView.vue'), meta: { title: '新单位申请审批' } },
+      { path: 'admin/unit-applications', name: 'admin-unit-applications', component: () => import('@/views/admin/UnitApplicationsView.vue'), meta: { title: '新单位申请' } },
       { path: 'admin/units', name: 'admin-units', component: () => import('@/views/admin/UnitsView.vue'), meta: { title: '单位管理' } },
       { path: 'admin/apply', name: 'admin-apply', component: () => import('@/views/admin/ApplyView.vue'), meta: { title: '账号申请' } },
       { path: 'admin/accounts', name: 'admin-accounts', component: () => import('@/views/admin/AccountsView.vue'), meta: { title: '账号列表' } },
@@ -43,16 +43,16 @@ const routes = [
 
       // —— 任务管理 ——
       { path: 'task/documents', name: 'task-documents', component: () => import('@/views/task/DocumentListView.vue'), meta: { title: '文书列表' } },
-      { path: 'task/list', name: 'task-list', component: () => import('@/views/task/TaskListView.vue'), meta: { title: '任务列表' } },
+      { path: 'task/list', name: 'task-list', component: () => import('@/views/task/TaskListView.vue'), meta: { title: '全部任务' } },
       { path: 'task/progress', name: 'task-progress', component: () => import('@/views/task/TaskProgressView.vue'), meta: { title: '任务进度' } },
       { path: 'export', name: 'export', component: () => import('@/views/export/ExportView.vue'), meta: { title: '导出' } },
 
       // —— 查看与裁定 ——
       { path: 'arbiter/compare', redirect: (to) => ({ path: '/arbiter/decide', query: to.query }) },
-      { path: 'arbiter/decide', name: 'arbiter-decide', component: () => import('@/views/arbiter/DecideView.vue'), meta: { title: '比对与裁定' } },
+      { path: 'arbiter/decide', name: 'arbiter-decide', component: () => import('@/views/arbiter/DecideView.vue'), meta: { title: '裁定任务' } },
       { path: 'arbiter/review', name: 'arbiter-review', component: () => import('@/views/arbiter/ReviewView.vue'), meta: { title: '图示审查' } },
       { path: 'arbiter/final', name: 'arbiter-final', component: () => import('@/views/arbiter/FinalView.vue'), meta: { title: '最终确认' } },
-      { path: 'expert/questions', name: 'expert-questions', component: () => import('@/views/arbiter/ExpertQuestionsView.vue'), meta: { title: '待回复问题' } },
+      { path: 'expert/questions', name: 'expert-questions', component: () => import('@/views/arbiter/ExpertQuestionsView.vue'), meta: { title: '专家问题' } },
 
       // —— 教师 ——
       { path: 'teacher/documents', name: 'teacher-documents', component: () => import('@/views/teacher/TeacherDocumentsView.vue'), meta: { title: '上传文书' } },

@@ -1,15 +1,33 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { useAuthStore } from '@/store/auth'
+import { useAiStore } from '@/store/ai'
+import { useChatStore } from '@/store/chat'
+import { authApi } from '@/api'
 import { navFor } from '@/utils/nav'
 import NotificationBell from '@/components/NotificationBell.vue'
 import AiAssistantDrawer from '@/components/AiAssistantDrawer.vue'
 
 const auth = useAuthStore()
+const ai = useAiStore()
+const chat = useChatStore()
 const router = useRouter()
 const route = useRoute()
+// 每次进入主框架（登录或切换身份后）默认回到“网站介绍与法律咨询”上下文
+ai.resetForLayout()
+// 账号/身份变化时同步清空任务讨论与 AI 会话，避免沿用上一个身份的对话
+watch(
+  () => [auth.accountId, auth.identity],
+  (next, prev) => {
+    if (!prev) return
+    if (next[0] !== prev[0] || next[1] !== prev[1]) {
+      chat.reset()
+      ai.resetForLayout()
+    }
+  }
+)
 
 const SIDEBAR_KEY = 'seii.sidebarCollapsed'
 const storedSidebar = localStorage.getItem(SIDEBAR_KEY)
@@ -38,18 +56,53 @@ function onMenuSelect() {
     localStorage.setItem(SIDEBAR_KEY, '1')
   }
 }
-onMounted(() => window.addEventListener('resize', onResize))
-onBeforeUnmount(() => window.removeEventListener('resize', onResize))
+let sessionChannel = null
+function onSessionBroadcast(event) {
+  const payload = event?.data || {}
+  if (payload.type !== 'login' || !payload.accountId) return
+  if (payload.accountId === auth.accountId && payload.credential && payload.credential !== auth.credential) {
+    auth.logoutLocal()
+    router.replace({ path: '/login', query: { replaced: '1' } })
+  }
+}
+function validateSessionOnFocus() {
+  if (!auth.credential || document.visibilityState === 'hidden') return
+  authApi.options({ silent: true }).catch(() => {})
+}
+onMounted(() => {
+  window.addEventListener('resize', onResize)
+  window.addEventListener('focus', validateSessionOnFocus)
+  if (typeof BroadcastChannel !== 'undefined') {
+    try {
+      sessionChannel = new BroadcastChannel('seii.session.single')
+      sessionChannel.addEventListener('message', onSessionBroadcast)
+    } catch (e) {
+      sessionChannel = null
+    }
+  }
+})
+onBeforeUnmount(() => {
+  window.removeEventListener('resize', onResize)
+  window.removeEventListener('focus', validateSessionOnFocus)
+  if (sessionChannel) {
+    try { sessionChannel.close() } catch (e) { /* ignore */ }
+    sessionChannel = null
+  }
+})
 
 const ICONS = {
-  账号申请: 'UserFilled', 账号列表: 'User', 标注指南: 'Document', 总体情况: 'DataAnalysis',
-  任务总览: 'DataBoard', 文书列表: 'Files', 任务列表: 'List', 任务进度: 'TrendCharts', 导出: 'Download',
-  我的任务: 'List', 标注工作台: 'EditPen', 比对与裁定: 'ScaleToOriginal',
-  图示审查: 'Picture', 最终版本: 'CircleCheck', 最终确认: 'CircleCheck', 待回复问题: 'QuestionFilled',
+  工作台: 'HomeFilled', 我的通知: 'Bell',
+  账号申请: 'UserFilled', 账号审批: 'UserFilled', 新单位申请: 'OfficeBuilding', 新单位审批: 'OfficeBuilding',
+  单位管理: 'OfficeBuilding', 单位成员: 'User', 账号列表: 'User', 账号管理: 'Management',
+  标注指南: 'Document', 总体情况: 'DataAnalysis',
+  任务总览: 'DataBoard', 文书列表: 'Files', 全部任务: 'List', 任务列表: 'List', 任务进度: 'TrendCharts', 导出: 'Download',
+  我的任务: 'List', 标注任务: 'EditPen', 标注工作台: 'EditPen',
+  裁定任务: 'ScaleToOriginal', 比对与裁定: 'ScaleToOriginal',
+  图示审查: 'Picture', 最终版本: 'CircleCheck', 最终确认: 'CircleCheck', 专家问题: 'QuestionFilled', 待回复问题: 'QuestionFilled',
   上传文书: 'Upload', 知识点: 'Collection', 学习材料: 'Reading', 练习任务: 'Tickets',
   班级学习情况: 'PieChart', 针对性练习: 'Aim', 教师反馈: 'ChatDotRound',
   作答记录: 'DocumentChecked', 学习情况: 'PieChart',
-  导入班级名单: 'UploadFilled', 班级管理: 'School', 账号管理: 'Management',
+  导入班级名单: 'UploadFilled', 班级管理: 'School',
   资料阅读: 'Reading', 疑难问题文档: 'Notebook', AI供应商: 'Cpu', AI对话记录: 'ChatDotRound'
 }
 function iconFor(item) {
@@ -57,9 +110,13 @@ function iconFor(item) {
 }
 
 function onReSelect() {
+  ai.clearScope()
+  chat.reset()
   router.push('/select')
 }
 async function onLogout() {
+  ai.clearScope()
+  chat.reset()
   await router.replace('/login')
   await auth.logout()
 }

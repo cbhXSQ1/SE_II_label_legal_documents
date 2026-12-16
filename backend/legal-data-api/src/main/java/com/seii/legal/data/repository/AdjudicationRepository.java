@@ -23,6 +23,9 @@ public interface AdjudicationRepository {
 
     List<AdjudicationRecord> findDecisionsByRound(String roundId);
 
+    /** 裁定前退回某轮提交时清空该轮已保存的裁定（含专家挂起记录）。 */
+    void deleteDecisionsByRound(String roundId);
+
     String saveExpertQuestion(ExpertQuestion question);
 
     Optional<ExpertQuestion> findExpertQuestion(String questionId);

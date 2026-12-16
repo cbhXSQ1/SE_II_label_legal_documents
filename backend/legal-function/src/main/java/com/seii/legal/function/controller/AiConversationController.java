@@ -14,11 +14,14 @@ import com.seii.legal.function.dto.ai.AiAssistantDtos.WorkspaceView;
 import com.seii.legal.function.service.AiConversationService;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -31,11 +34,17 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequestMapping("/app/ai")
 public class AiConversationController {
-    private static final ObjectMapper MAPPER = new ObjectMapper();
-    private final AiConversationService conversationService;
+    private static final Logger log = LoggerFactory.getLogger(AiConversationController.class);
+    private static final byte[] EXPORT_ERROR_BODY =
+            "{\"success\":false,\"message\":\"对话导出失败，请稍后重试\",\"data\":null,\"allowedActions\":[]}"
+                    .getBytes(StandardCharsets.UTF_8);
 
-    public AiConversationController(AiConversationService conversationService) {
+    private final AiConversationService conversationService;
+    private final ObjectMapper objectMapper;
+
+    public AiConversationController(AiConversationService conversationService, ObjectMapper objectMapper) {
         this.conversationService = conversationService;
+        this.objectMapper = objectMapper;
     }
 
     @PostMapping("/chat")
@@ -70,6 +79,13 @@ public class AiConversationController {
         return conversationService.detail(credential, conversationId);
     }
 
+    @DeleteMapping("/conversations/{conversationId}")
+    public AppResult<Void> delete(
+            @RequestHeader("Authorization") String credential,
+            @PathVariable String conversationId) {
+        return conversationService.deleteConversation(credential, conversationId);
+    }
+
     @GetMapping("/conversations/{conversationId}/export")
     public ResponseEntity<byte[]> export(
             @RequestHeader("Authorization") String credential,
@@ -79,7 +95,7 @@ public class AiConversationController {
             return ResponseEntity.status(HttpStatus.NOT_FOUND).build();
         }
         try {
-            byte[] bytes = MAPPER.writerWithDefaultPrettyPrinter()
+            byte[] bytes = objectMapper.writerWithDefaultPrettyPrinter()
                     .writeValueAsString(result.data()).getBytes(StandardCharsets.UTF_8);
             return ResponseEntity.ok()
                     .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment()
@@ -89,7 +105,10 @@ public class AiConversationController {
                     .contentType(MediaType.APPLICATION_JSON)
                     .body(bytes);
         } catch (Exception exception) {
-            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).build();
+            log.error("导出 AI 对话失败 conversationId={}", conversationId, exception);
+            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(EXPORT_ERROR_BODY);
         }
     }
 

@@ -3,8 +3,11 @@ import { ref, reactive, computed, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import { teacherApi, guideApi } from '@/api'
 import { describeLoadError } from '@/composables/useLoadState'
+import LoadError from '@/components/LoadError.vue'
 
 const loading = ref(false)
+const classesLoading = ref(false)
+const classLoadError = ref('')
 const loadError = ref('')
 const poolTotal = ref(0)
 const weakPoints = ref([])
@@ -17,7 +20,8 @@ const basis = ref('')
 const form = reactive({ name: '', description: '', deadline: '', classId: '', guideVersion: '', questionIds: [] })
 const publishing = ref(false)
 
-const canPublish = computed(() => weakPoints.value.length > 0 && !publishing.value)
+const hasClass = computed(() => classes.value.length > 0 && !!form.classId)
+const canPublish = computed(() => hasClass.value && weakPoints.value.length > 0 && !publishing.value)
 
 function pointName(pointId) {
   const point = pointOptions.value.find((p) => p.pointId === pointId)
@@ -40,28 +44,49 @@ function normalizePoints(raw) {
 }
 
 async function loadClasses() {
+  classesLoading.value = true
+  classLoadError.value = ''
   try {
-    classes.value = (await teacherApi.classes()) || []
-    if (!form.classId && classes.value.length) form.classId = classes.value[0].classId
-  } catch (e) { /* 拦截器已提示 */ }
+    classes.value = (await teacherApi.classes({ silent: true })) || []
+    if (classes.value.length) {
+      const exists = classes.value.some((c) => c.classId === form.classId)
+      if (!exists) form.classId = classes.value[0].classId
+    } else {
+      form.classId = ''
+    }
+  } catch (e) {
+    classes.value = []
+    form.classId = ''
+    classLoadError.value = describeLoadError(e, '班级列表加载失败，请重试')
+  } finally {
+    classesLoading.value = false
+  }
 }
 async function loadPointOptions() {
   try {
-    pointOptions.value = (await teacherApi.points({ page: 1, size: 200 })).records || []
-  } catch (e) { /* 拦截器已提示 */ }
+    pointOptions.value = (await teacherApi.points({ page: 1, size: 200 }, { silent: true })).records || []
+  } catch (e) { /* 辅助数据失败不影响主区域 */ }
 }
 async function loadGuides() {
   const g = await guideApi.list().catch(() => ({ versions: [] }))
   guideVersions.value = g.versions || []
 }
 async function load() {
+  // 未选班级（或暂无班级）时不请求推荐，避免把“请选择班级”展示成加载失败
+  if (!form.classId) {
+    loadError.value = ''
+    weakPoints.value = []
+    questions.value = []
+    poolTotal.value = 0
+    basis.value = ''
+    return
+  }
   loading.value = true
   try {
-    const params = {}
-    if (form.classId) params.classId = form.classId
+    const params = { classId: form.classId }
     const [r, pool] = await Promise.all([
-      teacherApi.targeted(params),
-      teacherApi.questions({ page: 1, size: 1 }).catch(() => null)
+      teacherApi.targeted(params, { silent: true }),
+      teacherApi.questions({ page: 1, size: 1 }, { silent: true }).catch(() => null)
     ])
     loadError.value = ''
     weakPoints.value = normalizePoints(r.points)
@@ -74,6 +99,11 @@ async function load() {
     weakPoints.value = []
     questions.value = []
   } finally { loading.value = false }
+}
+async function retryClasses() {
+  await loadClasses()
+  await Promise.all([loadPointOptions(), loadGuides()])
+  if (form.classId) await load()
 }
 async function onPublish() {
   if (publishing.value) return
@@ -104,12 +134,12 @@ async function onPublish() {
 onMounted(async () => {
   await loadClasses()
   await Promise.all([loadPointOptions(), loadGuides()])
-  await load()
+  if (form.classId) await load()
 })
 </script>
 
 <template>
-  <div v-loading="loading">
+  <div v-loading="loading || classesLoading">
     <el-card shadow="never" class="mb">
       <template #header>
         <div class="head">
@@ -119,7 +149,7 @@ onMounted(async () => {
       </template>
       <el-form inline>
         <el-form-item label="班级">
-          <el-select v-model="form.classId" style="width: 180px;" @change="load">
+          <el-select v-model="form.classId" placeholder="请选择班级" style="width: 180px;" :disabled="!classes.length" @change="load">
             <el-option v-for="c in classes" :key="c.classId" :label="c.name || c.classCode" :value="c.classId" />
           </el-select>
         </el-form-item>
@@ -130,67 +160,82 @@ onMounted(async () => {
           </el-select>
         </el-form-item>
       </el-form>
-      <el-alert
-        v-if="loadError"
-        class="basis"
-        type="error"
-        :closable="false"
-        show-icon
-        :title="loadError"
-      >
-        <el-button link type="primary" @click="load">重试</el-button>
-      </el-alert>
-      <el-alert
-        v-if="!loadError"
-        class="basis"
-        type="info"
-        :closable="false"
-        show-icon
-        :title="'推荐依据：' + (basis || `本班各知识点最好成绩低于 ${threshold} 分即视为薄弱，按最好成绩从低到高排列，优先针对薄弱知识点出题`)"
-        description="推荐题目来自本班题目池；没有薄弱知识点时不推荐题目，也无法发布针对性练习。"
+      <LoadError
+        v-if="classLoadError"
+        :message="classLoadError"
+        :retrying="classesLoading"
+        @retry="retryClasses"
       />
-      <el-alert
-        v-if="!loadError && weakPoints.length === 0"
-        class="basis"
-        type="warning"
-        :closable="false"
-        show-icon
-        title="当前没有薄弱知识点，发布已禁用"
-        :description="`本班各知识点最好成绩都在薄弱阈值（${threshold} 分）以上，暂时无需针对性练习。`"
-      />
-      <div v-else class="tags">
-        <el-tag v-for="p in weakPoints" :key="p.pointId || p.name" type="danger" class="mr">
-          {{ p.name }}<template v-if="p.bestScore !== null">（最好 {{ p.bestScore }} 分）</template>
-          <template v-else>（暂无作答）</template>
-        </el-tag>
-      </div>
+      <el-empty v-else-if="!hasClass" description="暂无班级" :image-size="72">
+        <div class="empty-tip">请先创建班级并导入学生，分班后才可查看薄弱知识点并发布针对性练习。</div>
+      </el-empty>
+      <template v-else>
+        <el-alert
+          v-if="loadError"
+          class="basis"
+          type="error"
+          :closable="false"
+          show-icon
+          :title="loadError"
+        >
+          <el-button link type="primary" @click="load">重试</el-button>
+        </el-alert>
+        <el-alert
+          v-if="!loadError"
+          class="basis"
+          type="info"
+          :closable="false"
+          show-icon
+          :title="'推荐依据：' + (basis || `本班各知识点最好成绩低于 ${threshold} 分即视为薄弱，按最好成绩从低到高排列，优先针对薄弱知识点出题`)"
+          description="推荐题目来自本班题目池；没有薄弱知识点时不推荐题目，也无法发布针对性练习。"
+        />
+        <el-alert
+          v-if="!loadError && weakPoints.length === 0"
+          class="basis"
+          type="warning"
+          :closable="false"
+          show-icon
+          title="当前没有薄弱知识点，发布已禁用"
+          :description="`本班各知识点最好成绩都在薄弱阈值（${threshold} 分）以上，暂时无需针对性练习。`"
+        />
+        <div v-else class="tags">
+          <el-tag v-for="p in weakPoints" :key="p.pointId || p.name" type="danger" class="mr">
+            {{ p.name }}<template v-if="p.bestScore !== null">（最好 {{ p.bestScore }} 分）</template>
+            <template v-else>（暂无作答）</template>
+          </el-tag>
+        </div>
+      </template>
     </el-card>
 
     <el-card shadow="never">
       <template #header><span class="title">从本班题目池选择题目</span></template>
-      <div v-if="questions.length === 0" class="hint">
-        {{ loadError ? '题目推荐加载失败，请重试。'
-          : (weakPoints.length === 0 && poolTotal > 0
-            ? `本班题目池已有 ${poolTotal} 道题；当前没有低于薄弱阈值的知识点，所以未推荐题目。`
-            : '该班题目池暂无题目，请先到“题库/练习”页面添加题目') }}
-      </div>
-      <el-checkbox-group v-model="form.questionIds" class="qlist">
-        <el-checkbox v-for="q in questions" :key="q.questionId || q.id" :value="q.questionId || q.id">
-          {{ q.stem }}
-          <span class="q-meta">
-            <template v-if="q.difficulty">［{{ q.difficulty }}］</template>
-            <template v-if="(q.pointIds || q.points || []).length">
-              知识点：{{ (q.pointIds || q.points || []).map((id) => pointName(id) || id).join('、') }}
-            </template>
-          </span>
-        </el-checkbox>
-      </el-checkbox-group>
-      <el-divider />
-      <el-form inline>
-        <el-form-item label="任务名称"><el-input v-model="form.name" placeholder="针对性练习" /></el-form-item>
-        <el-form-item label="截止时间"><el-date-picker v-model="form.deadline" type="datetime" value-format="YYYY-MM-DD HH:mm:ss" /></el-form-item>
-        <el-form-item><el-button type="primary" :disabled="!canPublish" :loading="publishing" @click="onPublish">发布针对性练习</el-button></el-form-item>
-      </el-form>
+      <div v-if="classLoadError" class="hint">班级列表加载失败，请先重试加载班级。</div>
+      <div v-else-if="!hasClass" class="hint">暂无班级，创建班级并分配学生后再发布针对性练习。</div>
+      <template v-else>
+        <div v-if="questions.length === 0" class="hint">
+          {{ loadError ? '题目推荐加载失败，请重试。'
+            : (weakPoints.length === 0 && poolTotal > 0
+              ? `本班题目池已有 ${poolTotal} 道题；当前没有低于薄弱阈值的知识点，所以未推荐题目。`
+              : '该班题目池暂无题目，请先到“题库/练习”页面添加题目') }}
+        </div>
+        <el-checkbox-group v-model="form.questionIds" class="qlist">
+          <el-checkbox v-for="q in questions" :key="q.questionId || q.id" :value="q.questionId || q.id">
+            {{ q.stem }}
+            <span class="q-meta">
+              <template v-if="q.difficulty">［{{ q.difficulty }}］</template>
+              <template v-if="(q.pointIds || q.points || []).length">
+                知识点：{{ (q.pointIds || q.points || []).map((id) => pointName(id) || id).join('、') }}
+              </template>
+            </span>
+          </el-checkbox>
+        </el-checkbox-group>
+        <el-divider />
+        <el-form inline>
+          <el-form-item label="任务名称"><el-input v-model="form.name" placeholder="针对性练习" /></el-form-item>
+          <el-form-item label="截止时间"><el-date-picker v-model="form.deadline" type="datetime" value-format="YYYY-MM-DD HH:mm:ss" /></el-form-item>
+          <el-form-item><el-button type="primary" :disabled="!canPublish" :loading="publishing" @click="onPublish">发布针对性练习</el-button></el-form-item>
+        </el-form>
+      </template>
     </el-card>
   </div>
 </template>
@@ -206,4 +251,5 @@ onMounted(async () => {
 .qlist { display: flex; flex-direction: column; gap: 8px; }
 .q-meta { color: var(--faint); font-size: 12px; margin-left: 8px; }
 .mr { margin-right: 6px; }
+.empty-tip { max-width: 420px; color: var(--faint); font-size: 13px; line-height: 1.7; text-align: center; }
 </style>

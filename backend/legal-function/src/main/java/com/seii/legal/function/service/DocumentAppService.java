@@ -198,6 +198,12 @@ public class DocumentAppService {
             return AppResult.fail(denied);
         }
         CaseInfo caseInfo = documentRepository.findCaseInfo(documentId).orElse(null);
+        String filledBy = caseInfo == null ? null : caseInfo.filledBy();
+        String filledByName = filledBy == null || filledBy.isBlank() ? null
+                : accountRepository.findById(filledBy)
+                        .map(Account::name)
+                        .filter(name -> name != null && !name.isBlank())
+                        .orElse(null);
         return AppResult.ok(new DocumentDetailView(
                 document.documentId(),
                 document.title(),
@@ -205,7 +211,8 @@ public class DocumentAppService {
                 document.documentType(),
                 document.reasonText(),
                 CaseInfoView.from(caseInfo),
-                caseInfo == null ? null : caseInfo.filledBy(),
+                filledBy,
+                filledByName,
                 caseInfo == null ? null : caseInfo.filledAt()));
     }
 

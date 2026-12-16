@@ -5,6 +5,14 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { documentApi, annotationApi, taskApi, adjudicationApi, aiApi } from '@/api'
 import { useAuthStore } from '@/store/auth'
 import { useAiStore } from '@/store/ai'
+import { useChatStore } from '@/store/chat'
+import {
+  AI_FIELD_LIMITS,
+  boundedFieldText,
+  clampText,
+  notifyTruncated,
+  takeBoundedText
+} from '@/utils/ai'
 import {
   normalizeGuideContent,
   basePropTypes,
@@ -17,11 +25,12 @@ import { MY_SUBMISSION, presentTasks } from '@/utils/taskPresentation'
 import { fetchAllMyTasks } from '@/utils/tasks'
 import ArgumentDiagram from '@/components/ArgumentDiagram.vue'
 import RelationExpression from '@/components/RelationExpression.vue'
-import GuideDiagramRulesPanel from '@/components/GuideDiagramRulesPanel.vue'
-import GuideDocumentPreview from '@/components/GuideDocumentPreview.vue'
+import GuideReferenceDialog from '@/components/GuideReferenceDialog.vue'
+import DifficultQuestionsDialog from '@/components/DifficultQuestionsDialog.vue'
 
 const auth = useAuthStore()
 const ai = useAiStore()
+const chat = useChatStore()
 const route = useRoute()
 const router = useRouter()
 
@@ -70,6 +79,7 @@ const origDiagram = ref([])
 const docVisible = ref(true)
 const paperBodyRef = ref(null)
 const pendingSelection = ref(null)
+const difficultVisible = ref(false)
 const activeTab = ref('cut')
 // 先按切分轮兜底，加载后以 annotationApi.load 返回的 round 为准
 const round = ref('CUTTING')
@@ -80,8 +90,21 @@ const submitted = ref(false)
 const taskInfo = ref(null)
 const finalInfo = ref(null)
 const guideInfo = ref({ version: 'v1.2', scope: '全部任务', confirmed: false })
-const guideChecked = ref(false)
 const guideContent = ref(normalizeGuideContent(null))
+const returnReason = ref('')
+const returnedFromLoad = ref(false)
+const isReturnedTask = computed(() => {
+  const task = taskInfo.value
+  if (!task && !returnedFromLoad.value) return false
+  const phase = String(task?.phase || '').toUpperCase()
+  const annotating = !phase || phase === 'CUTTING_ANNOTATING' || phase === 'STRUCTURED_ANNOTATING'
+  const returnedFlag = task?.returned === true || task?.mySubmissionStatus === 'RETURNED' || returnedFromLoad.value
+  return annotating && returnedFlag
+})
+function isWithdrawnTask(task) {
+  return task?.status === 'WITHDRAWN' || String(task?.phase || '').toUpperCase() === 'WITHDRAWN'
+}
+const isReopened = computed(() => taskInfo.value?.status === 'REOPENED' || isReturnedTask.value)
 const nonPropOptions = computed(() => guideContent.value.nonProps)
 const propOptions = computed(() => basePropTypes(guideContent.value))
 const relationOptions = computed(() => guideContent.value.relations)
@@ -152,7 +175,7 @@ const remainingText = computed(() => {
 
 // 已提交 / 任务已确认 / 逾期 / 存在最终版本时统一只读
 const taskConfirmed = computed(() => taskInfo.value?.status === 'CONFIRMED' || !!finalInfo.value)
-const readOnly = computed(() => (submitted.value && taskInfo.value?.status !== 'REOPENED')
+const readOnly = computed(() => (submitted.value && !isReopened.value)
   || taskConfirmed.value || overdue.value)
 const readOnlyReason = computed(() => {
   if (finalInfo.value) {
@@ -175,7 +198,6 @@ const readOnlyReason = computed(() => {
 // 空数组也是有效结果：表示当前状态没有任何可写动作，必须按“不可编辑”处理。
 const actionsKnown = computed(() => actionsLoaded.value)
 const reopenAction = '继续修改并重新提交'
-const isReopened = computed(() => taskInfo.value?.status === 'REOPENED')
 function allows(action) {
   if (actionsKnown.value) return allowedActions.value.includes(action)
   // 兼容旧后端未返回 allowedActions 的情况，仅按明确可写的任务状态兜底
@@ -191,7 +213,7 @@ const roundSubmitLabel = computed(() => {
 })
 // REOPENED 只有“继续修改并重新提交”一个写动作，草稿保存沿用该动作
 const canSaveDraft = computed(() => !readOnly.value
-  && (allows('保存草稿') || (isReopened.value && allows(reopenAction))))
+  && (allows('保存草稿') || isReopened.value))
 const submitButtonText = computed(() => {
   if (!readOnly.value) return roundSubmitLabel.value
   if (overdue.value) return '已逾期（只读）'
@@ -239,11 +261,23 @@ const pickerTasks = ref([])
 const pickerLoading = ref(false)
 const showPickerHistory = ref(false)
 // 选择页只把“现在能标注”的任务放在主列表，历史/已提交流程折叠到只读区。
-const pickerRows = computed(() => presentTasks(pickerTasks.value, { identity: 'ANNOTATOR' }))
-const actionablePickerRows = computed(() => pickerRows.value.filter((row) => (
-  ['PUBLISHED', 'CUTTING_CONFIRMED', 'REOPENED'].includes(row.status)
-  && (row.status === 'REOPENED' || row.mySubmissionStatus !== MY_SUBMISSION.SUBMITTED)
-)))
+const pickerRows = computed(() => presentTasks(pickerTasks.value, { identity: 'ANNOTATOR' })
+  .filter((row) => {
+    const raw = row.raw || {}
+    const p = String(raw.phase || row.phase || '').toUpperCase()
+    return !['WITHDRAWN', 'DRAFT'].includes(p) && !['WITHDRAWN', 'DRAFT'].includes(row.status)
+  }))
+const actionablePickerRows = computed(() => pickerRows.value.filter((row) => {
+  const raw = row.raw || {}
+  const phase = String(raw.phase || row.phase || '').toUpperCase()
+  if (phase) {
+    if (!['CUTTING_ANNOTATING', 'STRUCTURED_ANNOTATING'].includes(phase)) return false
+    if (raw.returned === true || raw.mySubmissionStatus === 'RETURNED') return true
+    return row.mySubmissionStatus !== MY_SUBMISSION.SUBMITTED
+  }
+  return ['PUBLISHED', 'CUTTING_CONFIRMED', 'REOPENED'].includes(row.status)
+    && (row.status === 'REOPENED' || row.mySubmissionStatus !== MY_SUBMISSION.SUBMITTED)
+}))
 const historyPickerRows = computed(() => pickerRows.value.filter((row) => !actionablePickerRows.value.includes(row)))
 const pickerKeyword = ref('')
 const pickerPage = ref(1)
@@ -331,6 +365,7 @@ function resetWorkbenchContent() {
   submitted.value = false
 }
 function failLoad(message) {
+  ai.resetToSite()
   loadError.value = message
   ElMessage.error(message)
 }
@@ -347,9 +382,33 @@ async function loadPicker() {
   }
 }
 
+async function loadReturnReason(targetTaskId = taskId.value) {
+  const task = taskInfo.value
+  if (!task) return
+  if (task.myReturnReason) {
+    returnReason.value = String(task.myReturnReason)
+    return
+  }
+  if (!targetTaskId) return
+  try {
+    const progress = await taskApi.progress(targetTaskId, { silent: true })
+    if (targetTaskId !== taskId.value) return
+    const list = Array.isArray(progress?.annotators) ? progress.annotators : []
+    const mine = list.find((item) => String(item?.id || item?.annotatorId || '') === String(auth.accountId || ''))
+    returnReason.value = String(progress?.myReturnReason || mine?.returnReason || '')
+  } catch (e) {
+    // 退回原因只是辅助提示，读取失败不阻塞修改与重交
+  }
+}
+
 async function load() {
   loadError.value = ''
+  returnReason.value = ''
+  returnedFromLoad.value = false
+  // 同一组件内切换任务/文书（或重新加载）时丢弃旧页面尚未返回的 AI 请求与工具调用
+  ai.cancelSend(false)
   if (needPicker.value) {
+    await ai.resetToSite()
     await loadPicker()
     return
   }
@@ -362,7 +421,7 @@ async function load() {
         failLoad('任务不存在或无权访问，请重新选择')
         return
       }
-      if (taskRes.status === 'WITHDRAWN') {
+      if (isWithdrawnTask(taskRes)) {
         failLoad('任务已撤回，无法继续标注')
         return
       }
@@ -394,11 +453,13 @@ async function load() {
       return
     }
     taskInfo.value = taskRes
-    if (taskRes.status === 'WITHDRAWN') {
+    if (isWithdrawnTask(taskRes)) {
       resetWorkbenchContent()
+      ai.resetToSite()
       failLoad('任务已撤回，无法继续标注')
       return
     }
+    ai.setScope('TASK', taskId.value, taskRes.name || '')
 
     let docRes = null
     try {
@@ -455,6 +516,11 @@ async function load() {
     diagram.value = normalizeDiagramList(content.diagram)
     origDiagram.value = JSON.parse(JSON.stringify(diagram.value))
     submitted.value = !!annRes.submitted
+    returnedFromLoad.value = taskRes?.returned === true
+      || taskRes?.mySubmissionStatus === 'RETURNED'
+      || annRes?.returned === true
+      || annRes?.mySubmissionStatus === 'RETURNED'
+    returnReason.value = String(taskRes?.myReturnReason || annRes?.myReturnReason || '')
     if (annRes.round === 'CUTTING' || annRes.round === 'STRUCTURED') {
       round.value = annRes.round
     }
@@ -468,7 +534,6 @@ async function load() {
         confirmed: !!guideRes.confirmed
       }
       guideContent.value = normalizeGuideContent(guideRes)
-      guideChecked.value = !!guideRes.confirmed
     } else if (taskRes?.guideVersion) {
       guideInfo.value = { ...guideInfo.value, version: taskRes.guideVersion }
     }
@@ -484,6 +549,9 @@ async function load() {
     }
     await loadAiWorkspace()
     markClean()
+    if (isReturnedTask.value && !returnReason.value) {
+      await loadReturnReason(taskId.value)
+    }
   } catch (e) {
     if (!loadError.value) failLoad(e?.message || '标注数据加载失败，请重新选择')
   } finally {
@@ -523,6 +591,7 @@ onMounted(() => {
   window.addEventListener('beforeunload', onBeforeUnload)
   window.addEventListener('keydown', onKeydown)
   installAiToolHandlers()
+  ai.registerPageContextProvider('annotate', annotatePageContext)
   load()
 })
 onUnmounted(() => {
@@ -530,8 +599,11 @@ onUnmounted(() => {
   clock = null
   window.removeEventListener('beforeunload', onBeforeUnload)
   window.removeEventListener('keydown', onKeydown)
+  ai.removePageContextProvider('annotate')
   ai.removeToolHandler('set_ai_cutting_column')
-  ai.removeToolHandler('set_ai_structured_column')
+  ai.removeToolHandler('set_ai_element_column')
+  ai.removeToolHandler('set_ai_relation_column')
+  ai.resetToSite()
 })
 watch([taskId, documentId], load)
 watch(effectiveRound, (r) => { activeTab.value = r === 'CUTTING' ? 'cut' : 'elements' })
@@ -551,6 +623,12 @@ function goPicker() {
 
 // —— 切分 ——
 const selected = ref([])
+// 结构化标注页：原文矩形框与右侧要素/关系/图示的联动高亮
+const activeSegmentId = ref('')
+function selectStructuredSegment(id) {
+  if (!id) return
+  activeSegmentId.value = id
+}
 function toggleSelect(id) {
   if (!canEdit.value) return
   const i = selected.value.indexOf(id)
@@ -1030,9 +1108,23 @@ async function submit() {
 }
 
 // —— AI 标注栏（独立于人工栏，只依据原文和指南生成） ——
-const aiColumn = reactive({ segments: [], elements: [], relations: [] })
+const aiColumn = reactive({ segments: [], elements: [], relations: [], relationContext: '' })
 const aiRunning = ref(false)
+const aiElementRunning = ref(false)
+const aiRelationRunning = ref(false)
 const aiSelectedCutIndexes = ref([])
+const aiElementsReady = computed(() => segments.value.length > 0
+  && segments.value.every((segment) => String(segment.type || '').trim() !== ''))
+const aiRelationsReady = computed(() => aiElementsReady.value && propositions.value.length >= 2)
+const aiRelationContextKey = computed(() => segments.value
+  .map((segment) => `${segment.id}:${String(segment.type || '').trim()}:${String(segment.reason || '').trim()}`)
+  .join('|'))
+watch(aiRelationContextKey, (next) => {
+  if (aiColumn.relations.length && aiColumn.relationContext && aiColumn.relationContext !== next) {
+    aiColumn.relations = []
+    aiColumn.relationContext = ''
+  }
+})
 let draggedAiCuts = null
 
 const cutSourceText = computed(() => doc.value?.reasonText || doc.value?.content
@@ -1158,9 +1250,8 @@ function applySelectionRange(start, end) {
     : `已完成切分（共 ${segments.value.length} 段）`)
 }
 
-// 在原文中拖选文字后先记录选区，点击“确认切分”后才切分为独立段落
+// 在原文中拖选文字后记录选区：切分轮可确认切分，所有轮次可引用到 AI / 任务讨论
 function capturePaperSelection() {
-  if (!canEdit.value || effectiveRound.value !== 'CUTTING') return
   const selection = window.getSelection?.()
   if (!selection || selection.rangeCount === 0 || selection.isCollapsed) {
     pendingSelection.value = null
@@ -1168,7 +1259,10 @@ function capturePaperSelection() {
   }
   const range = selection.getRangeAt(0)
   const root = paperBodyRef.value
-  if (!root || !root.contains(range.commonAncestorContainer)) return
+  if (!root || !root.contains(range.commonAncestorContainer)) {
+    pendingSelection.value = null
+    return
+  }
   let start = pointOffsetInRoot(root, range.startContainer, range.startOffset)
   let end = pointOffsetInRoot(root, range.endContainer, range.endOffset)
   if (start > end) [start, end] = [end, start]
@@ -1179,9 +1273,39 @@ function capturePaperSelection() {
     pendingSelection.value = null
     return
   }
-  suppressPaperClick = true
-  setTimeout(() => { suppressPaperClick = false }, 0)
-  pendingSelection.value = { start, end, text: source.slice(start, end) }
+  if (canEdit.value && effectiveRound.value === 'CUTTING') {
+    suppressPaperClick = true
+    setTimeout(() => { suppressPaperClick = false }, 0)
+  }
+  const rect = range.getBoundingClientRect()
+  const left = Math.min(Math.max(8, rect.left + rect.width / 2 - 108), Math.max(8, window.innerWidth - 232))
+  const top = Math.max(8, rect.top - 46)
+  pendingSelection.value = { start, end, text: source.slice(start, end), top, left }
+}
+
+function quoteSelectionAi() {
+  const selection = pendingSelection.value
+  if (!selection) return
+  ai.quoteToAi({ text: selection.text, title: doc.value?.title || '' })
+  clearPaperSelection()
+}
+
+function quoteSelectionChat() {
+  const selection = pendingSelection.value
+  if (!selection) return
+  if (ai.scope.type !== 'TASK' || !ai.scope.id) {
+    ElMessage.warning('请先进入具体任务后再引用到任务讨论')
+    return
+  }
+  chat.setQuote({
+    taskId: taskId.value,
+    documentId: documentId.value,
+    start: selection.start,
+    end: selection.end,
+    text: selection.text
+  })
+  ai.openTab('chat')
+  clearPaperSelection()
 }
 
 function confirmPaperSelection() {
@@ -1209,8 +1333,14 @@ function onPaperSegmentClick(segment) {
   }
   const selection = window.getSelection?.()
   if (selection && String(selection.toString() || '').trim()) return
-  if (!canEdit.value || effectiveRound.value !== 'CUTTING') return
-  toggleSelect(segment.id)
+  if (effectiveRound.value === 'CUTTING') {
+    if (!canEdit.value) return
+    toggleSelect(segment.id)
+    return
+  }
+  if (effectiveRound.value === 'STRUCTURED') {
+    selectStructuredSegment(segment.id)
+  }
 }
 
 function renumberParts() {
@@ -1274,7 +1404,8 @@ function replaceHumanWithAiCut(card) {
       piecesToKeep.push({ start: end, end: range.end, reason: range.segment.cutReason || '', ai: false })
     }
   }
-  piecesToKeep.push({ start, end, reason: card.cutReason || '', ai: true })
+  const safeReason = boundedFieldText(String(card.cutReason || '').trim(), AI_FIELD_LIMITS.cutReason, '切分理由')
+  piecesToKeep.push({ start, end, reason: safeReason, ai: true })
   piecesToKeep.sort((a, b) => a.start - b.start)
   segments.value = piecesToKeep.map((piece) => ({
     id: '',
@@ -1334,7 +1465,7 @@ function mergeSelectedParts() {
     id: '',
     text: mergedText,
     type: '',
-    cutReason: reasons.join('\n'),
+    cutReason: boundedFieldText(reasons.join('\n'), AI_FIELD_LIMITS.cutReason, '切分理由'),
     start: Number.isFinite(firstStart) ? firstStart : undefined,
     end: Number.isFinite(lastEnd) ? lastEnd : undefined
   }
@@ -1364,7 +1495,7 @@ function onDropAiElement(event, row) {
       return
     }
     row.type = element.subtype || element.type || row.type
-    row.reason = element.reason.trim()
+    row.reason = boundedFieldText(element.reason.trim(), AI_FIELD_LIMITS.elementReason, '要素理由')
     ElMessage.success('已把 AI 类型和理由填入人工栏')
   } catch (e) {
     // 不是 AI 卡片拖拽
@@ -1384,15 +1515,16 @@ function applyAiElement(element) {
     return
   }
   row.type = element.subtype || element.type
-  row.reason = reason
+  row.reason = boundedFieldText(reason, AI_FIELD_LIMITS.elementReason, '要素理由')
   ElMessage.success(`已将 AI 建议应用到 ${element.segmentId}`)
 }
 
 function isAiElementApplied(element) {
   const row = segments.value.find((item) => item.id === element?.segmentId)
   if (!row) return false
+  const expectedReason = clampText(String(element.reason || '').trim(), AI_FIELD_LIMITS.elementReason).text
   return row.type === (element.subtype || element.type)
-    && String(row.reason || '').trim() === String(element.reason || '').trim()
+    && String(row.reason || '').trim() === expectedReason
 }
 
 function applyAiRelation(relation) {
@@ -1495,11 +1627,21 @@ async function loadAiWorkspace() {
       const parsed = JSON.parse(data.contentJson)
       aiColumn.segments = Array.isArray(parsed.segments) ? parsed.segments : []
       aiColumn.elements = Array.isArray(parsed.elements) ? parsed.elements : []
-      aiColumn.relations = Array.isArray(parsed.relations) ? parsed.relations : []
+      // 兼容旧工作区：旧版要素/关系是同一次生成且没有上下文签名，
+      // 关系建议已与当前人工要素脱节，直接丢弃，等待要素填好后重新生成。
+      const savedContext = typeof parsed.relationContext === 'string' ? parsed.relationContext : ''
+      if (savedContext && savedContext === aiRelationContextKey.value) {
+        aiColumn.relations = Array.isArray(parsed.relations) ? parsed.relations : []
+        aiColumn.relationContext = savedContext
+      } else {
+        aiColumn.relations = []
+        aiColumn.relationContext = ''
+      }
     } else {
       aiColumn.segments = []
       aiColumn.elements = []
       aiColumn.relations = []
+      aiColumn.relationContext = ''
     }
   } catch (e) {
     // 没有 AI 工作区时保持空
@@ -1532,13 +1674,13 @@ async function runAiCutting() {
   }
 }
 
-async function runAiStructured() {
-  if (aiRunning.value || !taskId.value) return
-  aiRunning.value = true
+async function runAiElements() {
+  if (aiElementRunning.value || !taskId.value) return
+  aiElementRunning.value = true
   try {
     await ensureAiScope()
     await ai.send({
-      action: 'STRUCTURED_ANNOTATE',
+      action: 'ELEMENT_ANNOTATE',
       pageContext: {
         documentText: cutSourceText.value,
         segments: segments.value.map((segment) => ({ id: segment.id, text: segment.text })),
@@ -1547,43 +1689,142 @@ async function runAiStructured() {
       }
     })
   } finally {
-    aiRunning.value = false
+    aiElementRunning.value = false
+  }
+}
+
+async function runAiRelations() {
+  if (aiRelationRunning.value || !taskId.value) return
+  if (!aiElementsReady.value) {
+    ElMessage.warning('请先在「要素」页为所有段落填好要素类型，再让 AI 生成关系')
+    return
+  }
+  if (propositions.value.length < 2) {
+    ElMessage.warning('请先在「要素」页至少将两个段落标为命题类型，再让 AI 生成关系')
+    return
+  }
+  aiRelationRunning.value = true
+  try {
+    await ensureAiScope()
+    const contextKey = aiRelationContextKey.value
+    aiColumn.relationContext = contextKey
+    await ai.send({
+      action: 'RELATION_ANNOTATE',
+      pageContext: {
+        documentText: cutSourceText.value,
+        segments: segments.value.map((segment) => ({
+          id: segment.id,
+          text: segment.text,
+          type: segment.type,
+          reason: segment.reason || ''
+        })),
+        propositions: propositions.value.map((segment) => ({
+          id: segment.id,
+          text: segment.text,
+          type: segment.type,
+          reason: segment.reason || ''
+        })),
+        taskId: taskId.value,
+        documentId: documentId.value
+      }
+    })
+  } finally {
+    aiRelationRunning.value = false
+  }
+}
+
+function annotatePageContext() {
+  const pending = pendingSelection.value
+  return {
+    page: 'annotate',
+    taskId: taskId.value,
+    taskName: taskName.value,
+    documentId: documentId.value,
+    documentTitle: doc.value?.title || '',
+    round: effectiveRound.value,
+    phase: taskInfo.value?.phase || '',
+    status: taskInfo.value?.status || '',
+    activeTab: activeTab.value,
+    readOnly: readOnly.value,
+    submitted: submitted.value,
+    segmentCount: segments.value.length,
+    filledElementCount: segments.value.filter((item) => String(item.type || '').trim() !== '').length,
+    relationCount: relations.value.length,
+    diagramCount: diagram.value.length,
+    activeSegmentId: activeSegmentId.value,
+    selectedSegmentIds: selected.value.slice(0, 20),
+    pendingSelection: pending
+      ? { start: pending.start, end: pending.end, text: String(pending.text || '').slice(0, 200) }
+      : undefined,
+    aiCutsCount: aiColumn.segments.length,
+    aiElementsCount: aiColumn.elements.length,
+    aiRelationsCount: aiColumn.relations.length,
+    aiElementsReady: aiElementsReady.value,
+    aiRelationsReady: aiRelationsReady.value
   }
 }
 
 function installAiToolHandlers() {
   ai.registerToolHandler('set_ai_cutting_column', async (payload) => {
-    aiColumn.segments = normalizeAiCuts(payload?.segments || [])
+    const labels = []
+    const cards = (Array.isArray(payload?.segments) ? payload.segments : []).map((card) => ({
+      ...(card || {}),
+      cutReason: takeBoundedText(
+        String(card?.cutReason || '').trim(),
+        AI_FIELD_LIMITS.cutReason,
+        '切分理由',
+        labels
+      )
+    }))
+    aiColumn.segments = normalizeAiCuts(cards)
+    notifyTruncated(labels)
     await saveAiWorkspace()
     return { ok: true, count: aiColumn.segments.length }
   })
-  ai.registerToolHandler('set_ai_structured_column', async (payload) => {
-    aiColumn.elements = (payload?.elements || []).filter((item) => item && item.reason?.trim())
-    aiColumn.relations = payload?.relations || []
+  ai.registerToolHandler('set_ai_element_column', async (payload) => {
+    const labels = []
+    aiColumn.elements = (Array.isArray(payload?.elements) ? payload.elements : [])
+      .map((item) => {
+        if (!item || typeof item !== 'object') return null
+        const reason = takeBoundedText(
+          String(item.reason || '').trim(),
+          AI_FIELD_LIMITS.elementReason,
+          '要素理由',
+          labels
+        )
+        return reason ? { ...item, reason } : null
+      })
+      .filter(Boolean)
+    notifyTruncated(labels)
+    // 要素重新生成后，基于旧要素的关系建议失效
+    aiColumn.relations = []
+    aiColumn.relationContext = ''
     await saveAiWorkspace()
-    return { ok: true, elements: aiColumn.elements.length, relations: aiColumn.relations.length }
+    return { ok: true, elements: aiColumn.elements.length }
+  })
+  ai.registerToolHandler('set_ai_relation_column', async (payload) => {
+    const relations = Array.isArray(payload?.relations) ? payload.relations : []
+    aiColumn.relations = relations.filter((item) => {
+      if (!item) return false
+      const members = Array.isArray(item.members) ? item.members.filter(Boolean) : []
+      return String(item.type || '').trim() !== '' && members.length >= 2
+    })
+    await saveAiWorkspace()
+    return { ok: true, relations: aiColumn.relations.length }
   })
 }
 
 // —— 指南 ——
 const guideVisible = ref(false)
 function openGuide() {
-  guideChecked.value = !!guideInfo.value.confirmed
   guideVisible.value = true
 }
 function guideBlocked() {
   ElMessage.warning('请先阅读并确认本任务指南，再保存或提交')
   openGuide()
 }
-async function onConfirmGuide() {
-  if (!guideChecked.value) { ElMessage.warning('请先勾选“我已阅读并理解”'); return }
-  try {
-    await annotationApi.confirmGuide({ taskId: taskId.value, confirmed: true })
-  } catch (e) {
-    return
-  }
+function onGuideConfirmed() {
   guideInfo.value = { ...guideInfo.value, confirmed: true }
-  guideVisible.value = false
   ElMessage.success('已记录指南阅读确认')
 }
 </script>
@@ -1636,8 +1877,9 @@ async function onConfirmGuide() {
     </div>
 
     <div v-if="historyPickerRows.length" class="history-toggle">
-      <el-switch v-model="showPickerHistory" size="small" />
-      <span>显示历史与只读任务（{{ historyPickerRows.length }}）</span>
+      <el-button link type="primary" class="history-toggle-btn" @click="showPickerHistory = !showPickerHistory">
+        {{ showPickerHistory ? '收起历史任务' : `展开历史与只读任务（${historyPickerRows.length}）` }}
+      </el-button>
     </div>
     <el-table v-if="showPickerHistory" :data="historyPickerRows" empty-text="暂无历史任务">
       <el-table-column prop="name" label="任务名称" min-width="200" />
@@ -1706,10 +1948,23 @@ async function onConfirmGuide() {
       <div class="actions">
         <el-tag v-if="isDirty" size="small" type="warning" effect="plain">未保存</el-tag>
         <el-button @click="openGuide">指南 {{ guideInfo.version }}{{ guideInfo.confirmed ? '（已确认）' : '' }}</el-button>
+        <el-button @click="difficultVisible = true">疑难问题</el-button>
         <el-button :disabled="!canSaveDraft || savingDraft" :loading="savingDraft" @click="saveDraft">保存草稿</el-button>
         <el-button type="primary" :disabled="readOnly || !canSubmit || submitting" :loading="submitting" @click="submit()">{{ submitButtonText }}</el-button>
       </div>
     </div>
+
+    <el-alert
+      v-if="isReturnedTask"
+      class="readonly-tip returned-tip"
+      type="warning"
+      :closable="false"
+      show-icon
+      title="你的提交已被退回修改，请按退回原因修改后重新提交"
+    >
+      <span v-if="returnReason">退回原因：{{ returnReason }}</span>
+      <span v-else>请对照仲裁员退回意见修改后重新提交。</span>
+    </el-alert>
 
     <el-alert
       v-if="readOnly || actionBlockedReason"
@@ -1767,8 +2022,7 @@ async function onConfirmGuide() {
             <div class="paper-rule"></div>
             <div
               ref="paperBodyRef"
-              class="paper-body"
-              :class="{ selectable: canEdit && effectiveRound === 'CUTTING' }"
+              class="paper-body selectable"
               @mouseup="capturePaperSelection"
               @keyup="capturePaperSelection"
             >
@@ -1776,7 +2030,10 @@ async function onConfirmGuide() {
                 <span
                   v-if="part.segment"
                   class="paper-seg"
-                  :class="{ selected: selected.includes(part.segment.id) }"
+                  :class="{
+                    selected: selected.includes(part.segment.id),
+                    active: effectiveRound === 'STRUCTURED' && activeSegmentId === part.segment.id
+                  }"
                   :data-seg="part.segment.id"
                   @click="onPaperSegmentClick(part.segment)"
                 >{{ part.text }}</span>
@@ -1840,6 +2097,7 @@ async function onConfirmGuide() {
                       v-model="s.cutReason"
                       size="small"
                       class="cut-reason-input"
+                      maxlength="500"
                       placeholder="切分理由（可空）"
                       :disabled="!canEdit"
                       @click.stop
@@ -1906,7 +2164,14 @@ async function onConfirmGuide() {
             <div class="ai-split">
               <div class="human-pane">
                 <div class="seg-list elem-list panel-scroll">
-                  <div v-for="s in segments" :key="s.id" class="elem-row">
+                  <div
+                    v-for="s in segments"
+                    :key="s.id"
+                    class="elem-row"
+                    :class="{ active: activeSegmentId === s.id }"
+                    :data-seg="s.id"
+                    @click="selectStructuredSegment(s.id)"
+                  >
                     <div class="elem-main">
                       <span class="seg-id">{{ s.id }}</span>
                       <span class="seg-text">{{ s.text }}</span>
@@ -1924,7 +2189,7 @@ async function onConfirmGuide() {
                                  @change="(v) => { if (canEdit) s.type = v }">
                         <el-option v-for="st in subtypeOptions(s.type)" :key="st.code" :label="st.code + ' ' + st.name" :value="st.code" />
                       </el-select>
-                      <el-input v-model="s.reason" size="small" class="elem-reason-input" placeholder="理由（可空）" :disabled="!canEdit" />
+                      <el-input v-model="s.reason" size="small" class="elem-reason-input" maxlength="500" placeholder="理由（可空）" :disabled="!canEdit" />
                     </div>
                   </div>
                 </div>
@@ -1932,17 +2197,17 @@ async function onConfirmGuide() {
               <aside class="ai-panel">
                 <div class="ai-panel-head">
                   <div class="ai-panel-heading">
-                    <div class="ai-panel-title">AI 要素与关系</div>
+                    <div class="ai-panel-title">AI 要素标注</div>
                     <div class="ai-panel-sub">点击卡片上的「应用到 P×」即可把类型、子类型、理由一起填入对应段落，无需拖动</div>
                   </div>
                   <el-button
                     type="primary"
                     size="small"
                     class="ai-generate-btn"
-                    :loading="aiRunning"
-                    :disabled="!taskId"
-                    @click="runAiStructured"
-                  >AI 生成标注</el-button>
+                    :loading="aiElementRunning"
+                    :disabled="!taskId || aiElementRunning || aiRelationRunning"
+                    @click="runAiElements"
+                  >AI 生成要素</el-button>
                 </div>
                 <div class="ai-element-list panel-scroll">
                   <div
@@ -1964,25 +2229,9 @@ async function onConfirmGuide() {
                     </div>
                   </div>
                   <div v-if="!aiColumn.elements.length" class="ai-inline-empty">
-                    尚无 AI 要素建议，点击上方「AI 生成标注」
+                    尚无 AI 要素建议，点击上方「AI 生成要素」
                   </div>
                 </div>
-                <template v-if="aiColumn.relations.length">
-                  <div class="ai-subhead">AI 关系建议（{{ aiColumn.relations.length }}）</div>
-                  <div class="ai-relation-list panel-scroll ai-relation-list-short">
-                    <div
-                      v-for="(relation, index) in aiColumn.relations"
-                      :key="'air-' + index"
-                      class="ai-relation-card"
-                    >
-                      <RelationExpression :relation="relation" :segments="segments" :word="relationWord(relation)" />
-                      <div class="ai-relation-formal">AI 关系：{{ relation.formal || relation.type }}</div>
-                      <div class="ai-card-foot">
-                        <el-button size="small" type="primary" plain :disabled="!canEdit" @click="applyAiRelation(relation)">添加关系</el-button>
-                      </div>
-                    </div>
-                  </div>
-                </template>
               </aside>
             </div>
           </el-tab-pane>
@@ -2045,28 +2294,49 @@ async function onConfirmGuide() {
               <div v-for="r in relations" :key="r.id" class="rel-row">
                 <span class="rid">{{ r.id }}</span>
                 <div class="rel-row-main">
-                  <RelationExpression :relation="r" :segments="segments" :word="relationWord(r)" />
+                  <RelationExpression :relation="r" :segments="segments" :word="relationWord(r)" :active-id="activeSegmentId" @pick="selectStructuredSegment" />
                   <div class="rel-formal-code"><code>{{ r.formal }}</code></div>
                 </div>
                 <el-button link type="danger" size="small" :disabled="!canEdit" @click="deleteRelation(r.id)">删除</el-button>
               </div>
               <div v-if="relations.length === 0" class="rel-list-empty">尚未建立关系</div>
             </div>
-            <div v-if="aiColumn.relations.length" class="ai-panel ai-relations-panel">
+            <div class="ai-panel ai-relations-panel">
               <div class="ai-panel-head">
-                <div class="ai-panel-title">AI 关系建议（点击「添加关系」加入上方人工关系）</div>
+                <div class="ai-panel-heading">
+                  <div class="ai-panel-title">AI 关系建议</div>
+                  <div class="ai-panel-sub">
+                    {{ aiRelationsReady
+                      ? '基于「要素」页已填好的要素类型与原文生成关系建议，点击「添加关系」加入上方人工关系'
+                      : (aiElementsReady
+                        ? '请先在「要素」页至少将两个段落标为命题类型，再让 AI 生成关系'
+                        : '请先在「要素」页为所有段落填好要素类型，再让 AI 生成关系') }}
+                  </div>
+                </div>
+                <el-button
+                  type="primary"
+                  size="small"
+                  class="ai-generate-btn"
+                  :loading="aiRelationRunning"
+                  :disabled="!taskId || !canEdit || !aiRelationsReady || aiRelationRunning || aiElementRunning"
+                  @click="runAiRelations"
+                >AI 生成关系</el-button>
               </div>
-              <div class="ai-relation-list panel-scroll">
+              <div v-if="aiColumn.relations.length" class="ai-relation-list panel-scroll">
                 <div
                   v-for="(relation, index) in aiColumn.relations"
                   :key="'air2-' + index"
                   class="ai-relation-card"
                 >
-                  <RelationExpression :relation="relation" :segments="segments" :word="relationWord(relation)" />
+                  <RelationExpression :relation="relation" :segments="segments" :word="relationWord(relation)" :active-id="activeSegmentId" @pick="selectStructuredSegment" />
+                  <div class="ai-relation-formal">AI 关系：{{ relation.formal || relation.type }}</div>
                   <div class="ai-card-foot">
                     <el-button size="small" type="primary" plain :disabled="!canEdit" @click="applyAiRelation(relation)">添加关系</el-button>
                   </div>
                 </div>
+              </div>
+              <div v-else class="ai-inline-empty">
+                {{ aiRelationsReady ? '尚无 AI 关系建议，点击上方「AI 生成关系」' : '请先在「要素」页填好要素类型（并至少标出两个命题），再生成关系建议' }}
               </div>
             </div>
           </el-tab-pane>
@@ -2077,66 +2347,19 @@ async function onConfirmGuide() {
               <div class="tab-tip">按关系区生成论证图示，支持拖动节点与缩放；节点内显示命题摘要。</div>
               <el-button size="small" type="primary" :disabled="!canEdit" @click="regenerate">重新生成</el-button>
             </div>
-            <ArgumentDiagram :diagrams="diagram" :segments="segments" :rules="diagramRules" :readonly="!canEdit" @change="onDiagramChange" />
+            <ArgumentDiagram :diagrams="diagram" :segments="segments" :rules="diagramRules" :readonly="!canEdit" :active-node-id="activeSegmentId" @change="onDiagramChange" />
           </el-tab-pane>
         </el-tabs>
       </section>
     </div>
 
-    <el-dialog v-model="guideVisible" :title="`标注指南（${guideInfo.version}）`" width="min(820px, 94vw)" @closed="guideChecked = !!guideInfo.confirmed">
-      <p><b>适用范围：</b>{{ guideInfo.scope }}</p>
-      <p><b>阅读确认：</b><el-tag size="small" :type="guideInfo.confirmed ? 'success' : 'warning'">{{ guideInfo.confirmed ? '已确认' : '未确认' }}</el-tag></p>
-      <el-alert
-        type="info"
-        :closable="false"
-        show-icon
-        class="mb"
-        title="先看“说明”和“关系方向”再判断；指南未写清的，提交后可请仲裁员裁定。"
-      />
-      <el-tabs>
-        <el-tab-pane label="完整指南" lazy>
-          <div class="scroll" style="max-height: 420px; overflow: auto;">
-            <GuideDocumentPreview :version="guideInfo.version" />
-          </div>
-        </el-tab-pane>
-        <el-tab-pane :label="`非命题要素（${guideContent.nonProps.length}）`">
-          <el-table :data="guideContent.nonProps" size="small" max-height="320">
-            <el-table-column prop="code" label="代码" width="90" />
-            <el-table-column prop="name" label="名称" width="130" />
-            <el-table-column prop="group" label="分组" width="110" />
-            <el-table-column prop="description" label="说明" min-width="300" />
-          </el-table>
-        </el-tab-pane>
-        <el-tab-pane :label="`命题要素（${guideContent.props.length}）`">
-          <el-table :data="guideContent.props" size="small" max-height="320">
-            <el-table-column prop="code" label="代码" width="90" />
-            <el-table-column prop="name" label="名称" width="150" />
-            <el-table-column prop="group" label="分组" width="110" />
-            <el-table-column prop="description" label="说明" min-width="300" />
-          </el-table>
-        </el-tab-pane>
-        <el-tab-pane :label="`关系（${guideContent.relations.length}）`">
-          <el-table :data="guideContent.relations" size="small" max-height="320">
-            <el-table-column prop="code" label="代码" width="70" />
-            <el-table-column prop="name" label="名称" width="110" />
-            <el-table-column prop="formal" label="形式" width="150" />
-            <el-table-column label="方向 / 说明" min-width="320">
-              <template #default="{ row }">{{ row.description }}（{{ row.arrow ? '箭头指向被作用命题' : '无箭头' }}）</template>
-            </el-table-column>
-          </el-table>
-        </el-tab-pane>
-        <el-tab-pane label="图示规则">
-          <div class="scroll" style="max-height: 360px; overflow: auto;">
-            <GuideDiagramRulesPanel :rules="guideContent.diagramRules" />
-          </div>
-        </el-tab-pane>
-      </el-tabs>
-      <el-checkbox v-model="guideChecked">我已阅读并理解</el-checkbox>
-      <template #footer>
-        <el-button @click="guideVisible = false">取消</el-button>
-        <el-button type="primary" :disabled="!guideChecked" @click="onConfirmGuide">确认理解</el-button>
-      </template>
-    </el-dialog>
+    <GuideReferenceDialog
+      v-model="guideVisible"
+      :task-id="taskId"
+      confirmable
+      :confirmed="guideInfo.confirmed"
+      @confirm="onGuideConfirmed"
+    />
 
     <el-dialog v-model="problemVisible" title="提交前检查" width="min(560px, 94vw)">
       <p>提交前还有以下未完成项：</p>
@@ -2153,10 +2376,51 @@ async function onConfirmGuide() {
         <el-button type="primary" @click="problemVisible = false">知道了</el-button>
       </template>
     </el-dialog>
+    <div
+      v-if="pendingSelection && taskId && !missingDocument"
+      class="quote-pop"
+      :style="{ top: pendingSelection.top + 'px', left: pendingSelection.left + 'px' }"
+      @mousedown.prevent
+    >
+      <button type="button" @click="quoteSelectionAi">引用到 AI</button>
+      <span class="quote-sep"></span>
+      <button type="button" @click="quoteSelectionChat">引用到讨论</button>
+    </div>
+    <DifficultQuestionsDialog
+      v-model="difficultVisible"
+      :task-id="taskId"
+      :documents="documentOptions"
+      :default-document-id="documentId"
+      :default-source-text="pendingSelection?.text || ''"
+    />
   </div>
 </template>
 
 <style scoped>
+.quote-pop {
+  position: fixed;
+  z-index: 2600;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 6px;
+  border-radius: 8px;
+  background: #1f1d1a;
+  color: #fff;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, .22);
+  white-space: nowrap;
+}
+.quote-pop button {
+  border: none;
+  background: transparent;
+  color: #f7f4ed;
+  font-size: 12px;
+  padding: 4px 7px;
+  cursor: pointer;
+  border-radius: 5px;
+}
+.quote-pop button:hover { background: rgba(255, 255, 255, .14); }
+.quote-sep { width: 1px; height: 14px; background: rgba(255, 255, 255, .22); }
 .workbench { display: flex; flex-direction: column; height: 100%; min-width: 0; }
 .task-heading { background: #fff; border-radius: 8px; padding: 12px 16px 10px; margin-bottom: 10px; }
 .task-heading-main { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
@@ -2176,6 +2440,7 @@ async function onConfirmGuide() {
 .due-extra { color: var(--faint); font-size: 12px; margin-top: 2px; }
 .due-extra.overdue { color: #f56c6c; }
 .history-toggle { display: flex; align-items: center; gap: 8px; margin: 14px 0 8px; color: var(--muted); font-size: 13px; }
+.history-toggle-btn { padding: 0; height: auto; }
 .two-col { flex: 1; display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 12px; min-height: 0; }
 .col { background: #fff; border-radius: 8px; padding: 12px; overflow: hidden; display: flex; flex-direction: column; min-width: 0; }
 .seg-title { font-weight: 600; margin: 10px 0 8px; }
@@ -2289,6 +2554,10 @@ async function onConfirmGuide() {
 }
 .paper-seg:hover { background: #f1dfc3; }
 .paper-seg.selected { background: #e9d2ab; box-shadow: 0 0 0 1px rgba(176, 130, 81, .34); }
+.paper-seg.active { background: #e4b97f; box-shadow: 0 0 0 2px rgba(160, 110, 55, .42); }
+.elem-row.active { background: #f7ead6; border-radius: 8px; box-shadow: inset 3px 0 0 var(--accent); }
+.ai-relations-panel { max-height: 280px; }
+.ai-relations-panel .ai-panel-head { align-items: flex-start; }
 .paper-empty { color: var(--faint); font-family: var(--font-sans); font-size: 13px; }
 .paper-foot { margin-top: auto; padding-top: 28px; text-align: center; font-family: var(--font-sans); font-size: 11.5px; color: #a29a8d; letter-spacing: .14em; }
 .paper-selection-bar { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 8px 12px; border-top: 1px solid var(--line); background: #fffdf9; }

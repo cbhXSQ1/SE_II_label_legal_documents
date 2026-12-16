@@ -16,6 +16,14 @@ public interface AccountRepository {
 
     Optional<Account> findByAccount(String account);
 
+    /**
+     * 登录时按账号名锁定账号行，串行化同一账号的并发登录，保证单账号同一时间只有一个有效会话。
+     * 默认实现兼容测试替身，MySQL 实现使用 {@code SELECT ... FOR UPDATE}。
+     */
+    default Optional<Account> findByAccountForUpdate(String account) {
+        return findByAccount(account);
+    }
+
     /** 批量读取账号，供列表/裁定循环一次解析姓名，避免 N+1。 */
     default java.util.Map<String, Account> findByIds(java.util.Collection<String> accountIds) {
         if (accountIds == null || accountIds.isEmpty()) {

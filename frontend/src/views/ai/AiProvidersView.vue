@@ -32,6 +32,11 @@ const ADAPTERS = [
   { value: 'OPENAI_COMPAT', label: 'OpenAI 兼容' }
 ]
 
+function adapterLabel(code) {
+  const key = String(code || '').trim().toUpperCase()
+  return ADAPTERS.find((item) => item.value === key)?.label || key || '—'
+}
+
 function modelsText(provider) {
   return Array.isArray(provider.models) ? provider.models.join('\n') : ''
 }
@@ -181,12 +186,12 @@ onMounted(load)
       <div class="preference-title">我的默认模型</div>
       <div class="preference-row">
         <el-select v-model="preferenceForm.providerId" size="small" clearable placeholder="使用管理员全局默认"
-                   style="width: 260px;" @change="onPreferenceProviderChange">
+                   style="width: 260px; max-width: 100%;" @change="onPreferenceProviderChange">
           <el-option v-for="p in preferenceProviders" :key="p.providerId"
                      :label="`${p.name}${p.scope === 'GLOBAL' ? '（全局）' : '（个人）'}`"
                      :value="p.providerId" />
         </el-select>
-        <el-select v-model="preferenceForm.model" size="small" clearable placeholder="选择模型" style="width: 220px;">
+        <el-select v-model="preferenceForm.model" size="small" clearable placeholder="选择模型" style="width: 220px; max-width: 100%;">
           <el-option v-for="model in preferenceModels" :key="model" :label="model" :value="model" />
         </el-select>
         <el-button size="small" type="primary" plain @click="savePreference">保存默认</el-button>
@@ -194,29 +199,33 @@ onMounted(load)
       </div>
     </div>
 
-    <el-table :data="providers" empty-text="暂无 AI 供应商">
-      <el-table-column label="名称" min-width="150">
+    <el-table :data="providers" table-layout="fixed" class="ai-table" empty-text="暂无 AI 供应商">
+      <el-table-column label="名称" min-width="140">
         <template #default="{ row }">
-          <div class="name">{{ row.name }}</div>
-          <div class="hint">{{ row.scope === 'GLOBAL' ? '全局' : '个人' }}<span v-if="row.globalDefault"> · 全局默认</span></div>
+          <div class="name" :title="row.name">{{ row.name }}</div>
+          <div class="hint" :title="row.scope === 'GLOBAL' ? '全局' : '个人'">{{ row.scope === 'GLOBAL' ? '全局' : '个人' }}<span v-if="row.globalDefault"> · 全局默认</span></div>
         </template>
       </el-table-column>
-      <el-table-column prop="adapterType" label="协议" width="150" />
-      <el-table-column prop="baseUrl" label="Base URL" min-width="220" show-overflow-tooltip />
-      <el-table-column label="API Key" width="150">
+      <el-table-column label="协议" width="136" show-overflow-tooltip>
+        <template #default="{ row }">{{ adapterLabel(row.adapterType) }}</template>
+      </el-table-column>
+      <el-table-column prop="baseUrl" label="Base URL" min-width="190" show-overflow-tooltip />
+      <el-table-column label="API Key" width="144" show-overflow-tooltip>
         <template #default="{ row }"><span class="mono">{{ row.apiKeyMask || '—' }}</span></template>
       </el-table-column>
-      <el-table-column label="默认模型" min-width="160">
+      <el-table-column label="默认模型" min-width="140" show-overflow-tooltip>
         <template #default="{ row }">{{ row.defaultModel || '—' }}</template>
       </el-table-column>
-      <el-table-column label="状态" width="80">
+      <el-table-column label="状态" width="84">
         <template #default="{ row }"><el-tag size="small" :type="row.enabled ? 'success' : 'info'">{{ row.enabled ? '启用' : '停用' }}</el-tag></template>
       </el-table-column>
-      <el-table-column label="操作" width="220" fixed="right">
+      <el-table-column label="操作" width="176">
         <template #default="{ row }">
-          <el-button link type="primary" size="small" :loading="testingId === row.providerId" @click="test(row)">测试</el-button>
-          <el-button link type="primary" size="small" @click="openEdit(row)">编辑</el-button>
-          <el-button link type="danger" size="small" @click="remove(row)">删除</el-button>
+          <div class="row-actions">
+            <el-button link type="primary" size="small" :loading="testingId === row.providerId" @click="test(row)">测试</el-button>
+            <el-button link type="primary" size="small" @click="openEdit(row)">编辑</el-button>
+            <el-button link type="danger" size="small" @click="remove(row)">删除</el-button>
+          </div>
         </template>
       </el-table-column>
     </el-table>
@@ -259,6 +268,13 @@ onMounted(load)
 .preference-title { font-weight: 600; margin-bottom: 8px; }
 .preference-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .hint { color: var(--faint); font-size: 12px; }
-.name { font-weight: 600; }
-.mono { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12px; }
+.name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mono { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12px; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ai-table { width: 100%; }
+.ai-table :deep(.el-table__cell) { vertical-align: top; }
+.row-actions { display: flex; align-items: center; flex-wrap: nowrap; gap: 2px; white-space: nowrap; }
+.row-actions :deep(.el-button + .el-button) { margin-left: 0; }
+@media (max-width: 900px) {
+  .preference-row > :deep(.el-select) { width: 100% !important; max-width: 100%; }
+}
 </style>

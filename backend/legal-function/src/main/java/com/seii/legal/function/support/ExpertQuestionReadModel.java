@@ -50,6 +50,11 @@ public class ExpertQuestionReadModel {
         ExpertReply reply = adjudicationRepository.findLatestExpertReply(question.questionId())
                 .orElse(null);
         boolean replied = question.repliedAt() != null && reply != null;
+        QuestionStatus effectiveStatus = question.status() == QuestionStatus.PENDING
+                ? QuestionStatus.PENDING : QuestionStatus.REPLIED;
+        if (replied) {
+            effectiveStatus = QuestionStatus.REPLIED;
+        }
         int[] range = rangeOf(question);
         String guideClause = firstNonBlank(question.guideClause(),
                 contentPart(question.content(), "指南条款"));
@@ -62,7 +67,7 @@ public class ExpertQuestionReadModel {
                 question.conflictId(),
                 question.expertId(),
                 question.content(),
-                question.status(),
+                effectiveStatus,
                 question.askedAt(),
                 question.repliedAt(),
                 question.questionId(),
@@ -76,8 +81,9 @@ public class ExpertQuestionReadModel {
                 range == null ? null : range[0],
                 range == null ? null : range[1],
                 conflictText,
-                statusLabel(question.status()),
-                diagramJson(question));
+                statusLabel(effectiveStatus),
+                diagramJson(question),
+                documentFullText(question));
     }
 
     /** 每个冲突只保留最新一条问题（按 askedAt，其次 questionId），用于冲突表与裁定弹窗。 */
@@ -113,8 +119,8 @@ public class ExpertQuestionReadModel {
         return switch (status) {
             case PENDING -> "待回复";
             case REPLIED -> "已回复";
-            case NEED_MORE -> "需要补充信息";
-            case UNANSWERABLE -> "无法判断";
+            case NEED_MORE -> "已回复";
+            case UNANSWERABLE -> "已回复";
         };
     }
 
@@ -176,12 +182,25 @@ public class ExpertQuestionReadModel {
                 .orElse(null);
     }
 
+    private String documentFullText(ExpertQuestion question) {
+        if (question == null || isBlank(question.documentId())) {
+            return null;
+        }
+        return documentRepository.findById(question.documentId())
+                .map(document -> !isBlank(document.reasonText()) ? document.reasonText() : document.content())
+                .orElse(null);
+    }
+
     private String documentText(ExpertQuestion question, int[] range) {
         if (range == null || isBlank(question.documentId())) {
             return null;
         }
         return documentRepository.findById(question.documentId())
-                .map(document -> substring(document.content(), range[0], range[1]))
+                .map(document -> {
+                    String source = !isBlank(document.reasonText())
+                            ? document.reasonText() : document.content();
+                    return substring(source, range[0], range[1]);
+                })
                 .orElse(null);
     }
 

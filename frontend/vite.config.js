@@ -22,7 +22,8 @@ export default defineConfig(({ mode }) => {
     server: {
       port: 5173,
       proxy: {
-        '/app': {
+        // 只代理 /app/ 下的后端接口，避免 /apply 等前端路由被误转发到后端
+        '^/app/': {
           target: 'http://localhost:8080',
           changeOrigin: true
         }

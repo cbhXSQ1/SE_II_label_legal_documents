@@ -5,6 +5,7 @@ import { ElMessage } from 'element-plus'
 import { useAuthStore } from '@/store/auth'
 import { authApi } from '@/api'
 import { SYSTEMS } from '@/utils/dict'
+import { canAccessPath } from '@/utils/nav'
 
 const auth = useAuthStore()
 const router = useRouter()
@@ -22,10 +23,14 @@ const grouped = computed(() => {
 })
 
 async function enter(system, identity) {
-  await auth.select(system, identity)
-  const redirect = typeof route.query.redirect === 'string' && route.query.redirect.startsWith('/')
+  const session = await auth.select(system, identity)
+  const currentIdentity = session?.identity || identity
+  const rawRedirect = typeof route.query.redirect === 'string'
+    && route.query.redirect.startsWith('/')
+    && !route.query.redirect.startsWith('//')
     ? route.query.redirect
-    : '/'
+    : ''
+  const redirect = rawRedirect && canAccessPath(currentIdentity, rawRedirect) ? rawRedirect : '/'
   router.push(redirect)
 }
 
@@ -104,9 +109,10 @@ onMounted(async () => {
 .sys-block { margin-bottom: 30px; }
 .sys-title { display: flex; align-items: baseline; gap: 10px; font-family: var(--font-display); font-size: 18px; font-weight: 600; letter-spacing: .04em; color: var(--ink-2); margin-bottom: 14px; }
 .sys-index { font-size: 11px; letter-spacing: .1em; color: var(--accent); font-family: var(--font-sans); }
-.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 14px; }
+.cards { display: flex; flex-wrap: wrap; justify-content: center; gap: 14px; }
 .card {
   display: flex; flex-direction: column; gap: 10px;
+  flex: 1 1 300px; max-width: 420px;
   background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-lg);
   padding: 22px; min-height: 150px;
   animation: rise-in var(--dur-slow) var(--ease-out) both;
@@ -126,6 +132,7 @@ onMounted(async () => {
   .select-page { padding: 28px 18px 44px; }
   .head { flex-direction: column; }
   .hello { font-size: 22px; }
-  .cards { grid-template-columns: 1fr; }
+  .cards { flex-direction: column; align-items: stretch; }
+  .card { flex: none; width: 100%; max-width: none; box-sizing: border-box; }
 }
 </style>
