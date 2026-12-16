@@ -8,6 +8,7 @@ import LoadError from '@/components/LoadError.vue'
 import { presentTask, presentTasks } from '@/utils/taskPresentation'
 import { fetchAllMyTasks } from '@/utils/tasks'
 import { TASK_PHASE } from '@/utils/dict'
+import { TASK_LIST_PRESETS } from '@/utils/workbenchFilters'
 import {
   WORKFLOW_TEMPLATES,
   DEFAULT_WORKFLOW_TEMPLATE,
@@ -42,15 +43,26 @@ const {
 // 模板沿用 tasks/total；加载失败时保留上一次成功的数据
 const tasks = computed(() => data.value.tasks)
 const keyword = ref('')
-const statusFilter = ref('ALL')
+const initialPhase = String(route.query.phase || '').trim().toUpperCase()
+const statusFilter = ref(initialPhase && TASK_PHASE[initialPhase] ? initialPhase : 'ALL')
+const taskPresetKey = computed(() => String(route.query.preset || '').trim())
+const taskPreset = computed(() => TASK_LIST_PRESETS[taskPresetKey.value] || null)
 const page = ref(1)
 const size = ref(10)
+
+function clearTaskPreset() {
+  const query = { ...route.query }
+  delete query.preset
+  delete query.phase
+  router.replace({ path: '/task/list', query })
+}
 
 // 列表行统一由 presenter 输出：状态、阶段、当前轮次、我的提交、允许动作、倒计时。
 const allRows = computed(() => presentTasks(tasks.value, { identity: 'TASK_MANAGER' }))
 const rows = computed(() => {
   const search = keyword.value.trim().toLowerCase()
   return allRows.value.filter((row) => {
+    if (taskPreset.value && !taskPreset.value.match(row)) return false
     if (statusFilter.value !== 'ALL' && row.phase !== statusFilter.value) return false
     if (!search) return true
     return [row.name, row.description, row.documentText, row.currentRoundLabel, row.phaseLabel]
@@ -148,7 +160,21 @@ function onResetSearch() {
   keyword.value = ''
   statusFilter.value = 'ALL'
   page.value = 1
+  if (taskPreset.value || route.query.phase) {
+    clearTaskPreset()
+    return
+  }
 }
+
+watch(
+  () => [route.query.preset, route.query.phase],
+  ([preset, phase]) => {
+    const nextPhase = String(phase || '').trim().toUpperCase()
+    statusFilter.value = nextPhase && TASK_PHASE[nextPhase] ? nextPhase : 'ALL'
+    keyword.value = ''
+    page.value = 1
+  }
+)
 
 async function loadPeople() {
   if (!annotators.value.length) annotators.value = (await userApi.list({ identity: 'ANNOTATOR' })).users || []
@@ -429,6 +455,10 @@ onMounted(load)
       </el-select>
       <el-button type="primary" @click="onSearch">查询</el-button>
       <el-button @click="onResetSearch">重置</el-button>
+    </div>
+    <div v-if="taskPreset" class="preset-bar">
+      <span>当前筛选：<b>{{ taskPreset.label }}</b>（{{ rows.length }} 条）</span>
+      <el-button link type="primary" size="small" @click="clearTaskPreset">清除筛选</el-button>
     </div>
     <div class="mobile-hint">窄屏下可左右滑动表格查看完整内容；更多操作在“更多”菜单中</div>
     <LoadError
@@ -767,6 +797,7 @@ onMounted(load)
 @media (max-width: 760px) {
   .config-tags { display: none; }
 }
+.preset-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; padding: 7px 10px; border-radius: 7px; background: #f7f1e7; color: var(--muted); font-size: 12px; }
 .mobile-status { display: flex; align-items: center; gap: 6px; margin: 4px 0; color: var(--faint); font-size: 12px; }
 @media (max-width: 760px) {
   .mobile-hint { display: block; }

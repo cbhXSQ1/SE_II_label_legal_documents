@@ -1,5 +1,6 @@
 <script setup>
 import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { annotationApi, adjudicationApi } from '@/api'
 import { normalizeGuideContent } from '@/utils/guide'
@@ -11,13 +12,19 @@ import DifficultQuestionsDialog from '@/components/DifficultQuestionsDialog.vue'
 import { useAiStore } from '@/store/ai'
 
 const ai = useAiStore()
+const route = useRoute()
+const router = useRouter()
+function statusFromQuery(value) {
+  const next = String(value || '').trim().toUpperCase()
+  return ['PENDING', 'REPLIED', 'ALL'].includes(next) ? next : 'PENDING'
+}
 const loading = ref(false)
 const replying = ref(false)
 const questions = ref([])
 const total = ref(0)
 const page = ref(1)
 const size = ref(10)
-const status = ref('PENDING')
+const status = ref(statusFromQuery(route.query.status))
 const loadError = ref('')
 
 const replyVisible = ref(false)
@@ -204,6 +211,10 @@ async function load() {
 
 function onFilterChange() {
   page.value = 1
+  const query = { ...route.query }
+  if (status.value && status.value !== 'PENDING') query.status = status.value
+  else delete query.status
+  router.replace({ path: '/expert/questions', query })
   load()
 }
 
@@ -257,6 +268,18 @@ async function onReply() {
     replying.value = false
   }
 }
+
+watch(
+  () => route.query.status,
+  (value) => {
+    const next = statusFromQuery(value)
+    if (next !== status.value) {
+      status.value = next
+      page.value = 1
+      load()
+    }
+  }
+)
 
 // 列表页本身不绑定具体任务：打开问题弹窗时才进入对应任务上下文，关闭全部弹窗后回到网站介绍上下文
 watch(

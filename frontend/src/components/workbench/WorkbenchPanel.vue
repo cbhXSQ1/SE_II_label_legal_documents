@@ -11,7 +11,10 @@ const props = defineProps({
   emptyText: { type: String, default: '暂无数据' },
   emptyActionText: { type: String, default: '' },
   emptyActionTo: { type: String, default: '' },
-  moreText: { type: String, default: '' }
+  emptyActionQuery: { type: Object, default: () => ({}) },
+  moreText: { type: String, default: '' },
+  moreTo: { type: String, default: '' },
+  moreQuery: { type: Object, default: () => ({}) }
 })
 const router = useRouter()
 
@@ -19,7 +22,13 @@ function goAction() {
   if (props.actionTo) router.push({ path: props.actionTo, query: props.actionQuery })
 }
 function goEmpty() {
-  if (props.emptyActionTo) router.push({ path: props.emptyActionTo })
+  if (props.emptyActionTo) router.push({ path: props.emptyActionTo, query: props.emptyActionQuery })
+}
+function goMore() {
+  const target = props.moreTo || props.actionTo
+  if (!target) return
+  const query = props.moreTo ? props.moreQuery : (Object.keys(props.moreQuery || {}).length ? props.moreQuery : props.actionQuery)
+  router.push({ path: target, query })
 }
 </script>
 
@@ -41,7 +50,7 @@ function goEmpty() {
     </div>
     <slot v-else />
     <div v-if="!props.empty && props.moreText" class="panel-more">
-      <el-button v-if="props.actionTo" link type="primary" @click="goAction">{{ props.moreText }}</el-button>
+      <el-button v-if="props.moreTo || props.actionTo" link type="primary" @click="goMore">{{ props.moreText }}</el-button>
       <span v-else>{{ props.moreText }}</span>
     </div>
   </el-card>

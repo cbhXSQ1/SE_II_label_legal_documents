@@ -72,7 +72,8 @@ const stats = computed(() => [
     value: countBy(['PUBLISHED', 'CUTTING_CONFIRMED']) + unsubmittedPendingTasks.value.length,
     hint: '已发布/切分已统一，或重开轮仍有标注员未提交',
     tone: 'primary',
-    to: '/task/progress'
+    to: '/task/progress',
+    query: { preset: 'manager-active' }
   },
   { key: 'pending', label: '待裁定冲突', value: conflictTasks.value.length, hint: '确有未裁定冲突，等待仲裁员逐项裁定', tone: 'warning', to: '/task/progress' },
   { key: 'ready', label: '待统一 / 确认', value: readyPendingTasks.value.length + unknownPendingTasks.value.length, hint: '无未裁定冲突，等待生成统一切分或最终确认（含状态待确认）', tone: 'primary', to: '/task/progress' },
@@ -223,6 +224,8 @@ function go(path) { router.push(path) }
           action-text="全部任务"
           action-to="/task/list"
           :more-text="todoMoreText"
+          more-to="/task/list"
+          :more-query="{ preset: 'manager-todo' }"
           :loading="loading"
           :empty="todos.length === 0"
           empty-text="当前没有需要你处理的事项"
@@ -236,6 +239,7 @@ function go(path) { router.push(path) }
           title="进行中的任务"
           action-text="全部任务"
           action-to="/task/list"
+          :action-query="{ preset: 'manager-active' }"
           :more-text="activeMoreText"
           :loading="loading"
           :empty="activeRows.length === 0"

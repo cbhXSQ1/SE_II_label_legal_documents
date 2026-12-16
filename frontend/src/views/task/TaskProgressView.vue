@@ -15,6 +15,7 @@ import {
 } from '@/utils/taskPresentation'
 import { fetchAllMyTasks } from '@/utils/tasks'
 import { TASK_PHASE } from '@/utils/dict'
+import { PROGRESS_PRESETS } from '@/utils/workbenchFilters'
 import { describeLoadError } from '@/composables/useLoadState'
 
 const route = useRoute()
@@ -35,14 +36,29 @@ const pickerKeyword = ref('')
 const pickerStatus = ref('ALL')
 const pickerPage = ref(1)
 const PICKER_PAGE_SIZE = 20
+const pickerPresetKey = computed(() => String(route.query.preset || '').trim())
+const pickerPreset = computed(() => PROGRESS_PRESETS[pickerPresetKey.value] || null)
 const filteredTaskRows = computed(() => {
   const search = pickerKeyword.value.trim().toLowerCase()
   return taskRows.value.filter((row) => {
+    if (pickerPreset.value && !pickerPreset.value.match(row)) return false
     if (pickerStatus.value !== 'ALL' && row.phase !== pickerStatus.value) return false
     if (!search) return true
     return [row.name, row.documentText, row.currentRoundLabel, row.guide]
       .filter(Boolean).join(' ').toLowerCase().includes(search)
   })
+})
+
+function clearPickerPreset() {
+  const query = { ...route.query }
+  delete query.preset
+  router.replace({ path: '/task/progress', query })
+}
+
+watch(pickerPresetKey, () => {
+  pickerKeyword.value = ''
+  pickerStatus.value = 'ALL'
+  pickerPage.value = 1
 })
 const pagedTaskRows = computed(() => {
   const start = (pickerPage.value - 1) * PICKER_PAGE_SIZE
@@ -269,7 +285,13 @@ watch(taskId, load)
   <div>
     <!-- 未选任务：先选 -->
     <el-card v-if="!taskId" shadow="never" v-loading="loading">
-      <template #header><span class="title">选择任务查看进度</span></template>
+      <template #header>
+        <div class="picker-head">
+          <span class="title">{{ pickerPreset ? pickerPreset.label : '选择任务查看进度' }}</span>
+          <span v-if="pickerPreset" class="preset-hint">已按工作台入口筛选 · 共 {{ filteredTaskRows.length }} 条</span>
+          <el-button v-if="pickerPreset" link type="primary" size="small" @click="clearPickerPreset">清除筛选</el-button>
+        </div>
+      </template>
       <div class="picker-toolbar">
         <el-input
           v-model="pickerKeyword"
@@ -445,6 +467,8 @@ watch(taskId, load)
 .title { font-weight: 600; }
 .title-line { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .phase-tag { font-weight: 500; }
+.picker-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.preset-hint { color: var(--faint); font-size: 12px; }
 .picker-toolbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
 .picker-pager { display: flex; justify-content: flex-end; margin-top: 12px; }
 .head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
