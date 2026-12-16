@@ -209,60 +209,13 @@ const reviewStateTag = computed(() => {
   if (latestReview.value) return reviewPassed.value ? 'success' : 'danger'
   return pendingDiagramReview.value ? 'warning' : 'info'
 })
-const currentDiagramStats = computed(() => {
-  const item = visibleDiagrams.value[0] || {}
-  return {
-    nodes: Array.isArray(item.nodes) ? item.nodes.length : 0,
-    relNodes: Array.isArray(item.relNodes) ? item.relNodes.length : 0,
-    edges: Array.isArray(item.edges) ? item.edges.length : 0
-  }
-})
-const propositionCount = computed(() => segments.value.filter((item) => {
-  const type = String(item?.type || '').trim().toUpperCase()
-  return item?.proposition === true
-    || ['SF', 'GF', 'SM', 'GM'].some((prefix) => type.startsWith(prefix))
-}).length)
-const relationCoveredCount = computed(() => {
-  const segmentIds = new Set()
-  for (const segment of segments.value) {
-    for (const key of [segment?.id, segment?.elementId]) {
-      const id = String(key ?? '').trim()
-      if (id) segmentIds.add(id)
-    }
-  }
-  const covered = new Set()
-  const collect = (relation, path = []) => {
-    if (!relation) return
-    const members = Array.isArray(relation.members)
-      ? relation.members
-      : (Array.isArray(relation.elementIds) ? relation.elementIds : [])
-    for (const raw of members) {
-      const id = String(raw ?? '').trim()
-      if (!id) continue
-      const nested = relations.value.find((item) => item && [item.id, item.relationNo, item.relationId]
-        .map((value) => String(value ?? '').trim())
-        .includes(id))
-      if (nested && !path.includes(id)) collect(nested, [...path, id])
-      else if (segmentIds.has(id)) covered.add(id)
-    }
-  }
-  for (const relation of relations.value) collect(relation)
-  return covered.size
-})
 const reviewNotice = computed(() => {
   if (isWithdrawnPhase.value) return { type: 'warning', text: '任务已撤回，当前为只读状态，不能继续审查图示' }
   if (isConfirmedPhase.value) return { type: 'info', text: '任务已确认，当前为只读状态，不能继续审查图示' }
   if (!isArbiter.value) return { type: 'info', text: '当前身份以只读方式查看图示；通过/退回仅仲裁员可操作' }
   if (!diagramId.value || !hasDiagramContent.value) return { type: 'warning', text: '尚未生成可审查图示，通过/退回操作已禁用' }
   if (phase.value && !pendingDiagramReview.value) return { type: 'info', text: `当前阶段：${phaseLabel.value}，当前不在待图示审查阶段` }
-  if (canReview.value) return { type: 'success', text: '当前处于待图示审查阶段：请对照下方论证图示与关系区语法树逐项核对，确认无误后点击“审查通过”，需要修改则点击“退回修改”。' }
   return null
-})
-const roundLabel = computed(() => {
-  const type = String(taskInfo.value?.currentRoundType || '').trim().toUpperCase()
-  if (type === 'CUTTING') return '切分轮'
-  if (type === 'STRUCTURED') return '结构化标注轮'
-  return '—'
 })
 const relationNames = computed(() => Object.fromEntries(
   (guideContent.value?.relations || []).map((item) => [String(item.code || '').toUpperCase(), item.name])
@@ -722,20 +675,18 @@ watch([taskId, documentId], load)
         <span class="task-name">{{ taskInfo.name }}</span>
         <el-tag size="small" :type="PHASE_TAGS[phase] || 'info'">{{ phaseLabel }}</el-tag>
         <span class="task-meta">文书 {{ documentOptions.find((doc) => doc.id === documentId)?.title || documentId }}</span>
-        <span class="task-meta">轮次 {{ roundLabel }}</span>
-        <span class="task-meta">图示编号 {{ diagramId || '尚未生成' }}</span>
         <el-button size="small" @click="guideVisible = true">查看标注指南</el-button>
         <el-button size="small" @click="goPicker">{{ backButtonLabel }}</el-button>
       </div>
       <div v-if="taskInfo.description" class="task-desc">{{ taskInfo.description }}</div>
     </div>
 
-    <el-card shadow="never" class="mb review-overview-card">
+    <el-card shadow="never" class="mb review-main-card">
       <template #header>
         <div class="head">
           <div>
-            <div class="title">审查概览与操作</div>
-            <div class="card-sub">先核对图示与关系区语法树、原文是否一致，再给出审查结论；通过/退回仅仲裁员可操作。</div>
+            <div class="title">图示审查</div>
+            <div class="card-sub">对照关系区核对图示；确认无误后通过，需要修改则退回。</div>
           </div>
           <div class="head-actions">
             <el-select
@@ -748,6 +699,15 @@ watch([taskId, documentId], load)
             >
               <el-option v-for="doc in documentOptions" :key="doc.id" :label="doc.title" :value="doc.id" />
             </el-select>
+            <el-select
+              v-if="multiDiagram"
+              v-model="selectedDiagramId"
+              size="small"
+              class="diagram-select"
+              placeholder="选择图示"
+            >
+              <el-option v-for="item in diagramOptions" :key="item.id" :label="`${item.title}（${item.id}）`" :value="item.id" />
+            </el-select>
             <span v-if="isArbiter && !readOnly" class="review-actions">
               <el-button type="danger" :disabled="!canReview || submitting" @click="openReturn">退回修改</el-button>
               <el-button type="success" :disabled="!canReview || submitting" :loading="submitting" @click="onPass">审查通过</el-button>
@@ -755,38 +715,6 @@ watch([taskId, documentId], load)
           </div>
         </div>
       </template>
-      <div class="overview-grid">
-        <div class="overview-item">
-          <div class="ov-label">当前阶段</div>
-          <div class="ov-value"><el-tag size="small" :type="PHASE_TAGS[phase] || 'info'">{{ phaseLabel }}</el-tag></div>
-        </div>
-        <div class="overview-item">
-          <div class="ov-label">审查状态</div>
-          <div class="ov-value"><el-tag size="small" :type="reviewStateTag">{{ reviewStateLabel }}</el-tag></div>
-        </div>
-        <div class="overview-item">
-          <div class="ov-label">图示编号</div>
-          <div class="ov-value mono">{{ diagramId || '尚未生成' }}</div>
-        </div>
-        <div class="overview-item">
-          <div class="ov-label">图示规模</div>
-          <div class="ov-value">
-            {{ currentDiagramStats.nodes }} 个命题节点 · {{ currentDiagramStats.relNodes }} 个关系节点 · {{ currentDiagramStats.edges }} 条连线
-          </div>
-        </div>
-        <div class="overview-item">
-          <div class="ov-label">关系区覆盖</div>
-          <div class="ov-value">
-            {{ relations.length }} 条关系 · 关联 {{ relationCoveredCount }} 个原文成员（命题段落 {{ propositionCount }} 个）
-          </div>
-        </div>
-        <div class="overview-item">
-          <div class="ov-label">最新结论</div>
-          <div class="ov-value">
-            {{ latestReview ? (reviewPassed ? '通过' : '退回修改') + ' · ' + (fmtDateTime(latestReview.reviewedAt) || '—') : '暂无审查结论' }}
-          </div>
-        </div>
-      </div>
       <el-alert
         v-if="reviewNotice"
         :type="reviewNotice.type"
@@ -795,22 +723,48 @@ watch([taskId, documentId], load)
         :title="reviewNotice.text"
         class="review-notice"
       />
-      <div class="review-checklist">
-        <div class="checklist-title">审查要点</div>
-        <ol>
-          <li>命题节点与关系区列出的原文是否一致，是否遗漏关系涉及的命题。</li>
-          <li>关系节点类型、连线方向、符号与关系区语法树的类型和嵌套层级是否一致。</li>
-          <li>节点位置、连线走向是否清晰可读，是否存在明显重叠或文字截断。</li>
-        </ol>
-      </div>
+      <ArgumentDiagram
+        :diagrams="visibleDiagrams"
+        :segments="segments"
+        :rules="guideContent.diagramRules"
+        :readonly="!canEditDiagram"
+        @change="onDiagramChange"
+      />
     </el-card>
 
     <el-card shadow="never" class="mb">
       <template #header>
         <div class="head">
           <div>
+            <div class="title">关系区（{{ relations.length }} 条）</div>
+            <div class="card-sub">按语法树列出每条关系及原文，便于与上方图示核对。</div>
+          </div>
+        </div>
+      </template>
+      <div v-if="relations.length" class="rel-tree-list">
+        <div v-for="r in relations" :key="r.id || r.relationNo || r.relationId" class="rel-tree-card">
+          <span class="rid">{{ r.id || r.relationNo || r.relationId }}</span>
+          <RelationExpression
+            :relation="r"
+            :relations="relations"
+            :segments="segments"
+            :word="relationWord(r)"
+            :names="relationNames"
+            :type-names="segmentTypeNames"
+            :active-id="activeSegmentId"
+            @pick="activeSegmentId = $event"
+          />
+        </div>
+      </div>
+      <el-empty v-else description="暂无关系" />
+    </el-card>
+
+    <el-card shadow="never">
+      <template #header>
+        <div class="head">
+          <div>
             <div class="title">审查记录</div>
-            <div class="card-sub">每次审查都会记录结论、审查人和退回原因；通过/退回以最新一次记录为准。</div>
+            <div class="card-sub">历次审查结论与退回原因，最新一次记录为准。</div>
           </div>
           <el-tag size="small" :type="reviewStateTag">{{ reviewStateLabel }}</el-tag>
         </div>
@@ -841,70 +795,8 @@ watch([taskId, documentId], load)
       </template>
       <div v-else class="review-empty">
         <el-empty description="暂无审查记录" :image-size="54" />
-        <p class="empty-hint">尚未提交图示审查结论。仲裁员点击“审查通过”或“退回修改”后，这里会显示结论、审查人、时间以及退回原因。</p>
+        <p class="empty-hint">提交审查结论后，这里会记录审查结果、审查人与时间。</p>
       </div>
-    </el-card>
-
-    <el-card shadow="never" class="mb">
-      <template #header>
-        <div class="head">
-          <div>
-            <div class="title">论证图示</div>
-            <div class="card-sub">拖动节点可微调布局并自动保存；多张图示时请切换后逐一审查。</div>
-          </div>
-          <el-select
-            v-if="multiDiagram"
-            v-model="selectedDiagramId"
-            size="small"
-            class="diagram-select"
-            placeholder="选择图示"
-          >
-            <el-option v-for="item in diagramOptions" :key="item.id" :label="`${item.title}（${item.id}）`" :value="item.id" />
-          </el-select>
-        </div>
-      </template>
-      <el-alert
-        v-if="multiDiagram"
-        type="info"
-        :closable="false"
-        show-icon
-        title="该文书包含多张图示，请切换选择后逐一审查"
-        class="mb-sm"
-      />
-      <ArgumentDiagram
-        :diagrams="visibleDiagrams"
-        :segments="segments"
-        :rules="guideContent.diagramRules"
-        :readonly="!canEditDiagram"
-        @change="onDiagramChange"
-      />
-    </el-card>
-
-    <el-card shadow="never">
-      <template #header>
-        <div class="head">
-          <div>
-            <div class="title">关系区（{{ relations.length }} 条）</div>
-            <div class="card-sub">按语法树展开每条关系及其命题成员，并列出对应原文，便于与上方图示逐项核对。</div>
-          </div>
-        </div>
-      </template>
-      <div v-if="relations.length" class="rel-tree-list">
-        <div v-for="r in relations" :key="r.id || r.relationNo || r.relationId" class="rel-tree-card">
-          <span class="rid">{{ r.id || r.relationNo || r.relationId }}</span>
-          <RelationExpression
-            :relation="r"
-            :relations="relations"
-            :segments="segments"
-            :word="relationWord(r)"
-            :names="relationNames"
-            :type-names="segmentTypeNames"
-            :active-id="activeSegmentId"
-            @pick="activeSegmentId = $event"
-          />
-        </div>
-      </div>
-      <el-empty v-else description="暂无关系" />
     </el-card>
 
     <el-dialog v-model="errorVisible" title="退回修改" width="460px">
@@ -941,25 +833,19 @@ watch([taskId, documentId], load)
 .history-toggle { display: flex; align-items: center; gap: 8px; margin: 14px 0 8px; color: var(--muted); font-size: 13px; flex-wrap: wrap; }
 .history-toggle-btn { padding: 0; height: auto; }
 .history-toggle-hint { color: var(--faint); font-size: 12px; }
-.mb { margin-bottom: 14px; }
-.mb-sm { margin-bottom: 10px; }
+.mb { margin-bottom: 10px; }
+.mb-sm { margin-bottom: 8px; }
 .head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
 .head-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .review-actions { display: inline-flex; align-items: center; gap: 6px; }
-.doc-select { width: 220px; margin-left: auto; }
+.doc-select { width: 200px; }
 .hint { color: var(--faint); font-size: 12px; }
 .review-line { margin: 0 0 8px; font-size: 13px; line-height: 1.7; }
 .muted { color: var(--faint); font-size: 12px; }
-.diagram-select { width: 240px; }
-.overview-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; margin-bottom: 12px; }
-.overview-item { padding: 9px 12px; border: 1px solid var(--line); border-radius: 8px; background: #faf8f3; min-width: 0; }
-.ov-label { color: var(--faint); font-size: 11.5px; margin-bottom: 4px; }
-.ov-value { color: var(--ink); font-size: 13px; line-height: 1.6; word-break: break-word; }
-.ov-value.mono { font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
-.review-notice { margin-bottom: 12px; }
-.review-checklist { padding: 10px 12px; border: 1px dashed var(--line-strong, #d6cbb8); border-radius: 8px; background: #fffdf9; }
-.checklist-title { font-size: 12.5px; font-weight: 600; color: var(--ink-2, var(--ink)); margin-bottom: 4px; }
-.review-checklist ol { margin: 0; padding-left: 20px; color: var(--muted); font-size: 12.5px; line-height: 1.75; }
+.diagram-select { width: 220px; }
+.review-main-card :deep(.el-card__body) { padding: 10px 14px 12px; }
+.review-main-card :deep(.diagram-wrap) { border: none; padding: 0; margin-bottom: 0; background: transparent; border-radius: 0; }
+.review-notice { margin-bottom: 10px; }
 .latest-review { padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: #faf8f3; }
 .latest-review-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 12.5px; color: var(--muted); }
 .latest-review-time { color: var(--faint); }
