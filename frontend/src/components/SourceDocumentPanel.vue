@@ -505,7 +505,7 @@ function expand() {
 
 <style scoped>
 .source-shell {
-  --source-expanded: clamp(290px, 28vw, 430px);
+  --source-expanded: clamp(360px, 34vw, 560px);
   position: relative;
   flex: 0 0 auto;
   width: var(--source-expanded);
@@ -537,8 +537,8 @@ function expand() {
 }
 .source-shell.embedded {
   width: 100%;
-  height: 560px;
-  max-height: 64vh;
+  height: min(72vh, 760px);
+  max-height: none;
 }
 .source-shell.embedded .source-pane { width: 100%; }
 .source-head {
@@ -587,7 +587,7 @@ function expand() {
   border: 1px solid #e7e0d2;
   border-radius: 4px;
   box-shadow: 0 10px 28px rgba(45, 36, 22, .13);
-  padding: 32px 36px 26px;
+  padding: 26px clamp(18px, 3vw, 34px) 22px;
   display: flex;
   flex-direction: column;
 }

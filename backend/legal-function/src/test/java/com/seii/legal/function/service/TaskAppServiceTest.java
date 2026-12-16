@@ -47,6 +47,7 @@ import com.seii.legal.function.dto.task.TaskListView;
 import com.seii.legal.function.dto.task.TaskProgressView;
 import com.seii.legal.function.dto.task.UpdateTaskCommand;
 import com.seii.legal.function.dto.task.WithdrawTaskCommand;
+import com.seii.legal.function.event.DomainNotificationEvent;
 import com.seii.legal.function.support.AdminTaskQueryStrategy;
 import com.seii.legal.function.support.AnnotatorTaskQueryStrategy;
 import com.seii.legal.function.support.ArbiterTaskQueryStrategy;
@@ -56,6 +57,7 @@ import com.seii.legal.function.support.ManagerTaskQueryStrategy;
 import com.seii.legal.function.support.RoundPolicy;
 import com.seii.legal.function.support.TaskDocumentAdapter;
 import com.seii.legal.function.support.TaskQueryDispatcher;
+import com.seii.legal.function.support.TaskStateResolver;
 import com.seii.legal.rule.identity.IdentityRule;
 import com.seii.legal.rule.task.TaskRule;
 import java.time.LocalDateTime;
@@ -104,10 +106,16 @@ class TaskAppServiceTest {
             new AdminTaskQueryStrategy(tasks)));
     private final AuthActionTemplate authTemplate =
             new AuthActionTemplate(sessions, accounts, identities);
+    private final com.seii.legal.data.repository.AdjudicationRepository adjudications =
+            org.mockito.Mockito.mock(com.seii.legal.data.repository.AdjudicationRepository.class);
+    private final TaskStateResolver stateResolver =
+            new TaskStateResolver(tasks, annotations, adjudications, roundPolicy);
+    private final List<DomainNotificationEvent> events = new ArrayList<>();
     private final TaskAppService service = new TaskAppService(
             authTemplate, accounts, identities, tasks, annotations, guides, rules,
             new TaskDocumentAdapter(), dispatcher, documents, roundPolicy, lifecycle,
-            event -> { }, null, new DocumentUsagePolicy(documents));
+            event -> events.add((DomainNotificationEvent) event), null,
+            new DocumentUsagePolicy(documents), stateResolver);
 
     TaskAppServiceTest() {
         documents.put(new Document("d1", "借款合同判决书", "（2026）京0101民初1号",
@@ -993,6 +1001,136 @@ class TaskAppServiceTest {
         assertNull(tasks.rounds.get("r1").closedAt());
     }
 
+    @Test
+    void listDetailAndProgressExposeUnifiedPhaseFlagsAndReturnReason() {
+        tasks.put(task("t1", TaskStatus.STRUCTURED_PENDING));
+        tasks.rounds.put("r1", openRound("r1", "t1", "d1", RoundType.STRUCTURED, 1));
+        annotations.submissions.add(new Submission("s1", "t1", "d1", RoundType.STRUCTURED,
+                "r1", "a1", LocalDateTime.of(2026, 9, 28, 14, 20), "v1.2", "{}",
+                SubmissionStatus.RETURNED, "图示有误"));
+        annotations.submissions.add(new Submission("s2", "t1", "d1", RoundType.STRUCTURED,
+                "r1", "a2", LocalDateTime.of(2026, 9, 28, 14, 25), "v1.2", "{}",
+                SubmissionStatus.SUBMITTED, null));
+
+        AppResult<TaskListView> list = service.myTasks("cred-a1", SystemType.ANNOTATION, 1, 20);
+        assertTrue(list.success());
+        TaskListItem item = list.data().tasks().get(0);
+        assertEquals("STRUCTURED_ANNOTATING", item.phase());
+        assertEquals("标注已退回待重交", item.phaseLabel());
+        assertFalse(item.reopened());
+        assertTrue(item.returned());
+        assertFalse(item.annotatorsSubmitted());
+        assertFalse(item.roundSubmitted());
+        assertFalse(item.pendingArbitration());
+        assertFalse(item.pendingDiagramReview());
+        assertFalse(item.pendingFinalConfirm());
+        assertEquals("RETURNED", item.mySubmissionStatus());
+        assertEquals("图示有误", item.myReturnReason());
+
+        AppResult<TaskDetailView> detail = service.detail("cred-mgr", "t1");
+        assertTrue(detail.success());
+        assertEquals("STRUCTURED_ANNOTATING", detail.data().phase());
+        assertEquals("标注已退回待重交", detail.data().phaseLabel());
+        assertTrue(detail.data().returned());
+        assertFalse(detail.data().annotatorsSubmitted());
+        assertFalse(detail.data().pendingArbitration());
+
+        AppResult<TaskProgressView> progress = service.progress("cred-mgr", "t1");
+        assertTrue(progress.success());
+        TaskProgressView view = progress.data();
+        assertEquals("STRUCTURED_ANNOTATING", view.phase());
+        assertEquals("标注已退回待重交", view.phaseLabel());
+        assertTrue(view.returned());
+        assertFalse(view.annotatorsSubmitted());
+        assertFalse(view.pendingArbitration());
+        AnnotatorProgress returnedProgress = view.annotators().stream()
+                .filter(annotator -> "a1".equals(annotator.id())).findFirst().orElseThrow();
+        assertEquals("RETURNED", returnedProgress.status());
+        assertEquals("图示有误", returnedProgress.returnReason());
+        AnnotatorProgress submittedProgress = view.annotators().stream()
+                .filter(annotator -> "a2".equals(annotator.id())).findFirst().orElseThrow();
+        assertEquals("已提交", submittedProgress.status());
+        assertNull(submittedProgress.returnReason());
+    }
+
+    @Test
+    void listDetailAndProgressExposePendingArbitrationWhenAllSubmitted() {
+        tasks.put(task("t1", TaskStatus.CUTTING_PENDING));
+        tasks.rounds.put("r1", openRound("r1", "t1", "d1", RoundType.CUTTING, 1));
+        annotations.submissions.add(submission("t1", "d1", "r1", "a1", "{\"a\":1}",
+                LocalDateTime.of(2026, 9, 28, 14, 20)));
+        annotations.submissions.add(submission("t1", "d1", "r1", "a2", "{\"a\":2}",
+                LocalDateTime.of(2026, 9, 28, 14, 25)));
+
+        TaskDetailView detail = service.detail("cred-mgr", "t1").data();
+        assertEquals("CUTTING_ARBITRATING", detail.phase());
+        assertEquals("切分待裁定", detail.phaseLabel());
+        assertTrue(detail.annotatorsSubmitted());
+        assertFalse(detail.roundSubmitted());
+        assertTrue(detail.pendingArbitration());
+        assertFalse(detail.pendingDiagramReview());
+        assertFalse(detail.pendingFinalConfirm());
+
+        TaskProgressView view = service.progress("cred-mgr", "t1").data();
+        assertEquals("CUTTING_ARBITRATING", view.phase());
+        assertEquals("切分待裁定", view.phaseLabel());
+        assertTrue(view.annotatorsSubmitted());
+        assertTrue(view.pendingArbitration());
+
+        TaskListItem item = service.myTasks("cred-a1", SystemType.ANNOTATION, 1, 20)
+                .data().tasks().get(0);
+        assertEquals("CUTTING_ARBITRATING", item.phase());
+        assertEquals("切分待裁定", item.phaseLabel());
+        assertTrue(item.pendingArbitration());
+        assertEquals("已提交", item.mySubmissionStatus());
+    }
+
+    @Test
+    void withdrawnTasksAreHiddenFromAnnotatorAndArbiterButVisibleToManager() {
+        tasks.put(task("t1", TaskStatus.WITHDRAWN));
+
+        AppResult<TaskListView> annotator = service.myTasks("cred-a1",
+                SystemType.ANNOTATION, 1, 20);
+        assertTrue(annotator.success());
+        assertTrue(annotator.data().tasks().isEmpty());
+
+        AppResult<TaskListView> arbiter = service.myTasks("cred-arb",
+                SystemType.ANNOTATION, 1, 20);
+        assertTrue(arbiter.success());
+        assertTrue(arbiter.data().tasks().isEmpty());
+
+        AppResult<TaskListView> manager = service.myTasks("cred-mgr",
+                SystemType.ANNOTATION, 1, 20);
+        assertTrue(manager.success());
+        assertEquals(1, manager.data().tasks().size());
+        assertEquals("WITHDRAWN", manager.data().tasks().get(0).phase());
+    }
+
+    @Test
+    void publishAndReopenNotificationsCarryTaskAndDocumentLocation() {
+        AppResult<TaskIdView> created = service.create("cred-mgr", createCommand(false));
+        assertTrue(created.success());
+        String taskId = created.data().taskId();
+        DomainNotificationEvent published = events.stream()
+                .filter(event -> "TASK_PUBLISHED".equals(event.type()))
+                .findFirst().orElseThrow();
+        assertTrue(published.content().contains("任务《合同标注》已发布，请查看当前轮次任务。"));
+        assertTrue(published.content().contains(
+                "定位：/task/progress?taskId=" + taskId + "&documentId=d1"));
+        events.clear();
+
+        AppResult<Void> reopened = service.reopen("cred-mgr", taskId,
+                new ReopenTaskCommand(1, "重新提交"));
+        assertTrue(reopened.success(), reopened.message());
+        DomainNotificationEvent reopenEvent = events.stream()
+                .filter(event -> "TASK_REOPENED".equals(event.type()))
+                .findFirst().orElseThrow();
+        assertTrue(reopenEvent.content().contains("已重开本轮，请修改后重新提交。"));
+        assertTrue(reopenEvent.content().contains("重开原因：重新提交"));
+        assertTrue(reopenEvent.content().contains(
+                "定位：/task/progress?taskId=" + taskId + "&documentId=d1"));
+    }
+
     private static TaskRound openRound(String roundId, String taskId, String documentId,
                                        RoundType type, int sequence) {
         return new TaskRound(roundId, taskId, documentId, type, sequence, "OPEN",
@@ -1277,14 +1415,19 @@ class TaskAppServiceTest {
         @Override
         public PageResult<AnnotationTask> findByArbiter(String arbiterId, int page, int size) {
             arbiterQueried = true;
-            return page(tasks.values().stream().filter(t -> arbiterId.equals(t.arbiterId())).toList(), page, size);
+            return page(tasks.values().stream()
+                    .filter(t -> arbiterId.equals(t.arbiterId()))
+                    .filter(t -> t.status() != TaskStatus.DRAFT
+                            && t.status() != TaskStatus.WITHDRAWN)
+                    .toList(), page, size);
         }
 
         @Override
         public PageResult<AnnotationTask> findByAnnotator(String annotatorId, int page, int size) {
             annotatorQueried = true;
             return page(tasks.values().stream()
-                    .filter(t -> t.status() != TaskStatus.DRAFT)
+                    .filter(t -> t.status() != TaskStatus.DRAFT
+                            && t.status() != TaskStatus.WITHDRAWN)
                     .filter(t -> t.annotatorIds().contains(annotatorId)).toList(), page, size);
         }
 

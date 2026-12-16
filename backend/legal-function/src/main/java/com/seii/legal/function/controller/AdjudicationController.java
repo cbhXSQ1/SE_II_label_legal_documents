@@ -120,6 +120,13 @@ public class AdjudicationController {
         return adjudicationAppService.withdrawRound(credential, command);
     }
 
+    @PostMapping("/round-return")
+    public AppResult<Void> returnRound(
+            @RequestHeader("Authorization") String credential,
+            @RequestBody com.seii.legal.function.dto.adjudication.RoundReturnCommand command) {
+        return adjudicationAppService.returnRoundSubmissions(credential, command);
+    }
+
     @GetMapping("/final-result")
     public AppResult<FinalResultView> finalResult(
             @RequestHeader("Authorization") String credential,

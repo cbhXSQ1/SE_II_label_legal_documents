@@ -110,6 +110,7 @@ export const adjudicationApi = {
   decide: (payload) => request.post('/adjudication/decide', payload),
   roundSubmit: (payload) => request.post('/adjudication/round-submit', payload),
   roundWithdraw: (payload) => request.post('/adjudication/round-withdraw', payload),
+  roundReturn: (payload) => request.post('/adjudication/round-return', payload),
   finalResult: (params, config) => request.get('/adjudication/final-result', { params, ...(config || {}) }),
   expertQuestion: (payload) => request.post('/adjudication/expert-question', payload),
   expertQuestions: (params) => request.get('/adjudication/expert-questions', { params }),

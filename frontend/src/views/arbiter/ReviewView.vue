@@ -21,6 +21,28 @@ const documentId = computed(() => route.query.documentId || '')
 const needsPicker = computed(() => !taskId.value && !documentId.value)
 const hasPartialParams = computed(() => !!taskId.value !== !!documentId.value)
 const guideVisible = ref(false)
+const PHASE_LABELS = {
+  DRAFT: '草稿',
+  CUTTING_ANNOTATING: '切分标注中',
+  CUTTING_ARBITRATING: '切分待裁定',
+  STRUCTURED_ANNOTATING: '结构化标注中',
+  STRUCTURED_ARBITRATING: '结构化待裁定',
+  DIAGRAM_REVIEW_PENDING: '待图示审查',
+  FINAL_CONFIRM_PENDING: '待最终确认',
+  CONFIRMED: '已确认',
+  WITHDRAWN: '已撤回'
+}
+const PHASE_TAGS = {
+  DRAFT: 'info',
+  CUTTING_ANNOTATING: 'primary',
+  CUTTING_ARBITRATING: 'warning',
+  STRUCTURED_ANNOTATING: 'primary',
+  STRUCTURED_ARBITRATING: 'warning',
+  DIAGRAM_REVIEW_PENDING: 'warning',
+  FINAL_CONFIRM_PENDING: 'primary',
+  CONFIRMED: 'success',
+  WITHDRAWN: 'danger'
+}
 
 function documentsOfTask(task) {
   const list = Array.isArray(task?.documents) ? task.documents : []
@@ -56,19 +78,32 @@ function switchDocument(id) {
 
 const pickerTasks = ref([])
 const showPickerHistory = ref(false)
-const pickerRows = computed(() => presentTasks(pickerTasks.value, { identity: 'ARBITER' }))
-const PICKER_REVIEW_STATUSES = ['STRUCTURED_PENDING', 'REOPENED']
-const pendingPickerRows = computed(() => pickerRows.value.filter((row) => {
+const pickerRows = computed(() => presentTasks(pickerTasks.value, { identity: 'ARBITER' }).filter((row) => {
   const raw = row.raw || {}
-  if (typeof raw.pendingArbitration === 'boolean') {
-    // 只有标注轮已由仲裁员提交冻结后才进入图示审查；尚在标注或尚未提交裁定的不算。
-    return row.status === 'STRUCTURED_PENDING' && raw.roundSubmitted === true
-  }
-  if (PICKER_REVIEW_STATUSES.includes(row.status)) return true
-  // 免切分的任务在结构化阶段也可能停留在 CUTTING_CONFIRMED。
-  return row.status === 'CUTTING_CONFIRMED' && !row.workflow?.cuttingRequired
+  const p = String(raw.phase || '').toUpperCase()
+  return !['WITHDRAWN', 'DRAFT'].includes(p) && !['WITHDRAWN', 'DRAFT'].includes(raw.status)
 }))
+const pendingPickerRows = computed(() => pickerRows.value.filter((row) => (row.raw || {}).pendingDiagramReview === true))
 const historyPickerRows = computed(() => pickerRows.value.filter((row) => !pendingPickerRows.value.includes(row)))
+function rowPhase(row) { return String(row?.raw?.phase || row?.phase || '').toUpperCase() }
+function rowPhaseLabel(row) {
+  const p = rowPhase(row)
+  return row?.raw?.phaseLabel || row?.phaseLabel || PHASE_LABELS[p] || row?.statusLabel || p || '—'
+}
+function rowPhaseTag(row) {
+  const p = rowPhase(row)
+  return PHASE_TAGS[p] || row?.statusTag || 'info'
+}
+function rowDocumentId(row) {
+  return row?.documents?.[0]?.id || row?.raw?.documentId
+    || row?.raw?.documents?.[0]?.documentId || row?.raw?.documents?.[0]?.id || ''
+}
+function openPickerReview(row) {
+  router.push({
+    path: '/arbiter/review',
+    query: { taskId: row.id, ...(rowDocumentId(row) ? { documentId: rowDocumentId(row) } : {}) }
+  })
+}
 const loading = ref(false)
 const relations = ref([])
 const diagram = ref([])
@@ -124,8 +159,48 @@ const reviewPassed = computed(() => {
   return !!latestReview.value.passed
 })
 const reviewReason = computed(() => reviewReasonOf(latestReview.value))
-const readOnly = computed(() => taskInfo.value?.status === 'CONFIRMED')
-const canReview = computed(() => isArbiter.value && !!diagramId.value && hasDiagramContent.value && !readOnly.value && !loadError.value)
+function deriveReviewPhase(task) {
+  if (!task) return ''
+  const status = String(task.status || '')
+  const roundType = String(task.currentRoundType || '').toUpperCase()
+  if (['DRAFT', 'WITHDRAWN', 'CONFIRMED'].includes(status)) return status
+  if (status === 'CUTTING_PENDING') {
+    return task.pendingArbitration === false ? 'CUTTING_ANNOTATING' : 'CUTTING_ARBITRATING'
+  }
+  if (status === 'STRUCTURED_PENDING') {
+    if (task.pendingArbitration === true) return 'STRUCTURED_ARBITRATING'
+    if (task.pendingDiagramReview === true) return 'DIAGRAM_REVIEW_PENDING'
+    if (task.pendingFinalConfirm === true) return 'FINAL_CONFIRM_PENDING'
+    if (task.roundSubmitted === true) return 'DIAGRAM_REVIEW_PENDING'
+    return 'STRUCTURED_ANNOTATING'
+  }
+  if (status === 'REOPENED') {
+    if (task.pendingArbitration === true) {
+      return roundType === 'STRUCTURED' ? 'STRUCTURED_ARBITRATING' : 'CUTTING_ARBITRATING'
+    }
+    return roundType === 'STRUCTURED' ? 'STRUCTURED_ANNOTATING' : 'CUTTING_ANNOTATING'
+  }
+  if (status === 'CUTTING_CONFIRMED') return 'STRUCTURED_ANNOTATING'
+  if (status === 'PUBLISHED') return roundType === 'STRUCTURED' ? 'STRUCTURED_ANNOTATING' : 'CUTTING_ANNOTATING'
+  return ''
+}
+const phase = computed(() => String(taskInfo.value?.phase || '').toUpperCase() || deriveReviewPhase(taskInfo.value))
+const phaseLabel = computed(() => taskInfo.value?.phaseLabel || PHASE_LABELS[phase.value]
+  || TASK_STATUS[taskInfo.value?.status] || taskInfo.value?.status || phase.value || '')
+const isWithdrawnPhase = computed(() => phase.value === 'WITHDRAWN')
+const isConfirmedPhase = computed(() => phase.value === 'CONFIRMED')
+const pendingDiagramReview = computed(() => {
+  const raw = taskInfo.value
+  if (!raw) return false
+  if (typeof raw.pendingDiagramReview === 'boolean') return raw.pendingDiagramReview
+  if (phase.value) return phase.value === 'DIAGRAM_REVIEW_PENDING'
+  return ['STRUCTURED_PENDING', 'REOPENED'].includes(raw.status)
+    || (raw.status === 'CUTTING_CONFIRMED' && !raw.workflow?.cuttingRequired)
+})
+const readOnly = computed(() => isWithdrawnPhase.value || isConfirmedPhase.value
+  || taskInfo.value?.status === 'WITHDRAWN')
+const canReview = computed(() => isArbiter.value && !!diagramId.value && hasDiagramContent.value
+  && !readOnly.value && !loadError.value && pendingDiagramReview.value)
 
 function reviewReasonOf(review) {
   if (!review) return ''
@@ -423,35 +498,38 @@ watch([taskId, documentId], load)
     <template #header>
       <div class="picker-head">
         <span class="title">待审查图示的任务</span>
-        <span class="picker-sub">只列当前可审查的任务；已确认任务在下方历史中查看。</span>
+        <span class="picker-sub">只列当前待图示审查的任务；其他未结项与历史任务在下方查看。</span>
       </div>
     </template>
-    <el-table :data="pendingPickerRows" empty-text="当前没有可审查任务">
+    <el-table :data="pendingPickerRows" empty-text="当前没有待图示审查的任务">
       <el-table-column prop="name" label="任务名称" min-width="220" />
       <el-table-column prop="documentText" label="文书" min-width="160" show-overflow-tooltip />
       <el-table-column prop="currentRoundLabel" label="轮次" width="110" />
-      <el-table-column label="状态" width="120">
+      <el-table-column label="状态" width="140">
         <template #default="{ row }">
-          <el-tag size="small" :type="row.statusTag">{{ row.statusLabel }}</el-tag>
+          <el-tag size="small" :type="rowPhaseTag(row)">{{ rowPhaseLabel(row) }}</el-tag>
         </template>
       </el-table-column>
       <el-table-column label="操作" width="120">
         <template #default="{ row }">
-          <el-button type="primary" size="small" @click="router.push({ path: '/arbiter/review', query: { taskId: row.id, documentId: row.documents?.[0]?.id || row.raw?.documentId } })">去审查</el-button>
+          <el-button type="primary" size="small" @click="openPickerReview(row)">去审查</el-button>
         </template>
       </el-table-column>
     </el-table>
 
     <div v-if="historyPickerRows.length" class="history-toggle">
-      <el-switch v-model="showPickerHistory" size="small" />
-      <span>显示历史与其他任务（{{ historyPickerRows.length }}）</span>
+      <el-button link type="primary" class="history-toggle-btn" @click="showPickerHistory = !showPickerHistory">
+        {{ showPickerHistory ? '收起历史任务' : `展开未结项/历史任务（${historyPickerRows.length}）` }}
+      </el-button>
+      <span class="history-toggle-hint">包含标注中、待裁定、待最终确认及已确认任务</span>
     </div>
     <el-table v-if="showPickerHistory" :data="historyPickerRows" empty-text="暂无历史任务">
       <el-table-column prop="name" label="任务名称" min-width="220" />
       <el-table-column prop="documentText" label="文书" min-width="160" show-overflow-tooltip />
-      <el-table-column label="状态" width="120">
+      <el-table-column prop="currentRoundLabel" label="轮次" width="110" />
+      <el-table-column label="状态" width="140">
         <template #default="{ row }">
-          <el-tag size="small" :type="row.statusTag">{{ row.statusLabel }}</el-tag>
+          <el-tag size="small" :type="rowPhaseTag(row)">{{ rowPhaseLabel(row) }}</el-tag>
         </template>
       </el-table-column>
       <el-table-column label="操作" width="130">
@@ -474,7 +552,7 @@ watch([taskId, documentId], load)
     <div v-if="taskInfo" class="task-banner">
       <div class="task-banner-main">
         <span class="task-name">{{ taskInfo.name }}</span>
-        <el-tag size="small" type="info">{{ TASK_STATUS[taskInfo.status] || taskInfo.status }}</el-tag>
+        <el-tag size="small" :type="PHASE_TAGS[phase] || 'info'">{{ phaseLabel }}</el-tag>
         <span class="task-meta">文书 {{ documentOptions.find((doc) => doc.id === documentId)?.title || documentId }}</span>
         <el-button size="small" @click="guideVisible = true">查看标注指南</el-button>
       </div>
@@ -501,7 +579,15 @@ watch([taskId, documentId], load)
         </div>
       </template>
       <el-alert
-        v-if="readOnly"
+        v-if="isWithdrawnPhase"
+        type="warning"
+        :closable="false"
+        show-icon
+        title="任务已撤回，当前为只读状态，不能继续审查图示"
+        class="mb"
+      />
+      <el-alert
+        v-else-if="isConfirmedPhase"
         type="info"
         :closable="false"
         show-icon
@@ -522,6 +608,14 @@ watch([taskId, documentId], load)
         :closable="false"
         show-icon
         title="尚未生成可审查图示，通过/退回操作已禁用"
+        class="mb"
+      />
+      <el-alert
+        v-else-if="phase && !pendingDiagramReview"
+        type="info"
+        :closable="false"
+        show-icon
+        :title="`当前阶段：${phaseLabel}，当前不在待图示审查阶段`"
         class="mb"
       />
       <p class="hint">对照关系区检查命题节点、关系节点、箭头方向、符号与嵌套层级是否一致。</p>
@@ -611,7 +705,9 @@ watch([taskId, documentId], load)
 .task-desc { margin-top: 4px; color: var(--muted); font-size: 13px; }
 .picker-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
 .picker-sub { color: var(--faint); font-size: 12px; font-weight: 400; }
-.history-toggle { display: flex; align-items: center; gap: 8px; margin: 14px 0 8px; color: var(--muted); font-size: 13px; }
+.history-toggle { display: flex; align-items: center; gap: 8px; margin: 14px 0 8px; color: var(--muted); font-size: 13px; flex-wrap: wrap; }
+.history-toggle-btn { padding: 0; height: auto; }
+.history-toggle-hint { color: var(--faint); font-size: 12px; }
 .mb { margin-bottom: 14px; }
 .mb-sm { margin-bottom: 10px; }
 .head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }

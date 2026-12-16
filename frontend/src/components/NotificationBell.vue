@@ -88,13 +88,14 @@ function notificationText(content) {
   return String(content || '').replace(NOTIFICATION_LINK_PATTERN, '').trim()
 }
 
-// 专家回复优先跳到冲突定位；其余类型退回到当前身份最相关的页面。
+// 点击通知先标已读，再按当前身份解析可达目标（含 query）。
 async function onOpen(item) {
   await onMarkOne(item)
   const target = resolveNotificationTarget(item, auth.identity)
   if (target?.path) {
     visible.value = false
-    router.push(target.path)
+    const query = target.query && Object.keys(target.query).length ? target.query : null
+    router.push(query ? { path: target.path, query } : { path: target.path })
   }
 }
 

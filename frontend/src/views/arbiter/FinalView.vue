@@ -23,7 +23,31 @@ const loading = ref(false)
 const loadError = ref('')
 const gateError = ref('')
 const pickerLoading = ref(false)
-const pickerRows = ref([])
+const pendingPickerRows = ref([])
+const confirmedPickerRows = ref([])
+const showPickerHistory = ref(false)
+const PHASE_LABELS = {
+  DRAFT: '草稿',
+  CUTTING_ANNOTATING: '切分标注中',
+  CUTTING_ARBITRATING: '切分待裁定',
+  STRUCTURED_ANNOTATING: '结构化标注中',
+  STRUCTURED_ARBITRATING: '结构化待裁定',
+  DIAGRAM_REVIEW_PENDING: '待图示审查',
+  FINAL_CONFIRM_PENDING: '待最终确认',
+  CONFIRMED: '已确认',
+  WITHDRAWN: '已撤回'
+}
+const PHASE_TAGS = {
+  DRAFT: 'info',
+  CUTTING_ANNOTATING: 'primary',
+  CUTTING_ARBITRATING: 'warning',
+  STRUCTURED_ANNOTATING: 'primary',
+  STRUCTURED_ARBITRATING: 'warning',
+  DIAGRAM_REVIEW_PENDING: 'warning',
+  FINAL_CONFIRM_PENDING: 'primary',
+  CONFIRMED: 'success',
+  WITHDRAWN: 'danger'
+}
 const taskInfo = ref(null)
 const result = ref(null)
 const readiness = ref(null)
@@ -120,24 +144,31 @@ async function loadPicker() {
   pickerLoading.value = true
   try {
     const { tasks } = await fetchAllMyTasks()
-    const allowed = new Set(['CUTTING_CONFIRMED', 'STRUCTURED_PENDING', 'CONFIRMED'])
-    pickerRows.value = (tasks || [])
-      .filter((task) => allowed.has(task.status))
-      .map((task) => {
-        const docs = Array.isArray(task.documents) ? task.documents : []
-        const rawDoc = task.raw?.documentId || task.documentId || docs[0]?.id || docs[0]?.documentId || ''
-        return {
-          id: task.id || task.taskId,
-          name: task.name || '未命名任务',
-          status: task.status || '',
-          statusLabel: task.statusLabel || TASK_STATUS[task.status] || task.status || '—',
-          statusTag: task.statusTag || TASK_STATUS_TAG[task.status] || 'info',
-          documentId: rawDoc,
-          documentTitle: docs[0]?.title || docs[0]?.name || rawDoc
-        }
-      })
+    const rows = (tasks || []).map((task) => {
+      const docs = Array.isArray(task.documents) ? task.documents : []
+      const rawDoc = task.documentId || docs[0]?.id || docs[0]?.documentId || ''
+      const phase = String(task.phase || '').toUpperCase()
+      const label = task.phaseLabel || PHASE_LABELS[phase] || TASK_STATUS[task.status] || task.status || '—'
+      return {
+        id: task.id || task.taskId,
+        name: task.name || '未命名任务',
+        status: task.status || '',
+        phase,
+        phaseLabel: label,
+        statusLabel: label,
+        statusTag: PHASE_TAGS[phase] || TASK_STATUS_TAG[task.status] || 'info',
+        pendingFinalConfirm: task.pendingFinalConfirm === true || phase === 'FINAL_CONFIRM_PENDING',
+        documentId: rawDoc,
+        documentTitle: docs[0]?.title || docs[0]?.name || rawDoc
+      }
+    })
+    // 待最终确认只接受后端 pendingFinalConfirm/phase，不再按粗 status 猜测。
+    pendingPickerRows.value = rows.filter((row) => row.pendingFinalConfirm
+      && !['WITHDRAWN', 'DRAFT', 'CONFIRMED'].includes(row.phase))
+    confirmedPickerRows.value = rows.filter((row) => (row.phase ? row.phase === 'CONFIRMED' : row.status === 'CONFIRMED'))
   } catch (e) {
-    pickerRows.value = []
+    pendingPickerRows.value = []
+    confirmedPickerRows.value = []
   } finally {
     pickerLoading.value = false
   }
@@ -145,7 +176,8 @@ async function loadPicker() {
 
 async function load() {
   if (needsPicker.value) {
-    pickerRows.value = []
+    pendingPickerRows.value = []
+    confirmedPickerRows.value = []
     await loadPicker()
     return
   }
@@ -238,24 +270,49 @@ watch(() => [taskId.value, documentId.value], load)
 <template>
   <el-card v-if="needsPicker" shadow="never" v-loading="pickerLoading">
     <template #header>
-      <div class="head">
-        <span class="title">最终结果确认</span>
+      <div class="head picker-head">
+        <div>
+          <span class="title">最终结果确认</span>
+          <div class="picker-sub">只列当前待最终确认的任务；已确认任务在下方历史中查看。</div>
+        </div>
         <el-button size="small" :loading="pickerLoading" @click="loadPicker">刷新</el-button>
       </div>
     </template>
-    <el-table :data="pickerRows" empty-text="暂无可确认的任务">
+    <el-table :data="pendingPickerRows" empty-text="当前没有待最终确认的任务">
       <el-table-column prop="name" label="任务名称" min-width="220" />
       <el-table-column label="文书" min-width="180" show-overflow-tooltip>
         <template #default="{ row }">{{ row.documentTitle || '—' }}</template>
       </el-table-column>
-      <el-table-column label="状态" width="130">
+      <el-table-column label="状态" width="140">
         <template #default="{ row }">
           <el-tag size="small" :type="row.statusTag">{{ row.statusLabel }}</el-tag>
         </template>
       </el-table-column>
       <el-table-column label="操作" width="130">
         <template #default="{ row }">
-          <el-button type="primary" size="small" @click="openPickerTask(row)">查看最终结果</el-button>
+          <el-button type="primary" size="small" @click="openPickerTask(row)">去确认</el-button>
+        </template>
+      </el-table-column>
+    </el-table>
+
+    <div v-if="confirmedPickerRows.length" class="history-toggle">
+      <el-button link type="primary" class="history-toggle-btn" @click="showPickerHistory = !showPickerHistory">
+        {{ showPickerHistory ? '收起已确认任务' : `展开已确认（历史）任务（${confirmedPickerRows.length}）` }}
+      </el-button>
+    </div>
+    <el-table v-if="showPickerHistory" :data="confirmedPickerRows" empty-text="暂无已确认任务">
+      <el-table-column prop="name" label="任务名称" min-width="220" />
+      <el-table-column label="文书" min-width="180" show-overflow-tooltip>
+        <template #default="{ row }">{{ row.documentTitle || '—' }}</template>
+      </el-table-column>
+      <el-table-column label="状态" width="140">
+        <template #default="{ row }">
+          <el-tag size="small" :type="row.statusTag">{{ row.statusLabel }}</el-tag>
+        </template>
+      </el-table-column>
+      <el-table-column label="操作" width="130">
+        <template #default="{ row }">
+          <el-button size="small" @click="openPickerTask(row)">查看最终版本</el-button>
         </template>
       </el-table-column>
     </el-table>
@@ -445,6 +502,10 @@ watch(() => [taskId.value, documentId.value], load)
 
 <style scoped>
 .head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+.picker-head { align-items: flex-start; }
+.picker-sub { color: var(--faint); font-size: 12px; margin-top: 4px; font-weight: 400; }
+.history-toggle { display: flex; align-items: center; gap: 8px; margin: 14px 0 8px; color: var(--muted); font-size: 13px; }
+.history-toggle-btn { padding: 0; height: auto; }
 .title { font-weight: 600; }
 .mb { margin-bottom: 12px; }
 .final-page { min-height: 100%; padding-bottom: 8px; }
@@ -456,7 +517,7 @@ watch(() => [taskId.value, documentId.value], load)
 .stat-chip { font-size: 12px; color: var(--muted); background: #faf8f3; border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; }
 .stat-chip b { color: var(--ink); font-size: 14px; }
 .final-layout { display: flex; gap: 12px; align-items: flex-start; min-width: 0; }
-.final-layout :deep(.source-shell) { position: sticky; top: 0; height: calc(100vh - 230px); min-height: 480px; }
+.final-layout :deep(.source-shell) { position: sticky; top: 8px; height: calc(100vh - 292px); min-height: 460px; }
 .final-main { flex: 1; min-width: 0; background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 6px 14px 12px; }
 .segment-list { display: flex; flex-direction: column; gap: 8px; }
 .segment-card { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; cursor: pointer; transition: border-color .15s ease, background .15s ease; background: #fff; }

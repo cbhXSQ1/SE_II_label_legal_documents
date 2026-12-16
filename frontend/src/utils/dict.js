@@ -132,3 +132,16 @@ export const TASK_STATUS_TAG = {
   WITHDRAWN: 'danger',
   REOPENED: 'warning'
 }
+
+// 细粒度任务阶段（与后端 TaskPhase 枚举一致；前端展示统一消费它）
+export const TASK_PHASE = {
+  DRAFT: { label: '草稿', tag: 'info' },
+  CUTTING_ANNOTATING: { label: '切分标注中', tag: 'primary' },
+  CUTTING_ARBITRATING: { label: '切分待裁定', tag: 'warning' },
+  STRUCTURED_ANNOTATING: { label: '结构化标注中', tag: 'primary' },
+  STRUCTURED_ARBITRATING: { label: '结构化待裁定', tag: 'warning' },
+  DIAGRAM_REVIEW_PENDING: { label: '待图示审查', tag: 'warning' },
+  FINAL_CONFIRM_PENDING: { label: '待最终确认', tag: 'primary' },
+  CONFIRMED: { label: '已确认', tag: 'success' },
+  WITHDRAWN: { label: '已撤回', tag: 'danger' }
+}

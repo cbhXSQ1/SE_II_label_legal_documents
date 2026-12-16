@@ -996,6 +996,11 @@ class ExportAppServiceTest {
         }
 
         @Override
+        public void deleteDecisionsByRound(String roundId) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
         public String saveExpertQuestion(ExpertQuestion question) {
             throw new UnsupportedOperationException();
         }

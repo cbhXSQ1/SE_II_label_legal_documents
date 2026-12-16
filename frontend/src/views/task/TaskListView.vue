@@ -1,13 +1,13 @@
 <script setup>
-import { ref, reactive, computed, onMounted, onUnmounted } from 'vue'
-import { useRouter } from 'vue-router'
+import { ref, reactive, computed, onMounted, onUnmounted, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { taskApi, documentApi, userApi, guideApi } from '@/api'
 import { useLoadState } from '@/composables/useLoadState'
 import LoadError from '@/components/LoadError.vue'
 import { presentTask, presentTasks } from '@/utils/taskPresentation'
 import { fetchAllMyTasks } from '@/utils/tasks'
-import { TASK_STATUS } from '@/utils/dict'
+import { TASK_PHASE } from '@/utils/dict'
 import {
   WORKFLOW_TEMPLATES,
   DEFAULT_WORKFLOW_TEMPLATE,
@@ -19,6 +19,7 @@ import {
   minAnnotators
 } from '@/utils/workflow'
 
+const route = useRoute()
 const router = useRouter()
 const narrow = ref(window.innerWidth <= 760)
 function syncNarrow() { narrow.value = window.innerWidth <= 760 }
@@ -44,9 +45,9 @@ const allRows = computed(() => presentTasks(tasks.value, { identity: 'TASK_MANAG
 const rows = computed(() => {
   const search = keyword.value.trim().toLowerCase()
   return allRows.value.filter((row) => {
-    if (statusFilter.value !== 'ALL' && row.status !== statusFilter.value) return false
+    if (statusFilter.value !== 'ALL' && row.phase !== statusFilter.value) return false
     if (!search) return true
-    return [row.name, row.description, row.documentText, row.currentRoundLabel]
+    return [row.name, row.description, row.documentText, row.currentRoundLabel, row.phaseLabel]
       .filter(Boolean).join(' ').toLowerCase().includes(search)
   })
 })
@@ -55,8 +56,8 @@ const pagedRows = computed(() => {
   const start = (page.value - 1) * size.value
   return rows.value.slice(start, start + size.value)
 })
-const statusOptions = computed(() => Object.entries(TASK_STATUS)
-  .map(([value, label]) => ({ value, label })))
+const statusOptions = computed(() => Object.entries(TASK_PHASE)
+  .map(([value, meta]) => ({ value, label: meta.label })))
 const detailProgress = ref(null)
 
 const createVisible = ref(false)
@@ -107,11 +108,29 @@ function isPastDeadline(value) {
   return !Number.isNaN(ts) && ts <= Date.now()
 }
 
-function load() {
-  return run(async ({ silent }) => {
+let handledRouteTaskId = ''
+
+// 支持通知/深链 /task/list?taskId=...：加载完成后自动打开匹配任务详情，无匹配则忽略。
+function tryOpenTaskFromRoute() {
+  const id = route.query.taskId ? String(route.query.taskId) : ''
+  if (!id) {
+    handledRouteTaskId = ''
+    return
+  }
+  if (handledRouteTaskId === id) return
+  const matched = allRows.value.find((row) => row.id === id)
+  if (!matched) return
+  handledRouteTaskId = id
+  openTaskDetail(matched)
+}
+
+async function load() {
+  const result = await run(async ({ silent }) => {
     const result = await fetchAllMyTasks({ silent })
     return { tasks: result.tasks || [], total: result.total || 0 }
   })
+  if (result?.ok) tryOpenTaskFromRoute()
+  return result
 }
 
 function onSearch() {
@@ -370,6 +389,14 @@ async function openTaskDetail(row) {
   }
 }
 
+watch(() => route.query.taskId, (id) => {
+  if (!id) {
+    handledRouteTaskId = ''
+    return
+  }
+  if (!loading.value) tryOpenTaskFromRoute()
+})
+
 onMounted(load)
 </script>
 
@@ -377,7 +404,7 @@ onMounted(load)
   <el-card shadow="never" v-loading="loading">
     <template #header>
       <div class="head">
-        <span class="title">任务列表</span>
+        <span class="title">全部任务</span>
         <el-button type="primary" @click="openCreate">新建任务</el-button>
       </div>
     </template>
@@ -390,7 +417,7 @@ onMounted(load)
         @keyup.enter="onSearch"
         @clear="onSearch"
       />
-      <el-select v-model="statusFilter" style="width: 160px;" @change="page = 1">
+      <el-select v-model="statusFilter" style="width: 180px;" @change="page = 1">
         <el-option label="全部状态" value="ALL" />
         <el-option v-for="item in statusOptions" :key="item.value" :label="item.label" :value="item.value" />
       </el-select>
@@ -418,7 +445,7 @@ onMounted(load)
           <div class="task-name">{{ row.name }}</div>
           <div class="task-sub">{{ row.stageLabel }} · 指南 {{ row.guide || '—' }}</div>
           <div v-if="narrow" class="mobile-status">
-            <el-tag :type="row.statusTag" size="small">{{ row.statusLabel }}</el-tag>
+            <el-tag :type="row.statusTag" size="small">{{ row.phaseLabel || row.statusLabel }}</el-tag>
             <span>{{ row.currentRoundLabel }}</span>
           </div>
           <div class="config-tags">
@@ -448,9 +475,9 @@ onMounted(load)
           <div class="people-line"><span>仲裁</span>{{ row.raw.arbiter || '—' }}</div>
         </template>
       </el-table-column>
-      <el-table-column v-if="!narrow" label="状态" width="120">
+      <el-table-column v-if="!narrow" label="状态" width="140">
         <template #default="{ row }">
-          <el-tag :type="row.statusTag" size="small">{{ row.statusLabel }}</el-tag>
+          <el-tag :type="row.statusTag" size="small">{{ row.phaseLabel || row.statusLabel }}</el-tag>
           <div class="status-sub">{{ row.currentRoundLabel }}</div>
         </template>
       </el-table-column>

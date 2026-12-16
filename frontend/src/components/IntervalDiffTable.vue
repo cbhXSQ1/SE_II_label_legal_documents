@@ -89,7 +89,9 @@ function cellDetail(value, row) {
 }
 
 function rowClassName({ row }) {
-  return row?.conflictId && row.conflictId === props.activeId ? 'active-row' : ''
+  const classes = [row?.decided ? 'row-decided' : 'row-undecided']
+  if (row?.conflictId && row.conflictId === props.activeId) classes.push('active-row')
+  return classes.join(' ')
 }
 
 function onRowClick(row) {
@@ -243,7 +245,7 @@ function situationType(row) {
 }
 
 function decidedBy(row) {
-  if (!row.selectedAnnotatorId) return ''
+  if (!row?.selectedAnnotatorId) return ''
   const hit = valueOf(row, row.selectedAnnotatorId)
   return hit?.annotatorName || nameOf(row.selectedAnnotatorId)
 }
@@ -261,10 +263,6 @@ function onExpert(row) {
 // K3：专家问题状态由后端冲突读模型下发，避免前端靠问题列表猜测。
 function expertWaiting(row) {
   return String(row?.expertStatus || '').toUpperCase() === 'WAITING_EXPERT'
-}
-
-function expertReplied(row) {
-  return String(row?.expertStatus || '').toUpperCase() === 'REPLIED'
 }
 </script>
 
@@ -334,51 +332,40 @@ function expertReplied(row) {
       </template>
     </el-table-column>
 
-    <el-table-column label="裁定结果 / 操作" min-width="150">
+    <el-table-column label="裁定结果 / 操作" min-width="200">
       <template #default="{ row }">
-        <div v-if="expertWaiting(row) || expertReplied(row)" class="expert-state">
-          <el-tag v-if="expertWaiting(row)" size="small" type="warning">等待专家</el-tag>
-          <el-tag v-else size="small" type="success">专家已回复</el-tag>
-        </div>
         <div v-if="row.decided" class="decided">
           <div class="decided-head">
-            <el-tag size="small" type="success">{{ row.selectedValue || '—' }}</el-tag>
-            <span class="decided-by">采用 {{ decidedBy(row) }}</span>
+            <span class="decided-title">已裁定</span>
             <el-button
               v-if="!readonly && showAction"
               link
-              type="primary"
+              type="danger"
               size="small"
               class="edit-decision-btn"
               @click.stop="onDecide(row)"
             >修改裁定</el-button>
           </div>
-          <div v-if="row.method" class="decided-meta">{{ row.method }}</div>
-          <div v-if="row.decidedByName" class="decided-meta">裁定人：{{ row.decidedByName }}</div>
-          <div v-if="row.decidedAt" class="decided-meta">裁定时间：{{ fmtDateTime(row.decidedAt) }}</div>
-          <div v-if="row.reason" class="decided-reason" :title="row.reason">理由：{{ row.reason }}</div>
+          <div class="decided-line">
+            <span class="decided-label">裁定结果：</span>
+            <span class="decided-value">{{ row.selectedValue || '—' }}</span>
+          </div>
+          <div v-if="row.method" class="decided-line"><span class="decided-label">裁定方式：</span>{{ row.method }}</div>
+          <div v-if="row.decidedByName" class="decided-line"><span class="decided-label">裁定人：</span>{{ row.decidedByName }}</div>
+          <div v-if="row.decidedAt" class="decided-line"><span class="decided-label">裁定时间：</span>{{ fmtDateTime(row.decidedAt) }}</div>
+          <div v-if="row.reason" class="decided-line decided-reason" :title="row.reason">
+            <span class="decided-label">理由：</span>{{ row.reason }}
+          </div>
         </div>
         <template v-else>
-          <div v-if="showAction" class="actions">
+          <div v-if="!readonly && showAction" class="actions">
             <el-button
               type="primary"
               size="small"
-              :disabled="readonly || expertWaiting(row)"
-              @click="onDecide(row)"
-            >
-              {{ expertReplied(row) ? '重新裁定' : '裁定' }}
-            </el-button>
-            <el-button
-              v-if="showExpert && !expertWaiting(row)"
-              link
-              type="primary"
-              size="small"
-              :disabled="readonly"
-              @click="onExpert(row)"
-            >
-              {{ expertReplied(row) ? '再次提问' : '提交专家' }}
-            </el-button>
-            <span v-if="expertWaiting(row)" class="muted">等待专家回复</span>
+              :disabled="expertWaiting(row)"
+              :title="expertWaiting(row) ? '等待专家回复' : undefined"
+              @click.stop="onDecide(row)"
+            >裁定</el-button>
           </div>
           <span v-else class="muted">未裁定</span>
         </template>
@@ -406,7 +393,13 @@ function expertReplied(row) {
 .interval-table { width: 100%; }
 .interval-table :deep(.el-table__cell) { vertical-align: top; }
 .interval-table :deep(.el-table__row) { cursor: pointer; }
-.interval-table :deep(.el-table__row.active-row td.el-table__cell) { background: #fdf7ec; }
+.interval-table :deep(.el-table__row.row-undecided td.el-table__cell) { background: #fffaf0; }
+.interval-table :deep(.el-table__row.row-undecided:hover td.el-table__cell) { background: #fff4dd; }
+.interval-table :deep(.el-table__row.row-decided td.el-table__cell) { background: #f9fcf8; }
+.interval-table :deep(.el-table__row.row-decided:hover td.el-table__cell) { background: #f2f8ef; }
+.interval-table :deep(.el-table__row.active-row td.el-table__cell),
+.interval-table :deep(.el-table__row.active-row:hover td.el-table__cell) { background: #fdf7ec; }
+.interval-table :deep(.row-undecided td.el-table__cell:last-child) { box-shadow: inset 3px 0 0 #f0b95b; }
 .interval-table :deep(.cell) { white-space: normal; overflow-wrap: anywhere; line-height: 1.6; }
 .range { font-family: Consolas, Monaco, monospace; color: var(--ink-2); }
 .range-length { color: var(--faint); font-size: 12px; margin-top: 2px; }
@@ -419,14 +412,16 @@ function expertReplied(row) {
 .value-detail { color: var(--faint); font-size: 12px; line-height: 1.6; margin-top: 4px; word-break: break-all; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .cut-text { margin-top: 6px; font-size: 13px; line-height: 1.75; color: var(--ink); white-space: pre-wrap; word-break: break-word; }
 .muted { color: var(--faint); font-size: 12px; }
-.decided { display: flex; flex-direction: column; gap: 3px; }
-.decided-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.decided-by { color: var(--muted); font-size: 12px; }
-.decided-meta { color: var(--faint); font-size: 12px; }
-.decided-reason { color: var(--muted); font-size: 12px; line-height: 1.6; word-break: break-all; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.decided { display: flex; flex-direction: column; gap: 4px; }
+.decided-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.decided-title { color: #1f1c18; font-weight: 700; font-size: 13px; }
+.edit-decision-btn { color: #d03050; padding: 0; height: auto; }
+.edit-decision-btn:hover { color: #b02440; }
+.decided-line { color: var(--muted); font-size: 12px; line-height: 1.65; word-break: break-word; }
+.decided-label { color: var(--faint); }
+.decided-value { color: var(--ink); font-weight: 600; }
+.decided-reason { color: var(--muted); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; word-break: break-word; }
 .actions { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
-.expert-state { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; flex-wrap: wrap; }
-.expert-question { color: var(--faint); font-size: 11px; word-break: break-all; }
 .context-meta { color: var(--muted); font-size: 13px; margin: 0 0 10px; }
 .context-body { max-height: 56vh; overflow: auto; padding: 14px 16px; background: #faf8f3; border: 1px solid var(--line); border-radius: 8px; line-height: 1.9; font-size: 14px; white-space: pre-wrap; word-break: break-word; }
 .context-text { color: var(--ink-2); }

@@ -18,8 +18,7 @@ import { MY_SUBMISSION, presentTasks } from '@/utils/taskPresentation'
 import { fetchAllMyTasks } from '@/utils/tasks'
 import ArgumentDiagram from '@/components/ArgumentDiagram.vue'
 import RelationExpression from '@/components/RelationExpression.vue'
-import GuideDiagramRulesPanel from '@/components/GuideDiagramRulesPanel.vue'
-import GuideDocumentPreview from '@/components/GuideDocumentPreview.vue'
+import GuideReferenceDialog from '@/components/GuideReferenceDialog.vue'
 import DifficultQuestionsDialog from '@/components/DifficultQuestionsDialog.vue'
 
 const auth = useAuthStore()
@@ -84,8 +83,21 @@ const submitted = ref(false)
 const taskInfo = ref(null)
 const finalInfo = ref(null)
 const guideInfo = ref({ version: 'v1.2', scope: '全部任务', confirmed: false })
-const guideChecked = ref(false)
 const guideContent = ref(normalizeGuideContent(null))
+const returnReason = ref('')
+const returnedFromLoad = ref(false)
+const isReturnedTask = computed(() => {
+  const task = taskInfo.value
+  if (!task && !returnedFromLoad.value) return false
+  const phase = String(task?.phase || '').toUpperCase()
+  const annotating = !phase || phase === 'CUTTING_ANNOTATING' || phase === 'STRUCTURED_ANNOTATING'
+  const returnedFlag = task?.returned === true || task?.mySubmissionStatus === 'RETURNED' || returnedFromLoad.value
+  return annotating && returnedFlag
+})
+function isWithdrawnTask(task) {
+  return task?.status === 'WITHDRAWN' || String(task?.phase || '').toUpperCase() === 'WITHDRAWN'
+}
+const isReopened = computed(() => taskInfo.value?.status === 'REOPENED' || isReturnedTask.value)
 const nonPropOptions = computed(() => guideContent.value.nonProps)
 const propOptions = computed(() => basePropTypes(guideContent.value))
 const relationOptions = computed(() => guideContent.value.relations)
@@ -156,7 +168,7 @@ const remainingText = computed(() => {
 
 // 已提交 / 任务已确认 / 逾期 / 存在最终版本时统一只读
 const taskConfirmed = computed(() => taskInfo.value?.status === 'CONFIRMED' || !!finalInfo.value)
-const readOnly = computed(() => (submitted.value && taskInfo.value?.status !== 'REOPENED')
+const readOnly = computed(() => (submitted.value && !isReopened.value)
   || taskConfirmed.value || overdue.value)
 const readOnlyReason = computed(() => {
   if (finalInfo.value) {
@@ -179,7 +191,6 @@ const readOnlyReason = computed(() => {
 // 空数组也是有效结果：表示当前状态没有任何可写动作，必须按“不可编辑”处理。
 const actionsKnown = computed(() => actionsLoaded.value)
 const reopenAction = '继续修改并重新提交'
-const isReopened = computed(() => taskInfo.value?.status === 'REOPENED')
 function allows(action) {
   if (actionsKnown.value) return allowedActions.value.includes(action)
   // 兼容旧后端未返回 allowedActions 的情况，仅按明确可写的任务状态兜底
@@ -195,7 +206,7 @@ const roundSubmitLabel = computed(() => {
 })
 // REOPENED 只有“继续修改并重新提交”一个写动作，草稿保存沿用该动作
 const canSaveDraft = computed(() => !readOnly.value
-  && (allows('保存草稿') || (isReopened.value && allows(reopenAction))))
+  && (allows('保存草稿') || isReopened.value))
 const submitButtonText = computed(() => {
   if (!readOnly.value) return roundSubmitLabel.value
   if (overdue.value) return '已逾期（只读）'
@@ -243,11 +254,23 @@ const pickerTasks = ref([])
 const pickerLoading = ref(false)
 const showPickerHistory = ref(false)
 // 选择页只把“现在能标注”的任务放在主列表，历史/已提交流程折叠到只读区。
-const pickerRows = computed(() => presentTasks(pickerTasks.value, { identity: 'ANNOTATOR' }))
-const actionablePickerRows = computed(() => pickerRows.value.filter((row) => (
-  ['PUBLISHED', 'CUTTING_CONFIRMED', 'REOPENED'].includes(row.status)
-  && (row.status === 'REOPENED' || row.mySubmissionStatus !== MY_SUBMISSION.SUBMITTED)
-)))
+const pickerRows = computed(() => presentTasks(pickerTasks.value, { identity: 'ANNOTATOR' })
+  .filter((row) => {
+    const raw = row.raw || {}
+    const p = String(raw.phase || row.phase || '').toUpperCase()
+    return !['WITHDRAWN', 'DRAFT'].includes(p) && !['WITHDRAWN', 'DRAFT'].includes(row.status)
+  }))
+const actionablePickerRows = computed(() => pickerRows.value.filter((row) => {
+  const raw = row.raw || {}
+  const phase = String(raw.phase || row.phase || '').toUpperCase()
+  if (phase) {
+    if (!['CUTTING_ANNOTATING', 'STRUCTURED_ANNOTATING'].includes(phase)) return false
+    if (raw.returned === true || raw.mySubmissionStatus === 'RETURNED') return true
+    return row.mySubmissionStatus !== MY_SUBMISSION.SUBMITTED
+  }
+  return ['PUBLISHED', 'CUTTING_CONFIRMED', 'REOPENED'].includes(row.status)
+    && (row.status === 'REOPENED' || row.mySubmissionStatus !== MY_SUBMISSION.SUBMITTED)
+}))
 const historyPickerRows = computed(() => pickerRows.value.filter((row) => !actionablePickerRows.value.includes(row)))
 const pickerKeyword = ref('')
 const pickerPage = ref(1)
@@ -351,8 +374,29 @@ async function loadPicker() {
   }
 }
 
+async function loadReturnReason(targetTaskId = taskId.value) {
+  const task = taskInfo.value
+  if (!task) return
+  if (task.myReturnReason) {
+    returnReason.value = String(task.myReturnReason)
+    return
+  }
+  if (!targetTaskId) return
+  try {
+    const progress = await taskApi.progress(targetTaskId, { silent: true })
+    if (targetTaskId !== taskId.value) return
+    const list = Array.isArray(progress?.annotators) ? progress.annotators : []
+    const mine = list.find((item) => String(item?.id || item?.annotatorId || '') === String(auth.accountId || ''))
+    returnReason.value = String(progress?.myReturnReason || mine?.returnReason || '')
+  } catch (e) {
+    // 退回原因只是辅助提示，读取失败不阻塞修改与重交
+  }
+}
+
 async function load() {
   loadError.value = ''
+  returnReason.value = ''
+  returnedFromLoad.value = false
   if (needPicker.value) {
     await loadPicker()
     return
@@ -366,7 +410,7 @@ async function load() {
         failLoad('任务不存在或无权访问，请重新选择')
         return
       }
-      if (taskRes.status === 'WITHDRAWN') {
+      if (isWithdrawnTask(taskRes)) {
         failLoad('任务已撤回，无法继续标注')
         return
       }
@@ -398,7 +442,7 @@ async function load() {
       return
     }
     taskInfo.value = taskRes
-    if (taskRes.status === 'WITHDRAWN') {
+    if (isWithdrawnTask(taskRes)) {
       resetWorkbenchContent()
       failLoad('任务已撤回，无法继续标注')
       return
@@ -459,6 +503,11 @@ async function load() {
     diagram.value = normalizeDiagramList(content.diagram)
     origDiagram.value = JSON.parse(JSON.stringify(diagram.value))
     submitted.value = !!annRes.submitted
+    returnedFromLoad.value = taskRes?.returned === true
+      || taskRes?.mySubmissionStatus === 'RETURNED'
+      || annRes?.returned === true
+      || annRes?.mySubmissionStatus === 'RETURNED'
+    returnReason.value = String(taskRes?.myReturnReason || annRes?.myReturnReason || '')
     if (annRes.round === 'CUTTING' || annRes.round === 'STRUCTURED') {
       round.value = annRes.round
     }
@@ -472,7 +521,6 @@ async function load() {
         confirmed: !!guideRes.confirmed
       }
       guideContent.value = normalizeGuideContent(guideRes)
-      guideChecked.value = !!guideRes.confirmed
     } else if (taskRes?.guideVersion) {
       guideInfo.value = { ...guideInfo.value, version: taskRes.guideVersion }
     }
@@ -488,6 +536,9 @@ async function load() {
     }
     await loadAiWorkspace()
     markClean()
+    if (isReturnedTask.value && !returnReason.value) {
+      await loadReturnReason(taskId.value)
+    }
   } catch (e) {
     if (!loadError.value) failLoad(e?.message || '标注数据加载失败，请重新选择')
   } finally {
@@ -1604,22 +1655,14 @@ function installAiToolHandlers() {
 // —— 指南 ——
 const guideVisible = ref(false)
 function openGuide() {
-  guideChecked.value = !!guideInfo.value.confirmed
   guideVisible.value = true
 }
 function guideBlocked() {
   ElMessage.warning('请先阅读并确认本任务指南，再保存或提交')
   openGuide()
 }
-async function onConfirmGuide() {
-  if (!guideChecked.value) { ElMessage.warning('请先勾选“我已阅读并理解”'); return }
-  try {
-    await annotationApi.confirmGuide({ taskId: taskId.value, confirmed: true })
-  } catch (e) {
-    return
-  }
+function onGuideConfirmed() {
   guideInfo.value = { ...guideInfo.value, confirmed: true }
-  guideVisible.value = false
   ElMessage.success('已记录指南阅读确认')
 }
 </script>
@@ -1672,8 +1715,9 @@ async function onConfirmGuide() {
     </div>
 
     <div v-if="historyPickerRows.length" class="history-toggle">
-      <el-switch v-model="showPickerHistory" size="small" />
-      <span>显示历史与只读任务（{{ historyPickerRows.length }}）</span>
+      <el-button link type="primary" class="history-toggle-btn" @click="showPickerHistory = !showPickerHistory">
+        {{ showPickerHistory ? '收起历史任务' : `展开历史与只读任务（${historyPickerRows.length}）` }}
+      </el-button>
     </div>
     <el-table v-if="showPickerHistory" :data="historyPickerRows" empty-text="暂无历史任务">
       <el-table-column prop="name" label="任务名称" min-width="200" />
@@ -1747,6 +1791,18 @@ async function onConfirmGuide() {
         <el-button type="primary" :disabled="readOnly || !canSubmit || submitting" :loading="submitting" @click="submit()">{{ submitButtonText }}</el-button>
       </div>
     </div>
+
+    <el-alert
+      v-if="isReturnedTask"
+      class="readonly-tip returned-tip"
+      type="warning"
+      :closable="false"
+      show-icon
+      title="你的提交已被退回修改，请按退回原因修改后重新提交"
+    >
+      <span v-if="returnReason">退回原因：{{ returnReason }}</span>
+      <span v-else>请对照仲裁员退回意见修改后重新提交。</span>
+    </el-alert>
 
     <el-alert
       v-if="readOnly || actionBlockedReason"
@@ -2119,60 +2175,13 @@ async function onConfirmGuide() {
       </section>
     </div>
 
-    <el-dialog v-model="guideVisible" :title="`标注指南（${guideInfo.version}）`" width="min(820px, 94vw)" @closed="guideChecked = !!guideInfo.confirmed">
-      <p><b>适用范围：</b>{{ guideInfo.scope }}</p>
-      <p><b>阅读确认：</b><el-tag size="small" :type="guideInfo.confirmed ? 'success' : 'warning'">{{ guideInfo.confirmed ? '已确认' : '未确认' }}</el-tag></p>
-      <el-alert
-        type="info"
-        :closable="false"
-        show-icon
-        class="mb"
-        title="先看“说明”和“关系方向”再判断；指南未写清的，提交后可请仲裁员裁定。"
-      />
-      <el-tabs>
-        <el-tab-pane label="完整指南" lazy>
-          <div class="scroll" style="max-height: 420px; overflow: auto;">
-            <GuideDocumentPreview :version="guideInfo.version" />
-          </div>
-        </el-tab-pane>
-        <el-tab-pane :label="`非命题要素（${guideContent.nonProps.length}）`">
-          <el-table :data="guideContent.nonProps" size="small" max-height="320">
-            <el-table-column prop="code" label="代码" width="90" />
-            <el-table-column prop="name" label="名称" width="130" />
-            <el-table-column prop="group" label="分组" width="110" />
-            <el-table-column prop="description" label="说明" min-width="300" />
-          </el-table>
-        </el-tab-pane>
-        <el-tab-pane :label="`命题要素（${guideContent.props.length}）`">
-          <el-table :data="guideContent.props" size="small" max-height="320">
-            <el-table-column prop="code" label="代码" width="90" />
-            <el-table-column prop="name" label="名称" width="150" />
-            <el-table-column prop="group" label="分组" width="110" />
-            <el-table-column prop="description" label="说明" min-width="300" />
-          </el-table>
-        </el-tab-pane>
-        <el-tab-pane :label="`关系（${guideContent.relations.length}）`">
-          <el-table :data="guideContent.relations" size="small" max-height="320">
-            <el-table-column prop="code" label="代码" width="70" />
-            <el-table-column prop="name" label="名称" width="110" />
-            <el-table-column prop="formal" label="形式" width="150" />
-            <el-table-column label="方向 / 说明" min-width="320">
-              <template #default="{ row }">{{ row.description }}（{{ row.arrow ? '箭头指向被作用命题' : '无箭头' }}）</template>
-            </el-table-column>
-          </el-table>
-        </el-tab-pane>
-        <el-tab-pane label="图示规则">
-          <div class="scroll" style="max-height: 360px; overflow: auto;">
-            <GuideDiagramRulesPanel :rules="guideContent.diagramRules" />
-          </div>
-        </el-tab-pane>
-      </el-tabs>
-      <el-checkbox v-model="guideChecked">我已阅读并理解</el-checkbox>
-      <template #footer>
-        <el-button @click="guideVisible = false">取消</el-button>
-        <el-button type="primary" :disabled="!guideChecked" @click="onConfirmGuide">确认理解</el-button>
-      </template>
-    </el-dialog>
+    <GuideReferenceDialog
+      v-model="guideVisible"
+      :task-id="taskId"
+      confirmable
+      :confirmed="guideInfo.confirmed"
+      @confirm="onGuideConfirmed"
+    />
 
     <el-dialog v-model="problemVisible" title="提交前检查" width="min(560px, 94vw)">
       <p>提交前还有以下未完成项：</p>
@@ -2253,6 +2262,7 @@ async function onConfirmGuide() {
 .due-extra { color: var(--faint); font-size: 12px; margin-top: 2px; }
 .due-extra.overdue { color: #f56c6c; }
 .history-toggle { display: flex; align-items: center; gap: 8px; margin: 14px 0 8px; color: var(--muted); font-size: 13px; }
+.history-toggle-btn { padding: 0; height: auto; }
 .two-col { flex: 1; display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 12px; min-height: 0; }
 .col { background: #fff; border-radius: 8px; padding: 12px; overflow: hidden; display: flex; flex-direction: column; min-width: 0; }
 .seg-title { font-weight: 600; margin: 10px 0 8px; }

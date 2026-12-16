@@ -60,6 +60,7 @@ import com.seii.legal.function.dto.adjudication.IntervalConflictList;
 import com.seii.legal.function.dto.adjudication.IntervalConflictQuery;
 import com.seii.legal.function.dto.adjudication.PairAgreement;
 import com.seii.legal.function.dto.adjudication.ResolvedDiagramView;
+import com.seii.legal.function.dto.adjudication.RoundReturnCommand;
 import com.seii.legal.function.dto.adjudication.RoundSubmitCommand;
 import com.seii.legal.function.dto.adjudication.FinalResultView;
 import com.seii.legal.function.dto.adjudication.SubmissionDiagramView;
@@ -650,6 +651,9 @@ public class AdjudicationAppService implements ConflictStatsProvider {
         if (roundFrozen(access.task(), round)) {
             return AppResult.fail("本轮裁定已提交，当前不可修改");
         }
+        if (!allAnnotatorsSubmitted(access.task(), round)) {
+            return AppResult.fail("本轮尚有标注员未提交或提交已被退回，暂不能裁定");
+        }
         if (!conflictBelongsToRound(round, command.documentId(), command.conflictId())) {
             return AppResult.fail("冲突不属于当前轮次，请刷新后重新裁定");
         }
@@ -751,6 +755,9 @@ public class AdjudicationAppService implements ConflictStatsProvider {
             }
             return AppResult.ok(null);
         }
+        if (!allAnnotatorsSubmitted(task, round)) {
+            return AppResult.fail("本轮尚有标注员未提交或提交已被退回，暂不能提交");
+        }
         LocalDateTime now = LocalDateTime.now();
         if (command.round() == RoundType.CUTTING) {
             if (!pendingExpertConflictIds(task, round).isEmpty()) {
@@ -836,6 +843,114 @@ public class AdjudicationAppService implements ConflictStatsProvider {
         return AppResult.ok(null, List.of("继续裁定", "查看未裁定项"));
     }
 
+    /**
+     * 裁定前退回修改：只允许在轮次尚未提交裁定/冻结前，将选定标注员本轮最新有效提交置为
+     * RETURNED，清空本轮已保存裁定与权威图示；任务处于待裁定阶段时同步置为 REOPENED。
+     */
+    @Transactional
+    public AppResult<Void> returnRoundSubmissions(String credential, RoundReturnCommand command) {
+        AuthAttempt auth = authenticate(credential, IdentityType.ARBITER, ARBITER_FORBIDDEN);
+        if (auth.error() != null) {
+            return AppResult.fail(auth.error());
+        }
+        if (command == null || isBlank(command.taskId())) {
+            return AppResult.fail("缺少退回参数");
+        }
+        AnnotationTask task = taskRepository.findById(command.taskId()).orElse(null);
+        if (task == null) {
+            return AppResult.fail("任务不存在");
+        }
+        String accountId = auth.actor().user().accountId();
+        if (accountId == null || !accountId.equals(task.arbiterId())) {
+            return AppResult.fail(ARBITER_FORBIDDEN);
+        }
+        if (task.status() == TaskStatus.WITHDRAWN) {
+            return AppResult.fail("任务已撤回，不能退回提交");
+        }
+        if (task.status() == TaskStatus.CONFIRMED) {
+            return AppResult.fail("任务已确认，只读状态不能退回提交");
+        }
+        if (isBlank(command.documentId()) || command.round() == null) {
+            return AppResult.fail("缺少退回参数");
+        }
+        List<String> requestedAnnotators = command.annotatorIds() == null ? List.of()
+                : command.annotatorIds().stream()
+                        .filter(id -> id != null && !id.isBlank())
+                        .map(String::trim)
+                        .distinct()
+                        .toList();
+        if (requestedAnnotators.isEmpty()) {
+            return AppResult.fail("请选择要退回的标注员");
+        }
+        String reason = command.reason() == null ? "" : command.reason().trim();
+        if (reason.isEmpty()) {
+            return AppResult.fail("退回原因不能为空");
+        }
+        TaskRound round = currentRound(task, command.documentId(), command.round());
+        if (round == null || round.closedAt() != null || round.type() != command.round()) {
+            return AppResult.fail("当前轮次不存在或已关闭，不能退回");
+        }
+        if (roundFrozen(task, round) || taskRepository.isRoundSubmitted(round.roundId())) {
+            return AppResult.fail("本轮裁定已提交，请先撤回本轮提交后再退回");
+        }
+        if (round.type() == RoundType.CUTTING
+                && annotationRepository.findCutVersionByRound(round.roundId(), null).isPresent()) {
+            return AppResult.fail("本轮已生成统一切分，不能直接退回，请由任务管理者重开本轮");
+        }
+        List<String> taskAnnotators = taskAnnotatorIds(task);
+        Map<String, String> submissionIds = new LinkedHashMap<>();
+        for (String annotatorId : requestedAnnotators) {
+            if (!taskAnnotators.contains(annotatorId)) {
+                return AppResult.fail("所选标注员不属于当前任务");
+            }
+            Submission active = latestActiveSubmission(
+                    annotationRepository.findSubmissionsByRound(round.roundId(), annotatorId));
+            if (active == null || isBlank(active.submissionId())) {
+                return AppResult.fail("所选标注员本轮没有可退回的提交");
+            }
+            submissionIds.put(annotatorId, active.submissionId());
+        }
+        // 全部标注员校验通过后再写库，避免部分退回。
+        for (String submissionId : submissionIds.values()) {
+            annotationRepository.updateSubmissionStatus(submissionId, SubmissionStatus.RETURNED,
+                    reason, "仲裁员退回修改");
+        }
+        adjudicationRepository.deleteDecisionsByRound(round.roundId());
+        annotationRepository.invalidateAuthoritativeDiagrams(round.roundId());
+        LocalDateTime now = LocalDateTime.now();
+        if (task.status() == TaskStatus.CUTTING_PENDING
+                || task.status() == TaskStatus.STRUCTURED_PENDING) {
+            taskRepository.updateStatus(task.taskId(), TaskStatus.REOPENED, accountId, now);
+        }
+        String roundLabel = round.type() == RoundType.CUTTING ? "切分轮" : "标注轮";
+        String content = "任务《" + taskName(task) + "》的" + roundLabel
+                + "提交被退回修改，请修改后重新提交。原因：" + reason
+                + "。定位：/annotate?taskId=" + task.taskId()
+                + "&documentId=" + command.documentId();
+        eventPublisher.publishEvent(new DomainNotificationEvent(
+                new ArrayList<>(requestedAnnotators), "TASK_RETURNED", "提交被退回修改",
+                content, false));
+        return AppResult.ok(null, List.of("查看标注进度"));
+    }
+
+    private static Submission latestActiveSubmission(List<Submission> submissions) {
+        Submission latest = null;
+        if (submissions == null) {
+            return null;
+        }
+        for (Submission submission : submissions) {
+            if (!RoundPolicy.active(submission)) {
+                continue;
+            }
+            if (latest == null || (submission.submittedAt() != null
+                    && (latest.submittedAt() == null
+                    || submission.submittedAt().isAfter(latest.submittedAt())))) {
+                latest = submission;
+            }
+        }
+        return latest;
+    }
+
     @Transactional
     public AppResult<ExpertQuestionCreated> askExpert(String credential, ExpertQuestionCommand command) {
         AuthAttempt auth = authenticate(credential, IdentityType.ARBITER, ARBITER_FORBIDDEN);
@@ -871,6 +986,9 @@ public class AdjudicationAppService implements ConflictStatsProvider {
         TaskRound round = currentRound(task, documentId, command.round());
         if (round == null) {
             return AppResult.fail("当前轮次不存在");
+        }
+        if (!allAnnotatorsSubmitted(task, round)) {
+            return AppResult.fail("本轮尚有标注员未提交或提交已被退回，暂不能裁定");
         }
         if (!conflictBelongsToRound(round, documentId, command.conflictId())) {
             return AppResult.fail("冲突不属于当前轮次，请刷新后重试");
@@ -1006,7 +1124,10 @@ public class AdjudicationAppService implements ConflictStatsProvider {
             return AppResult.fail("只有被指定的专家可以回复");
         }
         AnnotationTask task = taskRepository.findById(question.taskId()).orElse(null);
-        // 历史问题可能缺少任务记录；有任务时禁止在最终确认后或裁定阶段之外回复。
+        // 历史问题可能缺少任务记录；有任务时禁止已撤回、最终确认后或裁定阶段之外回复。
+        if (task != null && task.status() == TaskStatus.WITHDRAWN) {
+            return AppResult.fail("任务已撤回，不能回复专家问题");
+        }
         if (task != null && task.status() == TaskStatus.CONFIRMED) {
             return AppResult.fail("任务已最终确认，当前为只读状态，不能再回复");
         }
@@ -2074,10 +2195,14 @@ public class AdjudicationAppService implements ConflictStatsProvider {
         if (task.publisherId() != null && !task.publisherId().isBlank()) {
             receivers.add(task.publisherId());
         }
+        String confirmedDocumentId = taskDocumentIds(task).isEmpty()
+                ? task.documentId() : taskDocumentIds(task).get(0);
         eventPublisher.publishEvent(new DomainNotificationEvent(receivers, "TASK_CONFIRMED",
                 "最终版本已确认",
                 "任务《" + taskName(task) + "》已确认最终版本，可查看或导出。定位：/task/progress?taskId="
-                        + command.taskId(), false));
+                        + command.taskId()
+                        + (isBlank(confirmedDocumentId) ? "" : "&documentId=" + confirmedDocumentId),
+                false));
         return AppResult.ok(null,
                 ACTIONS.resolve(TaskStatus.CONFIRMED, IdentityType.ARBITER));
     }
@@ -2638,7 +2763,34 @@ public class AdjudicationAppService implements ConflictStatsProvider {
         if (!accountId.equals(task.arbiterId())) {
             return new TaskAccess(null, ARBITER_FORBIDDEN);
         }
+        if (task.status() == TaskStatus.WITHDRAWN) {
+            return new TaskAccess(null, "任务已撤回，不能继续裁定");
+        }
         return new TaskAccess(task, null);
+    }
+
+    /** 本轮全部非空去重标注员均存在 active 提交（SUBMITTED/LOCKED）。 */
+    private boolean allAnnotatorsSubmitted(AnnotationTask task, TaskRound round) {
+        if (task == null || round == null || round.closedAt() != null) {
+            return false;
+        }
+        List<String> annotatorIds = taskAnnotatorIds(task);
+        if (annotatorIds.isEmpty()) {
+            return false;
+        }
+        List<Submission> submissions = annotationRepository.findSubmissionsByRound(
+                round.roundId(), null);
+        if (submissions == null) {
+            return false;
+        }
+        Set<String> activeAnnotators = new HashSet<>();
+        for (Submission submission : submissions) {
+            if (submission != null && RoundPolicy.active(submission)
+                    && submission.annotatorId() != null) {
+                activeAnnotators.add(submission.annotatorId());
+            }
+        }
+        return activeAnnotators.containsAll(annotatorIds);
     }
 
     /**

@@ -3,9 +3,17 @@ import { ref, computed, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { taskApi } from '@/api'
 import { useAuthStore } from '@/store/auth'
-import { presentProgress, presentTasks, nextStepOf } from '@/utils/taskPresentation'
+import {
+  MY_SUBMISSION,
+  documentsOf,
+  nextStepOf,
+  normalizeSubmissionStatus,
+  presentProgress,
+  presentTask,
+  presentTasks
+} from '@/utils/taskPresentation'
 import { fetchAllMyTasks } from '@/utils/tasks'
-import { TASK_STATUS } from '@/utils/dict'
+import { TASK_PHASE } from '@/utils/dict'
 import { describeLoadError } from '@/composables/useLoadState'
 
 const route = useRoute()
@@ -28,7 +36,7 @@ const PICKER_PAGE_SIZE = 20
 const filteredTaskRows = computed(() => {
   const search = pickerKeyword.value.trim().toLowerCase()
   return taskRows.value.filter((row) => {
-    if (pickerStatus.value !== 'ALL' && row.status !== pickerStatus.value) return false
+    if (pickerStatus.value !== 'ALL' && row.phase !== pickerStatus.value) return false
     if (!search) return true
     return [row.name, row.documentText, row.currentRoundLabel, row.guide]
       .filter(Boolean).join(' ').toLowerCase().includes(search)
@@ -38,38 +46,135 @@ const pagedTaskRows = computed(() => {
   const start = (pickerPage.value - 1) * PICKER_PAGE_SIZE
   return filteredTaskRows.value.slice(start, start + PICKER_PAGE_SIZE)
 })
-const pickerStatusOptions = computed(() => Object.entries(TASK_STATUS)
-  .map(([value, label]) => ({ value, label })))
+const pickerStatusOptions = computed(() => Object.entries(TASK_PHASE)
+  .map(([value, meta]) => ({ value, label: meta.label })))
 const stats = computed(() => presentProgress(progress.value))
 const currentRoundText = computed(() => stats.value?.currentRoundLabel || '—')
-// 只有当前轮所有标注员均已提交且本轮裁定未提交时，仲裁员才可进入裁定页。
-const ARBITRATE_STATUSES = ['CUTTING_PENDING', 'STRUCTURED_PENDING', 'REOPENED']
+const progressDocuments = computed(() => {
+  if (stats.value?.documents?.length) return stats.value.documents
+  return documentsOf(taskDetail.value)
+})
+
+function annotatorRowPresentation(row) {
+  if (!row) return null
+  const reason = row.returnReason || row.myReturnReason || row.returnReasonText || ''
+  let status = normalizeSubmissionStatus(row.submissionStatus ?? row.status)
+  if (reason && (status === MY_SUBMISSION.NOT_SUBMITTED || status === MY_SUBMISSION.NO_ROUND)) {
+    status = MY_SUBMISSION.RETURNED
+  }
+  const displayLabel = status === MY_SUBMISSION.SUBMITTED
+    ? '已提交'
+    : (status === MY_SUBMISSION.RETURNED
+        ? '已退回'
+        : (status === MY_SUBMISSION.NOT_SUBMITTED ? '未提交' : (row.status || '—')))
+  const displayTag = status === MY_SUBMISSION.SUBMITTED
+    ? 'success'
+    : (status === MY_SUBMISSION.RETURNED ? 'danger' : 'info')
+  return {
+    ...row,
+    displayStatus: status,
+    displayLabel,
+    displayTag,
+    displayReason: reason
+  }
+}
+
+const myProgressInfo = computed(() => {
+  if (auth.identity !== 'ANNOTATOR') return null
+  const p = progress.value || {}
+  if (p.mySubmissionStatus != null || p.myReturnReason) {
+    let status = normalizeSubmissionStatus(p.mySubmissionStatus)
+    const reason = p.myReturnReason || ''
+    if (reason && (status === MY_SUBMISSION.NOT_SUBMITTED || status === MY_SUBMISSION.NO_ROUND)) {
+      status = MY_SUBMISSION.RETURNED
+    }
+    return { status, reason }
+  }
+  const list = p.annotators || []
+  const self = list.find((item) => item.id === auth.accountId || item.accountId === auth.accountId)
+  const view = annotatorRowPresentation(self)
+  if (!view) return { status: MY_SUBMISSION.NO_ROUND, reason: '' }
+  return { status: view.displayStatus, reason: view.displayReason }
+})
+
+// 合并进度与详情（详情提供 workflow/name），统一交给 presenter 推导 phase/flags。
+const mergedTask = computed(() => {
+  if (!progress.value && !taskDetail.value) return null
+  const p = progress.value || {}
+  const d = taskDetail.value || {}
+  const documents = stats.value?.documents?.length ? stats.value.documents : documentsOf(d)
+  const pickFlag = (key) => {
+    if (typeof p[key] === 'boolean') return p[key]
+    if (typeof d[key] === 'boolean') return d[key]
+    return undefined
+  }
+  return {
+    id: taskId.value || d.id || '',
+    name: d.name || '',
+    status: p.status || d.status || '',
+    workflow: d.workflow || p.workflow,
+    documents,
+    documentId: d.documentId || documents[0]?.id || '',
+    phase: p.phase || d.phase || '',
+    phaseLabel: p.phaseLabel || d.phaseLabel || '',
+    reopened: pickFlag('reopened'),
+    returned: pickFlag('returned'),
+    annotatorsSubmitted: pickFlag('annotatorsSubmitted'),
+    roundSubmitted: pickFlag('roundSubmitted'),
+    pendingArbitration: pickFlag('pendingArbitration'),
+    pendingDiagramReview: pickFlag('pendingDiagramReview'),
+    pendingFinalConfirm: pickFlag('pendingFinalConfirm'),
+    currentRoundType: p.currentRoundType || d.currentRoundType || '',
+    currentRoundSequence: p.currentRoundSequence ?? d.currentRoundSequence ?? null,
+    currentRoundId: p.currentRoundId || d.currentRoundId || '',
+    mySubmissionStatus: myProgressInfo.value?.status,
+    myReturnReason: myProgressInfo.value?.reason || '',
+    deadline: d.deadline || d.due || ''
+  }
+})
+const phaseView = computed(() => (mergedTask.value
+  ? presentTask(mergedTask.value, { identity: auth.identity })
+  : null))
+const phaseLabelText = computed(() => phaseView.value?.phaseLabel || phaseView.value?.statusLabel || '—')
+const nextStep = computed(() => (mergedTask.value ? nextStepOf(mergedTask.value, auth.identity) : null))
+const todoTitle = computed(() => {
+  if (!nextStep.value?.text) return ''
+  return `当前阶段：${phaseLabelText.value} · ${nextStep.value.text}`
+})
+const isWithdrawn = computed(() => phaseView.value?.phase === 'WITHDRAWN'
+  || stats.value?.status === 'WITHDRAWN'
+  || taskDetail.value?.status === 'WITHDRAWN')
+
+// 只有后端标记当前轮全员已提交且本轮裁定未提交时，仲裁员才可进入裁定页。
 const canArbitrate = computed(() => {
-  if (!stats.value) return false
-  if (auth.identity !== 'ARBITER') return false
-  if (typeof stats.value.pendingArbitration === 'boolean') return stats.value.pendingArbitration
-  // Mock/旧数据缺状态时保留入口，由裁定页自行校验。
-  if (stats.value.status) return ARBITRATE_STATUSES.includes(stats.value.status)
-  return true
+  if (!stats.value || !phaseView.value) return false
+  if (auth.identity !== 'ARBITER' || isWithdrawn.value) return false
+  return phaseView.value.pendingArbitration === true
 })
+const canReview = computed(() => auth.identity === 'ARBITER'
+  && !isWithdrawn.value
+  && phaseView.value?.pendingDiagramReview === true)
 const canFinalConfirm = computed(() => auth.identity === 'ARBITER'
-  && stats.value?.status === 'STRUCTURED_PENDING'
-  && stats.value?.roundSubmitted === true)
-const statusText = computed(() => {
-  const current = stats.value
-  if (!current) return ''
-  if (current.roundSubmitted && current.status === 'STRUCTURED_PENDING') return '标注已提交待确认'
-  if (current.roundSubmitted && current.status === 'CUTTING_PENDING') return '切分已提交'
-  return TASK_STATUS[current.status] || taskDetail.value?.status || current.status || ''
-})
-const progressDocuments = computed(() => stats.value?.documents || [])
+  && !isWithdrawn.value
+  && phaseView.value?.pendingFinalConfirm === true)
+const showDocumentSelector = computed(() => (canArbitrate.value || canReview.value || canFinalConfirm.value)
+  && progressDocuments.value.length > 1)
+
 const visibleAnnotators = computed(() => {
   const list = stats.value?.annotators || []
   // 标注员只看自己的提交状态，不看同侪名单和仲裁统计。
-  return auth.identity === 'ANNOTATOR'
-    ? list.filter((item) => item.id === auth.accountId)
+  const picked = auth.identity === 'ANNOTATOR'
+    ? list.filter((item) => item.id === auth.accountId || item.accountId === auth.accountId)
     : list
+  return picked.map(annotatorRowPresentation).filter(Boolean)
 })
+const returnedAlertTitle = computed(() => {
+  const reason = myProgressInfo.value?.reason
+  return reason
+    ? `你的提交已被退回修改，请按退回原因修改后重新提交：${reason}`
+    : '你的提交已被退回修改，请按退回原因修改后重新提交'
+})
+
 function timeText(value) {
   if (!value) return '—'
   return String(value).replace('T', ' ').slice(0, 16)
@@ -87,22 +192,10 @@ const remaining = computed(() => {
   return diff >= 0 ? `剩余 ${span}` : `已逾期 ${span}`
 })
 
-// 进度页统一给“下一步”提示：不同角色看到的是自己该做的事。
-const nextStep = computed(() => nextStepOf({
-  id: taskId.value,
-  status: progress.value?.status,
-  workflow: progress.value?.workflow,
-  documents: progressDocuments.value,
-  currentRoundType: stats.value?.currentRoundType,
-  currentRoundSequence: stats.value?.currentRoundSequence,
-  annotatorsSubmitted: stats.value?.annotatorsSubmitted,
-  roundSubmitted: stats.value?.roundSubmitted,
-  pendingArbitration: stats.value?.pendingArbitration
-}, auth.identity))
-
 async function load() {
   loadError.value = ''
   progress.value = null
+  taskDetail.value = null
   arbitrateDocumentId.value = ''
   if (!taskId.value) {
     loading.value = true
@@ -117,12 +210,15 @@ async function load() {
     ])
     progress.value = progressData
     taskDetail.value = detailData
-    arbitrateDocumentId.value = progressDocuments.value[0]?.id || ''
+    const docs = progressData?.documents?.length ? progressData.documents : documentsOf(detailData)
+    arbitrateDocumentId.value = docs[0]?.id || ''
   } catch (e) {
     progress.value = null
     taskDetail.value = null
     loadError.value = describeLoadError(e, '任务进度加载失败，请重试')
-  } finally { loading.value = false }
+  } finally {
+    loading.value = false
+  }
 }
 
 function pick(row) {
@@ -147,10 +243,10 @@ function toFinal() {
   })
 }
 
-// 任务管理者可以只读查看自己任务的图示审查，便于核对最终产物。
+// 图示审查入口：仲裁员待审查任务与任务管理者只读查看共用
 function toReview() {
   if (!taskId.value) return
-  const documentId = progressDocuments.value[0]?.id || ''
+  const documentId = arbitrateDocumentId.value || progressDocuments.value[0]?.id || ''
   router.push({ path: '/arbiter/review', query: { taskId: taskId.value, ...(documentId ? { documentId } : {}) } })
 }
 
@@ -175,7 +271,7 @@ watch(taskId, load)
           style="width: 240px;"
           @input="pickerPage = 1"
         />
-        <el-select v-model="pickerStatus" style="width: 150px;" @change="pickerPage = 1">
+        <el-select v-model="pickerStatus" style="width: 160px;" @change="pickerPage = 1">
           <el-option label="全部状态" value="ALL" />
           <el-option v-for="item in pickerStatusOptions" :key="item.value" :label="item.label" :value="item.value" />
         </el-select>
@@ -189,9 +285,9 @@ watch(taskId, load)
         <el-table-column label="当前轮次" width="100">
           <template #default="{ row }">{{ row.currentRoundLabel }}</template>
         </el-table-column>
-        <el-table-column label="状态" width="100">
+        <el-table-column label="状态" width="140">
           <template #default="{ row }">
-            <el-tag :type="row.statusTag" size="small">{{ row.statusLabel }}</el-tag>
+            <el-tag :type="row.statusTag" size="small">{{ row.phaseLabel || row.statusLabel }}</el-tag>
           </template>
         </el-table-column>
         <el-table-column label="操作" width="100" fixed="right">
@@ -222,20 +318,33 @@ watch(taskId, load)
 
       <template v-else-if="stats">
         <el-alert
-          v-if="stats.status === 'WITHDRAWN'"
+          v-if="isWithdrawn"
           class="mb"
           type="warning"
           :closable="false"
           show-icon
-          title="任务已撤回，提交与裁定已停止；已提交的数据保留为历史。"
+          title="任务已撤回，提交与裁定已停止；当前为只读状态，已提交的数据保留为历史。"
         />
-        <el-card v-if="stats.status !== 'WITHDRAWN'" shadow="never" class="mb">
+        <el-alert
+          v-if="!isWithdrawn && auth.identity === 'ANNOTATOR' && myProgressInfo?.status === MY_SUBMISSION.RETURNED"
+          class="mb"
+          type="warning"
+          :closable="false"
+          show-icon
+          :title="returnedAlertTitle"
+        />
+        <el-card v-if="!isWithdrawn" shadow="never" class="mb">
           <template #header>
             <div class="head">
               <div class="task-head">
-                <span class="title">{{ taskDetail?.name || '任务进度' }}</span>
+                <div class="title-line">
+                  <span class="title">{{ taskDetail?.name || '任务进度' }}</span>
+                  <el-tag v-if="phaseView" :type="phaseView.statusTag" size="small" effect="light" class="phase-tag">
+                    {{ phaseLabelText }}
+                  </el-tag>
+                </div>
                 <span v-if="taskDetail" class="task-meta">
-                  {{ statusText }} · 指南 {{ taskDetail.guideVersion || '—' }} ·
+                  阶段 {{ phaseView?.stageLabel || '—' }} · 指南 {{ taskDetail.guideVersion || '—' }} ·
                   仲裁员 {{ taskDetail.arbiter || '—' }} · 截止 {{ timeText(taskDetail.deadline) }}
                   <template v-if="remaining">（{{ remaining }}）</template>
                 </span>
@@ -244,7 +353,7 @@ watch(taskId, load)
               <div class="round-box">
                 <span class="round-label">当前轮次：{{ currentRoundText }}</span>
                 <el-select
-                  v-if="canArbitrate && progressDocuments.length > 1"
+                  v-if="showDocumentSelector"
                   v-model="arbitrateDocumentId"
                   size="small"
                   style="width: 180px;"
@@ -252,6 +361,7 @@ watch(taskId, load)
                   <el-option v-for="doc in progressDocuments" :key="doc.id" :label="doc.title" :value="doc.id" />
                 </el-select>
                 <el-button v-if="canArbitrate" type="primary" size="small" @click="toArbitrate">去裁定</el-button>
+                <el-button v-if="canReview" type="primary" size="small" @click="toReview">去图示审查</el-button>
                 <el-button v-if="canFinalConfirm" type="primary" size="small" @click="toFinal">去最终确认</el-button>
                 <el-button v-if="auth.identity === 'TASK_MANAGER' && progressDocuments.length" size="small" @click="toReview">查看图示审查</el-button>
               </div>
@@ -273,12 +383,12 @@ watch(taskId, load)
         </el-card>
 
         <el-alert
-          v-if="nextStep && nextStep.text"
+          v-if="!isWithdrawn && nextStep && nextStep.text"
           class="mb next-step"
           type="info"
           :closable="false"
           show-icon
-          :title="'下一步：' + nextStep.text"
+          :title="todoTitle"
         >
           <template v-if="nextStep.path" #default>
             <el-button link type="primary" size="small" @click="router.push({ path: nextStep.path, query: nextStep.query || {} })">
@@ -298,16 +408,25 @@ watch(taskId, load)
           <span v-else>—</span>
         </el-card>
 
-        <el-card v-if="stats.status !== 'WITHDRAWN'" shadow="never">
+        <el-card v-if="!isWithdrawn" shadow="never">
           <template #header><span class="title">{{ auth.identity === 'ANNOTATOR' ? '我的提交情况' : '标注员提交情况' }}</span></template>
-          <el-table :data="visibleAnnotators">
+          <el-table :data="visibleAnnotators" :empty-text="auth.identity === 'ANNOTATOR' ? '暂无我的提交记录' : '暂无标注员提交记录'">
             <el-table-column prop="name" label="标注员" width="120" />
-            <el-table-column prop="status" label="提交状态" width="120">
+            <el-table-column label="提交状态" width="120">
               <template #default="{ row }">
-                <el-tag :type="row.status === '已提交' ? 'success' : 'info'" size="small">{{ row.status }}</el-tag>
+                <el-tag :type="row.displayTag" size="small">{{ row.displayLabel }}</el-tag>
               </template>
             </el-table-column>
-            <el-table-column prop="submittedAt" label="最近提交时间" min-width="160" />
+            <el-table-column label="最近提交时间" min-width="160">
+              <template #default="{ row }">{{ row.submittedAt || '—' }}</template>
+            </el-table-column>
+            <el-table-column label="退回原因" min-width="200">
+              <template #default="{ row }">
+                <span v-if="row.displayReason" class="return-reason">{{ row.displayReason }}</span>
+                <span v-else-if="row.displayStatus === MY_SUBMISSION.RETURNED" class="return-reason muted">已退回，等待重新提交</span>
+                <span v-else>—</span>
+              </template>
+            </el-table-column>
           </el-table>
         </el-card>
       </template>
@@ -317,13 +436,15 @@ watch(taskId, load)
 
 <style scoped>
 .title { font-weight: 600; }
+.title-line { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.phase-tag { font-weight: 500; }
 .picker-toolbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
 .picker-pager { display: flex; justify-content: flex-end; margin-top: 12px; }
 .head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
 .task-head { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .task-meta { color: var(--muted); font-size: 12px; }
 .task-desc { color: var(--faint); font-size: 12px; line-height: 1.5; max-width: 620px; }
-.round-box { display: flex; align-items: center; gap: 10px; }
+.round-box { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .round-label { color: var(--muted); font-size: 13px; }
 .mb { margin-bottom: 14px; }
 .stat-row { display: flex; gap: 24px; flex-wrap: wrap; }
@@ -336,4 +457,6 @@ watch(taskId, load)
 .unit-hint { margin-top: 12px; color: var(--faint); font-size: 12px; }
 .doc-list { display: flex; flex-direction: column; gap: 4px; }
 .doc-case { color: var(--faint); }
+.return-reason { color: #b88230; word-break: break-word; }
+.return-reason.muted { color: var(--faint); }
 </style>

@@ -23,6 +23,13 @@ export async function fetchAllMyTasks(config = {}) {
   return { tasks, total }
 }
 
+// 仲裁员与标注员列表/工作台兜底隐藏已撤回任务（后端查询已排除，兼容旧数据/Mock）。
+export function isHiddenForRole(task, identity) {
+  if (!task) return false
+  if (!['ARBITER', 'ANNOTATOR'].includes(identity)) return false
+  return task.status === 'WITHDRAWN'
+}
+
 // 进入结构化轮之后的状态（与后端 roundOrder 的推导保持一致）
 export const STRUCTURED_STATUSES = ['CUTTING_CONFIRMED', 'STRUCTURED_PENDING', 'CONFIRMED']
 

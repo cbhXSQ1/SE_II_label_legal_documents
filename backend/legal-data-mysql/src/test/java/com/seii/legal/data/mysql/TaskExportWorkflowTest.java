@@ -75,6 +75,37 @@ class TaskExportWorkflowTest {
     }
 
     @Test
+    void arbiterAndAnnotatorQueriesHideDraftAndWithdrawnTasks() {
+        String suffix = java.util.UUID.randomUUID().toString();
+        String arbiter = "arb-" + suffix;
+        String annotator = "ann-" + suffix;
+        String manager = "mgr-" + suffix;
+        AnnotationTask draft = new AnnotationTask(null, SystemType.ANNOTATION,
+                "隐藏草稿-" + suffix, "说明-" + suffix, NOW, "g", "doc-" + suffix,
+                List.of(annotator), arbiter, TaskStatus.DRAFT, true, manager, null, null);
+        String draftId = tasks.save(draft);
+        AnnotationTask withdrawn = new AnnotationTask(null, SystemType.ANNOTATION,
+                "隐藏撤回-" + suffix, "说明-" + suffix, NOW, "g", "doc-" + suffix,
+                List.of(annotator), arbiter, TaskStatus.WITHDRAWN, true, manager, null, "撤回原因");
+        String withdrawnId = tasks.save(withdrawn);
+        AnnotationTask published = new AnnotationTask(null, SystemType.ANNOTATION,
+                "可见任务-" + suffix, "说明-" + suffix, NOW, "g", "doc-" + suffix,
+                List.of(annotator), arbiter, TaskStatus.PUBLISHED, true, manager, NOW, null);
+        String publishedId = tasks.save(published);
+
+        assertEquals(1, tasks.findByArbiter(arbiter, 1, 10).total());
+        assertEquals(publishedId, tasks.findByArbiter(arbiter, 1, 10).records().get(0).taskId());
+        assertEquals(1, tasks.findByArbiter(arbiter, suffix, 1, 10).total());
+        assertEquals(1, tasks.findByAnnotator(annotator, 1, 10).total());
+        assertEquals(publishedId, tasks.findByAnnotator(annotator, 1, 10).records().get(0).taskId());
+        assertEquals(1, tasks.findByAnnotator(annotator, suffix, 1, 10).total());
+        assertEquals(3, tasks.findByManager(manager, 1, 10).total());
+        assertEquals(3, tasks.findAll(SystemType.ANNOTATION, suffix, 1, 10).total());
+        assertTrue(tasks.findAll(SystemType.ANNOTATION, suffix, 1, 10).records().stream()
+                .anyMatch(item -> withdrawnId.equals(item.taskId()) || draftId.equals(item.taskId())));
+    }
+
+    @Test
     void exportReplayReturnsOneDownloadableFileAndPreviewCanBeReplaced() {
         ExportRepository exports = new JdbcExportRepository(jdbc);
         ExportRecord record = new ExportRecord(null, "manager", NOW, "export-task", "g", "导出.json", "json",
