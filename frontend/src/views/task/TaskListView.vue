@@ -424,7 +424,7 @@ onMounted(load)
       <el-button type="primary" @click="onSearch">查询</el-button>
       <el-button @click="onResetSearch">重置</el-button>
     </div>
-    <div class="mobile-hint">表格较宽，可左右滑动查看；操作列固定在右侧，更多操作在“更多”菜单中</div>
+    <div class="mobile-hint">表格较宽，可左右滑动查看各列；操作列在表格右侧，更多操作在“更多”菜单中</div>
     <LoadError
       v-if="loadError"
       :message="loadError"
@@ -440,10 +440,13 @@ onMounted(load)
       @retry="load"
     />
     <el-table v-if="!loadError" :data="pagedRows" empty-text="暂无任务" style="width: 100%;">
-      <el-table-column label="任务名称" min-width="200">
+      <el-table-column label="任务名称" :min-width="narrow ? 118 : 200">
         <template #default="{ row }">
           <div class="task-name">{{ row.name }}</div>
-          <div class="task-sub">{{ row.stageLabel }} · 指南 {{ row.guide || '—' }}</div>
+          <div class="task-sub">
+            {{ row.stageLabel }} · 指南 {{ row.guide || '—' }}
+            <template v-if="narrow"> · {{ row.documentText }}</template>
+          </div>
           <div v-if="narrow" class="mobile-status">
             <el-tag :type="row.statusTag" size="small">{{ row.phaseLabel || row.statusLabel }}</el-tag>
             <span>{{ row.currentRoundLabel }}</span>
@@ -481,7 +484,7 @@ onMounted(load)
           <div class="status-sub">{{ row.currentRoundLabel }}</div>
         </template>
       </el-table-column>
-      <el-table-column label="操作" width="170" :fixed="narrow ? 'right' : false">
+      <el-table-column label="操作" :width="narrow ? 96 : 170">
         <template #default="{ row }">
           <div class="row-actions">
             <el-button v-if="row.hasAction('publish')" type="primary" size="small" @click="onPublish(row)">发布</el-button>
@@ -763,7 +766,13 @@ onMounted(load)
   :deep(.col-document) { display: none; }
 }
 @media (max-width: 760px) {
-  :deep(.col-deadline) { display: none; }
+  :deep(.col-deadline),
+  :deep(.col-people) { display: none; }
+  .task-sub { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .mobile-status { flex-wrap: wrap; }
+  .row-actions { flex-direction: column; align-items: stretch; gap: 4px; }
+  .row-actions :deep(.el-button) { width: 100%; margin: 0; padding-left: 2px; padding-right: 2px; }
+  .row-actions :deep(.el-dropdown) { width: 100%; }
 }
 @media (min-width: 1200px) {
   .mobile-hint { display: none; }
