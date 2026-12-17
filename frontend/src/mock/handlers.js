@@ -1646,14 +1646,22 @@ function referenceFaqDelete(ctx, path) {
 function uploadDocument(ctx) {
   const r = requireSession(ctx)
   if (r.fail) return fail(r.message)
-  const { title, type, caseNo } = ctx.body || {}
+  const { fileId, title, type, caseNo, content } = ctx.body || {}
   const id = 'D' + (ctx.db.documents.length + 1)
+  const storedText = (fileId && ctx.db.uploadedDocTexts && ctx.db.uploadedDocTexts[fileId]) || ''
+  const resolvedText = String(content || storedText || '')
   const doc = {
-    id, taskId: '', title: title || '未命名文书', caseNo: caseNo || '', type: type || '原始判决书',
+    id,
+    taskId: '',
+    title: title || '未命名文书',
+    caseNo: caseNo || '',
+    type: type || '原始判决书',
+    content: resolvedText,
+    reasonText: resolvedText,
     system: r.session.system || 'ANNOTATION'
   }
   ctx.db.documents.push(doc)
-  return ok({ documentId: id, title: doc.title, caseNo: doc.caseNo, type: doc.type, reasonText: '', caseInfo: null, duplicated: false })
+  return ok({ documentId: id, title: doc.title, caseNo: doc.caseNo, type: doc.type, reasonText: doc.reasonText, caseInfo: null, duplicated: false })
 }
 
 function createTask(ctx) {
@@ -2417,6 +2425,15 @@ async function fileUpload(ctx) {
   const fileId = 'f' + Date.now()
   const needsBytes = type === 'XLSX' || type === 'EXPORT_IMPORT' || type === 'ZIP'
   if (!needsBytes) {
+    if (type === 'DOCUMENT' && (ext === 'txt' || ext === 'md') && file && typeof file.text === 'function') {
+      try {
+        const textContent = String(await file.text() || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n').trim()
+        if (textContent) {
+          ctx.db.uploadedDocTexts = ctx.db.uploadedDocTexts || {}
+          ctx.db.uploadedDocTexts[fileId] = textContent
+        }
+      } catch (e) { /* 读取失败时按无文本占位处理 */ }
+    }
     return ok({ fileId, fileName: name, format: ext || 'docx' })
   }
   if (!file || typeof file.arrayBuffer !== 'function') {
@@ -2818,6 +2835,82 @@ function finalConfirmTask(ctx) {
   return ok(null)
 }
 
+function finalResult(ctx) {
+  const r = requireSession(ctx)
+  if (r.fail) return fail(r.message)
+  const { taskId, documentId } = { ...(ctx.query || {}), ...(ctx.params || {}) }
+  if (!taskId || !documentId) return fail('任务或文书不能为空')
+  const task = ctx.db.tasks.find((t) => t.id === taskId)
+  if (!task) return fail('任务不存在')
+  const identity = r.session.identity
+  const accountId = r.session.accountId
+  const involved = (identity === 'ARBITER' && isTaskArbiter(task, accountId))
+    || (identity === 'ANNOTATOR' && isTaskAnnotator(task, accountId))
+    || (identity === 'TASK_MANAGER' && task.managerId === accountId)
+    || identity === 'ADMIN'
+  if (!involved) return fail('当前数据不能查看最终结果')
+  const doc = taskDocumentsOf(ctx.db, task).find((d) => d.id === documentId)
+  if (!doc) return fail('文书不属于当前任务')
+
+  const baseRow = taskAnnotationRows(ctx.db, taskId)
+    .find((row) => row.documentId === documentId && row.submitted)
+  const data = mockDiagramOf(ctx.db, documentId, baseRow)
+  const roundType = roundTypeForTask(ctx.db, task)
+  const savedDiagram = (ctx.db.arbiterDiagrams || {})[`${taskId}:${documentId}:${roundType}`]
+  const rawSegments = Array.isArray(data.segments) ? data.segments : []
+  const relations = Array.isArray(data.relations) ? data.relations : []
+  const diagram = Array.isArray(savedDiagram) && savedDiagram.length
+    ? JSON.parse(JSON.stringify(savedDiagram))
+    : (Array.isArray(data.diagram) ? data.diagram : [])
+
+  const fullText = docTextOf(ctx.db, documentId) || rawSegments.map((s) => s.text || '').join('')
+  let cursor = 0
+  const segments = rawSegments.map((s, idx) => {
+    const text = String(s.text || '')
+    let start = Number.isFinite(Number(s.start)) ? Number(s.start) : fullText.indexOf(text, cursor)
+    if (start < 0) start = cursor
+    const end = Number.isFinite(Number(s.end)) ? Number(s.end) : (start + text.length)
+    cursor = Math.max(cursor, end)
+    const type = String(s.type || '')
+    const nonPropCodes = ['IS', 'AS', 'SS', 'JG', 'JD', 'Non-O']
+    return {
+      id: s.id || `P${idx + 1}`,
+      elementId: s.elementId || `e${idx + 1}`,
+      text,
+      type,
+      subtype: s.subtype || null,
+      proposition: type ? !nonPropCodes.includes(type) : true,
+      difficultQuestion: s.difficultQuestion || null,
+      start,
+      end,
+      reason: s.reason || null
+    }
+  })
+
+  const firstDg = diagram[0] || {}
+  const fv = finalVersionOf(ctx.db, taskId, documentId, 'FINAL')
+  return ok({
+    taskId: task.id,
+    taskName: task.name,
+    status: (fv && fv.status) || task.status,
+    guideVersion: (fv && fv.guideVersion) || task.guide || 'v1.2',
+    documentId,
+    documentTitle: doc.title || documentId,
+    caseNo: doc.caseNo || '',
+    documentText: fullText,
+    confirmedBy: (fv && fv.confirmedBy) || null,
+    confirmedAt: (fv && fv.confirmedAt) || null,
+    finalVersionReady: !!fv,
+    elementCount: segments.length,
+    relationCount: relations.length,
+    diagramNodeCount: Array.isArray(firstDg.nodes) ? firstDg.nodes.length : 0,
+    diagramRelationCount: Array.isArray(firstDg.relNodes) ? firstDg.relNodes.length : 0,
+    segments,
+    relations,
+    diagram
+  })
+}
+
 function finalView(ctx) {
   const r = requireSession(ctx)
   if (r.fail) return fail(r.message)
@@ -3186,6 +3279,9 @@ function exerciseView(exercise) {
     statusCode: status.code,
     statusLabel: status.label,
     answersPublished: !!exercise.answersPublished,
+    mode: exercise.mode || 'HOMEWORK',
+    aiReviewEnabled: exercise.aiReviewEnabled !== false,
+    aiReviewTiming: exercise.aiReviewTiming || 'AFTER_SUBMIT',
     publishedAt: exercise.publishedAt || null,
     createdAt: exercise.createdAt || exercise.publishedAt || null
   }
@@ -3332,24 +3428,35 @@ function teacherDeleteQuestion(ctx) {
 function teacherSaveQuestion(ctx) {
   const r = requireSession(ctx)
   if (r.fail) return fail(r.message)
-  const { id, type, stem, guideVersion, difficulty, pointIds, options, answer, classId } = ctx.body || {}
+  const { id, type, stem, documentId, guideVersion, difficulty, pointIds, options, answer, standard, classId } = ctx.body || {}
   const filled = (options || []).map((option) => String(option == null ? '' : option).trim()).filter(Boolean)
   if (['单选', '多选'].includes(type) && filled.length < 2) return fail('单选、多选题至少需要两个选项')
   if (['单选', '多选', '判断'].includes(type) && !String(answer == null ? '' : answer).trim()) return fail('请填写正确答案')
   const old = id ? ctx.db.questions.find((x) => x.id === id) : null
   const questionId = id || ('q' + (ctx.db.questions.length + 1))
   const resolvedPointIds = Array.isArray(pointIds) ? pointIds : []
+  const resolvedStandard = standard && typeof standard === 'object' ? standard : (old && old.standard ? old.standard : undefined)
+  const resolvedStandardJson = resolvedStandard && Object.keys(resolvedStandard).length
+    ? JSON.stringify(resolvedStandard)
+    : (old ? old.standardJson : undefined)
+  const resolvedDocumentId = documentId !== undefined ? (documentId || null) : (old ? old.documentId : null)
   const q = {
     ...(old || {}),
     id: questionId,
     questionId,
     classId: classId || (old && old.classId) || (teacherClassesOf(ctx.db, r.session.accountId)[0] || {}).id || 'c1',
     teacherId: r.session.accountId,
-    type, stem, difficulty,
+    type,
+    stem,
+    documentId: resolvedDocumentId,
+    guideVersion: guideVersion || (old && old.guideVersion) || '',
+    difficulty,
     pointIds: resolvedPointIds,
     points: resolvedPointIds,
     options: filled,
     answer,
+    standard: resolvedStandard,
+    standardJson: resolvedStandardJson,
     version: old ? Number(old.version || 1) + 1 : 1,
     status: '已发布'
   }
@@ -3366,13 +3473,30 @@ function teacherExercises(ctx) {
     .map(exerciseView)
   return ok(page(list, Math.max(1, Number(rawPage) || 1), Math.max(1, Number(rawSize) || 20)))
 }
+function normalizeMockMode(value) {
+  const mode = String(value == null ? 'HOMEWORK' : value).trim().toUpperCase()
+  return ['EXAM', 'HOMEWORK', 'FREE_PRACTICE'].includes(mode) ? mode : 'HOMEWORK'
+}
+function normalizeMockReviewTiming(value, mode) {
+  const fallback = mode === 'FREE_PRACTICE' ? 'ALWAYS' : (mode === 'EXAM' ? 'AFTER_PUBLISH' : 'AFTER_SUBMIT')
+  const timing = String(value == null ? fallback : value).trim().toUpperCase()
+  return ['ALWAYS', 'AFTER_SUBMIT', 'AFTER_PUBLISH'].includes(timing) ? timing : fallback
+}
 function teacherSaveExercise(ctx) {
   const r = requireSession(ctx)
   if (r.fail) return fail(r.message)
-  const { id, name, description, deadline, allowRedo, guideVersion, classId, questionIds, publish } = ctx.body || {}
+  const { id, name, description, deadline, allowRedo, guideVersion, classId, questionIds, publish, mode, aiReviewEnabled, aiReviewTiming } = ctx.body || {}
   const published = publish !== false
   const current = id ? ctx.db.exercises.find((x) => x.id === id) : null
   const exerciseId = id || ('e' + (ctx.db.exercises.length + 1))
+  const resolvedMode = normalizeMockMode(mode !== undefined ? mode : (current ? current.mode : 'HOMEWORK'))
+  const resolvedAiEnabled = aiReviewEnabled !== undefined
+    ? !!aiReviewEnabled
+    : (current && current.aiReviewEnabled !== undefined ? !!current.aiReviewEnabled : resolvedMode !== 'EXAM')
+  const resolvedAiTiming = normalizeMockReviewTiming(
+    aiReviewTiming !== undefined ? aiReviewTiming : (current ? current.aiReviewTiming : undefined),
+    resolvedMode
+  )
   const e = {
     ...(current || {}),
     id: exerciseId,
@@ -3382,6 +3506,9 @@ function teacherSaveExercise(ctx) {
     allowRedo: allowRedo === undefined ? (current ? !!current.allowRedo : true) : !!allowRedo,
     guideVersion, classId,
     questionIds: Array.isArray(questionIds) ? questionIds : ((current && current.questionIds) || []),
+    mode: resolvedMode,
+    aiReviewEnabled: resolvedAiEnabled,
+    aiReviewTiming: resolvedAiTiming,
     status: published ? '已发布' : '草稿',
     publishedAt: published ? ((current && current.publishedAt) || now()) : (current ? current.publishedAt : null),
     answersPublished: current ? !!current.answersPublished : false
@@ -3780,7 +3907,10 @@ function studentExercises(ctx) {
         overdue: timing.overdue,
         createdAt: e.publishedAt || '',
         description: e.description || '',
-        guideVersion: e.guideVersion || ''
+        guideVersion: e.guideVersion || '',
+        mode: e.mode || 'HOMEWORK',
+        aiReviewEnabled: e.aiReviewEnabled !== false,
+        aiReviewTiming: e.aiReviewTiming || 'AFTER_SUBMIT'
       }
     })
   return ok({ exercises })
@@ -3823,7 +3953,11 @@ function studentExerciseDetail(ctx, path) {
     attemptCount: state.attemptCount,
     questions,
     description: e.description || '',
-    guideVersion: e.guideVersion || ''
+    guideVersion: e.guideVersion || '',
+    answersPublished: !!e.answersPublished,
+    mode: e.mode || 'HOMEWORK',
+    aiReviewEnabled: e.aiReviewEnabled !== false,
+    aiReviewTiming: e.aiReviewTiming || 'AFTER_SUBMIT'
   })
 }
 
@@ -4665,6 +4799,7 @@ const routes = [
   ['post', '/adjudication/diagram-review', diagramReview],
   ['get', '/adjudication/diagram-reviews', diagramReviews],
   ['get', '/adjudication/final-readiness', finalReadiness],
+  ['get', '/adjudication/final-result', finalResult],
   ['post', '/adjudication/unified-cut', unifiedCut],
   ['post', '/adjudication/final-confirm-task', finalConfirmTask],
   ['get', '/adjudication/final', finalView],
@@ -4777,7 +4912,7 @@ const ROLE_MAP = {
   '/adjudication/expert-question': ['ARBITER'], '/adjudication/expert-questions': ['EXPERT'], '/adjudication/expert-reply': ['EXPERT'],
   '/adjudication/task-expert-questions': ['ARBITER'],
   '/adjudication/diagram-review': ['ARBITER'], '/adjudication/diagram-reviews': ['ARBITER', 'TASK_MANAGER', 'ANNOTATOR', 'ADMIN'],
-  '/adjudication/final': ['ARBITER', 'TASK_MANAGER', 'ANNOTATOR', 'ADMIN'], '/adjudication/final-confirm': ['ARBITER'],
+  '/adjudication/final': ['ARBITER', 'TASK_MANAGER', 'ANNOTATOR', 'ADMIN'], '/adjudication/final-result': ['ARBITER', 'TASK_MANAGER', 'ANNOTATOR', 'ADMIN'], '/adjudication/final-confirm': ['ARBITER'],
   '/adjudication/final-readiness': ['ARBITER', 'TASK_MANAGER'], '/adjudication/unified-cut': ['ARBITER', 'TASK_MANAGER'],
   '/adjudication/final-confirm-task': ['ARBITER', 'TASK_MANAGER'],
   // 导出

@@ -1,10 +1,12 @@
 <script setup>
-import { ref, reactive, computed, onMounted } from 'vue'
+import { ref, reactive, computed, watch, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { teacherApi, guideApi, documentApi } from '@/api'
 import { useLoadState } from '@/composables/useLoadState'
 import LoadError from '@/components/LoadError.vue'
+import AnnotationAnswerEditor from '@/components/AnnotationAnswerEditor.vue'
 import { QUESTION_TYPES } from '@/utils/dict'
+import { normalizeGuideContent } from '@/utils/guide'
 import { exerciseStatus } from '@/utils/teachingPresentation'
 
 function formatTime(value) {
@@ -65,6 +67,94 @@ const questionForm = reactive({
   id: '', type: '单选', stem: '', documentId: '', guideVersion: '', difficulty: '中', pointIds: [], options: ['', ''],
   answer: '', standardCut: '', standardElement: '', standardRelation: '', standardDiagram: ''
 })
+const questionDocLoading = ref(false)
+const questionDocDetail = ref(null)
+const questionGuideContent = ref(normalizeGuideContent(null))
+const docCache = new Map()
+const guideCache = new Map()
+let docReqToken = 0
+let guideReqToken = 0
+
+const questionDocText = computed(() => {
+  const doc = questionDocDetail.value
+  if (doc && (doc.reasonText || doc.content)) return String(doc.reasonText || doc.content)
+  const fallback = documents.value.find((d) => (d.id || d.documentId) === questionForm.documentId)
+  return String(fallback?.reasonText || fallback?.content || '')
+})
+const questionDocTitle = computed(() => {
+  const doc = questionDocDetail.value || documents.value.find((d) => (d.id || d.documentId) === questionForm.documentId)
+  return doc?.title || ''
+})
+const questionDocCaseNo = computed(() => {
+  const doc = questionDocDetail.value || documents.value.find((d) => (d.id || d.documentId) === questionForm.documentId)
+  return doc?.caseNo || ''
+})
+const questionEditorStats = ref({ cutCount: 0, elementCount: 0, relationCount: 0, diagramNodeCount: 0 })
+function onQuestionEditorStats(stats) {
+  if (stats) questionEditorStats.value = stats
+}
+
+async function loadQuestionDocument(docId) {
+  const token = ++docReqToken
+  if (!docId) {
+    questionDocDetail.value = null
+    questionDocLoading.value = false
+    return
+  }
+  if (docCache.has(docId)) {
+    questionDocDetail.value = docCache.get(docId)
+    questionDocLoading.value = false
+    return
+  }
+  questionDocLoading.value = true
+  try {
+    const detail = await documentApi.detail(docId, { silent: true })
+    if (token !== docReqToken) return
+    if (detail) docCache.set(docId, detail)
+    questionDocDetail.value = detail || null
+  } catch (e) {
+    if (token === docReqToken) questionDocDetail.value = null
+  } finally {
+    if (token === docReqToken) questionDocLoading.value = false
+  }
+}
+
+async function loadQuestionGuide(version) {
+  const token = ++guideReqToken
+  if (!version) {
+    questionGuideContent.value = normalizeGuideContent(null)
+    return
+  }
+  if (guideCache.has(version)) {
+    questionGuideContent.value = guideCache.get(version)
+    return
+  }
+  try {
+    const data = await guideApi.content(version, { silent: true })
+    if (token !== guideReqToken) return
+    const normalized = normalizeGuideContent(data)
+    guideCache.set(version, normalized)
+    questionGuideContent.value = normalized
+  } catch (e) {
+    if (token === guideReqToken) questionGuideContent.value = normalizeGuideContent(null)
+  }
+}
+
+watch(
+  () => [questionVisible.value, questionForm.documentId, questionForm.type],
+  ([visible, docId, type]) => {
+    if (!visible || OBJECTIVE_TYPES.includes(type)) return
+    loadQuestionDocument(docId)
+  }
+)
+
+watch(
+  () => [questionVisible.value, questionForm.guideVersion],
+  ([visible, version]) => {
+    if (!visible) return
+    loadQuestionGuide(version)
+  }
+)
 
 function questionKey(q) { return q?.questionId || q?.id || '' }
 
@@ -457,7 +547,7 @@ onMounted(load)
 </script>
 
 <template>
-  <el-card shadow="never" v-loading="loading">
+  <el-card v-if="!questionVisible" shadow="never" v-loading="loading">
     <LoadError
       v-if="loadError"
       :message="loadError"
@@ -556,7 +646,7 @@ onMounted(load)
       title="该任务已发布，修改会直接影响本班学生看到的作答内容"
       description="保存只更新任务内容，不会改变发布状态；如需停止作答，请使用列表中的“撤回/下架”。已提交的作答记录会保留。"
     />
-    <el-form label-width="90px">
+    <el-form label-width="90px" @submit.prevent>
       <el-form-item label="任务名称"><el-input v-model="exerciseForm.name" /></el-form-item>
       <el-form-item label="任务说明"><el-input v-model="exerciseForm.description" type="textarea" /></el-form-item>
       <el-form-item label="发布班级">
@@ -618,81 +708,140 @@ onMounted(load)
     </template>
   </el-dialog>
 
-  <el-dialog v-model="questionVisible" :title="questionForm.id ? '修改题目' : '新建题目'" width="min(560px, 94vw)">
-    <el-alert
-      v-if="questionForm.id"
-      class="impact-tip"
-      :type="(questionUsage?.usageCount || 0) > 0 ? 'warning' : 'info'"
-      show-icon
-      :closable="false"
-      :title="questionUsageLoading ? '正在统计题目引用…' : (questionUsage?.message || '该题目暂未被任何练习任务使用')"
-      :description="(questionUsage?.usageCount || 0) > 0
-        ? '保存会生成新版本：已发布任务继续使用原版本标准答案，新作答按新版本判定。'
-        : '修改会生成新版本，历史作答仍可追溯原标准答案。'"
-    />
-    <el-form label-width="90px">
-      <el-form-item label="题型">
-        <el-select v-model="questionForm.type" style="width: 100%;">
-          <el-option v-for="t in QUESTION_TYPES" :key="t.code" :label="t.name" :value="t.code" />
-        </el-select>
-      </el-form-item>
-      <el-form-item label="题干"><el-input v-model="questionForm.stem" type="textarea" :rows="3" /></el-form-item>
-      <el-form-item label="关联文书" :required="!OBJECTIVE_TYPES.includes(questionForm.type)">
-        <el-select v-model="questionForm.documentId" filterable clearable style="width: 100%" placeholder="标注题请选择裁判文书">
-          <el-option
-            v-for="doc in documents"
-            :key="doc.id || doc.documentId"
-            :label="(doc.title || '未命名文书') + (doc.caseNo ? `（${doc.caseNo}）` : '')"
-            :value="doc.id || doc.documentId"
-          />
-        </el-select>
-        <div class="hint">标注题必须关联文书，学生作答时才能看到原文与裁判理由。</div>
-      </el-form-item>
-      <el-form-item label="指南版本">
-        <el-select v-model="questionForm.guideVersion" style="width: 100%;" placeholder="与练习任务的指南版本保持一致">
-          <el-option v-for="g in guideVersions" :key="g.version"
-            :label="g.version + (g.scope ? `（${g.scope}）` : '')"
-            :value="g.version" />
-        </el-select>
-      </el-form-item>
-      <el-form-item label="难度">
-        <el-radio-group v-model="questionForm.difficulty">
-          <el-radio value="易">易</el-radio><el-radio value="中">中</el-radio><el-radio value="难">难</el-radio>
-        </el-radio-group>
-      </el-form-item>
-      <el-form-item label="知识点">
-        <el-select v-model="questionForm.pointIds" multiple filterable collapse-tags placeholder="至少选择一个知识点" style="width: 100%;">
-          <el-option v-for="p in points" :key="p.pointId" :label="p.name" :value="p.pointId" />
-        </el-select>
-      </el-form-item>
-      <el-form-item v-if="['单选', '多选'].includes(questionForm.type)" label="选项">
-        <div class="opts">
-          <div v-for="(o, i) in questionForm.options" :key="i" class="opt-row">
-            <span class="opt-letter">{{ String.fromCharCode(65 + i) }}</span>
-            <el-input v-model="questionForm.options[i]" size="small" class="opt" :placeholder="'选项 ' + (i + 1)" />
-            <el-button v-if="questionForm.options.length > 2" link type="danger" size="small" @click="questionForm.options.splice(i, 1)">删除</el-button>
+  <!-- 移植「最终确认」布局的教师出题工作台（点击新建题目/修改后切入，保存/返回后回到题目池） -->
+  <div v-if="questionVisible" class="final-page">
+    <div class="final-scroll">
+      <div class="final-head">
+        <div class="head-main">
+          <div class="final-title">{{ questionForm.id ? '修改题目' : '新建题目' }}</div>
+          <div class="head-meta">
+            <el-tag size="small" type="warning">{{ questionForm.id ? '编辑中（保存生成新版本）' : '草拟标准答案' }}</el-tag>
+            <el-tag size="small" type="info">{{ questionForm.type }}</el-tag>
+            <span v-if="questionDocTitle">关联文书：{{ questionDocTitle }}</span>
+            <span v-if="questionForm.guideVersion">指南：{{ questionForm.guideVersion }}</span>
           </div>
-          <el-button v-if="questionForm.options.length < 6" size="small" plain @click="questionForm.options.push('')">+ 添加选项</el-button>
-          <div class="hint">支持 2-6 个选项；删除或新增选项时，其余选项内容保持不变</div>
         </div>
-      </el-form-item>
-      <el-form-item v-if="OBJECTIVE_TYPES.includes(questionForm.type)" label="正确答案">
-        <el-input v-model="questionForm.answer" :placeholder="questionForm.type === '判断' ? '填写“正确”或“错误”' : '可填 A/B/C，多选多个答案用逗号分隔'" />
-      </el-form-item>
-      <el-form-item
-        v-for="field in standardFields(questionForm.type)"
-        :key="field.key"
-        :label="field.label"
-        required
-      >
-        <el-input v-model="questionForm[field.formKey]" type="textarea" :rows="2" :placeholder="field.placeholder" />
-      </el-form-item>
-    </el-form>
-    <template #footer>
-      <el-button @click="questionVisible = false">取消</el-button>
-      <el-button type="primary" @click="onSaveQuestion">保存</el-button>
-    </template>
-  </el-dialog>
+        <div v-if="!OBJECTIVE_TYPES.includes(questionForm.type)" class="head-stats">
+          <span class="stat-chip">切分 <b>{{ questionEditorStats.cutCount }}</b> 段</span>
+          <span class="stat-chip">要素 <b>{{ questionEditorStats.elementCount }}</b></span>
+          <span class="stat-chip">关系 <b>{{ questionEditorStats.relationCount }}</b></span>
+          <span class="stat-chip">图示节点 <b>{{ questionEditorStats.diagramNodeCount }}</b></span>
+        </div>
+      </div>
+
+      <el-alert
+        v-if="questionForm.id"
+        class="impact-tip"
+        :type="(questionUsage?.usageCount || 0) > 0 ? 'warning' : 'info'"
+        show-icon
+        :closable="false"
+        :title="questionUsageLoading ? '正在统计题目引用…' : (questionUsage?.message || '该题目暂未被任何练习任务使用')"
+        :description="(questionUsage?.usageCount || 0) > 0
+          ? '保存会生成新版本：已发布任务继续使用原版本标准答案，新作答按新版本判定。'
+          : '修改会生成新版本，历史作答仍可追溯原标准答案。'"
+      />
+
+      <!-- 题目元信息设置栏 -->
+      <el-form class="teacher-meta-card" label-position="top" @submit.prevent>
+        <el-form-item label="题型" required>
+          <el-select v-model="questionForm.type" style="width: 100%;">
+            <el-option v-for="t in QUESTION_TYPES" :key="t.code" :label="t.name" :value="t.code" />
+          </el-select>
+        </el-form-item>
+
+        <el-form-item label="关联文书" :required="!OBJECTIVE_TYPES.includes(questionForm.type)">
+          <el-select v-model="questionForm.documentId" filterable clearable style="width: 100%" placeholder="标注题请选择裁判文书">
+            <el-option
+              v-for="doc in documents"
+              :key="doc.id || doc.documentId"
+              :label="(doc.title || '未命名文书') + (doc.caseNo ? `（${doc.caseNo}）` : '')"
+              :value="doc.id || doc.documentId"
+            />
+          </el-select>
+        </el-form-item>
+
+        <el-form-item label="指南版本" required>
+          <el-select v-model="questionForm.guideVersion" style="width: 100%;" placeholder="与练习任务的指南版本一致">
+            <el-option
+              v-for="g in guideVersions"
+              :key="g.version"
+              :label="g.version + (g.scope ? `（${g.scope}）` : '')"
+              :value="g.version"
+            />
+          </el-select>
+        </el-form-item>
+
+        <el-form-item label="知识点" required>
+          <el-select v-model="questionForm.pointIds" multiple filterable collapse-tags placeholder="至少选择一个知识点" style="width: 100%;">
+            <el-option v-for="p in points" :key="p.pointId" :label="p.name" :value="p.pointId" />
+          </el-select>
+        </el-form-item>
+
+        <el-form-item label="难度">
+          <el-radio-group v-model="questionForm.difficulty">
+            <el-radio value="易">易</el-radio><el-radio value="中">中</el-radio><el-radio value="难">难</el-radio>
+          </el-radio-group>
+        </el-form-item>
+
+        <el-form-item label="题干" required class="meta-span-full">
+          <el-input v-model="questionForm.stem" type="textarea" :rows="2" placeholder="请填写题目描述 / 作答要求" />
+        </el-form-item>
+      </el-form>
+
+      <!-- 客观题标准答案卡片 -->
+      <div v-if="OBJECTIVE_TYPES.includes(questionForm.type)" class="final-main objective-card">
+        <el-form label-width="90px" @submit.prevent>
+          <el-form-item v-if="['单选', '多选'].includes(questionForm.type)" label="选项">
+            <div class="opts">
+              <div v-for="(o, i) in questionForm.options" :key="i" class="opt-row">
+                <span class="opt-letter">{{ String.fromCharCode(65 + i) }}</span>
+                <el-input v-model="questionForm.options[i]" size="small" class="opt" :placeholder="'选项 ' + (i + 1)" />
+                <el-button v-if="questionForm.options.length > 2" link type="danger" size="small" @click="questionForm.options.splice(i, 1)">删除</el-button>
+              </div>
+              <el-button v-if="questionForm.options.length < 6" size="small" plain @click="questionForm.options.push('')">+ 添加选项</el-button>
+              <div class="hint">支持 2-6 个选项；删除或新增选项时，其余选项内容保持不变</div>
+            </div>
+          </el-form-item>
+          <el-form-item label="正确答案" required>
+            <el-input v-model="questionForm.answer" :placeholder="questionForm.type === '判断' ? '填写“正确”或“错误”' : '可填 A/B/C，多选多个答案用逗号分隔'" />
+          </el-form-item>
+        </el-form>
+      </div>
+
+      <!-- 标注题标准答案工作台（左书卷原文 + 右 Tabs：切分与要素 / 关系 / 论证图示 / 底层文本） -->
+      <div v-else v-loading="questionDocLoading">
+        <AnnotationAnswerEditor
+          :key="(questionForm.id || 'new') + '-' + (questionForm.documentId || 'nodoc')"
+          :question-type="questionForm.type"
+          :source-text="questionDocText"
+          :document-title="questionDocTitle"
+          :case-no="questionDocCaseNo"
+          :guide-content="questionGuideContent"
+          :allow-auto-cut="true"
+          v-model:cut="questionForm.standardCut"
+          v-model:element="questionForm.standardElement"
+          v-model:relation="questionForm.standardRelation"
+          v-model:diagram="questionForm.standardDiagram"
+          @stats="onQuestionEditorStats"
+        />
+      </div>
+    </div>
+
+    <!-- 底部固定停靠操作栏 -->
+    <div class="final-footer">
+      <div class="footer-inner">
+        <div class="footer-tip">
+          {{ OBJECTIVE_TYPES.includes(questionForm.type)
+            ? '填好题干、选项与正确答案后点击保存'
+            : '左侧点选原文切分，右侧页签完成要素、关系标注及图示预览后保存为标准答案' }}
+        </div>
+        <div class="footer-btns">
+          <el-button @click="questionVisible = false">返回题目池</el-button>
+          <el-button type="primary" @click="onSaveQuestion">保存题目（设为标准答案）</el-button>
+        </div>
+      </div>
+    </div>
+  </div>
 </template>
 
 <style scoped>
@@ -709,4 +858,91 @@ onMounted(load)
 .impact-tip { margin-bottom: 12px; }
 .ai-policy { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 :deep(.col-question-count .cell) { white-space: nowrap; }
+
+/* 移植 FinalView 全页工作台样式 */
+.final-page {
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 20px 26px 0;
+  box-sizing: border-box;
+  overflow: hidden;
+}
+.final-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0 4px 18px 0;
+}
+:global(.main:has(.final-page)) {
+  overflow: hidden;
+  padding: 0;
+}
+.final-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  flex-wrap: wrap;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 12px 16px;
+  margin-bottom: 12px;
+}
+.head-main { min-width: 0; }
+.final-title { font-family: var(--font-display); font-size: 18px; font-weight: 700; color: var(--ink); }
+.head-meta { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; color: var(--muted); font-size: 12px; margin-top: 6px; }
+.head-stats { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.stat-chip { font-size: 12px; color: var(--muted); background: #faf8f3; border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; }
+.stat-chip b { color: var(--ink); font-size: 14px; }
+
+.teacher-meta-card {
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 14px 16px 4px;
+  margin-bottom: 12px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 0 14px;
+}
+.meta-span-full { grid-column: 1 / -1; }
+
+.final-main.objective-card {
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 18px 22px;
+}
+.final-footer {
+  flex: none;
+  position: relative;
+  z-index: 6;
+  margin: 0 -26px;
+  padding: 12px 26px 14px;
+  background: var(--paper);
+  border-top: 1px solid var(--line);
+}
+.footer-inner {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  /* 右侧预留安全区，避免被右下角“问答与讨论”悬浮按钮遮挡保存按钮 */
+  padding: 10px 184px 10px 14px;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.footer-tip { font-size: 12px; color: var(--muted); }
+.footer-btns { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+@media (max-width: 700px) {
+  .final-page { padding: 12px 12px 0; }
+  .final-footer { margin: 0 -12px; padding: 10px 12px 0; }
+  .footer-inner { padding: 8px 10px 82px; }
+}
 </style>
