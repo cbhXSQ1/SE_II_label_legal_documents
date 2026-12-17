@@ -115,6 +115,8 @@ public final class DiagramComposer {
         Map<String, Object> diagram = new LinkedHashMap<>();
         diagram.put("id", "final-diagram");
         diagram.put("title", "最终论证图示");
+        // 当前组合结果使用的已是新版卡片坐标体系，显式标记避免前端按旧版 170px 坐标再次放大
+        diagram.put("layoutVersion", 2);
         diagram.put("nodes", nodes);
         diagram.put("relNodes", relNodes);
         diagram.put("edges", edges);

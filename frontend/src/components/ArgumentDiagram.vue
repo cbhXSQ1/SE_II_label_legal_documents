@@ -172,6 +172,17 @@ function legendColor(index) {
   if (index === 2) return edges.J?.color || edges.M?.color || PLUS_COLOR
   return edges.I?.color || '#606266'
 }
+
+const DEFAULT_LEGEND_SHORT = ['支持关系', '反对关系', '组合或匹配关系', '同一关系']
+function legendLabel(item, index) {
+  if (props.compact) {
+    const text = String(item ?? '').trim()
+    const matched = text.match(/^([^：:]+)[：:]/)
+    if (matched) return matched[1].trim()
+    if (text.length > 12) return `${text.slice(0, 12)}…`
+  }
+  return item === DEFAULT_DIAGRAM_RULES.legend[index] ? DEFAULT_LEGEND_SHORT[index] : item
+}
 function dashArray(style) {
   if (style === 'dashed') return '6 4'
   if (style === 'dotted') return '2 4'
@@ -487,7 +498,7 @@ onBeforeUnmount(() => {
           <i v-else-if="index === 1" class="dot hollow" :style="{ borderColor: legendColor(1) }" />
           <i v-else-if="index === 2" class="dot plus" :style="{ color: legendColor(2), borderColor: legendColor(2) }">+</i>
           <i v-else class="dot rect" :style="{ color: legendColor(index), borderColor: legendColor(index) }">/</i>
-          {{ item === DEFAULT_DIAGRAM_RULES.legend[index] ? ['支持关系', '反对关系', '组合或匹配关系', '同一关系'][index] : item }}
+          {{ legendLabel(item, index) }}
         </span>
       </div>
       <details v-if="dg.nodes.length" class="node-index">
@@ -594,6 +605,12 @@ onBeforeUnmount(() => {
 .compact .dot { width: 13px; height: 13px; font-size: 10px; }
 .compact .node-index { margin-top: 6px; padding-top: 6px; }
 .compact .node-index-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 4px 14px; }
+/* 紧凑模式下 SVG 会按容器宽度等比缩小，适当放大卡片内文字以保持可读性 */
+.compact .proposition { padding: 0 14px; }
+.compact .proposition-head { height: 40px; gap: 8px; font-size: 17px; }
+.compact .number { font-size: 17px; }
+.compact .category::before { width: 9px; height: 9px; margin-right: 4px; }
+.compact .excerpt { margin-top: 5px; font-size: 20px; line-height: 25px; -webkit-line-clamp: 2; }
 @media (max-width: 640px) {
   .compact .svg-scroll { max-height: 280px; }
 }
