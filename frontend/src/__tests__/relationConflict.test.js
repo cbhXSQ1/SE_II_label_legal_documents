@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import {
+  classifyRelationConflict,
   isRelationConflict,
   isRelationValue,
   parseRelationFormula,
   relationTypeName,
-  relationVerb
+  relationVerb,
+  sortRelationConflicts
 } from '@/utils/relationConflict'
 
 describe('relationConflict 辅助函数', () => {
@@ -57,5 +59,56 @@ describe('relationConflict 辅助函数', () => {
       members: []
     })
     expect(parseRelationFormula('')).toEqual({ formal: '', code: '', members: [] })
+  })
+
+  it('关系分歧归类：要素匹配优先，涉及要素不一致其次，多标漏标归为关系判断失误', () => {
+    const matched = {
+      conflictId: 'r1',
+      differenceType: '关系',
+      values: [
+        { annotatorId: 'u3', type: '关系', value: 'S(P1, P2)', covered: true },
+        { annotatorId: 'u4', type: '关系', value: 'A(P2, P1)', covered: true }
+      ]
+    }
+    const mismatch = {
+      conflictId: 'r2',
+      differenceType: '关系',
+      values: [
+        { annotatorId: 'u3', type: '关系', value: 'J(P1, P2)', covered: true },
+        { annotatorId: 'u4', type: '关系', value: 'J(P1, P4)', covered: true }
+      ]
+    }
+    const misjudged = {
+      conflictId: 'r3',
+      differenceType: '关系',
+      values: [
+        { annotatorId: 'u3', type: '关系', value: 'S(P1, P4)', covered: true },
+        { annotatorId: 'u4', type: '关系', value: '', covered: false }
+      ]
+    }
+    expect(classifyRelationConflict(matched)).toMatchObject({ key: 'matched', label: '相关要素匹配', priority: 0 })
+    expect(classifyRelationConflict(mismatch)).toMatchObject({ key: 'mismatch', label: '涉及要素不一致', priority: 1 })
+    expect(classifyRelationConflict(misjudged)).toMatchObject({ key: 'misjudged', label: '关系判断失误', priority: 2 })
+
+    const sorted = sortRelationConflicts([misjudged, mismatch, matched])
+    expect(sorted.map((row) => row.conflictId)).toEqual(['r1', 'r2', 'r3'])
+  })
+
+  it('关系分歧排序对同类项保持原有顺序', () => {
+    const first = {
+      conflictId: 'r-first',
+      values: [
+        { type: '关系', value: 'S(P1, P2)', covered: true },
+        { type: '关系', value: 'J(P1, P2)', covered: true }
+      ]
+    }
+    const second = {
+      conflictId: 'r-second',
+      values: [
+        { type: '关系', value: 'S(P1, P3)', covered: true },
+        { type: '关系', value: 'A(P3, P1)', covered: true }
+      ]
+    }
+    expect(sortRelationConflicts([first, second]).map((row) => row.conflictId)).toEqual(['r-first', 'r-second'])
   })
 })

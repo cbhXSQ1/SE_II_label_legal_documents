@@ -53,3 +53,60 @@ export function relationVerb(code, nameMap = {}) {
   const full = relationTypeName(code, nameMap)
   return String(full).replace(/关系$/, '') || String(code || '').toUpperCase() || '关联'
 }
+
+function memberSignature(item) {
+  const parsed = parseRelationFormula(item)
+  return parsed.members
+    .map((member) => String(member).trim().toUpperCase())
+    .sort()
+    .join('|')
+}
+
+/**
+ * 关系分歧归类与排序：
+ * 1. matched   相关要素匹配：各标注员的关系涉及同一组要素，仅关系类型/方向有分歧
+ * 2. mismatch  涉及要素不一致：关系所涉及的成员命题不一致
+ * 3. misjudged 关系判断失误：有标注员多标或漏标该关系
+ */
+export function classifyRelationConflict(row) {
+  const values = Array.isArray(row?.values) ? row.values : []
+  const covered = values.filter((item) => item && item.covered !== false)
+  if (values.length > 0 && covered.length < values.length) {
+    return {
+      key: 'misjudged',
+      label: '关系判断失误',
+      priority: 2,
+      hint: '有标注员多标或漏标此关系'
+    }
+  }
+  if (!covered.length) {
+    return {
+      key: 'mismatch',
+      label: '涉及要素不一致',
+      priority: 1,
+      hint: '缺少可比对的关系成员'
+    }
+  }
+  const signatures = covered.map((item) => memberSignature(item))
+  if (!signatures[0] || signatures.some((signature) => signature !== signatures[0])) {
+    return {
+      key: 'mismatch',
+      label: '涉及要素不一致',
+      priority: 1,
+      hint: '关系涉及的成员命题不一致'
+    }
+  }
+  return {
+    key: 'matched',
+    label: '相关要素匹配',
+    priority: 0,
+    hint: '关系类型或方向存在分歧'
+  }
+}
+
+export function sortRelationConflicts(rows) {
+  return (Array.isArray(rows) ? rows : [])
+    .map((row, index) => ({ row, index, info: classifyRelationConflict(row) }))
+    .sort((left, right) => (left.info.priority - right.info.priority) || (left.index - right.index))
+    .map((entry) => entry.row)
+}

@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 import { fmtDateTime } from '@/utils/format'
 import {
+  classifyRelationConflict,
   parseRelationFormula,
   relationTypeName,
   relationVerb
@@ -59,23 +60,15 @@ function membersOf(value) {
   })
 }
 
-function situation(row) {
-  const values = row?.values || []
-  if (!values.length) return '无标注'
-  if (values.some((item) => !isCovered(item))) return '缺失关系'
-  const keys = values.map((item) => formulaOf(item))
-  const counts = new Map()
-  keys.forEach((key) => counts.set(key, (counts.get(key) || 0) + 1))
-  if (counts.size <= 1) return '关系一致'
-  if (counts.size === values.length) return `${values.length}人${values.length}种`
-  return [...counts.values()].sort((a, b) => b - a).join(':')
+function classInfo(row) {
+  return classifyRelationConflict(row)
 }
 
-function situationType(row) {
-  const text = situation(row)
-  if (text === '关系一致') return 'success'
-  if (text === '缺失关系') return 'warning'
-  return 'info'
+function classTagType(row) {
+  const key = classInfo(row).key
+  if (key === 'matched') return 'primary'
+  if (key === 'misjudged') return 'danger'
+  return 'warning'
 }
 
 function expertWaiting(row) {
@@ -108,12 +101,13 @@ function onDecide(row) {
     :row-class-name="rowClassName"
     @row-click="onRowClick"
   >
-    <el-table-column label="关系分歧" width="84">
+    <el-table-column label="关系分歧" width="126">
       <template #default="{ row, $index }">
         <div class="range">关系 {{ $index + 1 }}</div>
-        <el-tag size="small" :type="situationType(row)" effect="plain" class="situation-tag">
-          {{ situation(row) }}
+        <el-tag size="small" :type="classTagType(row)" effect="plain" class="situation-tag">
+          {{ classInfo(row).label }}
         </el-tag>
+        <div class="relation-class-hint">{{ classInfo(row).hint }}</div>
       </template>
     </el-table-column>
 
@@ -121,7 +115,7 @@ function onDecide(row) {
       v-for="annotator in columns"
       :key="annotator.id"
       :label="annotator.name || annotator.id"
-      min-width="168"
+      min-width="150"
     >
       <template #default="{ row }">
         <template v-if="valueOf(row, annotator.id)">
@@ -205,6 +199,7 @@ function onDecide(row) {
 .relation-table :deep(.cell) { white-space: normal; overflow-wrap: anywhere; line-height: 1.6; }
 .range { font-family: Consolas, Monaco, monospace; color: var(--ink-2); }
 .situation-tag { margin-top: 4px; height: auto; white-space: normal; line-height: 1.5; padding: 2px 7px; }
+.relation-class-hint { margin-top: 4px; color: var(--faint); font-size: 11px; line-height: 1.5; }
 .muted { color: var(--faint); font-size: 12px; }
 .member-chip {
   display: inline-flex;

@@ -17,11 +17,13 @@ import IntervalDiffTable from '@/components/IntervalDiffTable.vue'
 import RelationDiffTable from '@/components/RelationDiffTable.vue'
 import ArgumentDiagram from '@/components/ArgumentDiagram.vue'
 import {
+  classifyRelationConflict,
   isRelationConflict,
   isRelationValue,
   parseRelationFormula,
   relationTypeName,
-  relationVerb
+  relationVerb,
+  sortRelationConflicts
 } from '@/utils/relationConflict'
 import SourceDocumentPanel from '@/components/SourceDocumentPanel.vue'
 import GuideReferenceDialog from '@/components/GuideReferenceDialog.vue'
@@ -422,7 +424,15 @@ const relationNameMap = computed(() => Object.fromEntries(
 ))
 const conflictList = computed(() => data.value.conflicts || [])
 const elementConflictList = computed(() => conflictList.value.filter((row) => !isRelationConflict(row)))
-const relationConflictList = computed(() => conflictList.value.filter((row) => isRelationConflict(row)))
+const relationConflictList = computed(() => sortRelationConflicts(conflictList.value.filter((row) => isRelationConflict(row))))
+const relationConflictSummary = computed(() => {
+  const summary = { matched: 0, mismatch: 0, misjudged: 0 }
+  for (const row of relationConflictList.value) {
+    const info = classifyRelationConflict(row)
+    if (summary[info.key] !== undefined) summary[info.key] += 1
+  }
+  return summary
+})
 const resolvedRelationLabels = computed(() => (resolvedRelations.value || []).map((rel, index) => {
   const rawFormal = String(rel?.formal || rel?.formalExpression || '').trim()
   const parsed = parseRelationFormula(rawFormal)
@@ -1743,7 +1753,11 @@ watch([taskId, documentId], () => load(false))
         <template #header>
           <div class="head">
             <span class="title">关系标注比对</span>
-            <span class="table-hint">关系类型/成员分歧 {{ relationConflictList.length }} 项</span>
+            <span v-if="relationConflictList.length" class="table-hint relation-summary-hint">
+              关系分歧 {{ relationConflictList.length }} 项 · 相关要素匹配 {{ relationConflictSummary.matched }} ·
+              涉及要素不一致 {{ relationConflictSummary.mismatch }} · 关系判断失误 {{ relationConflictSummary.misjudged }}
+            </span>
+            <span v-else class="table-hint">关系分歧 0 项</span>
           </div>
         </template>
         <el-empty v-if="!relationConflictList.length" description="关系标注一致，暂无需要裁定的关系分歧" :image-size="54" />
@@ -2249,6 +2263,7 @@ watch([taskId, documentId], () => load(false))
 .diagram-explain { line-height: 1.6; margin-bottom: 6px; }
 .base-note { margin-bottom: 10px; padding: 7px 10px; border-radius: 7px; background: #faf5ea; color: #8a6a3d; font-size: 12px; line-height: 1.6; }
 .stage-card :deep(.el-card__body) { padding: 12px 14px; }
+.relation-summary-hint { line-height: 1.6; }
 .stage-tabs { display: flex; gap: 10px; flex-wrap: wrap; }
 .stage-tab {
   flex: 1 1 280px;
