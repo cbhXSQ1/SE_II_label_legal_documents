@@ -10,9 +10,13 @@ const props = defineProps({
   rules: { type: Object, default: null },
   readonly: { type: Boolean, default: false },
   activeNodeId: { type: String, default: '' },
+  activeNodeIds: { type: Array, default: () => [] },
+  activeRelIds: { type: Array, default: () => [] },
+  nodeStatusMap: { type: Object, default: () => ({}) },
+  displayIdMap: { type: Object, default: () => ({}) },
   compact: { type: Boolean, default: false }
 })
-const emit = defineEmits(['change'])
+const emit = defineEmits(['change', 'node-click', 'rel-click'])
 
 const localDiagrams = ref([])
 const zoom = ref(1)
@@ -153,8 +157,74 @@ function fillColor(style) {
   if (style.fill === 'light') return mixWithWhite(style.color, 0.12)
   return '#fff'
 }
+function nodeStatus(id) {
+  return props.nodeStatusMap && id ? props.nodeStatusMap[id] || '' : ''
+}
+function isNodeActive(id) {
+  if (!id) return false
+  return id === props.activeNodeId || (props.activeNodeIds || []).includes(id)
+}
+function isRelActive(id) {
+  return !!id && (props.activeRelIds || []).includes(id)
+}
+function isEdgeActive(e) {
+  return isRelActive(e?.from) || isRelActive(e?.to)
+}
+function displayNodeId(id) {
+  return (props.displayIdMap && props.displayIdMap[id]) || id
+}
+function nodeVisual(node) {
+  const base = nodeStyle(node)
+  const st = nodeStatus(node?.id)
+  if (st === 'ok') {
+    return {
+      ...base,
+      color: '#15803d',
+      stroke: '#16a34a',
+      fill: isNodeActive(node.id) ? '#dcfce7' : '#f4fbf6',
+      tagBg: '#dcfce7',
+      dash: undefined
+    }
+  }
+  if (st === 'cut_err') {
+    return {
+      ...base,
+      color: '#b91c1c',
+      stroke: '#dc2626',
+      fill: isNodeActive(node.id) ? '#fee2e2' : '#fff8f8',
+      tagBg: '#fee2e2',
+      dash: '6 4'
+    }
+  }
+  if (st === 'el_err' || st === 'diff') {
+    return {
+      ...base,
+      color: '#b91c1c',
+      stroke: '#dc2626',
+      fill: isNodeActive(node.id) ? '#fee2e2' : '#fff8f8',
+      tagBg: '#fee2e2',
+      dash: undefined
+    }
+  }
+  return {
+    ...base,
+    stroke: base.color,
+    fill: isNodeActive(node?.id) ? mixWithWhite(base.color, 0.32) : '#fffefb',
+    tagBg: mixWithWhite(base.color, 0.12),
+    dash: undefined
+  }
+}
 // 默认指南的矩形节点共享同一个蓝色。仅为这套默认样式区分命题类别，保留自定义指南颜色。
 function cardStyle(node) {
+  const st = nodeStatus(node?.id)
+  if (st) {
+    const visual = nodeVisual(node)
+    return {
+      '--tone': visual.color,
+      '--outline': visual.stroke,
+      '--tint': visual.fill
+    }
+  }
   const { color, fill } = nodeStyle(node)
   const standard = fill === 'light' && String(color).toLowerCase() === '#409eff'
   const family = String(node.type || '').split('-')[0]
@@ -379,6 +449,8 @@ function edgesOf(diagram) {
     const directed = style.arrow && (route.fromRelation || edge.arrow)
     return [{
       key: index,
+      from: edge.from,
+      to: edge.to,
       style,
       path: route.path,
       head: directed ? arrowHeadPoints(route.tip, route.direction.x, route.direction.y) : null
@@ -450,6 +522,18 @@ function relationSymbol(rel) {
 }
 
 let dragging = null
+let lastDragEndAt = -Infinity
+function clickAfterDrag() {
+  return performance.now() - lastDragEndAt < 150
+}
+function onRelClick(r) {
+  if (clickAfterDrag()) return
+  emit('rel-click', r)
+}
+function onNodeClick(n) {
+  if (clickAfterDrag()) return
+  emit('node-click', n)
+}
 function svgPoint(e, svg) {
   const matrix = svg?.getScreenCTM?.()
   if (matrix && svg.createSVGPoint) {
@@ -523,6 +607,7 @@ function onUp() {
   window.removeEventListener('mousemove', onMove)
   window.removeEventListener('mouseup', onUp)
   if (active?.moved) {
+    lastDragEndAt = performance.now()
     emit('change', JSON.parse(JSON.stringify(localDiagrams.value)))
   }
 }
@@ -571,44 +656,45 @@ onBeforeUnmount(() => {
         >
           <g v-for="e in dg.edges" :key="e.key">
             <path v-if="e.style.lineStyle !== 'none'" :d="e.path" fill="none"
-                  :stroke="e.style.color" stroke-width="1.55" stroke-linecap="round"
+                  :stroke="isEdgeActive(e) ? '#8b5e34' : e.style.color" :stroke-width="isEdgeActive(e) ? 2.8 : 1.55" stroke-linecap="round"
                   :stroke-dasharray="dashArray(e.style.lineStyle)" />
-            <polygon v-if="e.head" :points="e.head" :fill="e.style.color" />
+            <polygon v-if="e.head" :points="e.head" :fill="isEdgeActive(e) ? '#8b5e34' : e.style.color" />
           </g>
 
           <g v-for="r in dg.relNodes" :key="r.id" class="rel-group"
-             :style="{ cursor: readonly ? 'default' : 'move' }" @mousedown="onNodeDown($event, di, 'rel', r.id)">
+             :style="{ cursor: readonly ? 'pointer' : 'move' }" @mousedown="onNodeDown($event, di, 'rel', r.id)" @click.stop="onRelClick(r)">
             <title>{{ r.id }} · {{ r.type }}</title>
             <template v-if="relStyle(r).shape === 'square'">
-              <rect :x="r.x - 17" :y="r.y - 17" width="34" height="34" rx="8" :fill="fillColor(relStyle(r))"
-                    :stroke="relStyle(r).color" stroke-width="2.4" />
+              <rect :x="r.x - 17" :y="r.y - 17" width="34" height="34" rx="8" :fill="isRelActive(r.id) ? '#8b5e34' : fillColor(relStyle(r))"
+                    :stroke="isRelActive(r.id) ? '#8b5e34' : relStyle(r).color" :stroke-width="isRelActive(r.id) ? 3 : 2.4" />
             </template>
             <template v-else>
               <circle :cx="r.x" :cy="r.y" :r="REL_R + 6" fill="transparent" />
-              <circle :cx="r.x" :cy="r.y" :r="REL_R" :fill="fillColor(relStyle(r))"
-                      :stroke="relStyle(r).color" :stroke-width="relStyle(r).fill === 'solid' ? 0 : 2" />
+              <circle :cx="r.x" :cy="r.y" :r="REL_R" :fill="isRelActive(r.id) ? '#8b5e34' : fillColor(relStyle(r))"
+                      :stroke="isRelActive(r.id) ? '#8b5e34' : relStyle(r).color" :stroke-width="relStyle(r).fill === 'solid' || isRelActive(r.id) ? 0 : 2" />
             </template>
             <text :x="r.x" :y="r.y + (relStyle(r).fill === 'plus' ? -2 : 0.5)" text-anchor="middle" dominant-baseline="central"
                   :font-size="relStyle(r).fill === 'plus' ? 18 : 14"
-                  font-weight="700" :fill="relStyle(r).fill === 'solid' ? '#fff' : relStyle(r).color">{{ relationSymbol(r) }}</text>
+                  font-weight="700" :fill="relStyle(r).fill === 'solid' || isRelActive(r.id) ? '#fff' : relStyle(r).color">{{ relationSymbol(r) }}</text>
           </g>
 
           <g v-for="n in dg.nodes" :key="n.id" class="node-group"
-             :style="{ cursor: readonly ? 'default' : 'move' }" @mousedown="onNodeDown($event, di, 'node', n.id)">
-            <title>{{ n.id }} · {{ n.type }} {{ segmentText(n.id) }}</title>
+             :style="{ cursor: readonly ? 'pointer' : 'move' }" @mousedown="onNodeDown($event, di, 'node', n.id)" @click.stop="onNodeClick(n)">
+            <title>{{ displayNodeId(n.id) }} · {{ n.type }} {{ segmentText(n.id) }}</title>
             <template v-if="nodeStyle(n).shape === 'circle'">
-              <circle :cx="n.x" :cy="n.y" :r="REL_R + 6" :fill="nodeStyle(n).color" fill-opacity=".12" />
-              <circle :cx="n.x" :cy="n.y" r="22" :fill="n.id === activeNodeId ? mixWithWhite(nodeStyle(n).color, 0.32) : '#fff'" :stroke="nodeStyle(n).color" :stroke-width="n.id === activeNodeId ? 3 : 2" />
+              <circle :cx="n.x" :cy="n.y" :r="REL_R + 6" :fill="nodeVisual(n).stroke" fill-opacity=".12" />
+              <circle :cx="n.x" :cy="n.y" r="22" :fill="isNodeActive(n.id) ? nodeVisual(n).fill : '#fff'" :stroke="nodeVisual(n).stroke" :stroke-width="isNodeActive(n.id) ? 3 : 2" :stroke-dasharray="nodeVisual(n).dash" />
               <text :x="n.x" :y="n.y + 1" text-anchor="middle" dominant-baseline="central" font-size="15" font-weight="700"
-                    :fill="nodeStyle(n).color">{{ n.id }}</text>
+                    :fill="nodeVisual(n).color">{{ displayNodeId(n.id) }}</text>
             </template>
             <template v-else>
               <foreignObject :x="n.x - NODE_W / 2" :y="n.y - NODE_H / 2" :width="NODE_W" :height="NODE_H" overflow="visible">
-                <div xmlns="http://www.w3.org/1999/xhtml" class="proposition" :class="{ active: n.id === activeNodeId }"
-                     :style="cardStyle(n)" :title="n.id + ' · ' + nodeStyle(n).label + ' ' + segmentText(n.id)"
-                     @mousedown.stop="onNodeDown($event, di, 'node', n.id)">
+                <div xmlns="http://www.w3.org/1999/xhtml" class="proposition"
+                     :class="{ active: isNodeActive(n.id), 'status-ok': nodeStatus(n.id) === 'ok', 'status-cut-err': nodeStatus(n.id) === 'cut_err', 'status-error': ['el_err', 'diff'].includes(nodeStatus(n.id)) }"
+                     :style="cardStyle(n)" :title="displayNodeId(n.id) + ' · ' + nodeStyle(n).label + ' ' + segmentText(n.id)"
+                     @mousedown.stop="onNodeDown($event, di, 'node', n.id)" @click.stop="onNodeClick(n)">
                   <div class="proposition-head">
-                    <span class="number">{{ n.id }}</span>
+                    <span class="number">{{ displayNodeId(n.id) }}</span>
                     <span class="category">{{ nodeStyle(n).label }}</span>
                   </div>
                   <div class="excerpt" :class="{ placeholder: !nodeExcerpt(n.id) }">{{ nodeExcerpt(n.id) || '未填写命题内容' }}</div>
@@ -631,8 +717,8 @@ onBeforeUnmount(() => {
       <details v-if="dg.nodes.length" class="node-index">
         <summary>命题索引（{{ dg.nodes.length }}）</summary>
         <div class="node-index-grid">
-          <div v-for="n in dg.nodes" :key="'idx-' + n.id" class="node-index-item" :class="{ active: n.id === activeNodeId }">
-            <span class="idx-id">{{ n.id }}</span>
+          <div v-for="n in dg.nodes" :key="'idx-' + n.id" class="node-index-item" :class="{ active: isNodeActive(n.id) }" @click.stop="onNodeClick(n)">
+            <span class="idx-id">{{ displayNodeId(n.id) }}</span>
             <span class="idx-type">{{ n.type || '命题' }}</span>
             <span class="idx-text">{{ segmentText(n.id) || '未填写命题内容' }}</span>
           </div>
@@ -688,11 +774,17 @@ onBeforeUnmount(() => {
   box-shadow: inset 0 1px 1px #fff, inset 0 -1px 2px #ffffffb3, 0 2px 3px #40331b08, 0 6px 12px #40331b10;
   transition: border-color .15s, box-shadow .15s;
 }
-.proposition:hover, .proposition.active {
+.proposition:hover {
   border-color: var(--tone);
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--tone) 15%, transparent), 0 6px 15px #40331b1c;
 }
-.proposition.active { background: color-mix(in srgb, var(--tone) 16%, white); }
+.proposition.status-cut-err { border-style: dashed; }
+.proposition.active {
+  border-color: #8b5e34;
+  border-style: solid;
+  box-shadow: 0 0 0 2px color-mix(in srgb, #8b5e34 22%, transparent), 0 6px 15px #40331b1c;
+  background: color-mix(in srgb, var(--tone) 16%, white);
+}
 .proposition-head {
   display: flex; align-items: center; gap: 12px; height: 36px;
   border-bottom: 1px solid #7f745926; font-size: 13px; font-weight: 600;
@@ -717,7 +809,7 @@ onBeforeUnmount(() => {
 .node-index summary { cursor: pointer; font-size: 12px; color: var(--muted); outline: none; }
 .node-index summary:hover { color: var(--ink); }
 .node-index-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 6px 18px; margin-top: 8px; }
-.node-index-item { display: flex; gap: 8px; font-size: 12px; line-height: 1.55; }
+.node-index-item { display: flex; gap: 8px; font-size: 12px; line-height: 1.55; cursor: pointer; }
 .node-index-item.active { background: #f7ead6; border-radius: 5px; box-shadow: inset 3px 0 0 var(--accent); }
 .idx-id { color: var(--accent); font-weight: 600; flex: none; }
 .idx-type { color: var(--faint); flex: none; }

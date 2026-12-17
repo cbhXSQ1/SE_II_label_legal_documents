@@ -54,8 +54,109 @@ const fabTitle = computed(() => {
   const notes = []
   if (ai.unread) notes.push('AI 问答有新回复')
   if (chatHasUnread.value) notes.push(`${chatUnreadTaskIds.value.length} 个任务群有新消息`)
-  return notes.length ? notes.join('，') : '打开问答与讨论'
+  return `${notes.length ? notes.join('，') : '打开问答与讨论'}（可拖拽移动位置）`
 })
+
+const FAB_POS_KEY = 'legal_ai_fab_pos'
+const fabRef = ref(null)
+const fabDragging = ref(false)
+const fabPos = ref(loadSavedFabPos())
+let dragState = null
+let suppressNextClick = false
+
+function loadSavedFabPos() {
+  try {
+    const raw = localStorage.getItem(FAB_POS_KEY)
+    if (!raw) return null
+    const parsed = JSON.parse(raw)
+    if (Number.isFinite(parsed?.left) && Number.isFinite(parsed?.top)) {
+      return { left: parsed.left, top: parsed.top }
+    }
+  } catch (e) { /* ignore */ }
+  return null
+}
+
+function saveFabPos(pos) {
+  try {
+    if (pos) localStorage.setItem(FAB_POS_KEY, JSON.stringify(pos))
+  } catch (e) { /* ignore */ }
+}
+
+function clampFabPos(left, top, width, height) {
+  const vw = typeof window !== 'undefined' ? window.innerWidth : 1280
+  const vh = typeof window !== 'undefined' ? window.innerHeight : 720
+  const w = width || fabRef.value?.offsetWidth || 180
+  const h = height || fabRef.value?.offsetHeight || 54
+  const pad = 8
+  return {
+    left: Math.round(Math.min(Math.max(pad, left), Math.max(pad, vw - w - pad))),
+    top: Math.round(Math.min(Math.max(pad, top), Math.max(pad, vh - h - pad)))
+  }
+}
+
+const fabStyle = computed(() => {
+  if (!fabPos.value) return undefined
+  return {
+    left: `${fabPos.value.left}px`,
+    top: `${fabPos.value.top}px`,
+    right: 'auto',
+    bottom: 'auto'
+  }
+})
+
+function onFabPointerMove(event) {
+  if (!dragState) return
+  const dx = event.clientX - dragState.startX
+  const dy = event.clientY - dragState.startY
+  if (!dragState.moved && Math.hypot(dx, dy) < 5) return
+  dragState.moved = true
+  fabDragging.value = true
+  fabPos.value = clampFabPos(
+    dragState.originLeft + dx,
+    dragState.originTop + dy,
+    dragState.width,
+    dragState.height
+  )
+}
+
+function stopFabDrag() {
+  if (!dragState) return
+  const moved = dragState.moved
+  dragState = null
+  fabDragging.value = false
+  window.removeEventListener('pointermove', onFabPointerMove)
+  window.removeEventListener('pointerup', stopFabDrag)
+  window.removeEventListener('pointercancel', stopFabDrag)
+  if (moved) {
+    suppressNextClick = true
+    saveFabPos(fabPos.value)
+    setTimeout(() => { suppressNextClick = false }, 0)
+  }
+}
+
+function onFabPointerDown(event) {
+  if (event.button !== 0 && event.pointerType === 'mouse') return
+  const el = fabRef.value
+  if (!el) return
+  const rect = el.getBoundingClientRect()
+  dragState = {
+    startX: event.clientX,
+    startY: event.clientY,
+    originLeft: rect.left,
+    originTop: rect.top,
+    width: rect.width,
+    height: rect.height,
+    moved: false
+  }
+  window.addEventListener('pointermove', onFabPointerMove)
+  window.addEventListener('pointerup', stopFabDrag)
+  window.addEventListener('pointercancel', stopFabDrag)
+}
+
+function onWindowResize() {
+  if (!fabPos.value) return
+  fabPos.value = clampFabPos(fabPos.value.left, fabPos.value.top)
+}
 
 function markGroupSeen(taskId, messageId) {
   if (!taskId || !messageId) return
@@ -70,6 +171,10 @@ function syncChatSeen() {
 }
 
 function openFromFab() {
+  if (suppressNextClick) {
+    suppressNextClick = false
+    return
+  }
   if (ai.unread) {
     ai.openDrawer('ai')
   } else if (chatHasUnread.value) {
@@ -426,6 +531,12 @@ onMounted(() => {
     if (!document.hidden) refreshChatGroupsForUnread()
   }, CHAT_GROUPS_POLL_INTERVAL)
   window.addEventListener('focus', onFocusPoll)
+  window.addEventListener('resize', onWindowResize)
+  if (fabPos.value) {
+    nextTick(() => {
+      if (fabPos.value) fabPos.value = clampFabPos(fabPos.value.left, fabPos.value.top)
+    })
+  }
   refreshChatGroupsForUnread()
 })
 
@@ -433,6 +544,10 @@ onBeforeUnmount(() => {
   if (pollTimer) clearInterval(pollTimer)
   if (chatGroupsPollTimer) clearInterval(chatGroupsPollTimer)
   window.removeEventListener('focus', onFocusPoll)
+  window.removeEventListener('resize', onWindowResize)
+  window.removeEventListener('pointermove', onFabPointerMove)
+  window.removeEventListener('pointerup', stopFabDrag)
+  window.removeEventListener('pointercancel', stopFabDrag)
   for (const url of Object.values(attachmentUrls)) {
     try { URL.revokeObjectURL(url) } catch (e) { /* ignore */ }
   }
@@ -443,13 +558,26 @@ onBeforeUnmount(() => {
   <div v-if="ai.scope.id">
     <button
       v-if="!ai.open"
+      ref="fabRef"
       class="ai-fab"
-      :class="{ 'has-unread': hasAnyUnread }"
+      :class="{ 'has-unread': hasAnyUnread, 'is-dragging': fabDragging }"
+      :style="fabStyle"
       type="button"
       :title="fabTitle"
       :aria-label="fabTitle"
+      @pointerdown="onFabPointerDown"
       @click="openFromFab"
     >
+      <span class="ai-fab-grip" aria-hidden="true">
+        <svg viewBox="0 0 10 16" width="10" height="16" fill="currentColor">
+          <circle cx="2.5" cy="3" r="1.2" />
+          <circle cx="7.5" cy="3" r="1.2" />
+          <circle cx="2.5" cy="8" r="1.2" />
+          <circle cx="7.5" cy="8" r="1.2" />
+          <circle cx="2.5" cy="13" r="1.2" />
+          <circle cx="7.5" cy="13" r="1.2" />
+        </svg>
+      </span>
       <span class="ai-fab-icon" aria-hidden="true">
         <svg viewBox="0 0 24 24" width="21" height="21" fill="none">
           <path d="M4.2 6.2A2.7 2.7 0 0 1 6.9 3.5h10.2a2.7 2.7 0 0 1 2.7 2.7v6.4a2.7 2.7 0 0 1-2.7 2.7h-5.6L7.4 19v-3.7h-.5a2.7 2.7 0 0 1-2.7-2.7V6.2Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" />
@@ -685,12 +813,24 @@ onBeforeUnmount(() => {
   border-radius: 999px;
   background: linear-gradient(135deg, #1e1c18 0%, #2f2a22 100%);
   color: #f7f4ed;
-  cursor: pointer;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
   box-shadow: 0 10px 26px rgba(21, 20, 18, .28), 0 2px 6px rgba(21, 20, 18, .18);
   transition: transform .18s ease, box-shadow .18s ease, background .18s ease;
 }
 .ai-fab:hover { transform: translateY(-2px); box-shadow: 0 14px 32px rgba(21, 20, 18, .34), 0 3px 8px rgba(21, 20, 18, .2); }
+.ai-fab.is-dragging { cursor: grabbing; transform: none; transition: none; box-shadow: 0 16px 36px rgba(21, 20, 18, .4), 0 4px 10px rgba(21, 20, 18, .24); }
 .ai-fab:focus-visible { outline: 2px solid rgba(160, 110, 55, .55); outline-offset: 3px; }
+.ai-fab-grip {
+  display: inline-flex;
+  align-items: center;
+  color: rgba(247, 244, 237, .42);
+  flex: none;
+  transition: color .15s ease;
+}
+.ai-fab:hover .ai-fab-grip,
+.ai-fab.is-dragging .ai-fab-grip { color: rgba(247, 244, 237, .85); }
 .ai-fab-icon {
   width: 34px;
   height: 34px;

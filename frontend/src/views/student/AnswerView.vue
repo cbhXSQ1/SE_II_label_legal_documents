@@ -1,5 +1,5 @@
 <script setup>
-import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
+import { ref, reactive, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import { useRoute, useRouter, onBeforeRouteLeave } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { studentApi, guideApi, aiApi } from '@/api'
@@ -7,6 +7,9 @@ import { useAiStore } from '@/store/ai'
 import { normalizeGuideContent } from '@/utils/guide'
 import GuideDiagramRulesPanel from '@/components/GuideDiagramRulesPanel.vue'
 import GuideDocumentPreview from '@/components/GuideDocumentPreview.vue'
+import AnnotationAnswerEditor from '@/components/AnnotationAnswerEditor.vue'
+import InlineAnswerReview from '@/components/InlineAnswerReview.vue'
+import { compareAnnotationAnswers, parseRelationTokens } from '@/utils/annotationAnswer'
 import {
   answerStatus,
   answerText,
@@ -19,8 +22,14 @@ const route = useRoute()
 const router = useRouter()
 const ai = useAiStore()
 const exerciseId = computed(() => route.query.exerciseId || '')
+const routeAnswerId = computed(() => route.query.answerId || '')
+const reviewMode = computed(() => route.query.mode === 'review' || !!routeAnswerId.value)
 const loading = ref(false)
 const exercise = ref(null)
+const activeQuestionIndex = ref(0)
+const reviewActiveTab = ref('segEl')
+const reviewSummary = ref(null)
+const editorStats = ref({ cutCount: 0, elementCount: 0, relationCount: 0, diagramNodeCount: 0 })
 const answers = reactive({})
 const annotationAnswers = reactive({})
 const submitting = ref(false)
@@ -76,7 +85,10 @@ function isAnnotation(q) { return annotationSections(q).length > 0 }
 function optionLetter(index) { return String.fromCharCode(65 + index) }
 
 // 提交时沿用“按逗号/分号/换行切分”的评阅口径；草稿则保存原始输入，二者互不污染
-function annotationTokens(raw) {
+function annotationTokens(raw, section = '') {
+  if (section === 'relation' || section === 'diagram') {
+    return parseRelationTokens(raw)
+  }
   return String(raw || '').split(/[\n,，;；]+/).map((item) => item.trim()).filter(Boolean)
 }
 function answerContent(q) {
@@ -86,7 +98,7 @@ function answerContent(q) {
     const payload = {}
     let filled = false
     for (const section of annotationSections(q)) {
-      const tokens = annotationTokens(value[section])
+      const tokens = annotationTokens(value[section], section)
       payload[section] = tokens
       if (tokens.length) filled = true
     }
@@ -166,10 +178,10 @@ function toChoiceArray(content) {
   return text.split(/[,，;；\s]+/).map((item) => item.trim()).filter(Boolean)
 }
 
-function clearAnswers() {
+function clearAnswers(questionsList = exercise.value?.questions || []) {
   Object.keys(answers).forEach((key) => delete answers[key])
   Object.keys(annotationAnswers).forEach((key) => delete annotationAnswers[key])
-  for (const q of exercise.value?.questions || []) initAnnotation(q)
+  for (const q of questionsList) initAnnotation(q)
 }
 
 function snapshot() {
@@ -204,17 +216,27 @@ const aiReviewBlockedText = computed(() => {
 async function askAiReview(q, section = 'cut') {
   if (!exercise.value) return
   const key = questionKey(q)
+  const qIndex = questionList.value.findIndex((item) => questionKey(item) === key)
+  const displayNo = qIndex >= 0 ? qIndex + 1 : activeQuestionIndex.value + 1
+  const submittedItem = submitted.value ? submittedItemOf(q, qIndex >= 0 ? qIndex : activeQuestionIndex.value) : null
+  const scopedText = section === 'objective'
+    ? `请只解析第 ${displayNo} 题的客观题作答（不要展开其他题目）。`
+    : `请只针对第 ${displayNo} 题的「${SECTION_LABELS[section] || section}」部分生成解析，不要展开其他部分。`
   ai.openDrawer()
   await ai.send({
     action: 'STUDENT_CUT_REVIEW',
     targetId: key,
+    message: scopedText,
     pageContext: {
       exerciseId: exerciseId.value,
       exerciseName: exercise.value.name,
       mode: exercise.value.mode,
       question: q,
       section,
-      studentAnswer: annotationAnswers[key]?.[section] || '',
+      sectionLabel: SECTION_LABELS[section] || section,
+      published: !!submittedItem?.standardAnswer,
+      studentAnswer: submittedItem ? submittedItem.answer : (annotationAnswers[key]?.[section] || ''),
+      standardAnswer: submittedItem?.standardAnswer || null,
       submittedResult: submittedResult.value
     }
   })
@@ -251,6 +273,107 @@ const countdownText = computed(() => {
 })
 const closingSoon = computed(() => remainingMs.value !== null && remainingMs.value > 0 && remainingMs.value <= 10 * 60 * 1000)
 const pageTitle = computed(() => (exercise.value?.name ? `作答：${exercise.value.name}` : '作答'))
+const questionList = computed(() => exercise.value?.questions || [])
+const currentQuestion = computed(() => questionList.value[activeQuestionIndex.value] || questionList.value[0] || null)
+const answeredCount = computed(() => questionList.value.filter((q) => answerContent(q).trim() !== '').length)
+function isQuestionFilled(q) {
+  return answerContent(q).trim() !== ''
+}
+function onEditorStats(stats) {
+  if (stats) editorStats.value = stats
+}
+function onReviewSummary(summary) {
+  reviewSummary.value = summary
+}
+function submittedItemOf(q, idx = 0) {
+  const items = submittedResult.value?.items || []
+  if (!q) return items[idx] || null
+  const key = questionKey(q)
+  return items.find((item) => item.questionId === key) || items[idx] || null
+}
+const currentSubmittedItem = computed(() => submittedItemOf(currentQuestion.value, activeQuestionIndex.value))
+const reviewSourceText = computed(() => {
+  const item = currentSubmittedItem.value
+  const q = currentQuestion.value
+  return item?.documentReasonText || item?.documentText || q?.documentReasonText || q?.documentText || ''
+})
+const reviewFullDocText = computed(() => {
+  const item = currentSubmittedItem.value
+  const q = currentQuestion.value
+  return item?.documentText || q?.documentText || ''
+})
+const reviewDocTitle = computed(() => currentSubmittedItem.value?.documentTitle || currentQuestion.value?.documentTitle || '')
+const reviewHasStandard = computed(() => Boolean(currentSubmittedItem.value?.standardAnswer))
+const teacherFeedbackText = computed(() => (
+  submittedResult.value?.teacherFeedback?.content || submittedResult.value?.teacherFeedback?.text || ''
+))
+const reviewDimChips = computed(() => {
+  const s = reviewSummary.value
+  if (!s) return []
+  const dims = s.dimensions || {}
+  const chips = []
+  if (s.hasSource || !dims.relation) {
+    chips.push({
+      tab: 'segEl',
+      label: !s.hasStandard ? `切分：${s.segCount} 段` : (s.cutDiffCount ? `切分：${s.cutDiffCount} 处不同` : '切分：全部一致'),
+      cls: !s.hasStandard ? 'pending' : (s.cutDiffCount ? 'diff' : 'match')
+    })
+  }
+  if (dims.element) {
+    chips.push({
+      tab: 'segEl',
+      label: !s.hasStandard ? `要素：${s.segCount} 段` : (s.elDiffCount ? `要素：${s.elDiffCount} 处不同` : '要素：全部一致'),
+      cls: !s.hasStandard ? 'pending' : (s.elDiffCount ? 'diff' : 'match')
+    })
+  }
+  if (dims.relation) {
+    chips.push({
+      tab: 'relation',
+      label: !s.hasStandard ? `关系：${s.relCount} 条` : (s.relDiffCount ? `关系：${s.relDiffCount} 处差异` : '关系：全部一致'),
+      cls: !s.hasStandard ? 'pending' : (s.relDiffCount ? 'diff' : 'match')
+    })
+  }
+  if (dims.diagram) {
+    chips.push({
+      tab: 'diagram',
+      label: !s.hasStandard ? (s.diagramNodeCount ? '图示：已生成' : '图示：未生成') : (s.hasDiagramDiff ? '图示：结构不同' : '图示：一致'),
+      cls: !s.hasStandard ? 'pending' : (s.hasDiagramDiff ? 'diff' : 'match')
+    })
+  }
+  return chips
+})
+function isQuestionItemWrong(q, idx) {
+  const item = submittedItemOf(q, idx)
+  if (!item || !item.standardAnswer) return false
+  if (isAnnotation(q)) {
+    const diff = compareAnnotationAnswers({
+      sourceText: item.documentReasonText || item.documentText || q?.documentReasonText || q?.documentText || '',
+      studentAnswer: item.answer ?? '',
+      standardAnswer: item.standardAnswer ?? '',
+      questionType: q?.type || item.type || ''
+    })
+    return !!diff.summary?.hasAnyDiff
+  }
+  return differencesOf(item.differences).length > 0
+}
+function objectiveOptionReview(q, idx) {
+  const item = currentSubmittedItem.value
+  const letters = toChoiceArray(item?.answer)
+  const stdLetters = item?.standardAnswer ? toChoiceArray(item.standardAnswer) : []
+  const letter = optionLetter(idx)
+  const mine = letters.includes(letter)
+  const std = stdLetters.includes(letter)
+  if (!item?.standardAnswer) {
+    return { cls: '', tag: mine ? '我的选择' : '', tagCls: 'st-neutral' }
+  }
+  if (std) return { cls: 'correct', tag: mine ? '✓ 标准答案 · 我的选择' : '✓ 标准答案', tagCls: 'st-ok' }
+  if (mine) return { cls: 'wrong', tag: '✗ 我的作答', tagCls: 'st-err' }
+  return { cls: '', tag: '', tagCls: '' }
+}
+function formatSubmitTime(value) {
+  if (!value) return ''
+  return String(value).replace('T', ' ').slice(0, 16)
+}
 const standardHint = computed(() => {
   if (exercise.value?.answersPublished) return ''
   if (submittedResult.value?.statusCode === 'GRADED') {
@@ -280,6 +403,7 @@ function applyDetail(result, detail) {
     score: statusCode === 'PENDING_REVIEW' ? null : (detail.answer?.score ?? result.score),
     statusCode,
     statusLabel: detail.statusLabel || answerStatus(detail.answer || {}).label,
+    submittedAt: detail.answer?.submittedAt || result.submittedAt || '',
     systemFeedback: detail.systemFeedback || result.systemFeedback || '',
     items: detail.items || result.items || [],
     differences: detail.differences || result.differences || [],
@@ -318,26 +442,33 @@ async function load() {
   }
   loading.value = true
   submittedResult.value = null
+  activeQuestionIndex.value = 0
   try {
-    exercise.value = await studentApi.exerciseDetail(exerciseId.value)
+    const detail = await studentApi.exerciseDetail(exerciseId.value)
+    // 必须先于赋值 exercise.value（或同步紧接）初始化 annotationAnswers，避免 await loadGuideContent() 期间渲染读到 undefined
+    clearAnswers(detail?.questions || [])
+    exercise.value = detail
     ai.setScope('EXERCISE', exerciseId.value, exercise.value?.name || '')
     await loadGuideContent()
-    clearAnswers()
     const history = await studentApi.answers({ exerciseId: exerciseId.value }, { silent: true }).catch(() => null)
-    const latest = pickLatestSubmitted(history?.answers)
-    if (latest) {
-      const answerId = latest.answerId || latest.id || ''
-      const status = answerStatus(latest)
+    const target = routeAnswerId.value
+      ? ((history?.answers || []).find((a) => (a.answerId || a.id) === routeAnswerId.value)
+        || { answerId: routeAnswerId.value, id: routeAnswerId.value })
+      : pickLatestSubmitted(history?.answers)
+    if (target) {
+      const answerId = target.answerId || target.id || ''
+      const status = answerStatus(target)
       submittedResult.value = {
         answerId,
-        score: latest.score,
+        score: target.score,
         statusCode: status.code,
         statusLabel: status.label,
+        submittedAt: target.submittedAt || '',
         systemFeedback: '',
         items: [],
         differences: [],
         teacherFeedback: null,
-        answerDurationSeconds: latest.answerDurationSeconds
+        answerDurationSeconds: target.answerDurationSeconds
       }
       if (answerId) {
         const detail = await studentApi.answerDetail(answerId).catch(() => null)
@@ -348,7 +479,7 @@ async function load() {
       const draft = await studentApi.answerDraft(exerciseId.value).catch(() => null)
       if (draft) hydrateDraft(draft)
     }
-    if (route.query.redo === '1' && submittedResult.value
+    if (route.query.redo === '1' && !reviewMode.value && submittedResult.value
         && exercise.value?.allowRedo && !overdue.value) {
       startRedo()
     }
@@ -414,6 +545,7 @@ async function onSubmit() {
       score: r?.score,
       statusCode: r?.statusCode,
       statusLabel: r?.statusLabel || r?.status || '已提交',
+      submittedAt: r?.timing?.submittedAt || localDateTime(),
       systemFeedback: r?.systemFeedback || '',
       items: r?.items || [],
       differences: r?.differences || [],
@@ -434,16 +566,23 @@ async function onSubmit() {
 
 function startRedo() {
   submittedResult.value = null
+  reviewSummary.value = null
   clearAnswers()
   savedAt.value = ''
   startedAt.value = localDateTime()
   startedAtMs.value = Date.now()
   markClean()
+  if (route.query.answerId || route.query.mode) {
+    router.replace({ path: '/student/answer', query: { exerciseId: exerciseId.value } })
+  }
   ElMessage.info('已开始新的作答')
 }
 
 function goExercises() {
   router.push('/student/exercises')
+}
+function goRecords() {
+  router.push('/student/records')
 }
 
 function answerPageContext() {
@@ -519,6 +658,15 @@ onBeforeRouteLeave(async (to, from, next) => {
 
 let autoSaveTimer = null
 let tickTimer = null
+watch(activeQuestionIndex, () => {
+  reviewActiveTab.value = 'segEl'
+  reviewSummary.value = null
+})
+watch([exerciseId, routeAnswerId], ([nextEx, nextAns], [prevEx, prevAns]) => {
+  if (nextEx !== prevEx || (nextAns && nextAns !== prevAns)) {
+    load()
+  }
+})
 onMounted(() => {
   ai.registerPageContextProvider('answer', answerPageContext)
   load()
@@ -542,158 +690,319 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <el-card shadow="never" v-loading="loading">
-    <template #header>
-      <div class="head">
-        <div>
-          <span class="title">{{ pageTitle }}</span>
-          <div v-if="exercise?.description" class="task-desc">{{ exercise.description }}</div>
-        </div>
-        <el-tag
-          v-if="exercise && !submitted && remainingMs !== null"
-          size="small"
-          :type="overdue ? 'danger' : closingSoon ? 'warning' : 'info'"
-        >
-          {{ overdue ? '已截止' : '距截止 ' + countdownText }}
-        </el-tag>
-      </div>
-    </template>
-    <el-empty v-if="!exercise" :description="emptyDescription">
-      <el-button type="primary" @click="router.push('/student/exercises')">去练习任务列表</el-button>
-    </el-empty>
-    <div v-else-if="submitted">
-      <el-result icon="success" title="已提交" :sub-title="`${submittedResult.statusCode === 'GRADED' ? '教师评分' : '得分'} ${scoreText(submittedResult.score)} · ${submittedResult.statusLabel}`">
-        <template #extra>
-          <el-button v-if="aiReviewAllowed" type="primary" plain @click="askAiReview({ id: 'submitted', type: '综合标注' }, 'cut')">AI点评本次作答</el-button>
-          <el-button v-if="exercise.allowRedo && !overdue" type="primary" @click="startRedo">再次作答</el-button>
-          <el-button @click="goExercises">返回练习列表</el-button>
-        </template>
-      </el-result>
-      <div class="submit-summary">
-        <span><b>系统反馈：</b>{{ submittedResult.systemFeedback || '—' }}</span>
-        <span><b>教师反馈：</b>{{ submittedResult.teacherFeedback?.content || submittedResult.teacherFeedback?.text || '教师还没有填写反馈' }}</span>
-        <span><b>本次用时：</b>{{ durationText(submittedResult.answerDurationSeconds) }}</span>
-        <span v-if="submittedResult.statusCode === 'GRADED'" class="score-note">逐题分数为自动比对结果，最终得分以教师评分为准。</span>
-      </div>
-      <div v-for="(item, index) in submittedResult.items || []" :key="item.questionId || index" class="question-block">
-        <div class="question-head">
-          <span class="question-title">{{ index + 1 }}. {{ item.stem || item.questionId || '题目' }}</span>
-          <el-tag v-if="item.type" size="small" type="info">{{ item.type }}</el-tag>
-          <span class="question-score">自动比对：{{ item.standardAnswer ? scoreText(item.score) + (item.score == null ? '' : ' 分') : '标准答案未发布，暂不可比对' }}</span>
-        </div>
-        <div class="question-line"><b>本次作答：</b>{{ answerText(item.answer) }}</div>
-        <div class="question-line">
-          <b>标准答案：</b>{{ item.standardAnswer ? answerText(item.standardAnswer) : standardHint }}
-        </div>
-        <el-table
-          v-if="differencesOf(item.differences).length"
-          :data="differencesOf(item.differences)"
-          size="small"
-          border
-          class="diff-table"
-        >
-          <el-table-column prop="type" label="类型" width="100" />
-          <el-table-column prop="object" label="对象" width="120" />
-          <el-table-column prop="standard" label="标准" min-width="140" />
-          <el-table-column prop="student" label="学生" min-width="140" />
-          <el-table-column prop="note" label="说明" min-width="160" />
-        </el-table>
-        <div v-else class="no-diff">{{ item.standardAnswer ? '无差异' : standardHint }}</div>
-      </div>
-    </div>
-    <div v-else>
-      <el-alert
-        v-if="overdue"
-        class="overdue-tip"
-        type="warning"
-        show-icon
-        :closable="false"
-        title="该练习已截止，不能再作答或提交"
-        description="如需补交，请联系任课教师重新开放练习任务。已填写的作答不会提交，可联系教师处理。"
-      />
-      <el-alert
-        v-else-if="closingSoon"
-        class="overdue-tip"
-        type="warning"
-        show-icon
-        :closable="false"
-        :title="'距离截止仅剩 ' + countdownText"
-        description="请及时保存草稿并提交，截止后将无法提交作答。"
-      />
-      <div v-for="(q, qi) in exercise.questions" :key="questionKey(q)" class="q">
-        <div class="stem">{{ qi + 1 }}. {{ q.stem }}</div>
-        <el-radio-group v-if="questionType(q) === 'single'" v-model="answers[questionKey(q)]" :disabled="formDisabled">
-          <el-radio v-for="(o, i) in q.options || []" :key="i" :value="optionLetter(i)">{{ optionLetter(i) }}. {{ o }}</el-radio>
-        </el-radio-group>
-        <el-checkbox-group v-else-if="questionType(q) === 'multiple'" v-model="answers[questionKey(q)]" :disabled="formDisabled">
-          <el-checkbox v-for="(o, i) in q.options || []" :key="i" :value="optionLetter(i)">{{ optionLetter(i) }}. {{ o }}</el-checkbox>
-        </el-checkbox-group>
-        <el-radio-group v-else-if="questionType(q) === 'judgement'" v-model="answers[questionKey(q)]" :disabled="formDisabled">
-          <el-radio value="正确">正确</el-radio>
-          <el-radio value="错误">错误</el-radio>
-        </el-radio-group>
-        <div v-else-if="isAnnotation(q)" class="anno-q">
-          <div class="anno-head">
-            <el-tag type="primary" size="small">{{ q.type }}（标注题）</el-tag>
-            <span class="guide-version">指南 {{ guideVersion || '未绑定' }}</span>
-        <el-tag size="small" type="info">{{ exerciseModeLabel }}</el-tag>
-            <el-button link type="primary" size="small" @click="guideVisible = true">查看要素类型说明</el-button>
-          </div>
-          <div class="anno-layout">
-            <div class="doc-panel">
-              <div class="doc-title">{{ q.documentTitle || '裁判文书原文' }}</div>
-              <div class="doc-text">{{ q.documentText || '未关联文书原文，请联系教师补充。' }}</div>
-              <div v-if="q.documentReasonText" class="doc-reason">
-                <b>裁判理由：</b>{{ q.documentReasonText }}
-              </div>
-            </div>
-            <div class="anno-sections">
-              <div v-for="section in annotationSections(q)" :key="section" class="anno-section">
-                <div class="anno-label">
-                  {{ SECTION_LABELS[section] }}
-                  <div v-if="section === 'cut'" class="ai-review-link">
-                    <el-button v-if="aiReviewAllowed" link type="primary" size="small" @click="askAiReview(q, section)">AI点评</el-button>
-                    <el-tooltip v-else :content="aiReviewBlockedText" placement="top">
-                      <span class="ai-review-disabled">AI点评</span>
-                    </el-tooltip>
-                  </div>
-                </div>
-                <el-input
-                  v-model="annotationAnswers[questionKey(q)][section]"
-                  type="textarea"
-                  :rows="2"
-                  :disabled="formDisabled"
-                  :placeholder="sectionPlaceholder(section)"
-                />
-              </div>
-            </div>
+  <div v-if="!exercise" class="answer-fallback" v-loading="loading">
+    <el-card shadow="never">
+      <template #header>
+        <div class="head">
+          <div>
+            <span class="title">{{ pageTitle }}</span>
           </div>
         </div>
-        <el-input
-          v-else
-          v-model="answers[questionKey(q)]"
-          type="textarea"
-          :rows="3"
-          :disabled="formDisabled"
-          placeholder="填写作答内容"
+      </template>
+      <el-empty :description="emptyDescription">
+        <el-button type="primary" @click="router.push('/student/exercises')">去练习任务列表</el-button>
+      </el-empty>
+    </el-card>
+  </div>
+
+  <!-- 工作台布局：作答中与提交后只读复盘共用同一页，不再跳出纯文本页 -->
+  <div v-else v-loading="loading" class="final-page">
+    <div class="final-scroll">
+      <div class="final-head">
+        <div class="head-top-row">
+          <div class="head-main">
+            <div class="final-title">{{ pageTitle }}</div>
+            <div v-if="exercise?.description" class="task-desc">{{ exercise.description }}</div>
+            <div class="head-meta">
+              <template v-if="submitted">
+                <el-tag
+                  size="small"
+                  :type="submittedResult.statusCode === 'PENDING_REVIEW' ? 'warning' : 'success'"
+                >
+                  {{ submittedResult.statusLabel || '已提交' }}
+                </el-tag>
+                <span class="score-pill">
+                  得分 {{ submittedResult.statusCode === 'PENDING_REVIEW' ? '—' : scoreText(submittedResult.score) }}
+                </span>
+                <span class="lock-pill">只读查看</span>
+                <span>用时：{{ durationText(submittedResult.answerDurationSeconds) }}</span>
+                <span v-if="submittedResult.submittedAt">提交：{{ formatSubmitTime(submittedResult.submittedAt) }}</span>
+              </template>
+              <template v-else>
+                <el-tag size="small" :type="overdue ? 'danger' : 'warning'">
+                  {{ overdue ? '已截止，只读' : '作答中' }}
+                </el-tag>
+                <el-tag size="small" :type="String(exercise?.mode || '').toUpperCase() === 'EXAM' ? 'warning' : 'info'">{{ exerciseModeLabel }}</el-tag>
+                <span v-if="remainingMs !== null" :class="{ 'text-danger': overdue || closingSoon }">
+                  {{ overdue ? '已截止' : '距截止 ' + countdownText }}
+                </span>
+              </template>
+              <span>指南：{{ guideVersion || '未绑定' }}</span>
+              <el-button link type="primary" size="small" @click="guideVisible = true">查看要素类型说明</el-button>
+            </div>
+          </div>
+
+          <div class="head-stats">
+            <template v-if="submitted">
+              <template v-if="currentQuestion && isAnnotation(currentQuestion) && reviewDimChips.length">
+                <button
+                  v-for="(chip, ci) in reviewDimChips"
+                  :key="ci"
+                  type="button"
+                  class="dim-chip"
+                  :class="chip.cls"
+                  @click="reviewActiveTab = chip.tab"
+                >
+                  {{ chip.label }}
+                </button>
+              </template>
+            </template>
+            <template v-else>
+              <template v-if="currentQuestion && isAnnotation(currentQuestion)">
+                <span class="stat-chip">切分 <b>{{ editorStats.cutCount }}</b> 段</span>
+                <span class="stat-chip">要素 <b>{{ editorStats.elementCount }}</b></span>
+                <span class="stat-chip">关系 <b>{{ editorStats.relationCount }}</b></span>
+                <span class="stat-chip">图示节点 <b>{{ editorStats.diagramNodeCount }}</b></span>
+              </template>
+              <span class="stat-chip">进度 <b>{{ answeredCount }} / {{ questionList.length }}</b></span>
+            </template>
+          </div>
+        </div>
+
+        <div v-if="submitted && (teacherFeedbackText || submittedResult.statusCode === 'GRADED')" class="feedback-strips">
+          <div class="fb-strip fb-teacher">
+            <span class="fb-tag">教师反馈</span>
+            <span>{{ teacherFeedbackText || '教师还没有填写文字反馈' }}</span>
+          </div>
+        </div>
+        <div v-if="submitted && currentQuestion && !reviewHasStandard" class="unpublished-note">
+          {{ standardHint }}
+        </div>
+      </div>
+
+      <template v-if="!submitted">
+        <el-alert
+          v-if="overdue"
+          class="overdue-tip"
+          type="warning"
+          show-icon
+          :closable="false"
+          title="该练习已截止，不能再作答或提交"
+          description="如需补交，请联系任课教师重新开放练习任务。已填写的作答不会提交，可联系教师处理。"
         />
         <el-alert
-          v-if="q.standardAnswer"
-          class="standard"
-          type="success"
+          v-else-if="closingSoon"
+          class="overdue-tip"
+          type="warning"
+          show-icon
           :closable="false"
-          :title="'标准答案：' + q.standardAnswer"
+          :title="'距离截止仅剩 ' + countdownText"
+          description="请及时保存草稿并提交，截止后将无法提交作答。"
         />
+      </template>
+
+      <!-- 多题切换条 -->
+      <div v-if="questionList.length" class="q-switcher">
+        <div class="q-pills">
+          <span class="q-switcher-label">题目：</span>
+          <button
+            v-for="(q, idx) in questionList"
+            :key="questionKey(q)"
+            type="button"
+            class="q-pill"
+            :class="{ active: activeQuestionIndex === idx }"
+            @click="activeQuestionIndex = idx"
+          >
+            <span v-if="!submitted && isQuestionFilled(q)" class="q-dot-done" />
+            <span>{{ idx + 1 }}. {{ q.type || '题目' }}</span>
+            <span v-if="submitted && isQuestionItemWrong(q, idx)" class="q-badge-err">有差异</span>
+          </button>
+        </div>
+        <div class="q-actions">
+          <template v-if="submitted">
+            <el-button size="small" @click="goRecords">返回作答记录</el-button>
+            <el-button size="small" @click="goExercises">返回练习列表</el-button>
+            <el-button v-if="exercise.allowRedo && !overdue" size="small" type="primary" @click="startRedo">再次作答</el-button>
+          </template>
+          <el-button v-else size="small" @click="goExercises">返回练习列表</el-button>
+        </div>
       </div>
-      <el-divider />
-      <div class="actions">
-        <el-button :loading="savingDraft" :disabled="formDisabled" @click="onSaveDraft">保存草稿</el-button>
-        <el-button type="primary" :loading="submitting" :disabled="formDisabled" @click="onSubmit">提交</el-button>
-        <span v-if="overdue" class="saved-at">练习已截止，提交与修改已禁用</span>
-        <span v-else-if="savedAt" class="saved-at">草稿保存于 {{ savedAt }}</span>
+
+      <template v-if="currentQuestion">
+        <!-- 当前题干条 -->
+        <div class="stem-banner">
+          <span class="stem-badge">第 {{ activeQuestionIndex + 1 }} 题 · {{ currentQuestion.type || '作答题' }}</span>
+          <div class="stem-content">{{ currentQuestion.stem }}</div>
+        </div>
+
+        <!-- 提交后只读复盘模式 -->
+        <template v-if="submitted">
+          <InlineAnswerReview
+            v-if="isAnnotation(currentQuestion)"
+            :key="questionKey(currentQuestion)"
+            v-model:active-tab="reviewActiveTab"
+            :question-type="currentQuestion.type || ''"
+            :source-text="reviewSourceText"
+            :full-document-text="reviewFullDocText"
+            :document-title="reviewDocTitle"
+            :student-answer="currentSubmittedItem?.answer ?? ''"
+            :standard-answer="currentSubmittedItem?.standardAnswer ?? null"
+            :differences="differencesOf(currentSubmittedItem?.differences)"
+            :guide-content="guideContent"
+            :ai-review-allowed="aiReviewAllowed"
+            :ai-review-blocked-text="aiReviewBlockedText"
+            @ask-ai="(sec) => askAiReview(currentQuestion, sec)"
+            @summary="onReviewSummary"
+          />
+
+          <div v-else class="final-main objective-review-panel">
+            <div class="obj-review-head">
+              <span
+                class="status-pill"
+                :class="!reviewHasStandard ? 'st-neutral' : (differencesOf(currentSubmittedItem?.differences).length ? 'st-err' : 'st-ok')"
+              >
+                {{ !reviewHasStandard ? '已作答' : (differencesOf(currentSubmittedItem?.differences).length ? `作答有误 · 标准答案 ${answerText(currentSubmittedItem?.standardAnswer)}` : '✓ 作答一致') }}
+              </span>
+              <button
+                v-if="aiReviewAllowed"
+                type="button"
+                class="ai-sec-btn"
+                @click="askAiReview(currentQuestion, 'objective')"
+              >✨ AI 解析本题</button>
+              <el-tooltip v-else :content="aiReviewBlockedText" placement="top">
+                <button type="button" class="ai-sec-btn disabled" disabled>✨ AI 解析本题</button>
+              </el-tooltip>
+            </div>
+
+            <div
+              v-if="questionType(currentQuestion) === 'single' || questionType(currentQuestion) === 'multiple'"
+              class="obj-review-list"
+            >
+              <div
+                v-for="(o, oi) in currentQuestion.options || []"
+                :key="oi"
+                class="obj-review-row"
+                :class="objectiveOptionReview(currentQuestion, oi).cls"
+              >
+                <div class="obj-review-left">
+                  <span class="obj-radio" />
+                  <span><b>{{ optionLetter(oi) }}.</b> {{ o }}</span>
+                </div>
+                <span
+                  v-if="objectiveOptionReview(currentQuestion, oi).tag"
+                  class="status-pill"
+                  :class="objectiveOptionReview(currentQuestion, oi).tagCls"
+                >
+                  {{ objectiveOptionReview(currentQuestion, oi).tag }}
+                </span>
+              </div>
+            </div>
+
+            <div v-else class="obj-compare-grid">
+              <div class="obj-box">
+                <div class="obj-label">我的作答</div>
+                <div class="obj-val">{{ answerText(currentSubmittedItem?.answer) || '未作答' }}</div>
+              </div>
+              <div v-if="reviewHasStandard" class="obj-box">
+                <div class="obj-label">标准答案</div>
+                <div class="obj-val">{{ answerText(currentSubmittedItem?.standardAnswer) }}</div>
+              </div>
+            </div>
+          </div>
+        </template>
+
+        <!-- 作答模式 -->
+        <template v-else>
+          <!-- 标注题：左书卷原文 + 右 Tabs -->
+          <div v-if="isAnnotation(currentQuestion)" class="anno-workbench-wrap">
+            <el-collapse
+              v-if="currentQuestion.documentText && currentQuestion.documentReasonText && currentQuestion.documentText !== currentQuestion.documentReasonText"
+              class="full-doc-collapse"
+            >
+              <el-collapse-item :title="`查看完整文书原文：${currentQuestion.documentTitle || '裁判文书'}`" name="full">
+                <div class="doc-text">{{ currentQuestion.documentText }}</div>
+              </el-collapse-item>
+            </el-collapse>
+
+            <AnnotationAnswerEditor
+              v-if="annotationAnswers[questionKey(currentQuestion)]"
+              :key="questionKey(currentQuestion)"
+              :question-type="currentQuestion.type"
+              :source-text="currentQuestion.documentReasonText || currentQuestion.documentText || ''"
+              :document-title="currentQuestion.documentTitle || ''"
+              :guide-content="guideContent"
+              :allow-auto-cut="String(exercise?.mode || 'HOMEWORK').toUpperCase() !== 'EXAM'"
+              :show-raw-tab="false"
+              :readonly="formDisabled"
+              v-model:cut="annotationAnswers[questionKey(currentQuestion)].cut"
+              v-model:element="annotationAnswers[questionKey(currentQuestion)].element"
+              v-model:relation="annotationAnswers[questionKey(currentQuestion)].relation"
+              v-model:diagram="annotationAnswers[questionKey(currentQuestion)].diagram"
+              @stats="onEditorStats"
+            >
+              <template #cut-actions>
+                <el-button v-if="aiReviewAllowed" link type="primary" size="small" @click="askAiReview(currentQuestion, 'cut')">AI点评</el-button>
+                <el-tooltip v-else :content="aiReviewBlockedText" placement="top">
+                  <span class="ai-review-disabled">AI点评</span>
+                </el-tooltip>
+              </template>
+            </AnnotationAnswerEditor>
+          </div>
+
+          <!-- 客观题：置于暖纸居中卡片 -->
+          <div v-else class="final-main objective-panel">
+            <el-radio-group v-if="questionType(currentQuestion) === 'single'" v-model="answers[questionKey(currentQuestion)]" :disabled="formDisabled" class="obj-option-group">
+              <el-radio v-for="(o, i) in currentQuestion.options || []" :key="i" :value="optionLetter(i)" class="obj-option-item">
+                {{ optionLetter(i) }}. {{ o }}
+              </el-radio>
+            </el-radio-group>
+            <el-checkbox-group v-else-if="questionType(currentQuestion) === 'multiple'" v-model="answers[questionKey(currentQuestion)]" :disabled="formDisabled" class="obj-option-group">
+              <el-checkbox v-for="(o, i) in currentQuestion.options || []" :key="i" :value="optionLetter(i)" class="obj-option-item">
+                {{ optionLetter(i) }}. {{ o }}
+              </el-checkbox>
+            </el-checkbox-group>
+            <el-radio-group v-else-if="questionType(currentQuestion) === 'judgement'" v-model="answers[questionKey(currentQuestion)]" :disabled="formDisabled" class="obj-option-group">
+              <el-radio value="正确" class="obj-option-item">正确</el-radio>
+              <el-radio value="错误" class="obj-option-item">错误</el-radio>
+            </el-radio-group>
+            <el-input
+              v-else
+              v-model="answers[questionKey(currentQuestion)]"
+              type="textarea"
+              :rows="5"
+              :disabled="formDisabled"
+              placeholder="填写作答内容"
+            />
+          </div>
+
+          <el-alert
+            v-if="currentQuestion.standardAnswer"
+            class="standard"
+            type="success"
+            :closable="false"
+            :title="'标准答案：' + currentQuestion.standardAnswer"
+          />
+        </template>
+      </template>
+    </div>
+
+    <!-- 底部固定停靠操作栏（仅作答中显示，只读复盘不留底栏） -->
+    <div v-if="!submitted" class="final-footer">
+      <div class="footer-inner">
+        <div class="footer-status">
+          <span v-if="overdue" class="saved-at">练习已截止，提交与修改已禁用</span>
+          <span v-else-if="savedAt" class="saved-at">草稿保存于 {{ savedAt }}</span>
+          <span v-else class="saved-at">共 {{ questionList.length }} 题 · 已作答 {{ answeredCount }} 题</span>
+        </div>
+        <div class="footer-btns">
+          <el-button v-if="activeQuestionIndex > 0" @click="activeQuestionIndex -= 1">上一题</el-button>
+          <el-button v-if="activeQuestionIndex < questionList.length - 1" @click="activeQuestionIndex += 1">下一题</el-button>
+          <el-button :loading="savingDraft" :disabled="formDisabled" @click="onSaveDraft">保存草稿</el-button>
+          <el-button type="primary" :loading="submitting" :disabled="formDisabled" @click="onSubmit">提交</el-button>
+        </div>
       </div>
     </div>
-  </el-card>
+  </div>
 
   <el-dialog v-model="guideVisible" :title="`要素类型说明${guideVersion ? `（${guideVersion}）` : ''}`" width="min(760px, 94vw)">
     <el-alert
@@ -749,38 +1058,299 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.answer-fallback { width: 100%; }
 .title { font-weight: 600; }
 .head { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
-.task-desc { color: var(--muted); font-size: 12px; line-height: 1.6; margin-top: 4px; max-width: 620px; }
-.q { padding: 12px 0; border-bottom: 1px dashed #f0f0f0; }
-.stem { font-weight: 600; margin-bottom: 8px; }
-.actions { display: flex; align-items: center; gap: 12px; }
+.task-desc { color: var(--muted); font-size: 12px; line-height: 1.6; margin-top: 4px; max-width: 680px; }
 .saved-at { color: var(--faint); font-size: 12px; }
-.anno-q { display: flex; flex-direction: column; gap: 8px; }
-.anno-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.guide-version { color: var(--faint); font-size: 12px; }
+.text-danger { color: #dc2626; font-weight: 600; }
+
+/* 移植 FinalView 全页工作台样式 */
+.final-page {
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 20px 26px 0;
+  box-sizing: border-box;
+  overflow: hidden;
+}
+.final-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0 4px 18px 0;
+}
+:global(.main:has(.final-page)) {
+  overflow: hidden;
+  padding: 0;
+}
+.head-top-row {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.final-head {
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 12px 16px;
+  margin-bottom: 12px;
+}
+.score-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 9px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  background: #1f1d1a;
+  color: #fff;
+}
+.lock-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 9px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  background: #f1ede4;
+  color: #4b4438;
+  border: 1px solid #dfd8ca;
+}
+.dim-chip {
+  appearance: none;
+  cursor: pointer;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  border: 1px solid transparent;
+}
+.dim-chip.diff { background: #fff5f5; color: #b91c1c; border-color: #fecaca; }
+.dim-chip.match { background: #f1faf4; color: #15803d; border-color: #b7dfc4; }
+.dim-chip.pending { background: #f1ede4; color: #57534e; border-color: #dfd8ca; }
+.feedback-strips {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--line);
+}
+.fb-strip {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  font-size: 12.5px;
+}
+.fb-teacher { background: #f1faf4; border: 1px solid #b7dfc4; color: #14532d; }
+.fb-tag {
+  flex: none;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 11.5px;
+  background: #dcfce7;
+  color: #166534;
+}
+.unpublished-note {
+  margin-top: 10px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: #f8f6f0;
+  border: 1px solid #e2dacb;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.q-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.q-badge-err {
+  font-size: 11px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: #fee2e2;
+  color: #991b1b;
+}
+.q-pill.active .q-badge-err { background: #ef4444; color: #fff; }
+.final-main.objective-review-panel {
+  max-width: 820px;
+  margin: 0 auto;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 18px 20px;
+}
+.obj-review-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+.obj-review-list { display: flex; flex-direction: column; gap: 10px; }
+.obj-review-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: #fff;
+}
+.obj-review-row.correct { background: #f1faf4; border-color: #b7dfc4; }
+.obj-review-row.wrong { background: #fff5f5; border-color: #fecaca; }
+.obj-review-left { display: flex; align-items: center; gap: 10px; }
+.obj-radio {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 2px solid #a8a29e;
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+}
+.obj-review-row.correct .obj-radio { border-color: #15803d; }
+.obj-review-row.correct .obj-radio::after { content: ""; width: 8px; height: 8px; border-radius: 50%; background: #15803d; }
+.obj-review-row.wrong .obj-radio { border-color: #b91c1c; }
+.obj-review-row.wrong .obj-radio::after { content: ""; width: 8px; height: 8px; border-radius: 50%; background: #b91c1c; }
+.obj-compare-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
+.obj-box { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; background: #faf8f3; }
+.obj-label { font-size: 12px; font-weight: 600; color: var(--muted); margin-bottom: 4px; }
+.obj-val { font-size: 13.5px; color: var(--ink); word-break: break-word; }
+.ai-sec-btn {
+  appearance: none;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 12px;
+  border-radius: 8px;
+  border: 1px solid #d7c3a8;
+  background: #faf3e8;
+  color: #6b4219;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.ai-sec-btn:hover:not(:disabled) { background: #f3e6d3; }
+.ai-sec-btn.disabled { opacity: 0.55; cursor: not-allowed; }
+.status-pill { display: inline-block; font-size: 11.5px; font-weight: 700; padding: 2px 8px; border-radius: 999px; white-space: nowrap; }
+.st-ok { background: #dcfce7; color: #166534; }
+.st-err { background: #fee2e2; color: #991b1b; }
+.st-neutral { background: #f1ede4; color: #57534e; }
+.head-main { min-width: 0; }
+.final-title { font-family: var(--font-display); font-size: 18px; font-weight: 700; color: var(--ink); }
+.head-meta { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; color: var(--muted); font-size: 12px; margin-top: 6px; }
+.head-stats { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.stat-chip { font-size: 12px; color: var(--muted); background: #faf8f3; border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; }
+.stat-chip b { color: var(--ink); font-size: 14px; }
+
+.q-switcher {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 10px 14px;
+  margin-bottom: 12px;
+}
+.q-pills { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.q-switcher-label { font-size: 12px; font-weight: 600; color: var(--muted); }
+.q-pill {
+  appearance: none;
+  border: 1px solid var(--line-strong);
+  background: #fff;
+  color: var(--ink);
+  padding: 5px 12px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.q-pill:hover { background: #faf8f3; border-color: var(--ink); }
+.q-pill.active { background: var(--ink); color: #fff; border-color: var(--ink); }
+.q-dot-done { width: 7px; height: 7px; border-radius: 50%; background: #22c55e; display: inline-block; }
+
+.stem-banner {
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 12px 16px;
+  margin-bottom: 12px;
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.stem-badge {
+  flex: none;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--accent);
+  background: #faf5ea;
+  border: 1px solid #ead8b8;
+  border-radius: 6px;
+  padding: 2px 8px;
+}
+.stem-content { font-weight: 600; font-size: 14.5px; color: var(--ink); line-height: 1.6; }
+
+.anno-workbench-wrap { display: flex; flex-direction: column; gap: 10px; }
+.full-doc-collapse { border: 1px solid var(--line); border-radius: 10px; padding: 0 14px; background: #fff; }
+.doc-text { white-space: pre-wrap; word-break: break-word; color: var(--ink-2); font-size: 13px; line-height: 1.7; }
+
+.final-main.objective-panel {
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 18px 22px;
+}
+.obj-option-group { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; width: 100%; }
+.obj-option-item {
+  width: 100%;
+  margin-right: 0;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #faf8f3;
+}
+
+.final-footer {
+  flex: none;
+  position: relative;
+  z-index: 6;
+  margin: 0 -26px;
+  padding: 12px 26px 14px;
+  background: var(--paper);
+  border-top: 1px solid var(--line);
+}
+.footer-inner {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  /* 右侧预留安全区，避免被右下角“问答与讨论”悬浮按钮遮挡提交按钮 */
+  padding: 10px 184px 10px 14px;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.footer-btns { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
 .guide-scope { color: var(--muted); font-size: 13px; margin: 0 0 10px; }
 .mb { margin-bottom: 12px; }
-.anno-layout { display: flex; gap: 12px; align-items: stretch; }
-.doc-panel {
-  flex: 1 1 46%;
-  min-width: 240px;
-  max-height: 320px;
-  overflow: auto;
-  padding: 10px 12px;
-  border: 1px solid #ebeef5;
-  border-radius: 6px;
-  background: #fafafa;
-}
-.doc-title { font-weight: 600; margin-bottom: 6px; }
-.doc-text { white-space: pre-wrap; word-break: break-word; color: var(--ink-2); font-size: 13px; line-height: 1.7; }
-.doc-reason { margin-top: 8px; color: var(--muted); font-size: 13px; white-space: pre-wrap; }
-.anno-sections { flex: 1 1 54%; display: flex; flex-direction: column; gap: 8px; }
-.anno-section { display: flex; gap: 10px; align-items: flex-start; }
-.anno-label { width: 58px; color: var(--muted); font-size: 13px; line-height: 32px; }
-.ai-review-link { margin-top: -2px; }
 .ai-review-disabled { color: var(--faint); font-size: 11px; cursor: help; }
-.standard { margin-top: 8px; }
+.standard { margin-top: 10px; }
 .overdue-tip { margin-bottom: 12px; }
 .submit-summary { display: flex; flex-direction: column; gap: 6px; max-width: 760px; margin: 0 auto 14px; color: var(--muted); text-align: left; }
 .question-block { border: 1px solid #ebeef5; border-radius: 6px; padding: 12px; margin-bottom: 12px; }
@@ -792,7 +1362,8 @@ onBeforeUnmount(() => {
 .diff-table { margin-top: 6px; }
 .no-diff { color: var(--faint); font-size: 12px; }
 @media (max-width: 700px) {
-  .anno-layout { flex-direction: column; }
-  .doc-panel { max-height: 220px; }
+  .final-page { padding: 12px 12px 0; }
+  .final-footer { margin: 0 -12px; padding: 10px 12px 0; }
+  .footer-inner { padding: 8px 10px 82px; }
 }
 </style>

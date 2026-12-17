@@ -1,8 +1,11 @@
 <script setup>
 import { ref, reactive, computed, onMounted } from 'vue'
+import { useRouter } from 'vue-router'
 import { studentApi } from '@/api'
 import { useLoadState } from '@/composables/useLoadState'
 import LoadError from '@/components/LoadError.vue'
+import AnnotationDiffViewer from '@/components/AnnotationDiffViewer.vue'
+import { isAnnotationQuestionType } from '@/utils/annotationAnswer'
 import {
   answerStatus,
   answerText,
@@ -26,6 +29,7 @@ const exerciseNames = computed(() => {
   for (const exercise of data.value.exercises) names[exercise.id] = exercise.name
   return names
 })
+const router = useRouter()
 const detailVisible = ref(false)
 const detail = ref(null)
 // 筛选条件直接传给 /student/answers，避免前端只做本地过滤
@@ -44,6 +48,10 @@ function detailDifferences() {
   if (!detail.value) return []
   if (detail.value.items?.length) return []
   return differencesOf(detail.value.differences)
+}
+
+function itemSourceText(item) {
+  return item?.documentReasonText || item?.documentText || item?.reasonText || item?.content || ''
 }
 
 // 加载失败时保留旧列表并置页面内错误/警告，不把失败当“暂无作答记录”
@@ -68,6 +76,17 @@ function resetFilters() {
 async function openDetail(row) {
   const answerId = row.answerId || row.id
   if (!answerId) return
+  if (row.exerciseId) {
+    router.push({
+      path: '/student/answer',
+      query: {
+        exerciseId: row.exerciseId,
+        answerId,
+        mode: 'review'
+      }
+    })
+    return
+  }
   try {
     detail.value = await studentApi.answerDetail(answerId)
     detailVisible.value = true
@@ -138,7 +157,7 @@ onMounted(load)
     </el-table>
   </el-card>
 
-  <el-dialog v-model="detailVisible" title="作答明细与反馈" width="min(960px, 96vw)" class="records-detail-dialog">
+  <el-dialog v-model="detailVisible" title="作答明细与反馈" width="min(1080px, 96vw)" class="records-detail-dialog">
     <template v-if="detail">
       <div class="summary">
         <el-tag :type="answerStatus({ statusCode: detail.statusCode, statusLabel: detail.statusLabel }).tag" size="small">
@@ -174,24 +193,43 @@ onMounted(load)
             <el-tag v-if="item.type" size="small" type="info">{{ item.type }}</el-tag>
             <span class="question-score">自动比对：{{ item.standardAnswer ? scoreText(item.score) : '标准答案未发布' }}</span>
           </div>
-          <div class="question-line"><b>作答：</b>{{ answerText(item.answer) }}</div>
-          <div class="question-line">
-            <b>标准答案：</b>{{ item.standardAnswer ? answerText(item.standardAnswer) : '教师尚未发布标准答案，可联系教师' }}
-          </div>
-          <el-table
-            v-if="differencesOf(item.differences).length"
-            :data="differencesOf(item.differences)"
-            size="small"
-            border
-            class="diff-table"
-          >
-            <el-table-column prop="type" label="类型" width="100" />
-            <el-table-column prop="object" label="对象" width="120" />
-            <el-table-column prop="standard" label="标准" min-width="140" />
-            <el-table-column prop="student" label="学生" min-width="140" />
-            <el-table-column prop="note" label="说明" min-width="160" />
-          </el-table>
-          <div v-else class="no-diff">{{ item.standardAnswer ? '无差异' : '标准答案未发布，暂无法比对差异' }}</div>
+          <AnnotationDiffViewer
+            v-if="isAnnotationQuestionType(item.type, item.answer, item.standardAnswer)"
+            :question-type="item.type || ''"
+            :source-text="itemSourceText(item)"
+            :document-title="item.documentTitle || ''"
+            :student-answer="item.answer"
+            :standard-answer="item.standardAnswer"
+            :differences="differencesOf(item.differences)"
+          />
+          <template v-else>
+            <div class="obj-compare-grid">
+              <div class="obj-box">
+                <div class="obj-label">我的作答</div>
+                <div class="obj-val">{{ answerText(item.answer) }}</div>
+              </div>
+              <div class="obj-box">
+                <div class="obj-label">标准答案</div>
+                <div class="obj-val">{{ item.standardAnswer ? answerText(item.standardAnswer) : '教师尚未发布标准答案，可联系教师' }}</div>
+              </div>
+            </div>
+            <el-table
+              v-if="item.standardAnswer && differencesOf(item.differences).length"
+              :data="differencesOf(item.differences)"
+              size="small"
+              border
+              class="diff-table"
+            >
+              <el-table-column prop="type" label="类型" width="100" />
+              <el-table-column prop="object" label="对象" width="120" />
+              <el-table-column prop="standard" label="标准" min-width="140" />
+              <el-table-column prop="student" label="学生" min-width="140" />
+              <el-table-column prop="note" label="说明" min-width="160" />
+            </el-table>
+            <div v-else class="no-diff" :class="{ matched: !!item.standardAnswer }">
+              {{ item.standardAnswer ? '✓ 作答与标准答案一致' : '标准答案未发布，暂无法比对差异' }}
+            </div>
+          </template>
         </div>
       </template>
 
@@ -226,9 +264,15 @@ onMounted(load)
 .question-title { font-weight: 600; }
 .question-score { margin-left: auto; color: var(--muted); }
 .question-line { margin-bottom: 6px; color: var(--ink-2); white-space: pre-wrap; word-break: break-word; }
+.obj-compare-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-bottom: 8px; }
+.obj-box { border: 1px solid #e6dfd2; border-radius: 8px; padding: 8px 10px; background: #faf8f3; }
+.obj-label { font-size: 12px; font-weight: 600; color: var(--muted); margin-bottom: 4px; }
+.obj-val { font-size: 13.5px; color: var(--ink); word-break: break-word; white-space: pre-wrap; }
 .diff-table { margin-top: 6px; }
-.no-diff { color: var(--faint); font-size: 12px; }
+.no-diff { color: var(--muted); font-size: 12.5px; margin-top: 4px; }
+.no-diff.matched { color: #15803d; font-weight: 600; }
 .section-title { font-weight: 600; margin: 8px 0; }
+@media (max-width: 640px) { .obj-compare-grid { grid-template-columns: 1fr; } }
 </style>
 
 <style>
