@@ -208,8 +208,12 @@ const resolvedLoading = ref(false)
 const resolvedError = ref('')
 const resolvedMeta = ref({
   elementCount: 0, relationCount: 0, decidedConflicts: 0, pendingConflicts: 0,
-  baseAnnotatorId: '', relationAnnotatorId: ''
+  baseAnnotatorId: '', relationAnnotatorId: '', diagramId: ''
 })
+const resolvedBaseDiagram = ref([])
+const resolvedRelations = ref([])
+const layoutSource = ref('auto')
+const diagramDirty = ref(false)
 const documentMeta = ref(null)
 const activeConflictId = ref('')
 const activeSubmissionDiagramData = computed(() =>
@@ -419,6 +423,24 @@ const relationNameMap = computed(() => Object.fromEntries(
 const conflictList = computed(() => data.value.conflicts || [])
 const elementConflictList = computed(() => conflictList.value.filter((row) => !isRelationConflict(row)))
 const relationConflictList = computed(() => conflictList.value.filter((row) => isRelationConflict(row)))
+const resolvedRelationLabels = computed(() => (resolvedRelations.value || []).map((rel, index) => {
+  const rawFormal = String(rel?.formal || rel?.formalExpression || '').trim()
+  const parsed = parseRelationFormula(rawFormal)
+  const code = String(rel?.type || parsed.code || '').trim().toUpperCase()
+  const members = Array.isArray(rel?.members)
+    ? rel.members
+    : (Array.isArray(rel?.elementIds) ? rel.elementIds : parsed.members)
+  const formal = rawFormal || (code ? `${code}(${members.join(', ')})` : `关系${index + 1}`)
+  return {
+    id: String(rel?.id || rel?.relationId || rel?.relationNo || `R${index + 1}`),
+    label: `${relationTypeName(code || parsed.code, relationNameMap.value)} ${formal}`
+  }
+}))
+const layoutSourceLabel = computed(() => {
+  if (layoutSource.value === 'auto') return '按裁定自动生成'
+  const hit = submissionDiagrams.value.find((item) => String(item.annotatorId) === String(layoutSource.value))
+  return hit ? `采用 ${hit.annotatorName || hit.annotatorId} 的节点坐标` : '按裁定自动生成'
+})
 const decidedCount = computed(() => conflictList.value.filter((item) => item.decided).length)
 const undecidedCount = computed(() => conflictList.value.filter((item) => !item.decided).length)
 const currentIsRelation = computed(() => isRelationConflict(current.value))
@@ -826,11 +848,76 @@ async function loadSubmissionDiagrams(epoch = taskEpoch) {
   }
 }
 
+function cloneResolvedDiagram(list) {
+  try {
+    return JSON.parse(JSON.stringify(Array.isArray(list) ? list : []))
+  } catch (e) {
+    return []
+  }
+}
+
+function layoutHintOf(annotatorId) {
+  const item = submissionDiagrams.value.find((entry) => String(entry.annotatorId) === String(annotatorId))
+  const diagram = Array.isArray(item?.diagram) ? item.diagram[0] : null
+  if (!diagram) return null
+  return {
+    nodes: Object.fromEntries((Array.isArray(diagram.nodes) ? diagram.nodes : []).map((node) => [String(node.id), node])),
+    relNodes: Object.fromEntries((Array.isArray(diagram.relNodes) ? diagram.relNodes : []).map((node) => [String(node.id), node]))
+  }
+}
+
+// 图示结构始终以第一页裁定出的要素/关系为准；布局底稿仅覆盖同名节点坐标。
+function syncResolvedDiagramFromSource() {
+  const base = cloneResolvedDiagram(resolvedBaseDiagram.value)
+  if (!layoutSource.value || layoutSource.value === 'auto') {
+    resolvedDiagram.value = base
+    return
+  }
+  const hint = layoutHintOf(layoutSource.value)
+  if (!hint) {
+    layoutSource.value = 'auto'
+    resolvedDiagram.value = base
+    return
+  }
+  resolvedDiagram.value = base.map((diagram) => ({
+    ...diagram,
+    nodes: (Array.isArray(diagram.nodes) ? diagram.nodes : []).map((node) => {
+      const hit = hint.nodes[String(node.id)]
+      if (!hit) return node
+      const x = Number(hit.x)
+      const y = Number(hit.y)
+      return Number.isFinite(x) && Number.isFinite(y) ? { ...node, x, y } : node
+    }),
+    relNodes: (Array.isArray(diagram.relNodes) ? diagram.relNodes : []).map((node) => {
+      const hit = hint.relNodes[String(node.id)]
+      if (!hit) return node
+      const x = Number(hit.x)
+      const y = Number(hit.y)
+      return Number.isFinite(x) && Number.isFinite(y) ? { ...node, x, y } : node
+    })
+  }))
+}
+
+function onLayoutSourceChange() {
+  syncResolvedDiagramFromSource()
+  diagramDirty.value = true
+}
+
+function resetResolvedLayout() {
+  layoutSource.value = 'auto'
+  syncResolvedDiagramFromSource()
+  diagramDirty.value = true
+}
+
 async function loadResolvedDiagram(epoch = taskEpoch) {
   resolvedError.value = ''
   if (!hasParams.value || !stageReady.value || round.value !== 'STRUCTURED') {
     resolvedDiagram.value = []
+    resolvedBaseDiagram.value = []
     resolvedSegments.value = []
+    resolvedRelations.value = []
+    layoutSource.value = 'auto'
+    diagramDirty.value = false
     return
   }
   resolvedLoading.value = true
@@ -842,23 +929,29 @@ async function loadResolvedDiagram(epoch = taskEpoch) {
     }, { silent: true })
     if (epoch !== taskEpoch) return
     const payload = res?.diagram || res?.data?.diagram || []
-    resolvedDiagram.value = Array.isArray(payload) ? payload : []
+    resolvedBaseDiagram.value = cloneResolvedDiagram(Array.isArray(payload) ? payload : [])
     resolvedSegments.value = Array.isArray(res?.segments) ? res.segments : []
+    resolvedRelations.value = Array.isArray(res?.relations) ? res.relations : []
     resolvedMeta.value = {
       elementCount: res?.elementCount ?? 0,
       relationCount: res?.relationCount ?? 0,
       decidedConflicts: res?.decidedConflicts ?? 0,
       pendingConflicts: res?.pendingConflicts ?? 0,
       baseAnnotatorId: res?.baseAnnotatorId || '',
-      relationAnnotatorId: res?.relationAnnotatorId || ''
+      relationAnnotatorId: res?.relationAnnotatorId || '',
+      diagramId: res?.diagramId || ''
     }
+    syncResolvedDiagramFromSource()
+    diagramDirty.value = false
     if (!resolvedDiagram.value.length) {
       resolvedError.value = '当前轮次暂无标注员提交的图示数据'
     }
   } catch (e) {
     if (epoch === taskEpoch) {
       resolvedDiagram.value = []
+      resolvedBaseDiagram.value = []
       resolvedSegments.value = []
+      resolvedRelations.value = []
       resolvedError.value = e?.message || '裁定图示加载失败'
     }
   } finally {
@@ -868,17 +961,23 @@ async function loadResolvedDiagram(epoch = taskEpoch) {
 
 function onResolvedDiagramChange(value) {
   resolvedDiagram.value = value
+  diagramDirty.value = true
 }
 async function saveResolvedDiagram() {
   if (savingResolvedDiagram.value || !resolvedDiagram.value.length) return
   savingResolvedDiagram.value = true
   try {
-    await adjudicationApi.saveArbiterDiagram({
+    const saved = await adjudicationApi.saveArbiterDiagram({
       taskId: taskId.value,
       documentId: documentId.value,
       round: round.value,
       diagram: resolvedDiagram.value
     })
+    const savedId = typeof saved === 'string'
+      ? saved
+      : (saved?.diagramId || saved?.data?.diagramId || saved?.data || saved?.id || 'saved')
+    resolvedMeta.value = { ...resolvedMeta.value, diagramId: String(savedId || 'saved') }
+    diagramDirty.value = false
     ElMessage.success('裁定图示已保存，最终确认将使用这份图示')
   } catch (e) {
     // 拦截器已提示
@@ -1759,9 +1858,13 @@ watch([taskId, documentId], () => load(false))
         type="info"
         :closable="false"
         show-icon
-        class="mb"
-        title="图示按第一页已裁定的要素与关系自动生成；未裁定部分先按基准标注预览，最终以逐项裁定为准。"
-      />
+        class="mb diagram-guide-alert"
+      >
+        <template #title>图示仲裁：结构按第 1 页已裁定的要素与关系自动生成，本页确认最终图示布局</template>
+        <div class="diagram-arbitrate-guide">
+          ① 切换查看标注员提交的图示 → ② 在“裁定图示”中选择布局底稿（按裁定自动生成，或采用某位标注员的节点坐标）→ ③ 拖动节点微调布局 → ④ 点击“保存为裁定图示”。未裁定部分暂按基准标注预览，最终以逐项裁定为准。
+        </div>
+      </el-alert>
       <el-card v-if="submissionDiagrams.length" shadow="never" class="mb diagram-card">
         <template #header>
           <div class="head">
@@ -1798,22 +1901,56 @@ watch([taskId, documentId], () => load(false))
               要素 {{ resolvedMeta.elementCount }} · 关系 {{ resolvedMeta.relationCount }} ·
               已裁定 {{ resolvedMeta.decidedConflicts }} / 未裁定 {{ resolvedMeta.pendingConflicts }}
             </span>
-            <el-button v-if="!roundFrozen && resolvedDiagram.length" size="small" type="primary" plain :loading="savingResolvedDiagram" @click="saveResolvedDiagram">
-              保存裁定图示
-            </el-button>
           </div>
         </template>
         <div v-if="resolvedBaseText" class="base-note">{{ resolvedBaseText }}</div>
+        <div v-if="resolvedRelationLabels.length" class="resolved-relations">
+          <span class="resolved-relations-label">图示结构</span>
+          <el-tag v-for="rel in resolvedRelationLabels" :key="rel.id" size="small" effect="plain">{{ rel.label }}</el-tag>
+        </div>
+        <div v-if="resolvedDiagram.length" class="layout-picker">
+          <div class="layout-picker-head">
+            <span class="layout-label">布局底稿</span>
+            <span class="field-hint">图示结构不变，只切换节点初始布局；可拖动节点微调</span>
+          </div>
+          <el-radio-group v-model="layoutSource" size="small" :disabled="readOnly || roundFrozen" @change="onLayoutSourceChange">
+            <el-radio-button value="auto">按裁定自动生成</el-radio-button>
+            <el-radio-button
+              v-for="item in submissionDiagrams"
+              :key="'layout-' + item.annotatorId"
+              :value="item.annotatorId"
+            >采用{{ item.annotatorName || item.annotatorId }}布局</el-radio-button>
+          </el-radio-group>
+          <div class="layout-current">当前底稿：{{ layoutSourceLabel }}</div>
+        </div>
         <ArgumentDiagram
           v-if="resolvedDiagram.length"
           :diagrams="resolvedDiagram"
           :segments="resolvedSegments"
           :rules="guideContent.diagramRules"
-          :readonly="readOnly"
+          :readonly="readOnly || roundFrozen"
           compact
           @change="onResolvedDiagramChange"
         />
         <el-empty v-else :description="resolvedError || '当前没有可生成的裁定图示'" :image-size="70" />
+        <div v-if="resolvedDiagram.length" class="diagram-arbitrate-actions">
+          <div class="diagram-state">
+            <el-tag v-if="diagramDirty" size="small" type="warning" effect="plain">布局已调整，尚未保存</el-tag>
+            <el-tag v-else-if="resolvedMeta.diagramId" size="small" type="success" effect="plain">裁定图示已保存</el-tag>
+            <el-tag v-else size="small" type="info" effect="plain">尚未保存裁定图示</el-tag>
+            <span class="field-hint">{{ roundFrozen ? '本轮已冻结，图示保持当前内容' : '保存后将作为最终图示使用' }}</span>
+          </div>
+          <div v-if="!readOnly && !roundFrozen" class="diagram-actions">
+            <el-button size="small" :disabled="!diagramDirty && layoutSource === 'auto'" @click="resetResolvedLayout">恢复自动布局</el-button>
+            <el-button
+              size="small"
+              type="primary"
+              :loading="savingResolvedDiagram"
+              :disabled="!diagramDirty && !!resolvedMeta.diagramId"
+              @click="saveResolvedDiagram"
+            >{{ resolvedMeta.diagramId ? '保存布局调整' : '保存为裁定图示' }}</el-button>
+          </div>
+        </div>
       </el-card>
 
       <div v-if="canSubmitCurrentRound" class="round-action-bar">
@@ -2161,6 +2298,19 @@ watch([taskId, documentId], () => load(false))
 .round-action-left, .round-action-right { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .round-action-right { margin-left: auto; }
 .diagram-card :deep(.el-card__body) { padding: 12px; }
+.diagram-guide-alert :deep(.el-alert__content) { line-height: 1.6; }
+.diagram-arbitrate-guide { margin-top: 4px; color: var(--muted); font-size: 12px; line-height: 1.7; }
+.resolved-relations { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
+.resolved-relations-label { color: var(--faint); font-size: 12px; }
+.resolved-relations :deep(.el-tag) { height: auto; padding: 2px 7px; line-height: 1.5; white-space: normal; }
+.layout-picker { display: flex; flex-direction: column; gap: 6px; margin-bottom: 8px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: #fffdf9; }
+.layout-picker-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.layout-label { font-size: 12px; font-weight: 600; color: var(--ink-2); }
+.layout-picker :deep(.el-radio-button__inner) { padding: 6px 10px; }
+.layout-current { font-size: 12px; color: var(--muted); }
+.diagram-arbitrate-actions { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--line); }
+.diagram-state { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.diagram-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-left: auto; }
 .relation-dialog-tip { color: var(--muted); font-size: 12.5px; line-height: 1.7; }
 .value-radio :deep(.relation-radio-item) { align-items: flex-start; padding: 8px 6px; border-radius: 8px; }
 .value-radio :deep(.relation-radio-item .el-radio__label) {
