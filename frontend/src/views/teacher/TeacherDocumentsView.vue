@@ -8,6 +8,7 @@ import {
   DOCUMENT_ACCEPT,
   DOCUMENT_EXTENSIONS,
   DOCUMENT_UNSUPPORTED,
+  deriveDocumentTitleFromFileName,
   validateUploadFile
 } from '@/utils/uploadRules'
 
@@ -24,6 +25,7 @@ const uploadFileList = ref([])
 const uploadFile = ref(null)
 const uploading = ref(false)
 const removingId = ref('')
+let lastAutoFilledTitle = ''
 
 // 加载失败时保留旧列表并置页面内错误/警告，不把失败当“暂无文书”
 function load() {
@@ -35,6 +37,7 @@ function load() {
 
 function openUpload() {
   Object.assign(uploadForm, { title: '', caseNo: '', type: '原始判决书' })
+  lastAutoFilledTitle = ''
   uploadFileList.value = []
   uploadFile.value = null
   uploadVisible.value = true
@@ -51,11 +54,21 @@ function onFileChange(file, files) {
   }
   uploadFile.value = raw
   uploadFileList.value = files.slice(-1)
+  const currentTitle = (uploadForm.title || '').trim()
+  const derived = deriveDocumentTitleFromFileName(raw?.name)
+  if (derived && (!currentTitle || currentTitle === lastAutoFilledTitle)) {
+    uploadForm.title = derived
+    lastAutoFilledTitle = derived
+  }
 }
 
 function onFileRemove() {
   uploadFile.value = null
   uploadFileList.value = []
+  if ((uploadForm.title || '').trim() === lastAutoFilledTitle) {
+    uploadForm.title = ''
+  }
+  lastAutoFilledTitle = ''
 }
 
 function onFileExceed() {
@@ -66,15 +79,16 @@ async function onUpload() {
   if (!uploadFile.value) { ElMessage.warning('请选择文书文件'); return }
   const invalid = validateUploadFile(uploadFile.value, DOCUMENT_EXTENSIONS, DOCUMENT_UNSUPPORTED)
   if (invalid) { ElMessage.error(invalid); return }
+  const title = (uploadForm.title || '').trim()
+  if (!title) { ElMessage.warning('请填写文书标题'); return }
   uploading.value = true
   try {
     const formData = new FormData()
     formData.append('file', uploadFile.value)
     formData.append('type', 'DOCUMENT')
     const uploaded = await fileApi.upload(formData)
-    const payload = { fileId: uploaded.fileId, type: uploadForm.type }
-    if (uploadForm.title) payload.title = uploadForm.title
-    if (uploadForm.caseNo) payload.caseNo = uploadForm.caseNo
+    const payload = { fileId: uploaded.fileId, type: uploadForm.type, title }
+    if (uploadForm.caseNo && uploadForm.caseNo.trim()) payload.caseNo = uploadForm.caseNo.trim()
     await documentApi.upload(payload)
     ElMessage.success('文书已保存')
     uploadVisible.value = false
@@ -172,7 +186,7 @@ onMounted(load)
         </el-upload>
         <div v-if="uploadFile" class="file-name">已选择：{{ uploadFile.name }}</div>
       </el-form-item>
-      <el-form-item label="文书标题"><el-input v-model="uploadForm.title" placeholder="可留空，保存后按文件自动填充" /></el-form-item>
+      <el-form-item label="文书标题" required><el-input v-model="uploadForm.title" placeholder="请填写文书标题（选文件后可自动带出文件名）" /></el-form-item>
       <el-form-item label="案号"><el-input v-model="uploadForm.caseNo" placeholder="可留空" /></el-form-item>
     </el-form>
     <template #footer>
