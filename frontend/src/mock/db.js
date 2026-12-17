@@ -432,8 +432,40 @@ export function requireSession(ctx) {
   return { fail: false, session: s, account }
 }
 
+// —— Mock 数据持久化（localStorage）：刷新后新建/修改的数据不丢失，方便手测 ——
+const PERSIST_KEYS = [
+  'accounts', 'guide', 'tasks', 'documents', 'D1', 'adjudication', 'teaching',
+  'expertQuestions', 'finalVersion', 'finalVersions', 'applications', 'notifications',
+  'knowledgePoints', 'materials', 'questions', 'exercises', 'answers', 'classes',
+  'classMembers', 'unifiedCuts', 'annotations', 'guideReadings', 'materialReadings',
+  'conflictSets', 'diagramReviews', 'uploadedFiles', 'importedFiles',
+  'importedFingerprints', 'studentDrafts', 'teacherThresholds', 'importRecords'
+]
+const STORAGE_KEY = 'seii.mock.db.v1'
+
+export function saveDbState(dbState) {
+  try {
+    const snapshot = {}
+    for (const key of PERSIST_KEYS) snapshot[key] = dbState[key]
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(snapshot))
+  } catch (e) { /* 忽略序列化失败（如含不可序列化的文件对象） */ }
+}
+
+function restoreDbState(dbState) {
+  try {
+    const saved = JSON.parse(localStorage.getItem(STORAGE_KEY))
+    if (!saved) return
+    for (const key of PERSIST_KEYS) {
+      if (saved[key] != null) dbState[key] = saved[key]
+    }
+  } catch (e) { /* 忽略损坏的本地数据，回退到种子数据 */ }
+}
+
 let _db = null
 export function getDb() {
-  if (!_db) _db = db
+  if (!_db) {
+    restoreDbState(db)
+    _db = db
+  }
   return _db
 }
