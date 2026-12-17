@@ -1,4 +1,5 @@
 import { matchRoute } from './handlers'
+import { saveDbState } from './db'
 
 // 把 axios 的 config.data 转成 mock handler 可读的对象。
 // - JSON 字符串：解析
@@ -58,6 +59,8 @@ export function createMockAdapter(db) {
           } else {
             result = await handler(ctx)
           }
+          // 每次请求后持久化 mock 数据，刷新页面后新建/修改的数据不丢失
+          saveDbState(db)
           // 文件下载等接口需要返回原始内容（Blob/文本），不能包装成 AppResult 后被拦截器解包。
           if (result && result.__mockRaw) {
             resolve({

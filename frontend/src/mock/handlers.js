@@ -4751,6 +4751,129 @@ function teachingAdminReview(ctx) {
 }
 
 // —— 路由表 ——
+// —— 个人中心 ——
+function profileGet(ctx) {
+  const r = requireSession(ctx)
+  if (r.fail) return fail(r.message)
+  const acc = r.account
+  return ok({
+    account: acc.account,
+    name: acc.name,
+    unit: acc.unit,
+    roles: acc.roles.map((code) => ({ code, name: IDENTITIES[code] || code })),
+    systemName: r.session.systemName || '',
+    identityName: r.session.identityName || ''
+  })
+}
+function profileUpdate(ctx) {
+  const r = requireSession(ctx)
+  if (r.fail) return fail(r.message)
+  const { name, unit } = ctx.body || {}
+  const acc = r.account
+  if (name) acc.name = name
+  if (unit !== undefined) acc.unit = unit
+  if (r.session) r.session.name = acc.name
+  return ok({
+    account: acc.account,
+    name: acc.name,
+    unit: acc.unit,
+    roles: acc.roles.map((code) => ({ code, name: IDENTITIES[code] || code })),
+    systemName: r.session.systemName || '',
+    identityName: r.session.identityName || ''
+  })
+}
+function profilePassword(ctx) {
+  const r = requireSession(ctx)
+  if (r.fail) return fail(r.message)
+  const { oldPassword, newPassword } = ctx.body || {}
+  const acc = r.account
+  if (acc.password !== oldPassword) return fail('原密码不正确')
+  if (!newPassword || String(newPassword).length < 8) return fail('新密码至少 8 位')
+  acc.password = String(newPassword)
+  return ok(null)
+}
+
+// —— 单位（单元）管理 ——
+function authUnits(ctx) {
+  const r = requireSession(ctx)
+  if (r.fail) return fail(r.message)
+  const list = (ctx.db.units || []).filter((u) => u.status === 'ACTIVE').map((u) => ({ unitId: u.unitId, name: u.name, code: u.code }))
+  return ok(list)
+}
+function adminUnits(ctx) {
+  const r = requireSession(ctx)
+  if (r.fail) return fail(r.message)
+  return ok(page(ctx.db.units || [], Number(ctx.params.page) || 1, Number(ctx.params.size) || 20))
+}
+function adminUnitStatus(ctx, path) {
+  const r = requireSession(ctx)
+  if (r.fail) return fail(r.message)
+  const u = (ctx.db.units || []).find((x) => x.unitId === path.unitId)
+  if (!u) return fail('单位不存在')
+  const { status } = ctx.body || {}
+  if (status) u.status = status
+  return ok(null)
+}
+function adminUnitTransfer(ctx, path) {
+  const r = requireSession(ctx)
+  if (r.fail) return fail(r.message)
+  const u = (ctx.db.units || []).find((x) => x.unitId === path.unitId)
+  if (!u) return fail('单位不存在')
+  const { accountLogin } = ctx.body || {}
+  const acc = ctx.db.accounts.find((a) => a.account === accountLogin)
+  if (!acc) return fail('账号不存在')
+  u.adminAccountId = acc.id
+  u.adminName = acc.name
+  u.adminLogin = acc.account
+  return ok(null)
+}
+function adminNewUnitApplications(ctx) {
+  const r = requireSession(ctx)
+  if (r.fail) return fail(r.message)
+  return ok(page(ctx.db.newUnitApplications || [], Number(ctx.params.page) || 1, Number(ctx.params.size) || 20))
+}
+function adminReviewNewUnit(ctx, path) {
+  const r = requireSession(ctx)
+  if (r.fail) return fail(r.message)
+  const app = (ctx.db.newUnitApplications || []).find((x) => x.applicationId === path.applicationId)
+  if (!app) return fail('申请不存在')
+  const { action, unitName } = ctx.body || {}
+  app.status = action === 'APPROVE' ? 'APPROVED' : action === 'REJECT' ? 'REJECTED' : 'RETURNED'
+  app.approvals = app.approvals || []
+  app.approvals.push({ action, operator: r.session.name, time: '2026-09-26 10:00:00', note: unitName ? '单位名：' + unitName : '' })
+  if (action === 'APPROVE' && unitName) {
+    const unitId = 'unit' + ((ctx.db.units || []).length + 1)
+    ctx.db.units.push({ unitId, name: unitName, nameNorm: unitName, code: '', status: 'ACTIVE', adminAccountId: '', adminName: '', adminLogin: '', memberCount: 0, createdAt: '2026-09-26 10:00:00' })
+  }
+  return ok(null)
+}
+function unitAdminApplications(ctx) {
+  const r = requireSession(ctx)
+  if (r.fail) return fail(r.message)
+  return ok(page(ctx.db.unitApplications || [], Number(ctx.params.page) || 1, Number(ctx.params.size) || 20))
+}
+function unitAdminReview(ctx, path) {
+  const r = requireSession(ctx)
+  if (r.fail) return fail(r.message)
+  const app = (ctx.db.unitApplications || []).find((x) => x.applicationId === path.applicationId)
+  if (!app) return fail('申请不存在')
+  const { action } = ctx.body || {}
+  app.status = action === 'APPROVE' ? 'APPROVED' : action === 'REJECT' ? 'REJECTED' : 'RETURNED'
+  app.approvals = app.approvals || []
+  app.approvals.push({ action, operator: r.session.name, time: '2026-09-26 10:00:00', note: '' })
+  return ok(null)
+}
+function unitAdminMembers(ctx) {
+  const r = requireSession(ctx)
+  if (r.fail) return fail(r.message)
+  const unit = (ctx.db.units || []).find((u) => u.adminAccountId === r.session.accountId)
+  const unitName = unit ? unit.name : ''
+  const members = ctx.db.accounts
+    .filter((a) => !unitName || a.unit === unitName)
+    .map((a) => ({ id: a.id, name: a.name, account: a.account, roles: a.roles, orgRole: a.roles.includes('UNIT_ADMIN') ? 'UNIT_ADMIN' : '', status: a.status }))
+  return ok(page(members, Number(ctx.params.page) || 1, Number(ctx.params.size) || 20))
+}
+
 const routes = [
   ['post', '/auth/login', login],
   ['post', '/auth/select', select],
@@ -4862,7 +4985,19 @@ const routes = [
   ['get', '/teaching-admin/accounts', teachingAdminAccounts],
   ['post', '/teaching-admin/accounts/reset-password', teachingAdminResetPassword],
   ['get', '/teaching-admin/applications', teachingAdminApplications],
-  ['post', '/teaching-admin/applications/review', teachingAdminReview]
+  ['post', '/teaching-admin/applications/review', teachingAdminReview],
+  ['get', '/profile', profileGet],
+  ['put', '/profile', profileUpdate],
+  ['post', '/profile/password', profilePassword],
+  ['get', '/auth/units', authUnits],
+  ['get', '/admin/units', adminUnits],
+  ['post', '/admin/units/:unitId/status', adminUnitStatus],
+  ['post', '/admin/units/:unitId/admin', adminUnitTransfer],
+  ['get', '/admin/unit-applications', adminNewUnitApplications],
+  ['post', '/admin/unit-applications/:applicationId/review', adminReviewNewUnit],
+  ['get', '/unit-admin/applications', unitAdminApplications],
+  ['post', '/unit-admin/applications/:applicationId/review', unitAdminReview],
+  ['get', '/unit-admin/members', unitAdminMembers]
 ]
 
 // 接口 → 允许的身份（不在表里的接口 = 任何已登录用户可访问）
@@ -4916,7 +5051,12 @@ const ROLE_MAP = {
   '/adjudication/final-readiness': ['ARBITER', 'TASK_MANAGER'], '/adjudication/unified-cut': ['ARBITER', 'TASK_MANAGER'],
   '/adjudication/final-confirm-task': ['ARBITER', 'TASK_MANAGER'],
   // 导出
-  '/export/tasks': ['TASK_MANAGER'], '/export/create': ['TASK_MANAGER'], '/export/import': ['TASK_MANAGER']
+  '/export/tasks': ['TASK_MANAGER'], '/export/create': ['TASK_MANAGER'], '/export/import': ['TASK_MANAGER'],
+  // 单位管理
+  '/admin/units': ['ADMIN'], '/admin/units/:unitId/status': ['ADMIN'], '/admin/units/:unitId/admin': ['ADMIN'],
+  '/admin/unit-applications': ['ADMIN'], '/admin/unit-applications/:applicationId/review': ['ADMIN'],
+  '/unit-admin/applications': ['UNIT_ADMIN'], '/unit-admin/applications/:applicationId/review': ['UNIT_ADMIN'],
+  '/unit-admin/members': ['UNIT_ADMIN']
 }
 
 export function matchRoute(method, url) {

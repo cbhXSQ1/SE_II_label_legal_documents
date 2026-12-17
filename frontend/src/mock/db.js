@@ -231,7 +231,8 @@ const seed = {
     { id: 'u5', account: 'zhangsan', password: '123456', name: '张三', unit: '法学院', status: 'ENABLED', roles: ['STUDENT', 'ANNOTATOR'] },
     { id: 'u6', account: 'wang', password: '123456', name: '王仲裁', unit: '课程组', status: 'ENABLED', roles: ['ARBITER'] },
     { id: 'u7', account: 'sun', password: '123456', name: '孙专家', unit: '法学院', status: 'ENABLED', roles: ['EXPERT'] },
-    { id: 'u8', account: 'qian', password: '123456', name: '钱任务', unit: '课程组', status: 'ENABLED', roles: ['TASK_MANAGER'] }
+    { id: 'u8', account: 'qian', password: '123456', name: '钱任务', unit: '课程组', status: 'ENABLED', roles: ['TASK_MANAGER'] },
+    { id: 'u9', account: 'unitadmin', password: '123456', name: '王单元', unit: '软件学院', status: 'ENABLED', roles: ['UNIT_ADMIN'] }
   ],
   guide: {
     version: 'v1.2',
@@ -346,7 +347,9 @@ const seed = {
     { id: 'e1', teacherId: 'u2', name: '第一次理解确认练习', description: '指南学习后确认理解', deadline: '2027-06-30 23:59', allowRedo: true, guideVersion: 'v1.2', classId: 'c1', questionIds: ['q1'], status: '已发布', publishedAt: '2026-09-21 09:00' }
   ],
   answers: [
-    { id: 'a1', studentId: 'u5', exerciseId: 'e1', score: 87.5, status: '已批改', submittedAt: '2026-09-22 20:18', differences: [{ dimension: '标签选择', object: 'P4', standard: 'SM', student: 'SF', note: '类型不一致' }], systemFeedback: '整体良好', teacherFeedback: { teacher: '赵老师', time: '2026-09-22 21:05', text: '注意道义概念是规范判断标志' } }
+    { id: 'a1', studentId: 'u5', exerciseId: 'e1', score: 87.5, status: '已批改', submittedAt: '2026-09-22 20:18', differences: [{ dimension: '标签选择', object: 'P4', standard: 'SM', student: 'SF', note: '类型不一致' }], systemFeedback: '整体良好', teacherFeedback: { teacher: '赵老师', time: '2026-09-22 21:05', text: '注意道义概念是规范判断标志' }, items: [
+      { questionId: 'q1', type: '单选', stem: '“应当理解为”最可能对应哪一标签？', answer: 'B', score: 100, differences: [], questionVersion: 1, standardAnswer: 'B' }
+    ] }
   ],
   classes: [
     { id: 'c1', classId: 'c1', code: 'LAW-2501', classCode: 'LAW-2501', name: '法学2501班', term: '2026-2027-1', teacherId: 'u2', studentCount: 1 }
@@ -360,6 +363,19 @@ const seed = {
     { taskId: 'T3', documentId: 'D7', round: 'CUTTING', sourceAnnotatorId: 'u3', createdAt: '2026-09-05 10:00:00' },
     { taskId: 'T3', documentId: 'D8', round: 'CUTTING', sourceAnnotatorId: 'u3', createdAt: '2026-09-05 10:00:00' },
     { taskId: 'T3', documentId: 'D9', round: 'CUTTING', sourceAnnotatorId: 'u3', createdAt: '2026-09-05 10:00:00' }
+  ],
+  // 单位（单元）与申请（演示数据）
+  units: [
+    { unitId: 'unit1', name: '软件学院', nameNorm: '软件学院', code: 'SE', status: 'ACTIVE', adminAccountId: 'u9', adminName: '王单元', adminLogin: 'unitadmin', memberCount: 1, createdAt: '2026-09-01 10:00:00' },
+    { unitId: 'unit2', name: '法学院', nameNorm: '法学院', code: 'LAW', status: 'ACTIVE', adminAccountId: 'u2', adminName: '赵老师', adminLogin: 'zhao', memberCount: 2, createdAt: '2026-09-01 10:00:00' }
+  ],
+  // 单位管理员审批：申请加入已有单位
+  unitApplications: [
+    { applicationId: 'uja1', name: '周同学', unitId: 'unit1', unitName: '软件学院', identity: 'STUDENT', identityName: '学生', systemName: '教学系统', studentNo: '20250002', submittedAt: '2026-09-25 09:00', status: 'PENDING', note: '申请加入软件学院', approvals: [] }
+  ],
+  // 总管理员审批：申请新建单位
+  newUnitApplications: [
+    { applicationId: 'nua1', name: '郑老师', unitMode: 'NEW', requestedUnitName: '数学学院', identity: 'TEACHER', identityName: '教师', teacherNo: 'T003', submittedAt: '2026-09-24 14:00', status: 'PENDING', note: '申请新建数学学院单元', approvals: [] }
   ]
 }
 
@@ -396,6 +412,9 @@ const db = {
   classes: seed.classes,
   classMembers: seed.classMembers,
   unifiedCuts: seed.unifiedCuts,
+  units: seed.units,
+  unitApplications: seed.unitApplications,
+  newUnitApplications: seed.newUnitApplications,
   annotations,
   guideReadings: {},
   materialReadings: {},
@@ -469,8 +488,40 @@ export function requireSession(ctx) {
   return { fail: false, session: s, account }
 }
 
+// —— Mock 数据持久化（localStorage）：刷新后新建/修改的数据不丢失，方便手测 ——
+const PERSIST_KEYS = [
+  'accounts', 'guide', 'tasks', 'documents', 'D1', 'adjudication', 'teaching',
+  'expertQuestions', 'finalVersion', 'finalVersions', 'applications', 'notifications',
+  'knowledgePoints', 'materials', 'questions', 'exercises', 'answers', 'classes',
+  'classMembers', 'unifiedCuts', 'annotations', 'guideReadings', 'materialReadings',
+  'conflictSets', 'diagramReviews', 'uploadedFiles', 'importedFiles',
+  'importedFingerprints', 'studentDrafts', 'teacherThresholds', 'importRecords'
+]
+const STORAGE_KEY = 'seii.mock.db.v2'
+
+export function saveDbState(dbState) {
+  try {
+    const snapshot = {}
+    for (const key of PERSIST_KEYS) snapshot[key] = dbState[key]
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(snapshot))
+  } catch (e) { /* 忽略序列化失败（如含不可序列化的文件对象） */ }
+}
+
+function restoreDbState(dbState) {
+  try {
+    const saved = JSON.parse(localStorage.getItem(STORAGE_KEY))
+    if (!saved) return
+    for (const key of PERSIST_KEYS) {
+      if (saved[key] != null) dbState[key] = saved[key]
+    }
+  } catch (e) { /* 忽略损坏的本地数据，回退到种子数据 */ }
+}
+
 let _db = null
 export function getDb() {
-  if (!_db) _db = db
+  if (!_db) {
+    restoreDbState(db)
+    _db = db
+  }
   return _db
 }

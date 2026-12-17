@@ -447,6 +447,8 @@ describe('K5 教学读模型状态、分数与学习统计', () => {
   })
 
   it('班级学习返回薄弱知识点明细与三类学习时长', () => {
+    // 种子作答 a1 现带逐题明细（供教师反馈页演示）；本用例用新增的低分作答 a2 校验薄弱知识点，避免旧作答的满分覆盖最高分
+    db.answers.forEach((answer) => { if (answer.id === 'a1') answer.items = [] })
     db.materialReadings['u5:m1'] = {
       studied: true,
       readAt: '2026-09-22 20:00',
