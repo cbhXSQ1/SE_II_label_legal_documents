@@ -441,7 +441,7 @@ const PERSIST_KEYS = [
   'conflictSets', 'diagramReviews', 'uploadedFiles', 'importedFiles',
   'importedFingerprints', 'studentDrafts', 'teacherThresholds', 'importRecords'
 ]
-const STORAGE_KEY = 'seii.mock.db.v1'
+const STORAGE_KEY = 'seii.mock.db.v2'
 
 export function saveDbState(dbState) {
   try {
