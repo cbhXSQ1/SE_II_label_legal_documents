@@ -21,6 +21,8 @@ const baseWidth = ref(0)
 let resizeObserver = null
 let lastDevicePixelRatio = 1
 let skipBaseWidthUntil = 0
+// 拖动节点时保持当前可视区域不变，避免 viewBox 随坐标实时缩放导致节点看起来“拖不动”；松手后再重新适配视口
+let viewBoxCache = new Map()
 
 // 以当前容器宽度为基准计算像素宽度：
 // - 普通窗口宽度变化时跟随容器重新适配；
@@ -197,6 +199,48 @@ function pos(diagram, id) {
   return null
 }
 
+function roundedOrthogonalPath(points, radius = 10) {
+  if (!points.length) return ''
+  let d = `M ${points[0].x} ${points[0].y}`
+  for (let i = 1; i < points.length - 1; i += 1) {
+    const prev = points[i - 1]
+    const cur = points[i]
+    const next = points[i + 1]
+    const v1 = { x: cur.x - prev.x, y: cur.y - prev.y }
+    const v2 = { x: next.x - cur.x, y: next.y - cur.y }
+    const len1 = Math.hypot(v1.x, v1.y)
+    const len2 = Math.hypot(v2.x, v2.y)
+    const r = Math.min(radius, len1 / 2, len2 / 2)
+    if (r <= 0.1) {
+      d += ` L ${cur.x} ${cur.y}`
+      continue
+    }
+    const p1 = { x: cur.x - (v1.x / len1) * r, y: cur.y - (v1.y / len1) * r }
+    const p2 = { x: cur.x + (v2.x / len2) * r, y: cur.y + (v2.y / len2) * r }
+    d += ` L ${p1.x} ${p1.y} Q ${cur.x} ${cur.y} ${p2.x} ${p2.y}`
+  }
+  const last = points[points.length - 1]
+  return `${d} L ${last.x} ${last.y}`
+}
+
+function axisSegmentHitsRect(x1, y1, x2, y2, rect, pad = 8) {
+  const left = rect.left - pad
+  const right = rect.right + pad
+  const top = rect.top - pad
+  const bottom = rect.bottom + pad
+  if (Math.abs(x1 - x2) < 0.001) {
+    const minY = Math.min(y1, y2)
+    const maxY = Math.max(y1, y2)
+    return x1 >= left && x1 <= right && maxY >= top && minY <= bottom
+  }
+  if (Math.abs(y1 - y2) < 0.001) {
+    const minX = Math.min(x1, x2)
+    const maxX = Math.max(x1, x2)
+    return y1 >= top && y1 <= bottom && maxX >= left && minX <= right
+  }
+  return false
+}
+
 // 矩形使用边缘上的独立接点，避免多条指向同一命题的箭头重合。
 function connector(diagram, from, to) {
   const start = pos(diagram, from)
@@ -242,6 +286,60 @@ function connector(diagram, from, to) {
       L ${point(x2 - rx, mid)} Q ${point(x2, mid)} ${point(x2, mid + ry)} L ${point(x2, y2)}`
     direction = vertical ? { x: 0, y: Math.sign(dy) } : { x: Math.sign(dx), y: 0 }
   }
+
+  // 横向折线若会穿过其他命题卡片/关系节点，则改走上方或下方的绕行通道。
+  if (!vertical && horizontal) {
+    const obstacles = [
+      ...diagram.nodes.filter(n => n.id !== from && n.id !== to).map(n => ({
+        left: n.x - NODE_W / 2, right: n.x + NODE_W / 2,
+        top: n.y - NODE_H / 2, bottom: n.y + NODE_H / 2
+      })),
+      ...diagram.relNodes.filter(r => r.id !== from && r.id !== to).map(r => ({
+        left: r.x - REL_R - 6, right: r.x + REL_R + 6,
+        top: r.y - REL_R - 6, bottom: r.y + REL_R + 6
+      }))
+    ]
+    const midX = (a.x + b.x) / 2
+    const baseSegments = [
+      [a.x, a.y, midX, a.y],
+      [midX, a.y, midX, b.y],
+      [midX, b.y, b.x, b.y]
+    ]
+    const blocked = obstacles.some(rectItem => baseSegments.some(seg =>
+      axisSegmentHitsRect(seg[0], seg[1], seg[2], seg[3], rectItem, 10)))
+    if (blocked) {
+      const corridorLeft = Math.min(a.x, b.x) - 10
+      const corridorRight = Math.max(a.x, b.x) + 10
+      const corridorObstacles = obstacles.filter(item => item.right > corridorLeft && item.left < corridorRight)
+      const srcHalfH = start.type === 'rel' ? REL_R : NODE_H / 2
+      const tgtHalfH = end.type === 'rel' ? REL_R : NODE_H / 2
+      const laneAbove = Math.min(...corridorObstacles.map(item => item.top), start.y - srcHalfH, end.y - tgtHalfH) - 24
+      const laneBelow = Math.max(...corridorObstacles.map(item => item.bottom), start.y + srcHalfH, end.y + tgtHalfH) + 24
+      const abovePoints = [
+        { x: start.x, y: start.y - srcHalfH },
+        { x: start.x, y: laneAbove },
+        { x: end.x, y: laneAbove },
+        { x: end.x, y: end.y - tgtHalfH }
+      ]
+      const belowPoints = [
+        { x: start.x, y: start.y + srcHalfH },
+        { x: start.x, y: laneBelow },
+        { x: end.x, y: laneBelow },
+        { x: end.x, y: end.y + tgtHalfH }
+      ]
+      const aboveCost = Math.abs(abovePoints[0].y - laneAbove) + Math.abs(abovePoints[3].y - laneAbove)
+      const belowCost = Math.abs(belowPoints[0].y - laneBelow) + Math.abs(belowPoints[3].y - laneBelow)
+      const useBelow = belowCost <= aboveCost
+      const points = useBelow ? belowPoints : abovePoints
+      return {
+        path: roundedOrthogonalPath(points, 10),
+        tip: points[points.length - 1],
+        direction: useBelow ? { x: 0, y: -1 } : { x: 0, y: 1 },
+        fromRelation: start.type === 'rel' && end.type === 'node'
+      }
+    }
+  }
+
   return { path, tip: b, direction, fromRelation: start.type === 'rel' && end.type === 'node' }
 }
 function edgeStyle(e, diagram) {
@@ -290,6 +388,7 @@ function edgesOf(diagram) {
 // 本地保留一份可编辑的图示数据；拖动时修改它并触发重绘，松手后把完整布局回传给父页面保存。
 watch(() => props.diagrams, (value) => {
   localDiagrams.value = asArray(value).map((dg, index) => normalizeDiagram(dg, index))
+  viewBoxCache = new Map()
 }, { immediate: true, deep: true })
 watch(() => props.compact, () => { measureBaseWidth(true) })
 
@@ -312,7 +411,8 @@ function diagramViewBox(diagram) {
     const r = REL_R + 12
     extend(rel.x - r, rel.y - r, rel.x + r, rel.y + r)
   }
-  const pad = 28
+  // 留出适量周边空白，拖动节点时仍有调整空间
+  const pad = 64
   const minW = 790
   const minH = 360
   let x = minX - pad
@@ -332,7 +432,13 @@ function diagramViewBox(diagram) {
 
 const rendered = computed(() => localDiagrams.value.map((dg, index) => {
   const normalized = normalizeDiagram(dg, index)
-  return { ...normalized, edges: edgesOf(normalized), viewBox: diagramViewBox(normalized) }
+  const cacheKey = `${index}:${normalized.id}`
+  let box = viewBoxCache.get(cacheKey)
+  if (!box) {
+    box = diagramViewBox(normalized)
+    viewBoxCache.set(cacheKey, box)
+  }
+  return { ...normalized, edges: edgesOf(normalized), viewBox: box }
 }))
 
 function relationSymbol(rel) {
@@ -359,24 +465,45 @@ function svgPoint(e, svg) {
     y: ((e.clientY - rect.top) / rect.height) * H
   }
 }
+function parseViewBox(value) {
+  const parts = String(value || '').trim().split(/\s+/).map(Number)
+  if (parts.length === 4 && parts.every(Number.isFinite) && parts[2] > 0 && parts[3] > 0) {
+    return { x: parts[0], y: parts[1], width: parts[2], height: parts[3] }
+  }
+  return { x: 0, y: 0, width: W, height: H }
+}
 function onNodeDown(e, diagramIndex, kind, id) {
   if (props.readonly) return
   const diagram = localDiagrams.value[diagramIndex]
   if (!diagram) return
   e.preventDefault()
-  const svg = e.currentTarget.ownerSVGElement
+  const target = e.currentTarget
+  const svg = target?.ownerSVGElement || target?.closest?.('svg') || null
+  if (!svg) return
   const point = svgPoint(e, svg)
   const node = (kind === 'rel' ? diagram.relNodes : diagram.nodes).find(item => item.id === id)
   if (!node) return
-  const all = [...diagram.nodes, ...diagram.relNodes]
+  const box = parseViewBox(rendered.value[diagramIndex]?.viewBox)
+  const halfW = kind === 'rel' ? REL_R + 2 : NODE_W / 2
+  const halfH = kind === 'rel' ? REL_R + 2 : NODE_H / 2
+  const edgePad = 4
+  const minX = box.x + halfW + edgePad
+  const minY = box.y + halfH + edgePad
+  const maxX = Math.max(minX, box.x + box.width - halfW - edgePad)
+  const maxY = Math.max(minY, box.y + box.height - halfH - edgePad)
+  // 冻结当前 viewBox，拖动时只移动节点，不让整张图跟着缩放或平移
+  const cacheKey = `${diagramIndex}:${diagram.id || normalizedIdOf(diagram, diagramIndex)}`
+  if (!viewBoxCache.has(cacheKey)) viewBoxCache.set(cacheKey, rendered.value[diagramIndex]?.viewBox || diagramViewBox(diagram))
   dragging = {
     diagramIndex, kind, id, svg, moved: false,
     offsetX: point.x - node.x, offsetY: point.y - node.y,
-    maxX: Math.max(W, ...all.map(n => n.x + NODE_W / 2)),
-    maxY: Math.max(H, ...all.map(n => n.y + NODE_H / 2))
+    minX, maxX, minY, maxY
   }
   window.addEventListener('mousemove', onMove)
   window.addEventListener('mouseup', onUp)
+}
+function normalizedIdOf(diagram, index) {
+  return diagram?.id || `dg${index + 1}`
 }
 function onMove(e) {
   if (!dragging) return
@@ -386,9 +513,8 @@ function onMove(e) {
   const list = dragging.kind === 'rel' ? diagram.relNodes : diagram.nodes
   const node = list.find((item) => item.id === dragging.id)
   if (!node) return
-  const pad = dragging.kind === 'rel' ? REL_R + 4 : 20
-  node.x = Math.round(Math.min(dragging.maxX - pad, Math.max(pad, p.x - dragging.offsetX)))
-  node.y = Math.round(Math.min(dragging.maxY - pad, Math.max(pad, p.y - dragging.offsetY)))
+  node.x = Math.round(Math.min(dragging.maxX, Math.max(dragging.minX, p.x - dragging.offsetX)))
+  node.y = Math.round(Math.min(dragging.maxY, Math.max(dragging.minY, p.y - dragging.offsetY)))
   dragging.moved = true
 }
 function onUp() {
@@ -479,7 +605,8 @@ onBeforeUnmount(() => {
             <template v-else>
               <foreignObject :x="n.x - NODE_W / 2" :y="n.y - NODE_H / 2" :width="NODE_W" :height="NODE_H" overflow="visible">
                 <div xmlns="http://www.w3.org/1999/xhtml" class="proposition" :class="{ active: n.id === activeNodeId }"
-                     :style="cardStyle(n)" :title="n.id + ' · ' + nodeStyle(n).label + ' ' + segmentText(n.id)">
+                     :style="cardStyle(n)" :title="n.id + ' · ' + nodeStyle(n).label + ' ' + segmentText(n.id)"
+                     @mousedown.stop="onNodeDown($event, di, 'node', n.id)">
                   <div class="proposition-head">
                     <span class="number">{{ n.id }}</span>
                     <span class="category">{{ nodeStyle(n).label }}</span>
