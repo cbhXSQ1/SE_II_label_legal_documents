@@ -14,7 +14,15 @@ import {
   readableErrorMessage
 } from '@/utils/ai'
 import IntervalDiffTable from '@/components/IntervalDiffTable.vue'
+import RelationDiffTable from '@/components/RelationDiffTable.vue'
 import ArgumentDiagram from '@/components/ArgumentDiagram.vue'
+import {
+  isRelationConflict,
+  isRelationValue,
+  parseRelationFormula,
+  relationTypeName,
+  relationVerb
+} from '@/utils/relationConflict'
 import SourceDocumentPanel from '@/components/SourceDocumentPanel.vue'
 import GuideReferenceDialog from '@/components/GuideReferenceDialog.vue'
 import DifficultQuestionsDialog from '@/components/DifficultQuestionsDialog.vue'
@@ -139,6 +147,7 @@ function openPickerRow(row) {
 }
 const loading = ref(false)
 const round = ref('CUTTING')
+const structuredPage = ref('annotation')
 const taskInfo = ref(null)
 const loadError = ref('')
 const conflictError = ref('')
@@ -402,8 +411,21 @@ const tableAnnotators = computed(() => {
   const names = taskInfo.value?.annotators || []
   return ids.map((id, i) => ({ id, name: names[i] || id }))
 })
-const decidedCount = computed(() => (data.value.conflicts || []).filter((item) => item.decided).length)
-const undecidedCount = computed(() => (data.value.conflicts || []).filter((item) => !item.decided).length)
+const relationNameMap = computed(() => Object.fromEntries(
+  (guideContent.value?.relations || [])
+    .map((item) => [String(item?.code || item?.type || '').toUpperCase(), item?.name || ''])
+    .filter(([code]) => code)
+))
+const conflictList = computed(() => data.value.conflicts || [])
+const elementConflictList = computed(() => conflictList.value.filter((row) => !isRelationConflict(row)))
+const relationConflictList = computed(() => conflictList.value.filter((row) => isRelationConflict(row)))
+const decidedCount = computed(() => conflictList.value.filter((item) => item.decided).length)
+const undecidedCount = computed(() => conflictList.value.filter((item) => !item.decided).length)
+const currentIsRelation = computed(() => isRelationConflict(current.value))
+const decideDialogTitle = computed(() => {
+  if (current.value?.decided) return '修改裁定'
+  return currentIsRelation.value ? '裁定关系差异' : '裁定区间差异'
+})
 const roundFrozen = computed(() => readOnly.value || isSubmittedPhase.value || !!data.value.roundSubmitted)
 const isTaskArbiter = computed(() => isOwnArbiter(taskInfo.value, auth.accountId))
 const arbitratingRound = computed(() => (phase.value === 'CUTTING_ARBITRATING' ? 'CUTTING'
@@ -493,7 +515,32 @@ function adoptValue(value) {
 function valueText(value) {
   if (!value) return '未标注'
   if (isCuttingValue(value)) return adoptValue(value) || '切分'
+  if (isRelationValue(value)) return relationFormulaOf(value) || value.value || '关系'
   return value.type || value.value || '未标注'
+}
+
+function relationFormulaOf(item) {
+  const parsed = parseRelationFormula(item)
+  return parsed.formal || String(item?.value ?? item?.formal ?? '').trim() || '关系'
+}
+
+function relationTypeOf(item) {
+  const parsed = parseRelationFormula(item)
+  return relationTypeName(parsed.code, relationNameMap.value)
+}
+
+function relationVerbOf(item) {
+  const parsed = parseRelationFormula(item)
+  return relationVerb(parsed.code, relationNameMap.value)
+}
+
+function relationMembersOf(item) {
+  const parsed = parseRelationFormula(item)
+  const byId = new Map((resolvedSegments.value || []).map((seg) => [String(seg.id), seg]))
+  return parsed.members.map((id) => {
+    const seg = byId.get(String(id))
+    return { id, text: String(seg?.text || '').trim() }
+  })
 }
 
 function annotatorName(id) {
@@ -506,6 +553,7 @@ function annotatorName(id) {
 // 裁定弹窗中避免重复展示区块原文或值标签本身已包含的内容。
 function detailForDecide(item) {
   if (!item || item.covered === false) return ''
+  if (currentIsRelation.value) return ''
   const detail = String(item.detail || '').trim()
   if (!detail) return ''
   if (detail === String(current.value?.text || '').trim()) return ''
@@ -572,6 +620,14 @@ async function loadExpertQuestions() {
 
 // 把区间上的多人取值拼成文本，供专家问题留档。
 function annotatorResultsText(row) {
+  if (isRelationConflict(row)) {
+    return (row?.values || []).map((item) => {
+      const name = item.annotatorName || annotatorName(item.annotatorId)
+      if (item.covered === false) return `${name}：未标注此关系`
+      const members = relationMembersOf(item).map((member) => member.id).join('、')
+      return `${name}：${relationTypeOf(item)} ${relationFormulaOf(item)}${members ? `（涉及 ${members}）` : ''}`
+    }).join('；')
+  }
   return (row?.values || []).map((item) => {
     const name = item.annotatorName || annotatorName(item.annotatorId)
     const text = item.covered === false ? '不同切分/未覆盖' : valueText(item)
@@ -652,6 +708,7 @@ async function load(keepRound = false) {
     return
   }
 
+  if (!keepRound) structuredPage.value = 'annotation'
   const epoch = ++taskEpoch
   conflictSeq++
   loading.value = true
@@ -875,17 +932,6 @@ async function loadConflicts(epoch = taskEpoch, targetRound = round.value) {
 
 function retryConflicts() {
   conflictError.value = ''
-  loadConflicts()
-  loadResolvedDiagram()
-  loadSubmissionDiagrams()
-}
-
-function onRoundChange() {
-  if (!availableRounds.value.includes(round.value)) return
-  phaseNotice.value = ''
-  activeConflictId.value = ''
-  // 先清空旧轮次的行，再发请求，避免旧行短暂出现在新轮次下。
-  data.value = emptyData()
   loadConflicts()
   loadResolvedDiagram()
   loadSubmissionDiagrams()
@@ -1457,13 +1503,7 @@ watch([taskId, documentId], () => load(false))
     <el-card v-if="!conflictError" shadow="never" class="mb">
       <template #header>
         <div class="head">
-          <span class="title">
-            裁定概览
-            <el-radio-group v-model="round" size="small" class="round-group" :disabled="!stageReady" @change="onRoundChange">
-              <el-radio-button value="CUTTING" :disabled="!availableRounds.includes('CUTTING')">切分轮</el-radio-button>
-              <el-radio-button value="STRUCTURED" :disabled="!availableRounds.includes('STRUCTURED')">标注轮</el-radio-button>
-            </el-radio-group>
-          </span>
+          <span class="title">裁定概览</span>
           <el-select
             v-if="documentOptions.length > 1"
             :model-value="documentId"
@@ -1542,91 +1582,120 @@ watch([taskId, documentId], () => load(false))
       </template>
     </el-card>
 
-    <el-card v-if="!roundBlocked && round === 'STRUCTURED' && submissionDiagrams.length" shadow="never" class="mb">
-      <template #header>
-        <div class="head">
-          <span class="title">标注员提交的图示</span>
-          <el-radio-group v-model="activeSubmissionDiagram" size="small">
-            <el-radio-button
-              v-for="item in submissionDiagrams"
-              :key="item.annotatorId"
-              :value="item.annotatorId"
-            >{{ item.annotatorName || item.annotatorId }}</el-radio-button>
-          </el-radio-group>
-        </div>
-      </template>
-      <ArgumentDiagram
-        v-if="activeSubmissionDiagramData"
-        :diagrams="activeSubmissionDiagramData.diagram"
-        :segments="resolvedSegments"
-        :rules="guideContent.diagramRules"
-        readonly
-      />
-    </el-card>
-
-    <el-card v-if="!roundBlocked && round === 'STRUCTURED'" shadow="never" v-loading="resolvedLoading" class="mb">
-      <template #header>
-        <div class="head">
-          <span class="title">裁定图示（按已裁定要素 / 关系实时生成）</span>
-          <span class="table-hint">
-            要素 {{ resolvedMeta.elementCount }} · 关系 {{ resolvedMeta.relationCount }} ·
-            已裁定 {{ resolvedMeta.decidedConflicts }} / 未裁定 {{ resolvedMeta.pendingConflicts }}
-          </span>
-          <el-button v-if="!roundFrozen && resolvedDiagram.length" size="small" type="primary" plain :loading="savingResolvedDiagram" @click="saveResolvedDiagram">
-            保存裁定图示
-          </el-button>
-        </div>
-      </template>
-      <div class="table-hint diagram-explain">
-        根据已提交的要素、关系与裁定结果实时合成
-      </div>
-      <div v-if="resolvedBaseText" class="base-note">{{ resolvedBaseText }}</div>
-      <ArgumentDiagram
-        v-if="resolvedDiagram.length"
-        :diagrams="resolvedDiagram"
-        :segments="resolvedSegments"
-        :rules="guideContent.diagramRules"
-        :readonly="readOnly"
-        @change="onResolvedDiagramChange"
-      />
-      <el-empty v-else :description="resolvedError || '当前没有可生成的裁定图示'" :image-size="70" />
-    </el-card>
-
-    <el-card v-if="!roundBlocked" shadow="never">
-      <template #header>
-        <div class="head">
-          <span class="title">需裁定的分歧</span>
-          <div class="head-actions">
-            <el-button v-if="canReturnToCutting" type="danger" plain size="small" @click="openUpstreamReturnDialog">退回切分轮</el-button>
-            <el-button v-if="canReturn" type="warning" plain size="small" @click="openReturnDialog">退回修改</el-button>
-          </div>
-        </div>
-      </template>
-      <IntervalDiffTable
-        :annotators="tableAnnotators"
-        :conflicts="data.conflicts"
-        :document-text="data.documentText"
-        :readonly="readOnly || !stageReady || roundFrozen"
-        :show-action="true"
-        :show-expert="true"
-        :active-id="activeConflictId"
-        :cutting-round="round === 'CUTTING'"
-        @decide="openDecide"
-        @expert="openExpert"
-        @focus="focusConflict"
-      />
-      <div v-if="canSubmitCurrentRound" class="round-submit-bar">
-        <span class="submit-count">已裁定 <b class="green">{{ decidedCount }}</b> / 共 {{ data.conflicts.length }} 项</span>
-        <el-button
-          type="primary"
-          :loading="roundBusy"
-          :disabled="undecidedCount > 0"
-          @click="submitCurrentRound"
+    <el-card v-if="!roundBlocked && round === 'STRUCTURED'" shadow="never" class="stage-card mb">
+      <div class="stage-tabs" role="tablist" aria-label="标注轮裁定步骤">
+        <button
+          type="button"
+          role="tab"
+          class="stage-tab"
+          :class="{ active: structuredPage === 'annotation' }"
+          :aria-selected="structuredPage === 'annotation'"
+          @click="structuredPage = 'annotation'"
         >
-          {{ round === 'CUTTING' ? '提交切分轮裁定' : '提交标注轮裁定' }}
-        </el-button>
+          <span class="stage-num">1</span>
+          <span class="stage-copy">
+            <b>要素与关系比对</b>
+            <small>先逐项裁定要素类型与关系分歧</small>
+          </span>
+          <span class="stage-meta">已裁定 {{ decidedCount }} / {{ data.conflicts.length }}</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          class="stage-tab"
+          :class="{ active: structuredPage === 'diagram' }"
+          :aria-selected="structuredPage === 'diagram'"
+          @click="structuredPage = 'diagram'"
+        >
+          <span class="stage-num">2</span>
+          <span class="stage-copy">
+            <b>图示比对与仲裁</b>
+            <small>对比提交图示，按已裁定要素/关系自动生成裁定图示</small>
+          </span>
+          <span class="stage-meta">图示 {{ resolvedMeta.elementCount }} 要素 · {{ resolvedMeta.relationCount }} 关系</span>
+        </button>
       </div>
     </el-card>
+
+    <template v-if="!roundBlocked && (round !== 'STRUCTURED' || structuredPage === 'annotation')">
+      <el-card shadow="never" class="mb">
+        <template #header>
+          <div class="head">
+            <span class="title">{{ round === 'STRUCTURED' ? '要素标注比对' : '需裁定的分析' }}</span>
+            <span v-if="round === 'STRUCTURED'" class="table-hint">要素类型分歧 {{ elementConflictList.length }} 项</span>
+          </div>
+        </template>
+        <IntervalDiffTable
+          :annotators="tableAnnotators"
+          :conflicts="round === 'STRUCTURED' ? elementConflictList : data.conflicts"
+          :document-text="data.documentText"
+          :readonly="readOnly || !stageReady || roundFrozen"
+          :show-action="true"
+          :show-expert="true"
+          :active-id="activeConflictId"
+          :cutting-round="round === 'CUTTING'"
+          @decide="openDecide"
+          @expert="openExpert"
+          @focus="focusConflict"
+        />
+      </el-card>
+
+      <el-card v-if="round === 'STRUCTURED'" shadow="never" class="mb">
+        <template #header>
+          <div class="head">
+            <span class="title">关系标注比对</span>
+            <span class="table-hint">关系类型/成员分歧 {{ relationConflictList.length }} 项</span>
+          </div>
+        </template>
+        <el-empty v-if="!relationConflictList.length" description="关系标注一致，暂无需要裁定的关系分歧" :image-size="54" />
+        <RelationDiffTable
+          v-else
+          :annotators="tableAnnotators"
+          :conflicts="relationConflictList"
+          :segments="resolvedSegments"
+          :relation-names="relationNameMap"
+          :readonly="readOnly || !stageReady || roundFrozen"
+          :show-action="true"
+          :active-id="activeConflictId"
+          @decide="openDecide"
+          @focus="focusConflict"
+        />
+      </el-card>
+
+      <div v-if="round === 'CUTTING' && (canSubmitCurrentRound || canReturnToCutting || canReturn)" class="round-action-bar">
+        <div class="round-action-left">
+          <el-button v-if="canReturnToCutting" type="danger" plain size="small" @click="openUpstreamReturnDialog">退回切分轮</el-button>
+          <el-button v-if="canReturn" type="warning" plain size="small" @click="openReturnDialog">退回修改</el-button>
+        </div>
+        <div class="round-action-right">
+          <span v-if="canSubmitCurrentRound" class="submit-count">已裁定 <b class="green">{{ decidedCount }}</b> / 共 {{ data.conflicts.length }} 项</span>
+          <el-button
+            v-if="canSubmitCurrentRound"
+            type="primary"
+            :loading="roundBusy"
+            :disabled="undecidedCount > 0"
+            @click="submitCurrentRound"
+          >提交切分轮裁定</el-button>
+        </div>
+      </div>
+
+      <div v-if="round === 'STRUCTURED' && canSubmitCurrentRound" class="round-action-bar">
+        <div class="round-action-left">
+          <el-button v-if="canReturnToCutting" type="danger" plain size="small" @click="openUpstreamReturnDialog">退回切分轮</el-button>
+          <el-button v-if="canReturn" type="warning" plain size="small" @click="openReturnDialog">退回修改</el-button>
+        </div>
+        <div class="round-action-right">
+          <span class="submit-count">
+            已裁定 <b class="green">{{ decidedCount }}</b> / 共 {{ data.conflicts.length }} 项
+            <template v-if="undecidedCount > 0">，还有 <b class="red">{{ undecidedCount }}</b> 项待裁定</template>
+          </span>
+          <el-button
+            type="primary"
+            :disabled="undecidedCount > 0"
+            @click="structuredPage = 'diagram'"
+          >下一步：图示比对与仲裁</el-button>
+        </div>
+      </div>
 
     <el-card v-if="!roundBlocked" shadow="never" v-loading="expertLoading">
       <template #header>
@@ -1684,16 +1753,105 @@ watch([taskId, documentId], () => load(false))
       </el-table>
     </el-card>
     </template>
+
+    <template v-if="!roundBlocked && round === 'STRUCTURED' && structuredPage === 'diagram'">
+      <el-alert
+        type="info"
+        :closable="false"
+        show-icon
+        class="mb"
+        title="图示按第一页已裁定的要素与关系自动生成；未裁定部分先按基准标注预览，最终以逐项裁定为准。"
+      />
+      <el-card v-if="submissionDiagrams.length" shadow="never" class="mb diagram-card">
+        <template #header>
+          <div class="head">
+            <span class="title">标注员提交的图示</span>
+            <el-radio-group v-model="activeSubmissionDiagram" size="small">
+              <el-radio-button
+                v-for="item in submissionDiagrams"
+                :key="item.annotatorId"
+                :value="item.annotatorId"
+              >{{ item.annotatorName || item.annotatorId }}</el-radio-button>
+            </el-radio-group>
+          </div>
+        </template>
+        <ArgumentDiagram
+          v-if="activeSubmissionDiagramData"
+          :diagrams="activeSubmissionDiagramData.diagram"
+          :segments="resolvedSegments"
+          :rules="guideContent.diagramRules"
+          readonly
+          compact
+        />
+        <el-empty v-else description="暂无标注员提交的图示" :image-size="54" />
+      </el-card>
+      <el-card v-else shadow="never" class="mb diagram-card">
+        <template #header><div class="head"><span class="title">标注员提交的图示</span></div></template>
+        <el-empty description="暂无标注员提交的图示" :image-size="54" />
+      </el-card>
+
+      <el-card shadow="never" v-loading="resolvedLoading" class="mb diagram-card">
+        <template #header>
+          <div class="head">
+            <span class="title">裁定图示（按已裁定要素 / 关系自动生成）</span>
+            <span class="table-hint">
+              要素 {{ resolvedMeta.elementCount }} · 关系 {{ resolvedMeta.relationCount }} ·
+              已裁定 {{ resolvedMeta.decidedConflicts }} / 未裁定 {{ resolvedMeta.pendingConflicts }}
+            </span>
+            <el-button v-if="!roundFrozen && resolvedDiagram.length" size="small" type="primary" plain :loading="savingResolvedDiagram" @click="saveResolvedDiagram">
+              保存裁定图示
+            </el-button>
+          </div>
+        </template>
+        <div v-if="resolvedBaseText" class="base-note">{{ resolvedBaseText }}</div>
+        <ArgumentDiagram
+          v-if="resolvedDiagram.length"
+          :diagrams="resolvedDiagram"
+          :segments="resolvedSegments"
+          :rules="guideContent.diagramRules"
+          :readonly="readOnly"
+          compact
+          @change="onResolvedDiagramChange"
+        />
+        <el-empty v-else :description="resolvedError || '当前没有可生成的裁定图示'" :image-size="70" />
+      </el-card>
+
+      <div v-if="canSubmitCurrentRound" class="round-action-bar">
+        <div class="round-action-left">
+          <el-button size="small" @click="structuredPage = 'annotation'">返回要素与关系比对</el-button>
+          <el-button v-if="canReturnToCutting" type="danger" plain size="small" @click="openUpstreamReturnDialog">退回切分轮</el-button>
+          <el-button v-if="canReturn" type="warning" plain size="small" @click="openReturnDialog">退回修改</el-button>
+        </div>
+        <div class="round-action-right">
+          <span v-if="undecidedCount > 0" class="submit-count">还有 <b class="red">{{ undecidedCount }}</b> 项要素/关系分歧未裁定，请先返回第一页完成裁定</span>
+          <span v-else class="submit-count">已裁定 <b class="green">{{ decidedCount }}</b> / 共 {{ data.conflicts.length }} 项，图示确认后可提交标注轮裁定</span>
+          <el-button
+            type="primary"
+            :loading="roundBusy"
+            :disabled="undecidedCount > 0"
+            @click="submitCurrentRound"
+          >提交标注轮裁定</el-button>
+        </div>
+      </div>
+    </template>
+
+    </template>
     </div>
   </div>
 
-  <el-dialog v-model="decideVisible" :title="current?.decided ? '修改裁定' : '裁定区间差异'" width="min(660px, 94vw)" top="6vh">
+  <el-dialog v-model="decideVisible" :title="decideDialogTitle" width="min(700px, 94vw)" top="6vh">
     <template v-if="current">
-      <div class="dialog-block">
+      <div v-if="!currentIsRelation" class="dialog-block">
         <div class="dialog-label">区间</div>
         <div class="dialog-range">[{{ current.start }}, {{ current.end }})</div>
         <div class="dialog-label">原文</div>
         <div class="dialog-text">{{ current.text || '（无原文）' }}</div>
+      </div>
+      <div v-else class="dialog-block">
+        <div class="dialog-label">关系比对</div>
+        <div class="dialog-text relation-dialog-tip">
+          两位标注员对同一关系的类型或成员判定不同。请选择要采用的关系标注，下方按关系式分别展示所涉命题。
+        </div>
       </div>
       <div v-if="currentExpertQuestion" class="dialog-block expert-block">
         <div class="dialog-label">
@@ -1726,14 +1884,40 @@ watch([taskId, documentId], () => load(false))
                 :key="item.annotatorId"
                 :value="item.annotatorId"
                 class="value-radio-item"
+                :class="{ 'relation-radio-item': currentIsRelation }"
               >
-                <span class="radio-name">{{ item.annotatorName || annotatorName(item.annotatorId) }}</span>
-                <template v-if="item.covered !== false">
-                  <el-tag size="small" effect="plain">{{ valueText(item) }}</el-tag>
-                  <el-tag v-if="item.crossRow" size="small" type="warning" effect="plain">覆盖更大区间，不建议直接采用</el-tag>
-                  <span v-if="detailForDecide(item)" class="radio-detail">{{ detailForDecide(item) }}</span>
+                <template v-if="currentIsRelation">
+                  <div v-if="item.covered !== false" class="relation-choice">
+                    <div class="relation-choice-head">
+                      <span class="radio-name">{{ item.annotatorName || annotatorName(item.annotatorId) }}</span>
+                      <el-tag size="small" type="primary" effect="plain">{{ relationTypeOf(item) }}</el-tag>
+                      <span class="relation-formula">{{ relationFormulaOf(item) }}</span>
+                    </div>
+                    <div v-if="relationMembersOf(item).length" class="relation-statement">
+                      <template v-for="(member, index) in relationMembersOf(item)" :key="'st-' + member.id">
+                        <span v-if="index > 0" class="relation-op">{{ relationVerbOf(item) }}</span>
+                        <span class="relation-member-chip">{{ member.id }}</span>
+                      </template>
+                    </div>
+                    <div v-if="relationMembersOf(item).length" class="relation-member-list">
+                      <div v-for="member in relationMembersOf(item)" :key="'m-' + member.id" class="relation-member-row">
+                        <span class="relation-member-chip">{{ member.id }}</span>
+                        <span class="relation-member-text">{{ member.text || '（未找到该命题原文）' }}</span>
+                      </div>
+                    </div>
+                    <div v-else class="radio-detail">未提供关系成员，仅以关系式 {{ relationFormulaOf(item) }} 采用</div>
+                  </div>
+                  <el-tag v-else size="small" type="warning" effect="plain">未标注此关系</el-tag>
                 </template>
-                <el-tag v-else size="small" type="warning" effect="plain">不同切分/未覆盖</el-tag>
+                <template v-else>
+                  <span class="radio-name">{{ item.annotatorName || annotatorName(item.annotatorId) }}</span>
+                  <template v-if="item.covered !== false">
+                    <el-tag size="small" effect="plain">{{ valueText(item) }}</el-tag>
+                    <el-tag v-if="item.crossRow" size="small" type="warning" effect="plain">覆盖更大区间，不建议直接采用</el-tag>
+                    <span v-if="detailForDecide(item)" class="radio-detail">{{ detailForDecide(item) }}</span>
+                  </template>
+                  <el-tag v-else size="small" type="warning" effect="plain">不同切分/未覆盖</el-tag>
+                </template>
               </el-radio>
               <span v-if="!(current.values || []).length" class="muted">该区间没有标注员结果</span>
             </el-radio-group>
@@ -1887,11 +2071,9 @@ watch([taskId, documentId], () => load(false))
 .return-annotators { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; }
 .return-annotators :deep(.el-checkbox) { margin-right: 0; height: auto; line-height: 1.7; }
 .frozen-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
-.round-submit-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
 .submit-count { color: var(--muted); font-size: 13px; }
 .submit-count b { font-size: 15px; }
 .mb { margin-bottom: 14px; }
-.round-group { margin-left: 12px; }
 .stat { color: var(--muted); }
 .stat b { font-size: 16px; }
 .green { color: #67c23a; }
@@ -1929,6 +2111,91 @@ watch([taskId, documentId], () => load(false))
 .mb { margin-bottom: 12px; }
 .diagram-explain { line-height: 1.6; margin-bottom: 6px; }
 .base-note { margin-bottom: 10px; padding: 7px 10px; border-radius: 7px; background: #faf5ea; color: #8a6a3d; font-size: 12px; line-height: 1.6; }
+.stage-card :deep(.el-card__body) { padding: 12px 14px; }
+.stage-tabs { display: flex; gap: 10px; flex-wrap: wrap; }
+.stage-tab {
+  flex: 1 1 280px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #faf8f3;
+  color: var(--muted);
+  cursor: pointer;
+  text-align: left;
+  transition: border-color .15s ease, background .15s ease, box-shadow .15s ease;
+}
+.stage-tab:hover { border-color: var(--line-strong); background: #fff; }
+.stage-tab.active { background: #fff; border-color: var(--accent); box-shadow: inset 3px 0 0 var(--accent); }
+.stage-num {
+  width: 26px;
+  height: 26px;
+  flex: none;
+  border-radius: 50%;
+  background: #ece4d6;
+  color: #6e512b;
+  display: grid;
+  place-items: center;
+  font-size: 12px;
+  font-weight: 700;
+}
+.stage-tab.active .stage-num { background: var(--ink); color: #fff; }
+.stage-copy { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.stage-copy b { font-size: 13.5px; color: var(--ink); }
+.stage-copy small { font-size: 11.5px; color: var(--faint); line-height: 1.5; }
+.stage-meta { flex: none; font-size: 11.5px; color: var(--muted); white-space: nowrap; }
+.round-action-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fff;
+}
+.round-action-left, .round-action-right { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.round-action-right { margin-left: auto; }
+.diagram-card :deep(.el-card__body) { padding: 12px; }
+.relation-dialog-tip { color: var(--muted); font-size: 12.5px; line-height: 1.7; }
+.value-radio :deep(.relation-radio-item) { align-items: flex-start; padding: 8px 6px; border-radius: 8px; }
+.value-radio :deep(.relation-radio-item .el-radio__label) {
+  display: block;
+  flex: 1;
+  min-width: 0;
+  white-space: normal;
+  line-height: 1.5;
+}
+.relation-choice { display: flex; flex-direction: column; gap: 6px; }
+.relation-choice-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.relation-formula { font-family: Consolas, Monaco, monospace; font-size: 12.5px; font-weight: 600; color: var(--ink-2); word-break: break-all; }
+.relation-statement { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; font-size: 12px; color: var(--muted); }
+.relation-op { color: #8a6a3d; font-size: 12px; font-weight: 600; }
+.relation-member-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 5px;
+  background: #f5efe4;
+  color: #6e512b;
+  font-size: 11px;
+  font-weight: 600;
+  font-family: Consolas, Monaco, monospace;
+  flex: none;
+}
+.relation-member-list { display: flex; flex-direction: column; gap: 4px; }
+.relation-member-row { display: flex; align-items: flex-start; gap: 6px; }
+.relation-member-row .relation-member-chip { margin-top: 1px; }
+.relation-member-text { flex: 1; min-width: 0; color: var(--ink-2); font-size: 12px; line-height: 1.65; word-break: break-word; }
+@media (max-width: 640px) {
+  .stage-meta { white-space: normal; }
+  .round-action-right { margin-left: 0; }
+}
 .decide-layout { display: flex; gap: 12px; align-items: flex-start; min-width: 0; }
 .decide-main { flex: 1; min-width: 0; }
 .decide-layout :deep(.source-shell) { position: sticky; top: 8px; height: calc(100vh - 112px); min-height: 520px; }

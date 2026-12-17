@@ -9,7 +9,8 @@ const props = defineProps({
   segments: { type: Array, default: () => [] },
   rules: { type: Object, default: null },
   readonly: { type: Boolean, default: false },
-  activeNodeId: { type: String, default: '' }
+  activeNodeId: { type: String, default: '' },
+  compact: { type: Boolean, default: false }
 })
 const emit = defineEmits(['change'])
 
@@ -50,7 +51,8 @@ function measureBaseWidth(force = false) {
       + (parseFloat(style.paddingRight) || 0)
   }
   // 与 .svg-scroll 的 scrollbar-gutter: stable 对应，始终预留 10px 纵向滚动条宽度
-  const available = root.clientWidth - horizontalChrome - 10
+  const rawAvailable = root.clientWidth - horizontalChrome - 10
+  const available = props.compact ? Math.min(rawAvailable, 520) : rawAvailable
   if (available > 120) {
     const next = Math.floor(available)
     if (next !== baseWidth.value) baseWidth.value = next
@@ -109,6 +111,14 @@ const rules = computed(() => {
     legend: Array.isArray(source.legend) && source.legend.length ? source.legend : DEFAULT_DIAGRAM_RULES.legend
   }
 })
+
+function legendLabel(item) {
+  if (!props.compact) return item
+  const text = String(item ?? '').trim()
+  const matched = text.match(/^([^：:]+)[：:]/)
+  if (matched) return matched[1].trim()
+  return text.length > 14 ? `${text.slice(0, 14)}…` : text
+}
 
 const segmentMap = computed(() => Object.fromEntries(
   asArray(props.segments).filter((item) => item?.id).map((item) => [item.id, item])
@@ -252,6 +262,7 @@ function edgesOf(diagram) {
 watch(() => props.diagrams, (value) => {
   localDiagrams.value = asArray(value).map((dg, index) => normalizeDiagram(dg, index))
 }, { immediate: true, deep: true })
+watch(() => props.compact, () => { measureBaseWidth(true) })
 
 function diagramViewBox(diagram) {
   if (!diagram.nodes.length && !diagram.relNodes.length) return '0 0 900 520'
@@ -397,15 +408,15 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div ref="rootRef">
+  <div ref="rootRef" :class="{ compact }">
     <div class="toolbar">
       <span class="legend">
-        <span v-for="(item, index) in rules.legend" :key="index" class="lg">
+        <span v-for="(item, index) in rules.legend" :key="index" class="lg" :title="String(item || '')">
           <i v-if="index === 0" class="dot solid" :style="{ background: legendColor(0), color: '#fff' }" />
           <i v-else-if="index === 1" class="dot hollow" :style="{ borderColor: legendColor(1) }" />
           <i v-else-if="index === 2" class="dot plus" :style="{ color: legendColor(2), borderColor: legendColor(2) }">+</i>
           <i v-else class="dot rect" :style="{ color: legendColor(index), borderColor: legendColor(index) }">/</i>
-          {{ item }}
+          {{ legendLabel(item) }}
         </span>
       </span>
       <el-button-group class="zoom">
@@ -539,4 +550,15 @@ onBeforeUnmount(() => {
 .idx-id { color: var(--accent); font-weight: 600; flex: none; }
 .idx-type { color: var(--faint); flex: none; }
 .idx-text { color: var(--ink-2); word-break: break-all; }
+.compact .diagram-wrap { padding: 10px; margin-bottom: 8px; border-radius: 12px; }
+.compact .toolbar { margin-bottom: 8px; gap: 6px; }
+.compact .legend { gap: 4px 10px; }
+.compact .lg { font-size: 11.5px; gap: 4px; }
+.compact .dot { width: 16px; height: 16px; line-height: 16px; font-size: 10px; }
+.compact .dg-head { margin-bottom: 6px; }
+.compact .dg-title { font-size: 15.5px; }
+.compact .dg-hint { font-size: 11px; }
+.compact .svg-scroll { max-height: 360px; padding: 8px; }
+.compact .node-index { margin-top: 6px; padding-top: 6px; }
+.compact .node-index-grid { grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 4px 14px; }
 </style>
