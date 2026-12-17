@@ -90,7 +90,7 @@ public class AiConversationService {
             你是“法律论证标注与教学支持系统”的 AI 助手。
             当前用户正在具体任务或练习中工作，请结合当前任务信息、原文、绑定指南与页面上下文回答，必须严格依据当前绑定指南内容推理，不能编造指南中没有的规则；指南不明确时明确说明“指南未明确”，不要硬猜。
             你只提供建议或通过工具填写当前页面表单/AI 标注栏，不能直接提交、最终确认或修改人工栏业务数据。
-            回答使用中文，简洁说明理由；需要修改页面内容时调用已提供的工具，参数必须使用上下文中的真实 ID，并严格遵守工具 schema 与 description 标注的字段长度上限（裁定理由不超过 300 字，专家问题字段按各字段上限，切分/要素理由不超过 500 字）。
+            回答使用中文，简洁说明理由；需要修改页面内容时调用已提供的工具，参数必须使用上下文中的真实 ID，并严格遵守工具 schema 与 description 标注的字段长度上限（裁定理由不超过 300 字，专家问题字段按各字段上限，切分/要素理由不超过 500 字）。字段超限时工具会校验失败并返回错误结果，必须根据错误提示精简内容后重新调用工具，不能声称已写入。
             """;
 
     private static final String SITE_SYSTEM_PROMPT = """
@@ -893,15 +893,9 @@ public class AiConversationService {
 
     private String titleFor(ScopeInfo scope, String action, String message) {
         String name = scope.name() == null ? "" : scope.name();
-        String label = switch (action == null ? "" : action) {
-            case "CUTTING_ANNOTATE" -> "切分 AI 标注";
-            case "ELEMENT_ANNOTATE", "STRUCTURED_ANNOTATE" -> "要素 AI 标注";
-            case "RELATION_ANNOTATE" -> "关系 AI 标注";
-            case "ARBITRATION_REASON" -> "AI 裁定理由";
-            case "EXPERT_REPORT" -> "专家问题报告";
-            case "STUDENT_CUT_REVIEW" -> "AI 切分点评";
-            default -> message == null || message.isBlank() ? "AI 对话" : message.trim().substring(0, Math.min(40, message.trim().length()));
-        };
+        String knownLabel = actionPublicLabel(action);
+        String label = !knownLabel.isBlank() ? knownLabel
+                : (message == null || message.isBlank() ? "AI 对话" : message.trim().substring(0, Math.min(40, message.trim().length())));
         String title = (name.isBlank() ? "" : name + " · ") + label;
         return title.length() > 240 ? title.substring(0, 240) : title;
     }
@@ -927,7 +921,7 @@ public class AiConversationService {
         List<ToolSpec> tools = new ArrayList<>();
         tools.add(new ToolSpec("set_ai_cutting_column",
                 "将 AI 独立生成的切分结果写入 AI 标注栏（不修改人工栏）。每个切分段必须包含 text 和非空 cutReason（最多 "
-                        + FieldLimits.CUT_REASON + " 字），按原文顺序完整覆盖原文。",
+                        + FieldLimits.CUT_REASON + " 字），按原文顺序完整覆盖原文。任一字段超限会校验失败并返回错误，需精简后重新调用。",
                 schema(Map.of(
                         "segments", mapOf("type", "array", "items", objectSchema(
                                 property("text", "string", "原文片段文本"),
@@ -937,7 +931,7 @@ public class AiConversationService {
                 ), List.of("segments"))));
         tools.add(new ToolSpec("set_ai_element_column",
                 "将 AI 独立生成的要素标注建议写入 AI 要素栏（只返回 elements，不生成关系、不修改人工标注栏）。每个固定段落必须给出 segmentId、type 和 reason（最多 "
-                        + FieldLimits.ELEMENT_REASON + " 字）。",
+                        + FieldLimits.ELEMENT_REASON + " 字）。任一字段超限会校验失败并返回错误，需精简后重新调用。",
                 schema(Map.of(
                         "elements", mapOf("type", "array", "items", objectSchema(
                                 property("segmentId", "string", "段落 ID"),
@@ -957,28 +951,28 @@ public class AiConversationService {
                                 property("formal", "string", "形式化表达")))
                 ), List.of("relations"))));
         tools.add(new ToolSpec("fill_decision_draft",
-                "把 AI 对当前冲突的裁定建议填入仲裁员当前打开的裁定表单（用户仍需自行确认保存）。",
+                "把 AI 对当前冲突的裁定建议填入仲裁员当前打开的裁定表单（用户仍需自行确认保存）。字段超限会校验失败并返回错误，不会截断写入。",
                 schema(Map.of(
                         "conflictId", scalarString("冲突 ID"),
                         "selectedAnnotatorId", scalarString("采用的标注员 ID，可空"),
                         "result", scalarString("建议裁定结果，可空"),
                         "reason", limitedString(
-                                "裁定理由（必填，最多 " + FieldLimits.DECISION_REASON + " 字）",
+                                "裁定理由（必填，最多 " + FieldLimits.DECISION_REASON + " 字，超限会被拒绝并返回错误）",
                                 FieldLimits.DECISION_REASON)
                 ), List.of("conflictId", "reason"))));
         tools.add(new ToolSpec("fill_expert_question",
-                "把生成的问题报告填入当前提交专家表单。",
+                "把生成的问题报告填入当前提交专家表单。任一字段超限会校验失败并返回错误，需精简后重新调用。",
                 schema(Map.of(
                         "guideClause", limitedString("涉及的指南条款/依据（最多 "
-                                + FieldLimits.EXPERT_GUIDE_CLAUSE + " 字）", FieldLimits.EXPERT_GUIDE_CLAUSE),
+                                + FieldLimits.EXPERT_GUIDE_CLAUSE + " 字，超限会被拒绝并返回错误）", FieldLimits.EXPERT_GUIDE_CLAUSE),
                         "conflictLabel", limitedString("冲突标签（最多 "
-                                + FieldLimits.EXPERT_CONFLICT_LABEL + " 字）", FieldLimits.EXPERT_CONFLICT_LABEL),
+                                + FieldLimits.EXPERT_CONFLICT_LABEL + " 字，超限会被拒绝并返回错误）", FieldLimits.EXPERT_CONFLICT_LABEL),
                         "annotatorResults", limitedString("标注员结果概述（最多 "
-                                + FieldLimits.EXPERT_ANNOTATOR_RESULTS + " 字）", FieldLimits.EXPERT_ANNOTATOR_RESULTS),
+                                + FieldLimits.EXPERT_ANNOTATOR_RESULTS + " 字，超限会被拒绝并返回错误）", FieldLimits.EXPERT_ANNOTATOR_RESULTS),
                         "note", limitedString("需要专家回答的问题说明（最多 "
-                                + FieldLimits.EXPERT_NOTE + " 字）", FieldLimits.EXPERT_NOTE),
+                                + FieldLimits.EXPERT_NOTE + " 字，超限会被拒绝并返回错误）", FieldLimits.EXPERT_NOTE),
                         "reason", limitedString("仲裁员裁定理由草稿（最多 "
-                                + FieldLimits.DECISION_REASON + " 字）", FieldLimits.DECISION_REASON)
+                                + FieldLimits.DECISION_REASON + " 字，超限会被拒绝并返回错误）", FieldLimits.DECISION_REASON)
                 ), List.of("guideClause", "conflictLabel", "note"))));
         return tools;
     }
@@ -1095,6 +1089,47 @@ public class AiConversationService {
                 message.model(), message.createdAt());
     }
 
+    // 对话详情/导出只暴露用户与 AI 的可见对话，不暴露内部工具调用、工具结果和中间空回复；
+    // 工具消息仍保留在数据库中供模型上下文使用。
+    private boolean isUserVisibleMessage(AiMessage message) {
+        if (message == null) return false;
+        if (GUIDE_ACTION.equals(message.action())) return false;
+        if ("system".equals(message.role()) || "tool".equals(message.role())) return false;
+        if ("assistant".equals(message.role()) && (message.content() == null || message.content().isBlank())) {
+            return false;
+        }
+        return true;
+    }
+
+    private String actionPublicLabel(String action) {
+        return switch (action == null ? "" : action) {
+            case "CUTTING_ANNOTATE" -> "切分 AI 标注";
+            case "ELEMENT_ANNOTATE", "STRUCTURED_ANNOTATE" -> "要素 AI 标注";
+            case "RELATION_ANNOTATE" -> "关系 AI 标注";
+            case "ARBITRATION_REASON" -> "AI 裁定理由";
+            case "EXPERT_REPORT" -> "专家问题报告";
+            case "STUDENT_CUT_REVIEW" -> "AI 切分点评";
+            default -> "";
+        };
+    }
+
+    // 公开对话内容：AI 动作触发的内部指令（含工具名与 schema 提示）对用户隐藏，只显示动作名称。
+    private String publicContent(AiMessage message) {
+        String content = message.content();
+        if ("user".equals(message.role())) {
+            String label = actionPublicLabel(message.action());
+            if (!label.isBlank()) {
+                return label;
+            }
+        }
+        return content;
+    }
+
+    private MessageView toPublicView(AiMessage message) {
+        return new MessageView(message.messageId(), message.seq(), message.role(), publicContent(message),
+                null, List.of(), null, message.model(), message.createdAt());
+    }
+
     @Transactional(readOnly = true)
     public AppResult<PageResult<ConversationSummary>> listConversations(
             String credential, String identity, String scopeType, String scopeId, Integer page, Integer size) {
@@ -1119,8 +1154,8 @@ public class AiConversationService {
                 return AppResult.fail("对话不存在或无权访问");
             }
             List<MessageView> messages = aiRepository.findMessages(conversationId).stream()
-                    .filter(message -> !GUIDE_ACTION.equals(message.action()) && !"system".equals(message.role()))
-                    .map(this::toView)
+                    .filter(this::isUserVisibleMessage)
+                    .map(this::toPublicView)
                     .toList();
             return AppResult.ok(new ConversationDetail(summary(conversation, false), messages));
         });
@@ -1139,15 +1174,16 @@ public class AiConversationService {
             export.put("conversation", conversation);
             List<Map<String, Object>> messages = new ArrayList<>();
             for (AiMessage message : aiRepository.findMessages(conversationId)) {
+                if (!isUserVisibleMessage(message)) {
+                    continue;
+                }
                 Map<String, Object> item = new LinkedHashMap<>();
                 item.put("messageId", message.messageId());
                 item.put("seq", message.seq());
                 item.put("role", message.role());
-                item.put("content", message.content());
-                item.put("action", message.action());
+                item.put("content", publicContent(message));
+                item.put("action", null);
                 item.put("contextManifest", parseJsonOrText(message.contextManifestJson()));
-                item.put("toolCalls", parseJsonOrText(message.toolCallsJson()));
-                item.put("toolCallId", message.toolCallId());
                 item.put("reasoningContent", message.reasoningContent());
                 item.put("model", message.model());
                 item.put("providerId", message.providerId());
@@ -1300,6 +1336,7 @@ public class AiConversationService {
         return "ADMIN".equals(identityName(ctx))
                 || accountId.equals(task.publisherId())
                 || accountId.equals(task.arbiterId())
+                || accountId.equals(task.effectiveFinalReviewerId())
                 || (task.annotatorIds() != null && task.annotatorIds().contains(accountId));
     }
 

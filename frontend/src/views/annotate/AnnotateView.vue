@@ -10,8 +10,7 @@ import {
   AI_FIELD_LIMITS,
   boundedFieldText,
   clampText,
-  notifyTruncated,
-  takeBoundedText
+  collectFieldLimitErrors
 } from '@/utils/ai'
 import {
   normalizeGuideContent,
@@ -23,6 +22,12 @@ import {
 import { normalizeWorkflow } from '@/utils/workflow'
 import { MY_SUBMISSION, presentTasks } from '@/utils/taskPresentation'
 import { fetchAllMyTasks } from '@/utils/tasks'
+import {
+  isAnnotatorOverdueRow,
+  isAnnotatorSubmittedWaitingRow,
+  isAnnotatorTodoRow,
+  isConfirmedRow
+} from '@/utils/workbenchFilters'
 import ArgumentDiagram from '@/components/ArgumentDiagram.vue'
 import RelationExpression from '@/components/RelationExpression.vue'
 import GuideReferenceDialog from '@/components/GuideReferenceDialog.vue'
@@ -109,6 +114,13 @@ const nonPropOptions = computed(() => guideContent.value.nonProps)
 const propOptions = computed(() => basePropTypes(guideContent.value))
 const relationOptions = computed(() => guideContent.value.relations)
 const diagramRules = computed(() => guideContent.value.diagramRules)
+const relationNameMap = computed(() => Object.fromEntries(
+  (guideContent.value.relations || []).map((item) => [String(item.code || '').toUpperCase(), item.name])
+))
+const segmentTypeNameMap = computed(() => Object.fromEntries(
+  [...(guideContent.value.nonProps || []), ...(guideContent.value.props || [])]
+    .map((item) => [String(item.code || ''), item.name])
+))
 const taskName = computed(() => taskInfo.value?.name || '')
 const taskDescription = computed(() => taskInfo.value?.description || '')
 const taskRoundLabel = computed(() => {
@@ -259,40 +271,70 @@ const actionBlockedReason = computed(() => {
 // 选择任务
 const pickerTasks = ref([])
 const pickerLoading = ref(false)
-const showPickerHistory = ref(false)
-// 选择页只把“现在能标注”的任务放在主列表，历史/已提交流程折叠到只读区。
+// 标注任务页是标注员的统一任务中心：顶部页签与工作台语义分组保持一致。
+const PICKER_TAB_DEFS = [
+  { key: 'todo', label: '待我标注', match: isAnnotatorTodoRow },
+  { key: 'submitted', label: '已提交待处理', match: isAnnotatorSubmittedWaitingRow },
+  { key: 'confirmed', label: '已完成', match: isConfirmedRow },
+  { key: 'overdue', label: '已逾期', match: isAnnotatorOverdueRow },
+  { key: 'all', label: '全部', match: () => true }
+]
+const PICKER_TAB_ALIASES = {
+  'annotator-todo': 'todo',
+  'annotator-submitted': 'submitted',
+  'annotator-confirmed': 'confirmed',
+  'annotator-overdue': 'overdue'
+}
+function resolvePickerTab(value) {
+  const key = String(value || '').trim()
+  const mapped = PICKER_TAB_ALIASES[key] || key
+  return PICKER_TAB_DEFS.some((item) => item.key === mapped) ? mapped : 'todo'
+}
+const pickerTab = computed(() => resolvePickerTab(route.query.tab || route.query.preset))
+// 选择页只列未撤回/未草稿任务，各页签共享同一份数据，避免重复请求和口径漂移。
 const pickerRows = computed(() => presentTasks(pickerTasks.value, { identity: 'ANNOTATOR' })
   .filter((row) => {
     const raw = row.raw || {}
     const p = String(raw.phase || row.phase || '').toUpperCase()
     return !['WITHDRAWN', 'DRAFT'].includes(p) && !['WITHDRAWN', 'DRAFT'].includes(row.status)
   }))
-const actionablePickerRows = computed(() => pickerRows.value.filter((row) => {
-  const raw = row.raw || {}
-  const phase = String(raw.phase || row.phase || '').toUpperCase()
-  if (phase) {
-    if (!['CUTTING_ANNOTATING', 'STRUCTURED_ANNOTATING'].includes(phase)) return false
-    if (raw.returned === true || raw.mySubmissionStatus === 'RETURNED') return true
-    return row.mySubmissionStatus !== MY_SUBMISSION.SUBMITTED
+const pickerTabRows = computed(() => {
+  const groups = { todo: [], submitted: [], confirmed: [], overdue: [], all: pickerRows.value }
+  for (const row of pickerRows.value) {
+    if (isAnnotatorTodoRow(row)) groups.todo.push(row)
+    if (isAnnotatorSubmittedWaitingRow(row)) groups.submitted.push(row)
+    if (isConfirmedRow(row)) groups.confirmed.push(row)
+    if (isAnnotatorOverdueRow(row)) groups.overdue.push(row)
   }
-  return ['PUBLISHED', 'CUTTING_CONFIRMED', 'REOPENED'].includes(row.status)
-    && (row.status === 'REOPENED' || row.mySubmissionStatus !== MY_SUBMISSION.SUBMITTED)
-}))
-const historyPickerRows = computed(() => pickerRows.value.filter((row) => !actionablePickerRows.value.includes(row)))
+  return groups
+})
+const pickerTabs = computed(() => PICKER_TAB_DEFS.map((tab) => ({
+  ...tab,
+  count: pickerTabRows.value[tab.key]?.length || 0
+})))
+const currentPickerRows = computed(() => pickerTabRows.value[pickerTab.value] || [])
 const pickerKeyword = ref('')
 const pickerPage = ref(1)
 const PICKER_PAGE_SIZE = 10
 const filteredPickerRows = computed(() => {
   const keyword = pickerKeyword.value.trim().toLowerCase()
-  if (!keyword) return actionablePickerRows.value
-  return actionablePickerRows.value.filter((row) => [row.name, row.documentText, row.currentRoundLabel, row.statusLabel]
+  if (!keyword) return currentPickerRows.value
+  return currentPickerRows.value.filter((row) => [row.name, row.documentText, row.currentRoundLabel, row.statusLabel, row.mySubmissionLabel]
     .filter(Boolean).join(' ').toLowerCase().includes(keyword))
 })
 const pagedPickerRows = computed(() => {
   const start = (pickerPage.value - 1) * PICKER_PAGE_SIZE
   return filteredPickerRows.value.slice(start, start + PICKER_PAGE_SIZE)
 })
+function setPickerTab(key) {
+  if (key === pickerTab.value) return
+  router.replace({ path: '/annotate', query: { tab: key } })
+}
 watch(pickerKeyword, () => { pickerPage.value = 1 })
+watch(() => [route.query.tab, route.query.preset], () => {
+  pickerKeyword.value = ''
+  pickerPage.value = 1
+})
 
 const PROP_CODES = computed(() => new Set(guideContent.value.props.map((item) => item.code)))
 const isProp = (t) => PROP_CODES.value.has(t)
@@ -627,7 +669,7 @@ const selected = ref([])
 const activeSegmentId = ref('')
 function selectStructuredSegment(id) {
   if (!id) return
-  activeSegmentId.value = id
+  activeSegmentId.value = activeSegmentId.value === id ? '' : id
 }
 function toggleSelect(id) {
   if (!canEdit.value) return
@@ -1766,36 +1808,43 @@ function annotatePageContext() {
 
 function installAiToolHandlers() {
   ai.registerToolHandler('set_ai_cutting_column', async (payload) => {
-    const labels = []
     const cards = (Array.isArray(payload?.segments) ? payload.segments : []).map((card) => ({
       ...(card || {}),
-      cutReason: takeBoundedText(
-        String(card?.cutReason || '').trim(),
-        AI_FIELD_LIMITS.cutReason,
-        '切分理由',
-        labels
-      )
+      cutReason: String(card?.cutReason || '').trim()
     }))
+    const check = collectFieldLimitErrors(cards.map((card, index) => ({
+      field: `segments[${index}].cutReason`,
+      label: `第 ${index + 1} 段切分理由`,
+      value: card.cutReason,
+      maxLength: AI_FIELD_LIMITS.cutReason
+    })))
+    if (!check.ok) {
+      ElMessage.warning(`AI 生成的切分理由超出字数上限，未写入 AI 标注栏：${check.summary}；已返回校验失败，等待模型精简后重试`)
+      return { ok: false, error: check.error, violations: check.violations }
+    }
     aiColumn.segments = normalizeAiCuts(cards)
-    notifyTruncated(labels)
     await saveAiWorkspace()
     return { ok: true, count: aiColumn.segments.length }
   })
   ai.registerToolHandler('set_ai_element_column', async (payload) => {
-    const labels = []
-    aiColumn.elements = (Array.isArray(payload?.elements) ? payload.elements : [])
+    const rawElements = (Array.isArray(payload?.elements) ? payload.elements : [])
+      .filter((item) => item && typeof item === 'object')
+    const check = collectFieldLimitErrors(rawElements.map((item, index) => ({
+      field: `elements[${index}].reason`,
+      label: `要素 ${item.segmentId || index + 1} 理由`,
+      value: item.reason,
+      maxLength: AI_FIELD_LIMITS.elementReason
+    })))
+    if (!check.ok) {
+      ElMessage.warning(`AI 生成的要素理由超出字数上限，未写入 AI 标注栏：${check.summary}；已返回校验失败，等待模型精简后重试`)
+      return { ok: false, error: check.error, violations: check.violations }
+    }
+    aiColumn.elements = rawElements
       .map((item) => {
-        if (!item || typeof item !== 'object') return null
-        const reason = takeBoundedText(
-          String(item.reason || '').trim(),
-          AI_FIELD_LIMITS.elementReason,
-          '要素理由',
-          labels
-        )
+        const reason = String(item.reason || '').trim()
         return reason ? { ...item, reason } : null
       })
       .filter(Boolean)
-    notifyTruncated(labels)
     // 要素重新生成后，基于旧要素的关系建议失效
     aiColumn.relations = []
     aiColumn.relationContext = ''
@@ -1830,12 +1879,12 @@ function onGuideConfirmed() {
 </script>
 
 <template>
-  <!-- 未指定任务时：只列当前可标注任务，历史任务折叠为只读 -->
+  <!-- 未指定任务时：标注任务中心，按工作台语义分组展示 -->
   <div v-if="needPicker" class="page-card" v-loading="pickerLoading">
     <div class="picker-head">
       <div>
-        <div class="picker-title">待我标注</div>
-        <div class="picker-sub">只显示现在可以进入的任务；已提交和已完成的任务在下方历史中查看。</div>
+        <div class="picker-title">标注任务</div>
+        <div class="picker-sub">按工作台语义筛选任务；进入任务可继续标注或查看已提交/最终结果。</div>
       </div>
       <div class="picker-actions">
         <el-input
@@ -1848,7 +1897,22 @@ function onGuideConfirmed() {
         <el-button link type="primary" @click="loadPicker">刷新</el-button>
       </div>
     </div>
-    <el-table :data="pagedPickerRows" :empty-text="pickerRows.length ? '当前没有待标注任务' : '没有分配给你的任务'">
+    <div class="picker-tabs" role="tablist" aria-label="标注任务筛选">
+      <button
+        v-for="tab in pickerTabs"
+        :key="tab.key"
+        type="button"
+        role="tab"
+        class="picker-tab"
+        :class="{ active: pickerTab === tab.key }"
+        :aria-selected="pickerTab === tab.key"
+        @click="setPickerTab(tab.key)"
+      >
+        {{ tab.label }}
+        <span class="picker-tab-count">{{ tab.count }}</span>
+      </button>
+    </div>
+    <el-table :data="pagedPickerRows" :empty-text="pickerRows.length ? '当前筛选下没有任务' : '没有分配给你的任务'">
       <el-table-column prop="name" label="任务名称" min-width="200" />
       <el-table-column prop="documentText" label="文书" min-width="160" show-overflow-tooltip />
       <el-table-column prop="currentRoundLabel" label="当前轮次" width="110" />
@@ -1858,11 +1922,35 @@ function onGuideConfirmed() {
           <div v-if="row.showCountdown && row.deadline" class="due-extra" :class="{ overdue: row.overdue }">{{ row.remainingText }}</div>
         </template>
       </el-table-column>
-      <el-table-column label="操作" width="120">
+      <el-table-column label="状态" width="130">
         <template #default="{ row }">
-          <el-button type="primary" size="small" @click="enterTask(row.raw)">
-            {{ row.nextStep?.actionLabel || '进入标注' }}
+          <el-tag size="small" :type="row.statusTag">{{ row.phaseLabel || row.statusLabel }}</el-tag>
+        </template>
+      </el-table-column>
+      <el-table-column label="我的提交" width="100">
+        <template #default="{ row }">
+          <el-tag v-if="row.showMySubmission && row.mySubmissionLabel && row.mySubmissionLabel !== '—'" size="small" :type="row.mySubmissionTag">
+            {{ row.mySubmissionLabel }}
+          </el-tag>
+          <span v-else>—</span>
+        </template>
+      </el-table-column>
+      <el-table-column label="操作" width="150">
+        <template #default="{ row }">
+          <el-button
+            :type="pickerTab === 'todo' || pickerTab === 'overdue' ? 'primary' : undefined"
+            size="small"
+            @click="enterTask(row.raw)"
+          >
+            {{ row.nextStep?.actionLabel || (pickerTab === 'confirmed' ? '查看最终版本' : '进入任务') }}
           </el-button>
+          <el-button
+            v-if="pickerTab === 'all'"
+            link
+            type="primary"
+            size="small"
+            @click="router.push({ path: '/task/progress', query: { taskId: row.id } })"
+          >进度</el-button>
         </template>
       </el-table-column>
     </el-table>
@@ -1875,32 +1963,6 @@ function onGuideConfirmed() {
         :total="filteredPickerRows.length"
       />
     </div>
-
-    <div v-if="historyPickerRows.length" class="history-toggle">
-      <el-button link type="primary" class="history-toggle-btn" @click="showPickerHistory = !showPickerHistory">
-        {{ showPickerHistory ? '收起历史任务' : `展开历史与只读任务（${historyPickerRows.length}）` }}
-      </el-button>
-    </div>
-    <el-table v-if="showPickerHistory" :data="historyPickerRows" empty-text="暂无历史任务">
-      <el-table-column prop="name" label="任务名称" min-width="200" />
-      <el-table-column prop="documentText" label="文书" min-width="160" show-overflow-tooltip />
-      <el-table-column prop="currentRoundLabel" label="轮次" width="110" />
-      <el-table-column label="我的提交" width="100">
-        <template #default="{ row }">
-          <el-tag size="small" :type="row.mySubmissionTag">{{ row.mySubmissionLabel }}</el-tag>
-        </template>
-      </el-table-column>
-      <el-table-column label="状态" width="120">
-        <template #default="{ row }">
-          <el-tag size="small" :type="row.statusTag">{{ row.statusLabel }}</el-tag>
-        </template>
-      </el-table-column>
-      <el-table-column label="操作" width="120">
-        <template #default="{ row }">
-          <el-button size="small" @click="router.push({ path: '/task/progress', query: { taskId: row.id } })">查看进度</el-button>
-        </template>
-      </el-table-column>
-    </el-table>
   </div>
 
   <!-- 任务/文书不存在或无权访问 -->
@@ -2294,8 +2356,7 @@ function onGuideConfirmed() {
               <div v-for="r in relations" :key="r.id" class="rel-row">
                 <span class="rid">{{ r.id }}</span>
                 <div class="rel-row-main">
-                  <RelationExpression :relation="r" :segments="segments" :word="relationWord(r)" :active-id="activeSegmentId" @pick="selectStructuredSegment" />
-                  <div class="rel-formal-code"><code>{{ r.formal }}</code></div>
+                  <RelationExpression :relation="r" :relations="relations" :segments="segments" :word="relationWord(r)" :names="relationNameMap" :type-names="segmentTypeNameMap" :active-id="activeSegmentId" @pick="selectStructuredSegment" />
                 </div>
                 <el-button link type="danger" size="small" :disabled="!canEdit" @click="deleteRelation(r.id)">删除</el-button>
               </div>
@@ -2328,8 +2389,7 @@ function onGuideConfirmed() {
                   :key="'air2-' + index"
                   class="ai-relation-card"
                 >
-                  <RelationExpression :relation="relation" :segments="segments" :word="relationWord(relation)" :active-id="activeSegmentId" @pick="selectStructuredSegment" />
-                  <div class="ai-relation-formal">AI 关系：{{ relation.formal || relation.type }}</div>
+                  <RelationExpression :relation="relation" :relations="aiColumn.relations" :segments="segments" :word="relationWord(relation)" :names="relationNameMap" :type-names="segmentTypeNameMap" :active-id="activeSegmentId" @pick="selectStructuredSegment" />
                   <div class="ai-card-foot">
                     <el-button size="small" type="primary" plain :disabled="!canEdit" @click="applyAiRelation(relation)">添加关系</el-button>
                   </div>
@@ -2437,6 +2497,12 @@ function onGuideConfirmed() {
 .picker-pager { display: flex; justify-content: flex-end; margin-top: 12px; }
 .picker-title { font-weight: 600; font-size: 15px; }
 .picker-sub { color: var(--faint); font-size: 12px; margin-top: 3px; }
+.picker-tabs { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+.picker-tab { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line); background: #faf8f3; color: var(--muted); border-radius: 8px; padding: 6px 12px; font-size: 13px; cursor: pointer; transition: all .15s ease; }
+.picker-tab:hover { color: var(--ink); border-color: var(--line-strong); }
+.picker-tab.active { background: var(--ink); border-color: var(--ink); color: #fff; font-weight: 600; }
+.picker-tab-count { display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 18px; padding: 0 5px; border-radius: 9px; background: rgba(0, 0, 0, .07); font-size: 11px; font-weight: 600; }
+.picker-tab.active .picker-tab-count { background: rgba(255, 255, 255, .2); }
 .due-extra { color: var(--faint); font-size: 12px; margin-top: 2px; }
 .due-extra.overdue { color: #f56c6c; }
 .history-toggle { display: flex; align-items: center; gap: 8px; margin: 14px 0 8px; color: var(--muted); font-size: 13px; }
@@ -2469,8 +2535,6 @@ function onGuideConfirmed() {
 .rel-row:last-child { border-bottom: none; }
 .rid { font-weight: 700; color: #e6a23c; padding-top: 2px; flex: none; }
 .rel-row-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
-.rel-formal-code { color: var(--faint); font-size: 11.5px; }
-.rel-formal-code code { font-family: ui-monospace, Consolas, monospace; }
 .rel-row > .el-button { flex: none; margin-left: 0; }
 .rel-form :deep(.el-radio-group) { flex: 1 1 100%; }
 .rel-operand-select { flex: 1 1 220px; min-width: 180px; max-width: 330px; }
@@ -2542,13 +2606,13 @@ function onGuideConfirmed() {
 .paper-body.selectable { cursor: text; }
 .paper-body ::selection { background: #ecd5ac; color: #171512; }
 .paper-seg {
-  background: #f6e8d2;
-  border-radius: 7px;
-  padding: 2px 5px;
-  margin: 0 3px;
+  background: rgba(214, 178, 120, .28);
+  border-radius: 5px;
+  padding: 1px 3px;
+  margin: 0 1px;
   box-decoration-break: clone;
   -webkit-box-decoration-break: clone;
-  box-shadow: inset 0 0 0 1px rgba(185, 146, 100, .12);
+  box-shadow: 0 0 0 1px rgba(185, 146, 100, .2);
   transition: background .15s ease, box-shadow .15s ease;
   cursor: pointer;
 }
@@ -2612,7 +2676,6 @@ function onGuideConfirmed() {
 .ai-card-foot { display: flex; align-items: center; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
 .ai-card-foot .el-button { margin-left: 0; }
 .ai-applied-tag { font-size: 11.5px; color: #3f6b4f; background: #e9f0ea; border-radius: 999px; padding: 2px 8px; line-height: 1.5; }
-.ai-relation-formal { word-break: break-word; }
 .ai-relation-card :deep(.rel-expression) { margin-bottom: 2px; }
 .cut-empty { border: 1px dashed var(--line-strong); border-radius: 10px; padding: 18px; display: flex; flex-direction: column; gap: 10px; align-items: flex-start; background: #fffdf9; }
 .cut-empty-title { font-size: 14px; font-weight: 600; color: var(--ink); }

@@ -13,6 +13,7 @@ import com.seii.legal.function.dto.adjudication.ExpertReplyCommand;
 import com.seii.legal.function.dto.adjudication.FinalConfirmCommand;
 import com.seii.legal.function.dto.adjudication.FinalConfirmTaskCommand;
 import com.seii.legal.function.dto.adjudication.FinalQuery;
+import com.seii.legal.function.dto.adjudication.ReturnToRoundCommand;
 import com.seii.legal.function.dto.adjudication.FinalResultView;
 import com.seii.legal.function.dto.adjudication.RoundSubmitCommand;
 import com.seii.legal.function.dto.adjudication.FinalReadinessView;
@@ -113,11 +114,11 @@ public class AdjudicationController {
         return adjudicationAppService.submitRound(credential, command);
     }
 
-    @PostMapping("/round-withdraw")
-    public AppResult<Void> withdrawRound(
+    @PostMapping("/return-to-round")
+    public AppResult<Void> returnToRound(
             @RequestHeader("Authorization") String credential,
-            @RequestBody RoundSubmitCommand command) {
-        return adjudicationAppService.withdrawRound(credential, command);
+            @RequestBody ReturnToRoundCommand command) {
+        return adjudicationAppService.returnToRound(credential, command);
     }
 
     @PostMapping("/round-return")

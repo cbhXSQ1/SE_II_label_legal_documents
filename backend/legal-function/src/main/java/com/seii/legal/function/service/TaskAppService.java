@@ -154,6 +154,12 @@ public class TaskAppService {
                     if (!hasRole(command.arbiterId(), "ARBITER")) {
                         return AppResult.fail("所选仲裁员不存在或没有仲裁员角色");
                     }
+                    String finalReviewerId = command.finalReviewerId() == null
+                            || command.finalReviewerId().isBlank()
+                            ? command.arbiterId() : command.finalReviewerId().trim();
+                    if (finalReviewerId.isBlank() || !hasRole(finalReviewerId, "ARBITER")) {
+                        return AppResult.fail("所选最终审核人不存在或没有仲裁员角色");
+                    }
                     LocalDateTime deadline = parseTime(command.deadline());
                     if (deadline != null && !deadline.isAfter(LocalDateTime.now())) {
                         return AppResult.fail(DEADLINE_PAST);
@@ -180,7 +186,7 @@ public class TaskAppService {
                     AnnotationTask draft = new AnnotationTask(null, system, command.name(),
                             command.description(), deadline, command.guideVersion(), documentIds.get(0),
                             annotatorIds, command.arbiterId(), TaskStatus.DRAFT, true,
-                            user.accountId(), null, null, workflow);
+                            user.accountId(), null, null, workflow, finalReviewerId);
                     List<String> missing = taskRule.checkPublish(draft);
                     if (missing != null && !missing.isEmpty()) {
                         return AppResult.fail("缺少：" + String.join("、", missing));
@@ -199,7 +205,7 @@ public class TaskAppService {
                     AnnotationTask task = new AnnotationTask(null, system, command.name(),
                             command.description(), deadline, command.guideVersion(), documentIds.get(0),
                             annotatorIds, command.arbiterId(), status, true, user.accountId(),
-                            publishedAt, null, workflow);
+                            publishedAt, null, workflow, finalReviewerId);
                     String taskId = taskRepository.save(task);
                     LocalDateTime now = LocalDateTime.now();
                     taskRepository.saveAssignment(taskId, annotatorIds, command.arbiterId(), now);
@@ -207,9 +213,9 @@ public class TaskAppService {
                     // 每篇文书各自开启首轮，多文书任务互不阻塞。
                     lifecycle.ensureRounds(taskId, documentIds, workflow);
                     if (status != TaskStatus.DRAFT) {
-                        // FR-TASK-03：发布后通知标注员和仲裁员。
+                        // FR-TASK-03：发布后通知标注员和仲裁员；最终审核人独立时一并通知。
                         notifyPublished(taskId, command.name(), annotatorIds, command.arbiterId(),
-                                documentIds.get(0));
+                                finalReviewerId, documentIds.get(0));
                     }
                     return AppResult.ok(new TaskIdView(taskId),
                             ACTIONS.resolve(status, IdentityType.TASK_MANAGER));
@@ -250,7 +256,7 @@ public class TaskAppService {
                         lifecycle.ensureRounds(taskId, task.documentIds(), task.workflow());
                     }
                     notifyPublished(taskId, task.name(), task.annotatorIds(), task.arbiterId(),
-                            task.documentId());
+                            task.effectiveFinalReviewerId(), task.documentId());
                     return AppResult.ok(null, ACTIONS.resolve(target, IdentityType.TASK_MANAGER));
                 });
     }
@@ -349,10 +355,28 @@ public class TaskAppService {
                     if (!hasRole(arbiterId, "ARBITER")) {
                         return AppResult.fail("所选仲裁员不存在或没有仲裁员角色");
                     }
+                    String oldEffectiveFinalReviewer = task.effectiveFinalReviewerId();
+                    String finalReviewerId;
+                    if (command.finalReviewerId() != null && !command.finalReviewerId().isBlank()) {
+                        finalReviewerId = command.finalReviewerId().trim();
+                    } else if (Objects.equals(oldEffectiveFinalReviewer, task.arbiterId())
+                            && !Objects.equals(arbiterId, task.arbiterId())) {
+                        // 原最终审核人沿用原仲裁员且本次未显式指定时，跟随新仲裁员变化。
+                        finalReviewerId = arbiterId;
+                    } else {
+                        finalReviewerId = oldEffectiveFinalReviewer;
+                    }
+                    if (finalReviewerId == null || finalReviewerId.isBlank()) {
+                        finalReviewerId = arbiterId;
+                    }
+                    if (!hasRole(finalReviewerId, "ARBITER")) {
+                        return AppResult.fail("所选最终审核人不存在或没有仲裁员角色");
+                    }
                     AnnotationTask changes = new AnnotationTask(task.taskId(), task.system(),
                             name, description, deadline, task.guideVersion(),
                             documentIds.get(0), annotatorIds, arbiterId, next, draftAllowed,
-                            task.publisherId(), task.publishedAt(), task.withdrawReason(), workflow);
+                            task.publisherId(), task.publishedAt(), task.withdrawReason(), workflow,
+                            finalReviewerId);
                     LocalDateTime now = LocalDateTime.now();
                     taskRepository.update(taskId, changes, ctx.user().accountId(), now);
                     if (task.status() == TaskStatus.DRAFT
@@ -398,7 +422,8 @@ public class TaskAppService {
                             task.name(), task.description(), task.deadline(),
                             task.guideVersion(), task.documentId(), task.annotatorIds(),
                             task.arbiterId(), next, task.draftAllowed(), task.publisherId(),
-                            task.publishedAt(), reason, task.workflow());
+                            task.publishedAt(), reason, task.workflow(),
+                            task.effectiveFinalReviewerId());
                     LocalDateTime now = LocalDateTime.now();
                     taskRepository.update(taskId, changes, ctx.user().accountId(), now);
                     taskRepository.updateStatus(taskId, next, ctx.user().accountId(), now);
@@ -533,8 +558,10 @@ public class TaskAppService {
             TaskAssignment assignment = taskRepository.findAssignment(taskId).orElse(null);
             List<String> annotators = displayNames(assignment != null
                     ? assignment.annotatorIds() : task.annotatorIds());
-            String arbiter = displayName(assignment != null
-                    ? assignment.arbiterId() : task.arbiterId());
+            String arbiterId = assignment != null ? assignment.arbiterId() : task.arbiterId();
+            String arbiter = displayName(arbiterId);
+            String finalReviewerId = task.effectiveFinalReviewerId();
+            String finalReviewer = displayName(finalReviewerId);
             String publisher = accountRepository.findById(task.publisherId())
                     .map(Account::name).orElse(task.publisherId());
             TaskRound currentRound = currentRoundOf(task);
@@ -553,7 +580,8 @@ public class TaskAppService {
                     state.phaseName(), state.phaseLabel(), state.reopened(), state.returned(),
                     state.annotatorsSubmitted(), state.roundSubmitted(),
                     state.pendingArbitration(), state.pendingDiagramReview(),
-                    state.pendingFinalConfirm());
+                    state.pendingFinalConfirm(),
+                    arbiterId, finalReviewerId, finalReviewer);
             return AppResult.ok(view, ACTIONS.resolve(task.status(), ctx.user().identity()));
         });
     }
@@ -754,7 +782,8 @@ public class TaskAppService {
         if (task.annotatorIds() != null && task.annotatorIds().contains(account.accountId())) {
             return true;
         }
-        return account.accountId().equals(task.arbiterId());
+        return account.accountId().equals(task.arbiterId())
+                || account.accountId().equals(task.effectiveFinalReviewerId());
     }
 
     private TaskListItem toListItem(AnnotationTask task, IdentityType identity, String accountId) {
@@ -763,6 +792,7 @@ public class TaskAppService {
         TaskRound currentRound = rounds.isEmpty() ? null : rounds.get(0);
         MySubmission mySubmission = identity == IdentityType.ANNOTATOR
                 ? mySubmission(task, accountId) : MySubmission.none();
+        String finalReviewerId = task.effectiveFinalReviewerId();
         return new TaskListItem(task.taskId(), task.name(), task.guideVersion(),
                 formatTime(task.deadline()), task.status(), task.system() == SystemType.TEACHING,
                 displayNames(task.annotatorIds()), displayName(task.arbiterId()),
@@ -778,7 +808,8 @@ public class TaskAppService {
                 state.pendingArbitration(),
                 state.phaseName(), state.phaseLabel(), state.reopened(), state.returned(),
                 state.pendingDiagramReview(), state.pendingFinalConfirm(),
-                mySubmission.returnReason());
+                mySubmission.returnReason(),
+                task.arbiterId(), finalReviewerId, displayName(finalReviewerId));
     }
 
     private TaskRound currentRoundOf(AnnotationTask task) {
@@ -942,10 +973,15 @@ public class TaskAppService {
 
     private void notifyPublished(String taskId, String taskName,
                                  List<String> annotatorIds, String arbiterId,
-                                 String documentId) {
+                                 String finalReviewerId, String documentId) {
         List<String> receivers = new ArrayList<>(safeList(annotatorIds));
         if (arbiterId != null && !arbiterId.isBlank()) {
             receivers.add(arbiterId);
+        }
+        if (finalReviewerId != null && !finalReviewerId.isBlank()
+                && !finalReviewerId.equals(arbiterId)
+                && !receivers.contains(finalReviewerId)) {
+            receivers.add(finalReviewerId);
         }
         String name = taskName == null || taskName.isBlank() ? "未命名任务" : taskName;
         String content = "任务《" + name + "》已发布，请查看当前轮次任务。定位：/task/progress?taskId="

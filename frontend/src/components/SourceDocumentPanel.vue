@@ -625,18 +625,21 @@ function expand() {
   background-color: rgba(var(--seg-rgb), .18);
   box-shadow: inset 0 0 0 1px rgba(var(--seg-rgb), .25);
 }
+/* 高亮不使用 padding / border / margin，避免切换高亮区间时改变文字宽度和换行；
+   圆角与描边全部通过 background + box-shadow 绘制。 */
 .paper-hit {
-  background: #f6e8d2;
-  border-radius: 7px;
-  padding: 2px 4px;
+  background: rgba(214, 178, 120, .32);
+  border-radius: 4px;
+  padding: 0;
+  margin: 0;
   box-decoration-break: clone;
   -webkit-box-decoration-break: clone;
-  box-shadow: inset 0 0 0 1px rgba(185, 146, 100, .14);
+  box-shadow: 0 0 0 1px rgba(185, 146, 100, .26);
   transition: background .2s ease, box-shadow .2s ease;
 }
 .paper-hit.active {
-  background: #e7c88e;
-  box-shadow: 0 0 0 1px rgba(160, 110, 55, .45);
+  background: rgba(224, 178, 100, .46);
+  box-shadow: 0 0 0 1.5px rgba(160, 110, 55, .6);
 }
 .paper-empty { color: var(--faint); font-family: var(--font-sans); font-size: 13px; }
 .paper-foot { margin-top: auto; padding-top: 24px; text-align: center; font-size: 11.5px; color: #a29a8d; letter-spacing: .14em; }

@@ -64,7 +64,8 @@ const documentTitle = computed(() => {
 })
 
 function focusConflict(row) {
-  if (row?.conflictId) activeConflictId.value = row.conflictId
+  if (!row?.conflictId) return
+  activeConflictId.value = activeConflictId.value === row.conflictId ? '' : row.conflictId
 }
 
 let taskEpoch = 0

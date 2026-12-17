@@ -96,7 +96,9 @@ public class CollaborationAppService {
         }
         String accountId = actor.account().accountId();
         IdentityType identity = actor.user().identity();
-        if (identity == IdentityType.ARBITER && accountId.equals(task.arbiterId())) {
+        if (identity == IdentityType.ARBITER
+                && (accountId.equals(task.arbiterId())
+                || accountId.equals(task.effectiveFinalReviewerId()))) {
             return null;
         }
         if (identity == IdentityType.ANNOTATOR
@@ -121,6 +123,10 @@ public class CollaborationAppService {
         String accountId = actor.account().accountId();
         if (actor.user().identity() == IdentityType.ARBITER && accountId.equals(task.arbiterId())) {
             return "仲裁员";
+        }
+        if (actor.user().identity() == IdentityType.ARBITER
+                && accountId.equals(task.effectiveFinalReviewerId())) {
+            return "最终审核员";
         }
         if (task.annotatorIds() != null && task.annotatorIds().contains(accountId)) {
             return "标注员";
@@ -416,7 +422,36 @@ public class CollaborationAppService {
                 taskRepository.findById(taskId).ifPresent(task -> addChatGroup(groups, actor, task));
             }
         }
-        return AppResult.ok(new ArrayList<>(groups.values()));
+        return AppResult.ok(enrichLatestMessages(groups));
+    }
+
+    // 给任务群补充最新一条消息标识，供前端轮询判断是否有新消息（未读小红点）。
+    private List<ChatGroupView> enrichLatestMessages(Map<String, ChatGroupView> groups) {
+        if (groups == null || groups.isEmpty()) return List.of();
+        String placeholders = String.join(",", java.util.Collections.nCopies(groups.size(), "?"));
+        List<Map<String, Object>> rows = jdbc.queryForList(
+                "SELECT m.task_id, m.message_id, m.sender_id, m.created_at FROM task_chat_message m "
+                        + "WHERE m.task_id IN (" + placeholders + ") AND NOT EXISTS ("
+                        + "SELECT 1 FROM task_chat_message n WHERE n.task_id = m.task_id AND ("
+                        + "n.created_at > m.created_at OR (n.created_at = m.created_at AND n.message_id > m.message_id)))",
+                groups.keySet().toArray());
+        Map<String, Map<String, Object>> latest = new HashMap<>();
+        for (Map<String, Object> row : rows) {
+            latest.put(String.valueOf(row.get("task_id")), row);
+        }
+        List<ChatGroupView> result = new ArrayList<>();
+        for (ChatGroupView group : groups.values()) {
+            Map<String, Object> row = latest.get(group.taskId());
+            if (row == null) {
+                result.add(group);
+                continue;
+            }
+            String messageId = row.get("message_id") == null ? null : String.valueOf(row.get("message_id"));
+            String senderId = row.get("sender_id") == null ? null : String.valueOf(row.get("sender_id"));
+            result.add(new ChatGroupView(group.taskId(), group.taskName(), group.role(),
+                    messageId, senderId, toDateTime(row.get("created_at"))));
+        }
+        return result;
     }
 
     private void addChatGroups(Map<String, ChatGroupView> groups, Actor actor, PageResult<AnnotationTask> page) {
@@ -429,7 +464,7 @@ public class CollaborationAppService {
     private void addChatGroup(Map<String, ChatGroupView> groups, Actor actor, AnnotationTask task) {
         if (task == null || isBlank(task.taskId()) || groups.containsKey(task.taskId())) return;
         String name = isBlank(task.name()) ? task.taskId() : task.name();
-        groups.put(task.taskId(), new ChatGroupView(task.taskId(), name, roleLabel(actor, task)));
+        groups.put(task.taskId(), new ChatGroupView(task.taskId(), name, roleLabel(actor, task), null, null, null));
     }
 
     @Transactional(readOnly = true)
@@ -633,6 +668,9 @@ public class CollaborationAppService {
         String accountId = sender.accountId();
         if (accountId.equals(task.arbiterId())) {
             return "仲裁员";
+        }
+        if (accountId.equals(task.effectiveFinalReviewerId())) {
+            return "最终审核员";
         }
         if (task.annotatorIds() != null && task.annotatorIds().contains(accountId)) {
             return "标注员";

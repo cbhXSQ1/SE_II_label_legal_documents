@@ -9,6 +9,12 @@ import { presentTask, presentTasks } from '@/utils/taskPresentation'
 import { fetchAllMyTasks } from '@/utils/tasks'
 import { TASK_PHASE } from '@/utils/dict'
 import {
+  isManagerActiveRow,
+  isManagerConfirmedRow,
+  isManagerTodoRow,
+  isWithdrawnRow
+} from '@/utils/workbenchFilters'
+import {
   WORKFLOW_TEMPLATES,
   DEFAULT_WORKFLOW_TEMPLATE,
   templateDescription,
@@ -42,15 +48,64 @@ const {
 // 模板沿用 tasks/total；加载失败时保留上一次成功的数据
 const tasks = computed(() => data.value.tasks)
 const keyword = ref('')
-const statusFilter = ref('ALL')
+const initialPhase = String(route.query.phase || '').trim().toUpperCase()
+const statusFilter = ref(initialPhase && TASK_PHASE[initialPhase] ? initialPhase : 'ALL')
+const TASK_TAB_DEFS = [
+  { key: 'all', label: '全部任务', match: () => true },
+  { key: 'todo', label: '待办', match: isManagerTodoRow },
+  { key: 'draft', label: '待发布', match: (row) => row?.status === 'DRAFT' },
+  { key: 'active', label: '进行中', match: isManagerActiveRow },
+  { key: 'confirmed', label: '已确认', match: isManagerConfirmedRow },
+  { key: 'withdrawn', label: '已撤回', match: isWithdrawnRow }
+]
+const TASK_TAB_ALIASES = {
+  'manager-todo': 'todo',
+  'manager-draft': 'draft',
+  'manager-active': 'active',
+  'manager-confirmed': 'confirmed',
+  'manager-withdrawn': 'withdrawn'
+}
+function resolveTaskTab(value) {
+  const raw = String(value || '').trim()
+  const mapped = TASK_TAB_ALIASES[raw] || raw
+  return TASK_TAB_DEFS.some((tab) => tab.key === mapped) ? mapped : 'all'
+}
+const taskTab = computed(() => resolveTaskTab(route.query.tab || route.query.preset))
 const page = ref(1)
 const size = ref(10)
 
+function setTaskTab(key) {
+  if (key === taskTab.value) return
+  const query = { ...route.query }
+  delete query.preset
+  delete query.phase
+  if (key !== 'all') query.tab = key
+  else delete query.tab
+  router.replace({ path: '/task/list', query })
+}
+function clearTaskTab() {
+  const query = { ...route.query }
+  delete query.tab
+  delete query.preset
+  delete query.phase
+  router.replace({ path: '/task/list', query })
+}
+
 // 列表行统一由 presenter 输出：状态、阶段、当前轮次、我的提交、允许动作、倒计时。
 const allRows = computed(() => presentTasks(tasks.value, { identity: 'TASK_MANAGER' }))
+const taskTabCounts = computed(() => Object.fromEntries(TASK_TAB_DEFS.map((tab) => [
+  tab.key,
+  allRows.value.filter((row) => tab.match(row)).length
+])))
+const taskTabs = computed(() => TASK_TAB_DEFS.map((tab) => ({
+  ...tab,
+  count: taskTabCounts.value[tab.key] || 0
+})))
 const rows = computed(() => {
   const search = keyword.value.trim().toLowerCase()
+  const activeDef = TASK_TAB_DEFS.find((tab) => tab.key === taskTab.value) || TASK_TAB_DEFS[0]
   return allRows.value.filter((row) => {
+    if (!activeDef.match(row)) return false
     if (statusFilter.value !== 'ALL' && row.phase !== statusFilter.value) return false
     if (!search) return true
     return [row.name, row.description, row.documentText, row.currentRoundLabel, row.phaseLabel]
@@ -69,7 +124,7 @@ const detailProgress = ref(null)
 const createVisible = ref(false)
 const createForm = reactive({
   name: '', description: '', deadline: '', guideVersion: '', documentId: '',
-  annotatorIds: [], arbiterId: '', draft: false,
+  annotatorIds: [], arbiterId: '', finalReviewerId: '', draft: false,
   workflowTemplate: DEFAULT_WORKFLOW_TEMPLATE, arbitrationRequired: true
 })
 // 仲裁开关决定最少标注员数量，创建/修改时都按同一规则校验
@@ -81,7 +136,7 @@ const arbiters = ref([])
 const creating = ref(false)
 
 const editVisible = ref(false)
-const editForm = reactive({ id: '', name: '', description: '', deadline: '', annotatorIds: [], arbiterId: '', arbiterReason: '' })
+const editForm = reactive({ id: '', name: '', description: '', deadline: '', annotatorIds: [], arbiterId: '', finalReviewerId: '', arbiterReason: '' })
 const editOriginalDeadline = ref('')
 const editOriginalStatus = ref('')
 const editHint = ref('')
@@ -148,7 +203,20 @@ function onResetSearch() {
   keyword.value = ''
   statusFilter.value = 'ALL'
   page.value = 1
+  if (taskTab.value !== 'all' || route.query.phase || route.query.tab || route.query.preset) {
+    clearTaskTab()
+  }
 }
+
+watch(
+  () => [route.query.tab, route.query.preset, route.query.phase],
+  ([tab, preset, phase]) => {
+    const nextPhase = String(phase || '').trim().toUpperCase()
+    statusFilter.value = nextPhase && TASK_PHASE[nextPhase] ? nextPhase : 'ALL'
+    keyword.value = ''
+    page.value = 1
+  }
+)
 
 async function loadPeople() {
   if (!annotators.value.length) annotators.value = (await userApi.list({ identity: 'ANNOTATOR' })).users || []
@@ -169,10 +237,27 @@ async function openCreate() {
   Object.assign(createForm, {
     name: '', description: '', deadline: '',
     guideVersion: '',
-    documentId: '', annotatorIds: [], arbiterId: '', draft: false,
+    documentId: '', annotatorIds: [], arbiterId: '', finalReviewerId: '', draft: false,
     workflowTemplate: DEFAULT_WORKFLOW_TEMPLATE, arbitrationRequired: true
   })
   createVisible.value = true
+}
+
+// 最终审查人默认同仲裁员：未单独指定或原本跟随旧仲裁员时，随仲裁员变更自动跟随。
+function onCreateArbiterChange(value) {
+  const previous = createForm.arbiterId
+  createForm.arbiterId = value
+  if (value && (!createForm.finalReviewerId || createForm.finalReviewerId === previous)) {
+    createForm.finalReviewerId = value
+  }
+}
+
+function onEditArbiterChange(value) {
+  const previous = editForm.arbiterId
+  editForm.arbiterId = value
+  if (value && (!editForm.finalReviewerId || editForm.finalReviewerId === previous)) {
+    editForm.finalReviewerId = value
+  }
 }
 
 async function onCreate() {
@@ -180,6 +265,10 @@ async function onCreate() {
   const min = createMinAnnotators.value
   if (!createForm.name || !createForm.guideVersion || !createForm.documentId || createForm.annotatorIds.length < min || !createForm.arbiterId) {
     ElMessage.warning(`请填写任务名称，并选择指南版本、至少一份文书、至少 ${min} 名标注员和一名仲裁员`)
+    return
+  }
+  if (!createForm.finalReviewerId) {
+    ElMessage.warning('请选择最终审查人')
     return
   }
   if (!createForm.deadline) {
@@ -195,6 +284,7 @@ async function onCreate() {
     const { workflowTemplate, arbitrationRequired, ...rest } = createForm
     await taskApi.create({
       ...rest,
+      finalReviewerId: createForm.finalReviewerId || createForm.arbiterId,
       workflow: buildWorkflow(workflowTemplate, arbitrationRequired)
     })
     ElMessage.success(createForm.draft ? '草稿已保存' : '任务已发布')
@@ -285,6 +375,11 @@ async function openEdit(row) {
     const arbiter = d.arbiterId
       ? arbiters.value.find((u) => u.id === d.arbiterId)
       : arbiters.value.find((u) => u.name === d.arbiter)
+    // 最终审查人回填：优先 finalReviewerId，其次默认跟随仲裁员，再按姓名匹配
+    const finalReviewer = (d.finalReviewerId && arbiters.value.find((u) => u.id === d.finalReviewerId))
+      || (d.arbiterId && arbiters.value.find((u) => u.id === d.arbiterId))
+      || (d.finalReviewer && arbiters.value.find((u) => u.name === d.finalReviewer))
+      || arbiter
     Object.assign(editForm, {
       id: row.id,
       name: d.name || '',
@@ -292,6 +387,7 @@ async function openEdit(row) {
       deadline: d.deadline || '',
       annotatorIds,
       arbiterId: arbiter ? arbiter.id : '',
+      finalReviewerId: finalReviewer ? finalReviewer.id : '',
       arbiterReason: ''
     })
     editOriginalDeadline.value = d.deadline || ''
@@ -321,6 +417,10 @@ async function onEdit() {
     ElMessage.warning('请选择一名仲裁员')
     return
   }
+  if (!editForm.finalReviewerId) {
+    ElMessage.warning('请选择最终审查人')
+    return
+  }
   if (editForm.deadline && editForm.deadline !== editOriginalDeadline.value && isPastDeadline(editForm.deadline)) {
     ElMessage.warning('截止时间不能早于当前时间')
     return
@@ -331,7 +431,8 @@ async function onEdit() {
       name: editForm.name.trim(),
       description: editForm.description,
       annotatorIds: editForm.annotatorIds,
-      arbiterId: editForm.arbiterId
+      arbiterId: editForm.arbiterId,
+      finalReviewerId: editForm.finalReviewerId || editForm.arbiterId
     }
     if (editForm.deadline && editForm.deadline !== editOriginalDeadline.value) payload.deadline = editForm.deadline
     if (editForm.arbiterReason) payload.arbiterReason = editForm.arbiterReason
@@ -374,6 +475,28 @@ async function confirmReopen() {
     reopenVisible.value = false
     load()
   } catch (e) { /* 拦截器已提示 */ } finally { reopening.value = false }
+}
+
+// 详情展示最终审查人：优先后端下发的姓名，其次按 finalReviewerId 匹配，缺省回退仲裁员
+function finalReviewerNameOf(task) {
+  if (!task) return '—'
+  if (task.finalReviewer) return task.finalReviewer
+  const reviewerId = task.finalReviewerId || task.arbiterId
+  if (reviewerId) {
+    const hit = arbiters.value.find((u) => u.id === reviewerId)
+    if (hit) return hit.name
+  }
+  return task.arbiter || '—'
+}
+
+// 列表人员列：仅在最终审查人与仲裁员不同时额外展示
+function hasDistinctFinalReviewer(row) {
+  const raw = row?.raw || {}
+  if (!raw.finalReviewer) return false
+  if (raw.finalReviewerId && raw.arbiterId) {
+    return String(raw.finalReviewerId) !== String(raw.arbiterId)
+  }
+  return raw.finalReviewer !== raw.arbiter
 }
 
 async function openTaskDetail(row) {
@@ -430,6 +553,21 @@ onMounted(load)
       <el-button type="primary" @click="onSearch">查询</el-button>
       <el-button @click="onResetSearch">重置</el-button>
     </div>
+    <div class="picker-tabs" role="tablist" aria-label="任务筛选">
+      <button
+        v-for="tab in taskTabs"
+        :key="tab.key"
+        type="button"
+        role="tab"
+        class="picker-tab"
+        :class="{ active: taskTab === tab.key }"
+        :aria-selected="taskTab === tab.key"
+        @click="setTaskTab(tab.key)"
+      >
+        {{ tab.label }}
+        <span class="picker-tab-count">{{ tab.count }}</span>
+      </button>
+    </div>
     <div class="mobile-hint">窄屏下可左右滑动表格查看完整内容；更多操作在“更多”菜单中</div>
     <LoadError
       v-if="loadError"
@@ -482,6 +620,7 @@ onMounted(load)
         <template #default="{ row }">
           <div class="people-line"><span>标注</span>{{ (row.raw.annotators || []).join('、') || '—' }}</div>
           <div class="people-line"><span>仲裁</span>{{ row.raw.arbiter || '—' }}</div>
+          <div v-if="hasDistinctFinalReviewer(row)" class="people-line"><span>审查</span>{{ row.raw.finalReviewer }}</div>
         </template>
       </el-table-column>
       <el-table-column v-if="!narrow" label="状态" width="140">
@@ -586,9 +725,24 @@ onMounted(load)
         <div class="form-hint">当前流程至少需要 {{ createMinAnnotators }} 名标注员（已选 {{ createForm.annotatorIds.length }} 名）</div>
       </el-form-item>
       <el-form-item label="仲裁员" required>
-        <el-select v-model="createForm.arbiterId" style="width: 100%;" placeholder="选择一名仲裁员">
+        <el-select
+          :model-value="createForm.arbiterId"
+          style="width: 100%;"
+          placeholder="选择一名仲裁员"
+          @change="onCreateArbiterChange"
+        >
           <el-option v-for="a in arbiters" :key="a.id" :label="a.name" :value="a.id" />
         </el-select>
+      </el-form-item>
+      <el-form-item label="最终审查人" required>
+        <el-select
+          v-model="createForm.finalReviewerId"
+          style="width: 100%;"
+          placeholder="选择负责图示审查与最终确认的审查人"
+        >
+          <el-option v-for="a in arbiters" :key="a.id" :label="a.name" :value="a.id" />
+        </el-select>
+        <div class="form-hint">负责图示审查与最终确认；默认同仲裁员</div>
       </el-form-item>
       <el-form-item label="保存为草稿"><el-switch v-model="createForm.draft" /></el-form-item>
     </el-form>
@@ -646,9 +800,24 @@ onMounted(load)
         <div v-if="editHint" class="form-hint">{{ editHint }}</div>
       </el-form-item>
       <el-form-item label="仲裁员">
-        <el-select v-model="editForm.arbiterId" style="width: 100%;" placeholder="选择一名仲裁员">
+        <el-select
+          :model-value="editForm.arbiterId"
+          style="width: 100%;"
+          placeholder="选择一名仲裁员"
+          @change="onEditArbiterChange"
+        >
           <el-option v-for="a in arbiters" :key="a.id" :label="a.name" :value="a.id" />
         </el-select>
+      </el-form-item>
+      <el-form-item label="最终审查人" required>
+        <el-select
+          v-model="editForm.finalReviewerId"
+          style="width: 100%;"
+          placeholder="选择负责图示审查与最终确认的审查人"
+        >
+          <el-option v-for="a in arbiters" :key="a.id" :label="a.name" :value="a.id" />
+        </el-select>
+        <div class="form-hint">负责图示审查与最终确认；默认同仲裁员</div>
       </el-form-item>
       <el-form-item label="更换仲裁员原因">
         <el-input v-model="editForm.arbiterReason" placeholder="可选，更换仲裁员时建议填写" />
@@ -715,6 +884,7 @@ onMounted(load)
       </template>
       <el-descriptions-item label="标注员" :span="2">{{ (detailView.raw.annotators || []).join('、') || '—' }}</el-descriptions-item>
       <el-descriptions-item label="仲裁员">{{ detailView.raw.arbiter || '—' }}</el-descriptions-item>
+      <el-descriptions-item label="最终审查人">{{ finalReviewerNameOf(detailView.raw) }}</el-descriptions-item>
       <el-descriptions-item label="创建人">{{ detailView.raw.publisher || '—' }}</el-descriptions-item>
       <el-descriptions-item label="发布时间">{{ detailView.raw.publishedAt || '—' }}</el-descriptions-item>
       <el-descriptions-item label="文书" :span="2">
@@ -767,6 +937,12 @@ onMounted(load)
 @media (max-width: 760px) {
   .config-tags { display: none; }
 }
+.picker-tabs { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+.picker-tab { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line); background: #faf8f3; color: var(--muted); border-radius: 8px; padding: 6px 12px; font-size: 13px; cursor: pointer; transition: all .15s ease; }
+.picker-tab:hover { color: var(--ink); border-color: var(--line-strong); }
+.picker-tab.active { background: var(--ink); border-color: var(--ink); color: #fff; font-weight: 600; }
+.picker-tab-count { display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 18px; padding: 0 5px; border-radius: 9px; background: rgba(0, 0, 0, .07); font-size: 11px; font-weight: 600; }
+.picker-tab.active .picker-tab-count { background: rgba(255, 255, 255, .2); }
 .mobile-status { display: flex; align-items: center; gap: 6px; margin: 4px 0; color: var(--faint); font-size: 12px; }
 @media (max-width: 760px) {
   .mobile-hint { display: block; }

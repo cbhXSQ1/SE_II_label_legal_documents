@@ -4,7 +4,9 @@ import {
   AI_FIELD_LIMITS,
   actionLabel,
   actionPendingText,
+  checkFieldLimit,
   clampText,
+  collectFieldLimitErrors,
   compactContext,
   conversationDisplayTitle,
   notifyTruncated,
@@ -75,6 +77,36 @@ describe('AI 字段截断与提示', () => {
     notifyTruncated(['裁定理由（上限 300 字，原 463 字）'])
     expect(spy).toHaveBeenCalledTimes(1)
     expect(String(spy.mock.calls[0][0])).toContain('已自动截断')
+  })
+
+  it('checkFieldLimit 按 trim 后字符数校验并返回实际长度', () => {
+    expect(checkFieldLimit('a'.repeat(300), AI_FIELD_LIMITS.reason)).toMatchObject({
+      exceeded: false, actualLength: 300, maxLength: 300, remaining: 0
+    })
+    const over = checkFieldLimit('  ' + 'a'.repeat(301) + '  ', AI_FIELD_LIMITS.reason)
+    expect(over).toMatchObject({ exceeded: true, actualLength: 301, maxLength: 300, remaining: 0 })
+    expect(checkFieldLimit(null, 10)).toMatchObject({ exceeded: false, actualLength: 0 })
+  })
+
+  it('collectFieldLimitErrors 汇总超限字段并返回可回传给模型的错误结果', () => {
+    const ok = collectFieldLimitErrors([
+      { field: 'reason', label: '裁定理由', value: 'a'.repeat(300), maxLength: 300 }
+    ])
+    expect(ok.ok).toBe(true)
+    expect(ok.error).toBe('')
+
+    const bad = collectFieldLimitErrors([
+      { field: 'reason', label: '裁定理由', value: 'a'.repeat(318), maxLength: 300 },
+      { field: 'note', label: '备注', value: '正常', maxLength: 2000 }
+    ])
+    expect(bad.ok).toBe(false)
+    expect(bad.violations).toEqual([
+      { field: 'reason', label: '裁定理由', actualLength: 318, maxLength: 300 }
+    ])
+    expect(bad.summary).toContain('318/300')
+    expect(bad.error).toContain('裁定理由[reason]')
+    expect(bad.error).toContain('超出字数上限')
+    expect(bad.error).toContain('重新调用工具')
   })
 })
 

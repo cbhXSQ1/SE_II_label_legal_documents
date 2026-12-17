@@ -303,6 +303,26 @@ public class JdbcAdjudicationRepository implements AdjudicationRepository {
 
     @Override
     @Transactional
+    public void deleteDiagramReviews(String taskId, String documentId) {
+        if (taskId == null || taskId.isBlank() || documentId == null || documentId.isBlank()) {
+            return;
+        }
+        jdbc.update("DELETE FROM diagram_review WHERE task_id=? AND document_id=?", taskId, documentId);
+    }
+
+    @Override
+    @Transactional
+    public void deleteFinalVersions(String taskId, String documentId, VersionType versionType) {
+        if (taskId == null || taskId.isBlank() || documentId == null || documentId.isBlank()
+                || versionType == null) {
+            return;
+        }
+        jdbc.update("DELETE FROM final_version WHERE task_id=? AND document_id=? AND version_type=?",
+                taskId, documentId, versionType.name());
+    }
+
+    @Override
+    @Transactional
     public String saveFinalVersion(FinalVersion version) {
         requireOpenRound(version.roundId(), version.taskId(), version.documentId(),
                 version.versionType() == VersionType.CUTTING ? RoundType.CUTTING : null);

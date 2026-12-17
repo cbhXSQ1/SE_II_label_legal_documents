@@ -120,8 +120,9 @@ public class AnnotationAppService {
                     boolean annotator = task.annotatorIds() != null
                             && task.annotatorIds().contains(accountId);
                     boolean arbiter = ctx.user().identity() == IdentityType.ARBITER
-                            && task.arbiterId() != null
-                            && task.arbiterId().equals(accountId);
+                            && (task.arbiterId() != null && task.arbiterId().equals(accountId)
+                            || task.effectiveFinalReviewerId() != null
+                                    && task.effectiveFinalReviewerId().equals(accountId));
                     // 任务创建者可以只读查看自己任务的标注与图示，便于核对最终产物。
                     boolean manager = ctx.user().identity() == IdentityType.TASK_MANAGER
                             && task.publisherId() != null

@@ -6,11 +6,10 @@ import { useAuthStore } from '@/store/auth'
 import { collabApi } from '@/api'
 import { fmtDateTime } from '@/utils/format'
 import {
-  actionLabel,
   actionPendingText,
-  conversationDisplayTitle,
-  toolLabel
+  conversationDisplayTitle
 } from '@/utils/ai'
+import { loadChatSeen, saveChatSeen, unreadGroupIds } from '@/utils/chatUnread'
 
 const ai = useAiStore()
 const chat = useChatStore()
@@ -18,28 +17,72 @@ const auth = useAuthStore()
 // 重新登录/切换身份后清理上一个会话残留的任务群讨论状态
 chat.reset()
 
+const CHAT_GROUPS_POLL_INTERVAL = 12000
+
 const chatInput = ref('')
 const files = ref([])
 const fileInput = ref(null)
 const chatScrollRef = ref(null)
 const attachmentUrls = reactive({})
 let pollTimer = null
+let chatGroupsPollTimer = null
 
 const selectedGroupId = ref('')
 const chatGroups = ref([])
 const chatGroupsLoading = ref(false)
 const chatGroupsError = ref('')
+const chatSeen = ref(loadChatSeen(auth.accountId, auth.identity))
 let chatGroupsLoadedKey = ''
 let groupsRequestSeq = 0
 
+// 对话区只展示用户与 AI 的可见内容；工具调用、工具结果与内部中间消息不作为对话内容展示。
 const visibleMessages = computed(() => {
-  const list = (ai.messages || []).filter((m) => m.role !== 'system')
+  const list = (ai.messages || []).filter((m) => {
+    if (!m || m.role === 'system' || m.role === 'tool') return false
+    if (m.role === 'assistant' && !String(m.content || '').trim()) return false
+    return true
+  })
   if (ai.pending) {
     return [...list, { ...ai.pending, messageId: ai.pending.messageId || 'local-pending' }]
   }
   return list
 })
-const lastActionLabel = computed(() => actionLabel(ai.lastAction))
+const chatUnreadTaskIds = computed(() => unreadGroupIds(chatGroups.value, chatSeen.value, auth.accountId))
+const chatHasUnread = computed(() => chatUnreadTaskIds.value.length > 0)
+const hasAnyUnread = computed(() => !!ai.unread || chatHasUnread.value)
+const fabTitle = computed(() => {
+  const notes = []
+  if (ai.unread) notes.push('AI 问答有新回复')
+  if (chatHasUnread.value) notes.push(`${chatUnreadTaskIds.value.length} 个任务群有新消息`)
+  return notes.length ? notes.join('，') : '打开问答与讨论'
+})
+
+function markGroupSeen(taskId, messageId) {
+  if (!taskId || !messageId) return
+  const key = String(taskId)
+  if (chatSeen.value[key] === messageId) return
+  chatSeen.value = { ...chatSeen.value, [key]: String(messageId) }
+  saveChatSeen(auth.accountId, auth.identity, chatSeen.value)
+}
+
+function syncChatSeen() {
+  chatSeen.value = loadChatSeen(auth.accountId, auth.identity)
+}
+
+function openFromFab() {
+  if (ai.unread) {
+    ai.openDrawer('ai')
+  } else if (chatHasUnread.value) {
+    const current = selectedGroupId.value
+    const target = chatUnreadTaskIds.value.includes(current)
+      ? current
+      : chatUnreadTaskIds.value[0]
+    if (target) selectedGroupId.value = target
+    ai.openDrawer('chat')
+  } else {
+    ai.openDrawer('ai')
+  }
+}
 const pendingProgress = computed(() => ai.pending?.progress
   || actionPendingText(ai.lastAction, 'AI 正在思考…'))
 const conversationOptions = computed(() => {
@@ -146,6 +189,11 @@ async function loadChatGroups(force = false) {
     const list = await collabApi.chatGroups()
     if (seq !== groupsRequestSeq) return
     chatGroups.value = Array.isArray(list) ? list : []
+    syncChatSeen()
+    if (ai.open && currentTab() === 'chat' && selectedGroupId.value) {
+      const active = chatGroups.value.find((item) => item.taskId === selectedGroupId.value)
+      if (active?.latestMessageId) markGroupSeen(active.taskId, active.latestMessageId)
+    }
     chatGroupsLoadedKey = key
   } catch (e) {
     if (seq !== groupsRequestSeq) return
@@ -163,7 +211,37 @@ async function loadChat() {
     return
   }
   await chat.load(id, groupName(id))
+  if (ai.open && currentTab() === 'chat' && selectedGroupId.value === id) {
+    const list = chat.messages || []
+    const latest = list.length ? list[list.length - 1]?.messageId : ''
+    const group = (chatGroups.value || []).find((item) => item.taskId === id)
+    markGroupSeen(id, latest || group?.latestMessageId)
+  }
   await loadAttachmentUrls()
+}
+
+// 轮询所有任务群的最新消息标识，用于在抽屉收起时点亮未读小红点。
+async function refreshChatGroupsForUnread() {
+  const key = `${auth.accountId || ''}:${auth.identity || ''}`
+  if (!key || key === ':' || !auth.accountId) return
+  if (chatGroupsLoading.value) return
+  try {
+    const list = await collabApi.chatGroups()
+    if (!Array.isArray(list)) return
+    if (`${auth.accountId || ''}:${auth.identity || ''}` !== key) return
+    chatGroups.value = list
+    if (ai.open && currentTab() === 'chat' && selectedGroupId.value) {
+      const active = list.find((item) => item.taskId === selectedGroupId.value)
+      if (active?.latestMessageId) markGroupSeen(active.taskId, active.latestMessageId)
+    }
+  } catch (e) {
+    // 轮询失败保留上一次结果
+  }
+}
+
+function onFocusPoll() {
+  if (document.hidden) return
+  refreshChatGroupsForUnread()
 }
 
 async function loadAttachmentUrls() {
@@ -228,6 +306,9 @@ async function sendChat() {
   const pendingFiles = files.value
   const ok = await chat.send(content, pendingFiles)
   if (ok) {
+    const list = chat.messages || []
+    const latest = list.length ? list[list.length - 1]?.messageId : ''
+    if (latest) markGroupSeen(selectedGroupId.value, latest)
     chatInput.value = ''
     files.value = []
     await nextTick()
@@ -259,6 +340,7 @@ watch(
     chatGroupsError.value = ''
     groupsRequestSeq += 1
     chat.reset()
+    syncChatSeen()
     if (auth.accountId) loadChatGroups(true)
   }
 )
@@ -323,6 +405,10 @@ watch(
 watch(
   () => chat.messages,
   async () => {
+    if (ai.open && currentTab() === 'chat' && chat.taskId && chat.taskId === selectedGroupId.value && chat.messages.length) {
+      const latest = chat.messages[chat.messages.length - 1]?.messageId
+      if (latest) markGroupSeen(chat.taskId, latest)
+    }
     await loadAttachmentUrls()
     await nextTick()
     scrollChatToBottom()
@@ -336,10 +422,17 @@ onMounted(() => {
     if (chat.taskId !== selectedGroupId.value) return
     chat.load(selectedGroupId.value, groupName(selectedGroupId.value)).catch(() => {})
   }, 5000)
+  chatGroupsPollTimer = setInterval(() => {
+    if (!document.hidden) refreshChatGroupsForUnread()
+  }, CHAT_GROUPS_POLL_INTERVAL)
+  window.addEventListener('focus', onFocusPoll)
+  refreshChatGroupsForUnread()
 })
 
 onBeforeUnmount(() => {
   if (pollTimer) clearInterval(pollTimer)
+  if (chatGroupsPollTimer) clearInterval(chatGroupsPollTimer)
+  window.removeEventListener('focus', onFocusPoll)
   for (const url of Object.values(attachmentUrls)) {
     try { URL.revokeObjectURL(url) } catch (e) { /* ignore */ }
   }
@@ -348,7 +441,27 @@ onBeforeUnmount(() => {
 
 <template>
   <div v-if="ai.scope.id">
-    <el-button v-if="!ai.open" class="ai-fab" type="primary" circle @click="ai.openDrawer()">AI</el-button>
+    <button
+      v-if="!ai.open"
+      class="ai-fab"
+      :class="{ 'has-unread': hasAnyUnread }"
+      type="button"
+      :title="fabTitle"
+      :aria-label="fabTitle"
+      @click="openFromFab"
+    >
+      <span class="ai-fab-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="21" height="21" fill="none">
+          <path d="M4.2 6.2A2.7 2.7 0 0 1 6.9 3.5h10.2a2.7 2.7 0 0 1 2.7 2.7v6.4a2.7 2.7 0 0 1-2.7 2.7h-5.6L7.4 19v-3.7h-.5a2.7 2.7 0 0 1-2.7-2.7V6.2Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" />
+          <path d="M15.6 2.6l.85 2.05L18.5 5.5l-2.05.85-.85 2.05-.85-2.05L12.7 5.5l2.05-.85.85-2.05Z" fill="currentColor" />
+        </svg>
+      </span>
+      <span class="ai-fab-copy">
+        <span class="ai-fab-label">问答与讨论</span>
+        <span class="ai-fab-sub">AI 答疑 · 任务群聊</span>
+      </span>
+      <span v-if="hasAnyUnread" class="ai-fab-dot" aria-hidden="true"></span>
+    </button>
     <el-drawer v-model="ai.open" direction="rtl" size="min(440px, 100vw)" :with-header="false" class="ai-drawer">
       <div class="ai-panel">
         <div class="ai-head">
@@ -360,9 +473,13 @@ onBeforeUnmount(() => {
         </div>
 
         <div class="drawer-tabs">
-          <button type="button" class="drawer-tab" :class="{ active: currentTab() === 'ai' }" @click="ai.drawerTab = 'ai'">AI 助手</button>
-          <button type="button" class="drawer-tab" :class="{ active: currentTab() === 'chat' }" @click="ai.drawerTab = 'chat'">
+          <button type="button" class="drawer-tab" :class="{ active: currentTab() === 'ai' }" @click="ai.setDrawerTab('ai')">
+            AI 助手
+            <span v-if="ai.unread" class="tab-dot tab-dot-red"></span>
+          </button>
+          <button type="button" class="drawer-tab" :class="{ active: currentTab() === 'chat' }" @click="ai.setDrawerTab('chat')">
             任务讨论
+            <span v-if="chatHasUnread" class="tab-dot tab-dot-red"></span>
             <span v-if="chat.pendingQuote && currentTab() !== 'chat'" class="tab-dot"></span>
           </button>
         </div>
@@ -397,8 +514,6 @@ onBeforeUnmount(() => {
             <span class="ctx-dot"></span>
             <span>{{ aiContextHint }}</span>
           </div>
-          <div v-if="ai.lastAction" class="ai-action">本轮动作：{{ lastActionLabel }}</div>
-
           <div class="ai-messages">
             <el-empty v-if="!visibleMessages.length && !ai.sending" :image-size="50" :description="aiEmptyText" />
             <div
@@ -407,11 +522,8 @@ onBeforeUnmount(() => {
               class="ai-message"
               :class="[message.role, { pending: message.local }]"
             >
-              <div class="ai-role">{{ message.local ? '我 · 发送中' : message.role === 'user' ? '我' : message.role === 'tool' ? '工具' : 'AI' }}</div>
-              <div class="ai-content">{{ message.content || (message.toolCalls?.length ? '已生成建议，请查看页面…' : '') }}</div>
-              <div v-if="message.toolCalls?.length" class="ai-tools">
-                <div v-for="call in message.toolCalls" :key="call.id || call.name" class="ai-tool-line">工具：{{ toolLabel(call.name) }}</div>
-              </div>
+              <div class="ai-role">{{ message.local ? '我 · 发送中' : message.role === 'user' ? '我' : 'AI' }}</div>
+              <div class="ai-content">{{ message.content }}</div>
             </div>
             <div v-if="ai.sending" class="ai-thinking">
               <span class="ai-thinking-dot"></span>{{ pendingProgress }}
@@ -559,7 +671,60 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.ai-fab { position: fixed; right: 22px; bottom: 26px; z-index: 2200; width: 46px; height: 46px; font-weight: 700; box-shadow: 0 6px 20px rgba(0, 0, 0, .18); }
+.ai-fab {
+  position: fixed;
+  right: 22px;
+  bottom: 24px;
+  z-index: 2200;
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  height: 54px;
+  padding: 0 16px 0 12px;
+  border: 1px solid rgba(255, 255, 255, .14);
+  border-radius: 999px;
+  background: linear-gradient(135deg, #1e1c18 0%, #2f2a22 100%);
+  color: #f7f4ed;
+  cursor: pointer;
+  box-shadow: 0 10px 26px rgba(21, 20, 18, .28), 0 2px 6px rgba(21, 20, 18, .18);
+  transition: transform .18s ease, box-shadow .18s ease, background .18s ease;
+}
+.ai-fab:hover { transform: translateY(-2px); box-shadow: 0 14px 32px rgba(21, 20, 18, .34), 0 3px 8px rgba(21, 20, 18, .2); }
+.ai-fab:focus-visible { outline: 2px solid rgba(160, 110, 55, .55); outline-offset: 3px; }
+.ai-fab-icon {
+  width: 34px;
+  height: 34px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, .1);
+  color: #f3dfbf;
+}
+.ai-fab.has-unread .ai-fab-icon { background: rgba(243, 223, 191, .18); color: #fff4dd; }
+.ai-fab-copy { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; line-height: 1.25; text-align: left; }
+.ai-fab-label { font-size: 13.5px; font-weight: 600; letter-spacing: .02em; }
+.ai-fab-sub { font-size: 10.5px; color: #cbc2b4; letter-spacing: .02em; white-space: nowrap; }
+.ai-fab-dot {
+  position: absolute;
+  top: 9px;
+  right: 10px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #e5484d;
+  box-shadow: 0 0 0 2px #1e1c18, 0 0 8px rgba(229, 72, 77, .9);
+  animation: aiUnreadBlink 1.1s ease-in-out infinite;
+}
+@keyframes aiUnreadBlink {
+  0%, 100% { opacity: 1; transform: scale(1); box-shadow: 0 0 0 2px #1e1c18, 0 0 0 0 rgba(229, 72, 77, .7); }
+  50% { opacity: .32; transform: scale(.72); box-shadow: 0 0 0 2px #1e1c18, 0 0 0 7px rgba(229, 72, 77, 0); }
+}
+@media (max-width: 560px) {
+  .ai-fab { height: 48px; padding: 0 14px 0 9px; right: 14px; bottom: 16px; }
+  .ai-fab-icon { width: 30px; height: 30px; }
+  .ai-fab-sub { display: none; }
+}
 :deep(.el-drawer__body) { padding: 0; overflow: hidden; overscroll-behavior: contain; }
 .ai-panel { height: 100%; min-height: 0; display: flex; flex-direction: column; gap: 10px; padding: 18px; overflow: hidden; }
 .ai-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
@@ -570,6 +735,8 @@ onBeforeUnmount(() => {
 .drawer-tab { position: relative; flex: 1; border: 1px solid var(--line); background: #faf8f3; color: var(--muted); border-radius: 7px; padding: 6px 0; font-size: 13px; cursor: pointer; transition: all .15s ease; }
 .drawer-tab.active { background: var(--ink); border-color: var(--ink); color: #fff; font-weight: 600; }
 .tab-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: #e6a23c; margin-left: 4px; vertical-align: middle; }
+.tab-dot-red { width: 7px; height: 7px; background: #e5484d; animation: tabUnreadBlink 1.1s ease-in-out infinite; }
+@keyframes tabUnreadBlink { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: .3; transform: scale(.7); } }
 .ai-scope { display: flex; gap: 6px; align-items: center; }
 .ai-conv-error { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 5px 8px; border-radius: 7px; background: #fff4f2; border: 1px solid #f3d3cc; color: #a34737; font-size: 12px; line-height: 1.5; }
 .ai-conv-error-text { min-width: 0; word-break: break-word; }
@@ -579,7 +746,6 @@ onBeforeUnmount(() => {
 .ai-context-note.ctx-site .ctx-dot { background: #6f9f79; }
 .ai-context-note.ctx-exercise { background: #f2f6fb; border-color: #dbe5f2; color: #4b6482; }
 .ai-context-note.ctx-exercise .ctx-dot { background: #6f8fb5; }
-.ai-action { font-size: 12px; color: var(--accent); background: #f7f1e7; border-radius: 6px; padding: 5px 8px; }
 .ai-messages, .chat-messages {
   flex: 1;
   min-height: 0;
@@ -595,9 +761,6 @@ onBeforeUnmount(() => {
 .ai-content { white-space: pre-wrap; word-break: break-word; line-height: 1.7; font-size: 13px; background: #faf8f3; border-radius: 8px; padding: 9px 11px; color: var(--ink); }
 .ai-message.user .ai-content { background: #f0f5ff; }
 .ai-message.user.pending .ai-content { background: #eef4ff; border: 1px dashed #b9cff3; color: #3d5b86; }
-.ai-message.tool .ai-content { color: var(--muted); font-size: 12px; }
-.ai-tools { margin-top: 4px; }
-.ai-tool-line { font-size: 11px; color: var(--faint); }
 .ai-thinking { display: flex; align-items: center; gap: 7px; color: var(--muted); font-size: 12px; padding: 6px 2px; line-height: 1.5; }
 .ai-thinking-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--accent); animation: aiPulse 1s ease-in-out infinite; }
 @keyframes aiPulse { 0%, 100% { opacity: .35; transform: scale(.85); } 50% { opacity: 1; transform: scale(1.05); } }

@@ -2,13 +2,17 @@
 import { computed, onMounted, ref } from 'vue'
 import { adjudicationApi } from '@/api'
 import { useLoadState } from '@/composables/useLoadState'
+import { useAuthStore } from '@/store/auth'
 import { defaultRound, fetchAllMyTasks, isHiddenForRole } from '@/utils/tasks'
 import LoadError from '@/components/LoadError.vue'
 import WorkbenchStats from '@/components/workbench/WorkbenchStats.vue'
 import WorkbenchPanel from '@/components/workbench/WorkbenchPanel.vue'
 import WorkItemList from '@/components/workbench/WorkItemList.vue'
 import { presentTasks } from '@/utils/taskPresentation'
+import { isOwnArbiter, isOwnFinalReviewer } from '@/utils/workbenchFilters'
 
+const auth = useAuthStore()
+const accountId = computed(() => auth.accountId || '')
 const { loading, data, error: loadError, warning: refreshWarning, run } = useLoadState({ tasks: [] })
 const conflictCounts = ref({})
 const countsLoading = ref(false)
@@ -19,13 +23,21 @@ const rows = computed(() => presentTasks(data.value.tasks, { identity: 'ARBITER'
     && row.phase !== 'WITHDRAWN'
     && row.status !== 'WITHDRAWN'))
 
+// /task/my 返回“我是仲裁员或我是最终审查人”的并集；不同职责按归属拆分统计与待办。
+const isArbiterRow = (row) => isOwnArbiter(row, accountId.value)
+const isFinalReviewerRow = (row) => isOwnFinalReviewer(row, accountId.value)
+
 // 待裁定 = 当前轮所有标注员均已提交且本轮裁定尚未提交；未做完标注的任务只算未结项任务。
-const pendingArbitrationRows = computed(() => rows.value.filter((row) => row.pendingArbitration === true))
-const pendingDiagramReviewRows = computed(() => rows.value.filter((row) => row.pendingDiagramReview === true))
-const pendingFinalRows = computed(() => rows.value.filter((row) => row.pendingFinalConfirm === true))
-const confirmedAllRows = computed(() => rows.value.filter((row) => row.phase === 'CONFIRMED'))
+const pendingArbitrationRows = computed(() => rows.value.filter((row) => isArbiterRow(row) && row.pendingArbitration === true))
+const pendingDiagramReviewRows = computed(() => rows.value.filter((row) => isFinalReviewerRow(row) && row.pendingDiagramReview === true))
+const pendingFinalRows = computed(() => rows.value.filter((row) => isFinalReviewerRow(row) && row.pendingFinalConfirm === true))
+// 已确认任务：仲裁员与最终审查人均可查看最终版本
+const confirmedAllRows = computed(() => rows.value.filter((row) => row.phase === 'CONFIRMED'
+  && (isArbiterRow(row) || isFinalReviewerRow(row))))
 const confirmedRows = computed(() => confirmedAllRows.value.slice(0, 6))
+// 未结项任务归属仲裁员；仅作为最终审查人关联的任务不进入未结项列表
 const waitingRows = computed(() => rows.value.filter((row) => {
+  if (!isArbiterRow(row)) return false
   if (['CONFIRMED', 'WITHDRAWN', 'DRAFT'].includes(row.phase)) return false
   if (['CONFIRMED', 'WITHDRAWN', 'DRAFT'].includes(row.status)) return false
   if (row.pendingArbitration || row.pendingDiagramReview || row.pendingFinalConfirm) return false
@@ -33,11 +45,11 @@ const waitingRows = computed(() => rows.value.filter((row) => {
 }))
 
 const stats = computed(() => [
-  { key: 'decide', label: '待裁定', value: pendingArbitrationRows.value.length, hint: '当前轮全员已提交且尚未提交裁定', tone: 'warning', to: '/arbiter/decide' },
-  { key: 'review', label: '待图示审查', value: pendingDiagramReviewRows.value.length, hint: '本轮裁定已提交，待审查图示', tone: 'warning', to: '/arbiter/review' },
-  { key: 'final', label: '待最终确认', value: pendingFinalRows.value.length, hint: '图示审查已通过，待确认最终版本', tone: 'primary', to: '/arbiter/final' },
-  { key: 'waiting', label: '未结项', value: waitingRows.value.length, hint: '尚在标注中或等待标注员提交', tone: 'default', to: '/arbiter/decide' },
-  { key: 'done', label: '已确认', value: confirmedAllRows.value.length, hint: '历史最终版本', tone: 'success', to: '/arbiter/final' }
+  { key: 'decide', label: '待裁定', value: pendingArbitrationRows.value.length, hint: '当前轮全员已提交且尚未提交裁定', tone: 'warning', to: '/arbiter/decide', query: { tab: 'arbitration' } },
+  { key: 'review', label: '待图示审查', value: pendingDiagramReviewRows.value.length, hint: '本轮裁定已提交，待审查图示', tone: 'warning', to: '/arbiter/review', query: { tab: 'review' } },
+  { key: 'final', label: '待最终确认', value: pendingFinalRows.value.length, hint: '图示审查已通过，待确认最终版本', tone: 'primary', to: '/arbiter/final', query: { tab: 'pending' } },
+  { key: 'waiting', label: '未结项', value: waitingRows.value.length, hint: '尚在标注中或等待标注员提交', tone: 'default', to: '/arbiter/decide', query: { tab: 'waiting' } },
+  { key: 'done', label: '已确认', value: confirmedAllRows.value.length, hint: '历史最终版本', tone: 'success', to: '/arbiter/final', query: { tab: 'confirmed' } }
 ])
 
 function taskTarget(row, path) {
@@ -147,14 +159,16 @@ onMounted(load)
 
       <WorkbenchPanel
         title="待我处理"
-        action-text="裁定任务"
+        action-text="查看全部待办"
         action-to="/arbiter/decide"
+        :action-query="{ tab: 'todo' }"
         :more-text="todoMoreText"
         :loading="loading || countsLoading"
         :empty="todos.length === 0"
         empty-text="当前没有待裁定、待图示审查或待最终确认的任务"
         empty-action-text="查看裁定任务"
         empty-action-to="/arbiter/decide"
+        :empty-action-query="{ tab: 'arbitration' }"
       >
         <WorkItemList :items="todos" />
       </WorkbenchPanel>
@@ -162,8 +176,9 @@ onMounted(load)
       <div class="two-col stagger">
         <WorkbenchPanel
           title="未结项任务（等待标注员提交）"
-          action-text="裁定任务"
+          action-text="查看全部未结项"
           action-to="/arbiter/decide"
+          :action-query="{ tab: 'waiting' }"
           :more-text="waitingMoreText"
           :loading="loading"
           :empty="waitingRows.length === 0"
@@ -186,6 +201,7 @@ onMounted(load)
           title="已确认"
           action-text="查看最终版本"
           action-to="/arbiter/final"
+          :action-query="{ tab: 'confirmed' }"
           :more-text="confirmedMoreText"
           :loading="loading"
           :empty="confirmedRows.length === 0"

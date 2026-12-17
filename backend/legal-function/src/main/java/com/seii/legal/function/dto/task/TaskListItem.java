@@ -44,7 +44,10 @@ public record TaskListItem(
         boolean returned,
         boolean pendingDiagramReview,
         boolean pendingFinalConfirm,
-        String myReturnReason
+        String myReturnReason,
+        String arbiterId,
+        String finalReviewerId,
+        String finalReviewer
 ) {
     public TaskListItem {
         if (workflow == null) {
@@ -53,6 +56,44 @@ public record TaskListItem(
         if (documents == null) {
             documents = List.of();
         }
+    }
+
+    /** 兼容旧调用：未提供仲裁员/最终审核人账号字段时沿用既有展示名。 */
+    public TaskListItem(
+            String id,
+            String name,
+            String guide,
+            String due,
+            TaskStatus status,
+            boolean teaching,
+            List<String> annotators,
+            String arbiter,
+            String documentId,
+            List<String> annotatorIds,
+            TaskWorkflow workflow,
+            RoundType currentRoundType,
+            Integer currentRoundSequence,
+            String currentRoundId,
+            String mySubmissionStatus,
+            String mySubmissionAt,
+            List<TaskDocumentView> documents,
+            boolean annotatorsSubmitted,
+            boolean roundSubmitted,
+            boolean pendingArbitration,
+            String phase,
+            String phaseLabel,
+            boolean reopened,
+            boolean returned,
+            boolean pendingDiagramReview,
+            boolean pendingFinalConfirm,
+            String myReturnReason
+    ) {
+        this(id, name, guide, due, status, teaching, annotators, arbiter, documentId,
+                annotatorIds, workflow, currentRoundType, currentRoundSequence, currentRoundId,
+                mySubmissionStatus, mySubmissionAt, documents, annotatorsSubmitted,
+                roundSubmitted, pendingArbitration, phase, phaseLabel, reopened, returned,
+                pendingDiagramReview, pendingFinalConfirm, myReturnReason,
+                arbiter, arbiter, arbiter);
     }
 
     /** 兼容旧调用：未提供细粒度状态字段时默认空/false。 */
@@ -81,6 +122,7 @@ public record TaskListItem(
         this(id, name, guide, due, status, teaching, annotators, arbiter, documentId,
                 annotatorIds, workflow, currentRoundType, currentRoundSequence, currentRoundId,
                 mySubmissionStatus, mySubmissionAt, documents, annotatorsSubmitted,
-                roundSubmitted, pendingArbitration, null, null, false, false, false, false, null);
+                roundSubmitted, pendingArbitration, null, null, false, false, false, false, null,
+                arbiter, arbiter, arbiter);
     }
 }

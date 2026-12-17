@@ -1,5 +1,6 @@
 <script setup>
 import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { annotationApi, adjudicationApi } from '@/api'
 import { normalizeGuideContent } from '@/utils/guide'
@@ -11,13 +12,19 @@ import DifficultQuestionsDialog from '@/components/DifficultQuestionsDialog.vue'
 import { useAiStore } from '@/store/ai'
 
 const ai = useAiStore()
+const route = useRoute()
+const router = useRouter()
+function statusFromQuery(value) {
+  const next = String(value || '').trim().toUpperCase()
+  return ['PENDING', 'REPLIED', 'ALL'].includes(next) ? next : 'PENDING'
+}
 const loading = ref(false)
 const replying = ref(false)
 const questions = ref([])
 const total = ref(0)
 const page = ref(1)
 const size = ref(10)
-const status = ref('PENDING')
+const status = ref(statusFromQuery(route.query.status))
 const loadError = ref('')
 
 const replyVisible = ref(false)
@@ -202,9 +209,13 @@ async function load() {
   }
 }
 
-function onFilterChange() {
-  page.value = 1
-  load()
+function setStatusTab(value) {
+  const next = statusFromQuery(value)
+  if (next === status.value) return
+  const query = { ...route.query }
+  if (next !== 'PENDING') query.status = next
+  else delete query.status
+  router.replace({ path: '/expert/questions', query })
 }
 
 function onPageChange(next) {
@@ -258,6 +269,18 @@ async function onReply() {
   }
 }
 
+watch(
+  () => route.query.status,
+  (value) => {
+    const next = statusFromQuery(value)
+    if (next !== status.value) {
+      status.value = next
+      page.value = 1
+      load()
+    }
+  }
+)
+
 // 列表页本身不绑定具体任务：打开问题弹窗时才进入对应任务上下文，关闭全部弹窗后回到网站介绍上下文
 watch(
   () => [replyVisible.value, detailVisible.value, difficultVisible.value],
@@ -278,13 +301,22 @@ onBeforeUnmount(() => {
       <div class="head">
         <span class="title">专家问题</span>
         <div class="head-actions">
-          <el-select v-model="status" size="small" style="width: 130px;" @change="onFilterChange">
-            <el-option v-for="item in STATUS_OPTIONS" :key="item.value" :label="item.label" :value="item.value" />
-          </el-select>
           <el-button size="small" :loading="loading" @click="load">刷新</el-button>
         </div>
       </div>
     </template>
+    <div class="status-tabs" role="tablist" aria-label="专家问题状态筛选">
+      <button
+        v-for="item in STATUS_OPTIONS"
+        :key="item.value"
+        type="button"
+        role="tab"
+        class="status-tab"
+        :class="{ active: status === item.value }"
+        :aria-selected="status === item.value"
+        @click="setStatusTab(item.value)"
+      >{{ item.label }}</button>
+    </div>
     <el-alert v-if="loadError" type="error" :closable="false" show-icon :title="loadError" class="mb" />
 
     <div class="desktop-table">
@@ -486,6 +518,10 @@ onBeforeUnmount(() => {
 <style scoped>
 .head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
 .head-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.status-tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+.status-tab { border: 1px solid var(--line); background: #faf8f3; color: var(--muted); border-radius: 8px; padding: 6px 14px; font-size: 13px; cursor: pointer; transition: all .15s ease; }
+.status-tab:hover { color: var(--ink); border-color: var(--line-strong); }
+.status-tab.active { background: var(--ink); border-color: var(--ink); color: #fff; font-weight: 600; }
 .title { font-weight: 600; }
 .primary { font-weight: 600; word-break: break-all; }
 .sub { color: var(--faint); font-size: 12px; word-break: break-all; margin-top: 2px; }

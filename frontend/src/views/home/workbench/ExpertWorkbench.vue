@@ -21,8 +21,8 @@ function normalize(payload) {
 }
 
 const stats = computed(() => [
-  { key: 'pending', label: '待回复问题', value: data.value.pending.total, hint: '专家回复后仲裁员才能继续裁定', tone: 'warning', to: '/expert/questions' },
-  { key: 'replied', label: '已回复', value: data.value.replied.total, hint: '可在问题列表按状态查看', tone: 'success', to: '/expert/questions' }
+  { key: 'pending', label: '待回复问题', value: data.value.pending.total, hint: '专家回复后仲裁员才能继续裁定', tone: 'warning', to: '/expert/questions', query: { status: 'PENDING' } },
+  { key: 'replied', label: '已回复', value: data.value.replied.total, hint: '可在问题列表按状态查看', tone: 'success', to: '/expert/questions', query: { status: 'REPLIED' } }
 ])
 
 function summary(text, max = 60) {
@@ -42,6 +42,7 @@ const todos = computed(() => data.value.pending.records.slice(0, 6).map((row) =>
   tag: { text: '待回复', type: 'warning' },
   actionLabel: '去回复',
   to: '/expert/questions',
+  query: { status: 'PENDING' },
   tone: 'primary'
 })))
 const todoMoreText = computed(() => {
@@ -56,6 +57,7 @@ const replied = computed(() => data.value.replied.records.slice(0, 6).map((row) 
   tag: { text: '已回复', type: 'success' },
   actionLabel: '查看',
   to: '/expert/questions',
+  query: { status: 'REPLIED' },
   plain: true
 })))
 const repliedMoreText = computed(() => {
@@ -91,6 +93,7 @@ onMounted(load)
         title="待回复问题"
         action-text="打开问题列表"
         action-to="/expert/questions"
+        :action-query="{ status: 'PENDING' }"
         :more-text="todoMoreText"
         :loading="loading"
         :empty="todos.length === 0"
@@ -103,6 +106,7 @@ onMounted(load)
         title="最近回复"
         action-text="全部问题"
         action-to="/expert/questions"
+        :action-query="{ status: 'REPLIED' }"
         :more-text="repliedMoreText"
         :loading="loading"
         :empty="replied.length === 0"

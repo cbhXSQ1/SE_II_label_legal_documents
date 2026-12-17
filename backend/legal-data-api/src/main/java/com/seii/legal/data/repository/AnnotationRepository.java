@@ -54,6 +54,13 @@ public interface AnnotationRepository {
     /** 裁定变化后旧权威图示失效，直到仲裁员/专家再次保存。 */
     void invalidateAuthoritativeDiagrams(String roundId);
 
+    /**
+     * 删除指定轮次、指定标注员的切分版本（annotatorId 为空表示统一切分版本）及其依赖版本链/图示，
+     * 用于退回切分轮后让标注员重新提交并重新生成统一切分。
+     */
+    default void deleteUnifiedCutVersion(String roundId, String annotatorId) {
+    }
+
     /** 关系版本所属的要素版本，用于从图示反查版本链。 */
     Optional<String> findElementVersionByRelationVersion(String relationVersionId);
 

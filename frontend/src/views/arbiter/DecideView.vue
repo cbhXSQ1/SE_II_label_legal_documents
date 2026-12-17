@@ -6,12 +6,12 @@ import { annotationApi, taskApi, adjudicationApi, userApi, documentApi } from '@
 import { normalizeGuideContent } from '@/utils/guide'
 import { fetchAllMyTasks } from '@/utils/tasks'
 import { presentTasks } from '@/utils/taskPresentation'
+import { isArbiterTodoRow, isArbiterWaitingRow, isConfirmedRow, isOwnArbiter } from '@/utils/workbenchFilters'
 import { percent, fmtDateTime } from '@/utils/format'
 import {
   AI_FIELD_LIMITS,
-  notifyTruncated,
-  readableErrorMessage,
-  takeBoundedText
+  collectFieldLimitErrors,
+  readableErrorMessage
 } from '@/utils/ai'
 import IntervalDiffTable from '@/components/IntervalDiffTable.vue'
 import ArgumentDiagram from '@/components/ArgumentDiagram.vue'
@@ -19,9 +19,11 @@ import SourceDocumentPanel from '@/components/SourceDocumentPanel.vue'
 import GuideReferenceDialog from '@/components/GuideReferenceDialog.vue'
 import DifficultQuestionsDialog from '@/components/DifficultQuestionsDialog.vue'
 import { useAiStore } from '@/store/ai'
+import { useAuthStore } from '@/store/auth'
 
 const route = useRoute()
 const router = useRouter()
+const auth = useAuthStore()
 const taskId = computed(() => route.query.taskId || '')
 const documentId = computed(() => route.query.documentId || '')
 const hasParams = computed(() => !!taskId.value && !!documentId.value)
@@ -57,7 +59,6 @@ const ARBITRATING_PHASES = ['CUTTING_ARBITRATING', 'STRUCTURED_ARBITRATING']
 const SUBMITTED_PHASES = ['DIAGRAM_REVIEW_PENDING', 'FINAL_CONFIRM_PENDING']
 
 const pickerTasks = ref([])
-const showPickerHistory = ref(false)
 function rowPhase(row) { return String(row?.raw?.phase || row?.phase || '').toUpperCase() }
 function rowPhaseLabel(row) {
   const p = rowPhase(row)
@@ -71,23 +72,65 @@ function rowDocumentId(row) {
   return row?.documents?.[0]?.id || row?.raw?.documentId
     || row?.raw?.documents?.[0]?.documentId || row?.raw?.documents?.[0]?.id || ''
 }
-// 待裁定只包含“当前轮所有标注员均已提交、且仲裁员尚未提交本轮裁定”的任务；
-// 尚未做完标注的任务属于未结项任务，折叠到下方列表。
+// 裁定任务中心页签与仲裁员工作台语义分组保持一致：待裁定/待我处理/未结项/已确认/全部。
+const DECIDE_TAB_DEFS = [
+  { key: 'arbitration', label: '待裁定', match: (row) => row?.pendingArbitration === true },
+  { key: 'todo', label: '待我处理', match: isArbiterTodoRow },
+  { key: 'waiting', label: '未结项', match: isArbiterWaitingRow },
+  { key: 'confirmed', label: '已确认', match: isConfirmedRow },
+  { key: 'all', label: '全部', match: () => true }
+]
+const DECIDE_TAB_ALIASES = {
+  'arbiter-todo': 'todo',
+  'arbiter-waiting': 'waiting',
+  'arbiter-confirmed': 'confirmed'
+}
+function resolveDecideTab(value) {
+  const raw = String(value || '').trim()
+  const mapped = DECIDE_TAB_ALIASES[raw] || raw
+  return DECIDE_TAB_DEFS.some((tab) => tab.key === mapped) ? mapped : 'arbitration'
+}
+// /task/my 对仲裁员返回“仲裁员或最终审查人”的并集；裁定页只展示当前账号担任仲裁员的任务。
 const pickerRows = computed(() => presentTasks(pickerTasks.value, { identity: 'ARBITER' })
   .filter((row) => {
     const raw = row.raw || {}
-    const p = String(raw.phase || '').toUpperCase()
-    return !['WITHDRAWN', 'DRAFT'].includes(p) && !['WITHDRAWN', 'DRAFT'].includes(raw.status)
+    const p = String(raw.phase || row.phase || '').toUpperCase()
+    if (['WITHDRAWN', 'DRAFT'].includes(p) || ['WITHDRAWN', 'DRAFT'].includes(raw.status)) return false
+    return isOwnArbiter(row, auth.accountId)
   }))
-const pendingPickerRows = computed(() => pickerRows.value.filter((row) => (row.raw || {}).pendingArbitration === true))
-const confirmedPickerRows = computed(() => pickerRows.value.filter((row) => rowPhase(row) === 'CONFIRMED'))
-const unfinishedPickerRows = computed(() => pickerRows.value.filter((row) =>
-  !pendingPickerRows.value.includes(row) && !confirmedPickerRows.value.includes(row)))
+const decideTab = computed(() => resolveDecideTab(route.query.tab || route.query.preset))
+const decideTabRows = computed(() => {
+  const groups = { arbitration: [], todo: [], waiting: [], confirmed: [], all: pickerRows.value }
+  for (const row of pickerRows.value) {
+    if (row?.pendingArbitration === true) groups.arbitration.push(row)
+    if (isArbiterTodoRow(row)) groups.todo.push(row)
+    if (isArbiterWaitingRow(row)) groups.waiting.push(row)
+    if (isConfirmedRow(row)) groups.confirmed.push(row)
+  }
+  return groups
+})
+const decideTabs = computed(() => DECIDE_TAB_DEFS.map((tab) => ({
+  ...tab,
+  count: decideTabRows.value[tab.key]?.length || 0
+})))
+const currentDecideRows = computed(() => decideTabRows.value[decideTab.value] || [])
+function setDecideTab(key) {
+  if (key === decideTab.value) return
+  router.replace({ path: '/arbiter/decide', query: { tab: key } })
+}
 function pickerEntry(row) {
   const p = rowPhase(row)
   const query = { taskId: row.id, ...(rowDocumentId(row) ? { documentId: rowDocumentId(row) } : {}) }
-  if (p === 'DIAGRAM_REVIEW_PENDING') return { label: '去图示审查', path: '/arbiter/review', query }
-  if (p === 'FINAL_CONFIRM_PENDING' || p === 'CONFIRMED') return { label: '去最终确认', path: '/arbiter/final', query }
+  if (row?.pendingArbitration === true || p === 'CUTTING_ARBITRATING' || p === 'STRUCTURED_ARBITRATING') {
+    return { label: '去裁定', path: '/arbiter/decide', query }
+  }
+  if (row?.pendingDiagramReview === true || p === 'DIAGRAM_REVIEW_PENDING') {
+    return { label: '去图示审查', path: '/arbiter/review', query }
+  }
+  if (p === 'CONFIRMED') return { label: '查看最终版本', path: '/arbiter/final', query }
+  if (row?.pendingFinalConfirm === true || p === 'FINAL_CONFIRM_PENDING') {
+    return { label: '去最终确认', path: '/arbiter/final', query }
+  }
   return { label: '查看进度', path: '/task/progress', query: { taskId: row.id } }
 }
 function openPickerRow(row) {
@@ -104,6 +147,9 @@ const returnVisible = ref(false)
 const returnAnnotatorIds = ref([])
 const returnReason = ref('')
 const returnSubmitting = ref(false)
+const upstreamReturnVisible = ref(false)
+const upstreamReturnReason = ref('')
+const upstreamReturnSubmitting = ref(false)
 
 function documentsOfTask(task) {
   const list = Array.isArray(task?.documents) ? task.documents : []
@@ -359,8 +405,16 @@ const tableAnnotators = computed(() => {
 const decidedCount = computed(() => (data.value.conflicts || []).filter((item) => item.decided).length)
 const undecidedCount = computed(() => (data.value.conflicts || []).filter((item) => !item.decided).length)
 const roundFrozen = computed(() => readOnly.value || isSubmittedPhase.value || !!data.value.roundSubmitted)
+const isTaskArbiter = computed(() => isOwnArbiter(taskInfo.value, auth.accountId))
 const arbitratingRound = computed(() => (phase.value === 'CUTTING_ARBITRATING' ? 'CUTTING'
   : (phase.value === 'STRUCTURED_ARBITRATING' ? 'STRUCTURED' : '')))
+// 结构化裁定未冻结时，任务仲裁员可将任务退回切分轮重新裁定。
+const canReturnToCutting = computed(() => round.value === 'STRUCTURED'
+  && phase.value === 'STRUCTURED_ARBITRATING'
+  && isArbitratingPhase.value
+  && !roundFrozen.value
+  && !readOnly.value
+  && isTaskArbiter.value)
 const canReturn = computed(() => stageReady.value && !readOnly.value && !roundFrozen.value
   && pendingArbitration.value && isArbitratingPhase.value
   && (!arbitratingRound.value || round.value === arbitratingRound.value))
@@ -414,7 +468,8 @@ const resolvedBaseText = computed(() => {
 })
 
 function focusConflict(row) {
-  if (row?.conflictId) activeConflictId.value = row.conflictId
+  if (!row?.conflictId) return
+  activeConflictId.value = activeConflictId.value === row.conflictId ? '' : row.conflictId
 }
 
 const selectedValue = computed(() => {
@@ -987,28 +1042,42 @@ async function submitCurrentRound() {
   }
 }
 
-async function withdrawCurrentRound() {
-  const targetRound = isSubmittedPhase.value ? 'STRUCTURED' : round.value
-  if (roundBusy.value || targetRound !== 'STRUCTURED') return
-  try {
-    await ElMessageBox.confirm('撤回后可继续修改本轮裁定，是否撤回提交？', '撤回本轮提交', { type: 'warning' })
-  } catch (e) {
+function openUpstreamReturnDialog() {
+  if (!canReturnToCutting.value) return
+  upstreamReturnReason.value = ''
+  upstreamReturnVisible.value = true
+}
+
+async function confirmUpstreamReturn() {
+  if (upstreamReturnSubmitting.value) return
+  const text = upstreamReturnReason.value.trim()
+  if (!text) {
+    ElMessage.warning('请填写退回切分轮的原因')
     return
   }
-  roundBusy.value = true
+  upstreamReturnSubmitting.value = true
   try {
-    await adjudicationApi.roundWithdraw({
+    await adjudicationApi.returnToRound({
       taskId: taskId.value,
       documentId: documentId.value,
-      round: targetRound
+      targetRound: 'CUTTING',
+      reason: text
     })
-    if (round.value !== targetRound) round.value = targetRound
-    ElMessage.success('已撤回本轮提交')
+    upstreamReturnVisible.value = false
+    upstreamReturnReason.value = ''
+    ElMessage.success('已退回切分轮重新裁定')
+    phaseNotice.value = ''
+    round.value = 'CUTTING'
+    if (route.query.round) {
+      const query = { ...route.query }
+      delete query.round
+      await router.replace({ path: route.path, query })
+    }
     await load(true)
   } catch (e) {
     // 拦截器已提示
   } finally {
-    roundBusy.value = false
+    upstreamReturnSubmitting.value = false
   }
 }
 
@@ -1182,64 +1251,39 @@ function installAiHandlers() {
     if (payload?.conflictId && current.value?.conflictId && payload.conflictId !== current.value.conflictId) {
       return { ok: false, error: '当前裁定冲突已切换，请重新发起 AI 建议' }
     }
-    const labels = []
-    if (payload?.reason) {
-      const nextReason = takeBoundedText(
-        String(payload.reason).trim(),
-        AI_FIELD_LIMITS.reason,
-        '裁定理由',
-        labels
-      )
-      if (nextReason) reason.value = nextReason
+    const rawReason = String(payload?.reason || '').trim()
+    const check = collectFieldLimitErrors([
+      { field: 'reason', label: '裁定理由', value: rawReason, maxLength: AI_FIELD_LIMITS.reason }
+    ])
+    if (!check.ok) {
+      ElMessage.warning(`AI 生成的裁定理由超出字数上限，未填入表单：${check.summary}；已返回校验失败，等待模型精简后重试`)
+      return { ok: false, error: check.error, violations: check.violations }
     }
-    notifyTruncated(labels)
-    return { ok: true, filled: 'reason' }
+    if (rawReason) reason.value = rawReason
+    return { ok: true, filled: 'reason', length: rawReason.length, maxLength: AI_FIELD_LIMITS.reason }
   })
   ai.registerToolHandler('fill_expert_question', (payload) => {
-    if (!payload) return { ok: false }
-    const labels = []
-    if (payload.guideClause) {
-      expertForm.guideClause = takeBoundedText(
-        String(payload.guideClause).trim(),
-        AI_FIELD_LIMITS.guideClause,
-        '指南条款',
-        labels
-      )
+    if (!payload) return { ok: false, error: '缺少专家问题字段' }
+    const entries = [
+      { field: 'guideClause', label: '指南条款', value: String(payload.guideClause || '').trim(), maxLength: AI_FIELD_LIMITS.guideClause },
+      { field: 'conflictLabel', label: '冲突标签', value: String(payload.conflictLabel || '').trim(), maxLength: AI_FIELD_LIMITS.conflictLabel },
+      { field: 'annotatorResults', label: '标注员结果/理由', value: String(payload.annotatorResults || '').trim(), maxLength: AI_FIELD_LIMITS.annotatorResults },
+      { field: 'note', label: '备注', value: String(payload.note || '').trim(), maxLength: AI_FIELD_LIMITS.note },
+      { field: 'reason', label: '裁定理由', value: String(payload.reason || '').trim(), maxLength: AI_FIELD_LIMITS.expertReason }
+    ]
+    const check = collectFieldLimitErrors(entries.filter((item) => item.value))
+    if (!check.ok) {
+      ElMessage.warning(`AI 生成的专家问题字段超出字数上限，未填入表单：${check.summary}；已返回校验失败，等待模型精简后重试`)
+      return { ok: false, error: check.error, violations: check.violations }
     }
-    if (payload.conflictLabel) {
-      expertForm.conflictLabel = takeBoundedText(
-        String(payload.conflictLabel).trim(),
-        AI_FIELD_LIMITS.conflictLabel,
-        '冲突标签',
-        labels
-      )
+    for (const item of entries) {
+      if (!item.value) continue
+      if (item.field === 'guideClause') expertForm.guideClause = item.value
+      else if (item.field === 'conflictLabel') expertForm.conflictLabel = item.value
+      else if (item.field === 'annotatorResults') expertForm.annotatorResults = item.value
+      else if (item.field === 'note') expertForm.note = item.value
+      else if (item.field === 'reason') reason.value = item.value
     }
-    if (payload.annotatorResults) {
-      expertForm.annotatorResults = takeBoundedText(
-        String(payload.annotatorResults).trim(),
-        AI_FIELD_LIMITS.annotatorResults,
-        '标注员结果/理由',
-        labels
-      )
-    }
-    if (payload.note) {
-      expertForm.note = takeBoundedText(
-        String(payload.note).trim(),
-        AI_FIELD_LIMITS.note,
-        '备注',
-        labels
-      )
-    }
-    if (payload.reason) {
-      const nextReason = takeBoundedText(
-        String(payload.reason).trim(),
-        AI_FIELD_LIMITS.expertReason,
-        '裁定理由',
-        labels
-      )
-      if (nextReason) reason.value = nextReason
-    }
-    notifyTruncated(labels)
     return { ok: true }
   })
 }
@@ -1302,39 +1346,28 @@ watch([taskId, documentId], () => load(false))
     <el-card shadow="never" class="picker-card">
       <template #header>
         <div class="picker-head">
-          <span class="title">待裁定任务</span>
-          <span class="picker-sub">只列当前轮所有标注员均已提交、且尚未提交裁定的任务；其他未结项任务与历史已结项任务在下方分类查看。</span>
+          <div>
+            <div class="title">裁定任务</div>
+            <div class="picker-sub">按工作台语义筛选任务，并按阶段进入裁定、图示审查或最终确认。</div>
+          </div>
         </div>
       </template>
-      <el-table :data="pendingPickerRows" empty-text="当前没有待裁定任务">
-        <el-table-column prop="name" label="任务名称" min-width="220" />
-        <el-table-column prop="documentText" label="文书" min-width="160" show-overflow-tooltip />
-        <el-table-column prop="currentRoundLabel" label="轮次" width="110" />
-        <el-table-column label="状态" width="140">
-          <template #default="{ row }">
-            <el-tag size="small" :type="rowPhaseTag(row)">{{ rowPhaseLabel(row) }}</el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column label="操作" width="120">
-          <template #default="{ row }">
-            <el-button
-              type="primary"
-              size="small"
-              @click="router.push({ path: '/arbiter/decide', query: { taskId: row.id, ...(rowDocumentId(row) ? { documentId: rowDocumentId(row) } : {}) } })"
-            >去裁定</el-button>
-          </template>
-        </el-table-column>
-      </el-table>
-    </el-card>
-
-    <el-card shadow="never" class="picker-card">
-      <template #header>
-        <div class="picker-head">
-          <span class="title">未结项任务</span>
-          <span class="picker-sub">尚未最终确认的流程任务（标注中、待图示审查、待最终确认等），可按阶段继续处理或查看进度。</span>
-        </div>
-      </template>
-      <el-table :data="unfinishedPickerRows" empty-text="暂无其他未结项任务">
+      <div class="picker-tabs" role="tablist" aria-label="裁定任务筛选">
+        <button
+          v-for="tab in decideTabs"
+          :key="tab.key"
+          type="button"
+          role="tab"
+          class="picker-tab"
+          :class="{ active: decideTab === tab.key }"
+          :aria-selected="decideTab === tab.key"
+          @click="setDecideTab(tab.key)"
+        >
+          {{ tab.label }}
+          <span class="picker-tab-count">{{ tab.count }}</span>
+        </button>
+      </div>
+      <el-table :data="currentDecideRows" :empty-text="pickerRows.length ? '当前筛选下没有任务' : '没有分配给你的任务'">
         <el-table-column prop="name" label="任务名称" min-width="220" />
         <el-table-column prop="documentText" label="文书" min-width="160" show-overflow-tooltip />
         <el-table-column prop="currentRoundLabel" label="轮次" width="110" />
@@ -1354,32 +1387,6 @@ watch([taskId, documentId], () => load(false))
         </el-table-column>
       </el-table>
     </el-card>
-
-    <div v-if="confirmedPickerRows.length" class="history-toggle">
-      <el-button link type="primary" class="history-toggle-btn" @click="showPickerHistory = !showPickerHistory">
-        {{ showPickerHistory ? '收起历史已结项任务' : `展开历史已结项任务（${confirmedPickerRows.length}）` }}
-      </el-button>
-      <span class="history-toggle-hint">仅包含已最终确认的历史任务</span>
-    </div>
-    <el-table v-if="showPickerHistory" :data="confirmedPickerRows" empty-text="暂无历史已结项任务" class="picker-history-table">
-      <el-table-column prop="name" label="任务名称" min-width="220" />
-      <el-table-column prop="documentText" label="文书" min-width="160" show-overflow-tooltip />
-      <el-table-column prop="currentRoundLabel" label="轮次" width="110" />
-      <el-table-column label="状态" width="140">
-        <template #default="{ row }">
-          <el-tag size="small" :type="rowPhaseTag(row)">{{ rowPhaseLabel(row) }}</el-tag>
-        </template>
-      </el-table-column>
-      <el-table-column label="操作" width="130">
-        <template #default="{ row }">
-          <el-button
-            :type="pickerEntry(row).path === '/task/progress' ? undefined : 'primary'"
-            size="small"
-            @click="openPickerRow(row)"
-          >{{ pickerEntry(row).label }}</el-button>
-        </template>
-      </el-table-column>
-    </el-table>
   </div>
 
   <el-card v-else-if="loadError" shadow="never">
@@ -1502,7 +1509,6 @@ watch([taskId, documentId], () => load(false))
             <div class="frozen-actions">
               <el-button v-if="pendingDiagramReview" size="small" type="primary" @click="goReview">去图示审查</el-button>
               <el-button v-else-if="pendingFinalConfirm || !isSubmittedPhase" size="small" type="primary" @click="goFinal">进入最终结果确认</el-button>
-              <el-button size="small" :loading="roundBusy" @click="withdrawCurrentRound">撤回本轮提交</el-button>
             </div>
           </template>
         </el-alert>
@@ -1590,7 +1596,10 @@ watch([taskId, documentId], () => load(false))
       <template #header>
         <div class="head">
           <span class="title">需裁定的分歧</span>
-          <el-button v-if="canReturn" type="warning" plain size="small" @click="openReturnDialog">退回修改</el-button>
+          <div class="head-actions">
+            <el-button v-if="canReturnToCutting" type="danger" plain size="small" @click="openUpstreamReturnDialog">退回切分轮</el-button>
+            <el-button v-if="canReturn" type="warning" plain size="small" @click="openReturnDialog">退回修改</el-button>
+          </div>
         </div>
       </template>
       <IntervalDiffTable
@@ -1809,6 +1818,31 @@ watch([taskId, documentId], () => load(false))
     </template>
   </el-dialog>
 
+  <el-dialog v-model="upstreamReturnVisible" title="退回切分轮" width="min(520px, 94vw)" top="10vh">
+    <el-alert
+      type="warning"
+      :closable="false"
+      show-icon
+      class="mb"
+      title="退回后任务将回到切分轮重新进行裁定，请填写退回原因。"
+    />
+    <div class="return-block">
+      <div class="dialog-label">退回原因（必填）</div>
+      <el-input
+        v-model="upstreamReturnReason"
+        type="textarea"
+        :rows="4"
+        maxlength="500"
+        show-word-limit
+        placeholder="请说明需要退回切分轮重新裁定的原因"
+      />
+    </div>
+    <template #footer>
+      <el-button :disabled="upstreamReturnSubmitting" @click="upstreamReturnVisible = false">取消</el-button>
+      <el-button type="danger" :loading="upstreamReturnSubmitting" @click="confirmUpstreamReturn">确认退回</el-button>
+    </template>
+  </el-dialog>
+
   <GuideReferenceDialog v-model="guideVisible" :task-id="taskId" />
   <DifficultQuestionsDialog
     v-model="difficultVisible"
@@ -1826,11 +1860,18 @@ watch([taskId, documentId], () => load(false))
 .picker-sub { color: var(--faint); font-size: 12px; font-weight: 400; }
 .picker-card { margin-bottom: 14px; }
 .picker-card :deep(.el-card__body) { padding-top: 8px; }
+.picker-tabs { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+.picker-tab { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line); background: #faf8f3; color: var(--muted); border-radius: 8px; padding: 6px 12px; font-size: 13px; cursor: pointer; transition: all .15s ease; }
+.picker-tab:hover { color: var(--ink); border-color: var(--line-strong); }
+.picker-tab.active { background: var(--ink); border-color: var(--ink); color: #fff; font-weight: 600; }
+.picker-tab-count { display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 18px; padding: 0 5px; border-radius: 9px; background: rgba(0, 0, 0, .07); font-size: 11px; font-weight: 600; }
+.picker-tab.active .picker-tab-count { background: rgba(255, 255, 255, .2); }
 .picker-history-table { margin-top: 8px; }
 .history-toggle { display: flex; align-items: center; gap: 8px; margin: 14px 0 8px; color: var(--muted); font-size: 13px; flex-wrap: wrap; }
 .history-toggle-btn { padding: 0; height: auto; }
 .history-toggle-hint { color: var(--faint); font-size: 12px; }
 .head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+.head-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .table-hint { color: var(--faint); font-size: 12px; }
 .task-banner { background: #fff; border-radius: 8px; padding: 12px 16px; margin-bottom: 12px; }
 .task-banner-main { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }

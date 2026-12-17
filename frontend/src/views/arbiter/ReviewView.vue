@@ -5,13 +5,15 @@ import { ElMessage } from 'element-plus'
 import { taskApi, annotationApi, adjudicationApi } from '@/api'
 import ArgumentDiagram from '@/components/ArgumentDiagram.vue'
 import GuideReferenceDialog from '@/components/GuideReferenceDialog.vue'
-import { normalizeGuideContent } from '@/utils/guide'
+import RelationExpression from '@/components/RelationExpression.vue'
+import { normalizeGuideContent, guideRelationName } from '@/utils/guide'
 import { presentTasks } from '@/utils/taskPresentation'
 import { useAuthStore } from '@/store/auth'
 import { useAiStore } from '@/store/ai'
 import { TASK_STATUS } from '@/utils/dict'
 import { fmtDateTime } from '@/utils/format'
 import { fetchAllMyTasks } from '@/utils/tasks'
+import { matchesFinalReviewer } from '@/utils/finalEdit'
 
 const route = useRoute()
 const router = useRouter()
@@ -79,16 +81,46 @@ function switchDocument(id) {
 }
 
 const pickerTasks = ref([])
-const showPickerHistory = ref(false)
 const pickerRows = computed(() => presentTasks(pickerTasks.value, { identity: 'ARBITER' }).filter((row) => {
   const raw = row.raw || {}
-  const p = String(raw.phase || '').toUpperCase()
+  const p = String(raw.phase || row.phase || '').toUpperCase()
   return !['WITHDRAWN', 'DRAFT'].includes(p) && !['WITHDRAWN', 'DRAFT'].includes(raw.status)
 }))
-const pendingPickerRows = computed(() => pickerRows.value.filter((row) => (row.raw || {}).pendingDiagramReview === true))
+const pendingPickerRows = computed(() => pickerRows.value.filter((row) => row?.pendingDiagramReview === true || (row.raw || {}).pendingDiagramReview === true))
 const confirmedPickerRows = computed(() => pickerRows.value.filter((row) => rowPhase(row) === 'CONFIRMED'))
 const unfinishedPickerRows = computed(() => pickerRows.value.filter((row) =>
   !pendingPickerRows.value.includes(row) && !confirmedPickerRows.value.includes(row)))
+const REVIEW_TAB_DEFS = [
+  { key: 'review', label: '待图示审查' },
+  { key: 'unfinished', label: '未结项' },
+  { key: 'confirmed', label: '已确认' },
+  { key: 'all', label: '全部' }
+]
+const reviewPickerTab = computed(() => {
+  const raw = String(route.query.tab || '').trim()
+  return REVIEW_TAB_DEFS.some((tab) => tab.key === raw) ? raw : 'review'
+})
+const reviewPickerRows = computed(() => ({
+  review: pendingPickerRows.value,
+  unfinished: unfinishedPickerRows.value,
+  confirmed: confirmedPickerRows.value,
+  all: pickerRows.value
+}))
+const reviewTabs = computed(() => REVIEW_TAB_DEFS.map((tab) => ({
+  ...tab,
+  count: reviewPickerRows.value[tab.key]?.length || 0
+})))
+const currentReviewPickerRows = computed(() => reviewPickerRows.value[reviewPickerTab.value] || [])
+function setReviewPickerTab(key) {
+  if (key === reviewPickerTab.value) return
+  router.replace({ path: '/arbiter/review', query: { tab: key } })
+}
+function pickerAction(row) {
+  if (row?.pendingDiagramReview === true || (row.raw || {}).pendingDiagramReview === true || rowPhase(row) === 'DIAGRAM_REVIEW_PENDING') {
+    return { label: '去审查', primary: true, run: () => openPickerReview(row) }
+  }
+  return { label: '查看进度', primary: false, run: () => router.push({ path: '/task/progress', query: { taskId: row.id } }) }
+}
 function rowPhase(row) { return String(row?.raw?.phase || row?.phase || '').toUpperCase() }
 function rowPhaseLabel(row) {
   const p = rowPhase(row)
@@ -120,6 +152,7 @@ const errors = ref('')
 const submitting = ref(false)
 const selectedDiagramId = ref('')
 const persistedDiagramId = ref('')
+const activeSegmentId = ref('')
 const reviews = ref([])
 
 // 审查只认后端持久化图示编号；提交内容里的 id 可能只是临时编号。
@@ -164,6 +197,51 @@ const reviewPassed = computed(() => {
   return !!latestReview.value.passed
 })
 const reviewReason = computed(() => reviewReasonOf(latestReview.value))
+const sortedReviews = computed(() => [...currentReviews.value].sort((a, b) => {
+  const left = Date.parse(String(a.reviewedAt || a.reviewTime || a.time || '').replace(' ', 'T')) || 0
+  const right = Date.parse(String(b.reviewedAt || b.reviewTime || b.time || '').replace(' ', 'T')) || 0
+  return right - left
+}))
+const reviewStateLabel = computed(() => {
+  if (latestReview.value) return reviewPassed.value ? '已通过' : '已退回修改'
+  return pendingDiagramReview.value ? '待审查' : '暂无审查结论'
+})
+const reviewStateTag = computed(() => {
+  if (latestReview.value) return reviewPassed.value ? 'success' : 'danger'
+  return pendingDiagramReview.value ? 'warning' : 'info'
+})
+const reviewNotice = computed(() => {
+  if (isWithdrawnPhase.value) return { type: 'warning', text: '任务已撤回，当前为只读状态，不能继续审查图示' }
+  if (isConfirmedPhase.value) return { type: 'info', text: '任务已确认，当前为只读状态，不能继续审查图示' }
+  if (!isArbiter.value) return { type: 'info', text: '当前身份以只读方式查看图示；通过/退回仅仲裁员可操作' }
+  if (!isFinalReviewer.value) return { type: 'info', text: '仅最终确认仲裁员可审查图示；当前为只读状态' }
+  if (!diagramId.value || !hasDiagramContent.value) return { type: 'warning', text: '尚未生成可审查图示，通过/退回操作已禁用' }
+  if (phase.value && !pendingDiagramReview.value) return { type: 'info', text: `当前阶段：${phaseLabel.value}，当前不在待图示审查阶段` }
+  return null
+})
+const relationNames = computed(() => Object.fromEntries(
+  (guideContent.value?.relations || []).map((item) => [String(item.code || '').toUpperCase(), item.name])
+))
+const segmentTypeNames = computed(() => Object.fromEntries(
+  [...(guideContent.value?.nonProps || []), ...(guideContent.value?.props || [])]
+    .map((item) => [String(item.code || ''), item.name])
+))
+function relationWord(relation) {
+  const code = String(relation?.type
+    || String(relation?.formal || '').match(/^\s*([A-Za-z]+)/)?.[1]
+    || '').trim().toUpperCase()
+  return guideRelationName(guideContent.value, code)
+}
+function toggleRelationSegment(id) {
+  if (!id) return
+  activeSegmentId.value = activeSegmentId.value === String(id) ? '' : String(id)
+}
+function reviewReviewer(review) {
+  const value = review?.reviewer || review?.reviewedBy || review?.reviewerName || review?.reviewedByName
+  if (!value) return '—'
+  if (typeof value === 'object') return value.name || value.id || '—'
+  return String(value)
+}
 function deriveReviewPhase(task) {
   if (!task) return ''
   const status = String(task.status || '')
@@ -204,10 +282,12 @@ const pendingDiagramReview = computed(() => {
 })
 const readOnly = computed(() => isWithdrawnPhase.value || isConfirmedPhase.value
   || taskInfo.value?.status === 'WITHDRAWN')
-const canReview = computed(() => isArbiter.value && !!diagramId.value && hasDiagramContent.value
+// 有效最终确认仲裁员（缺省回退 arbiterId；旧数据两字段都缺失时放行以兼容 Mock）
+const isFinalReviewer = computed(() => matchesFinalReviewer(taskInfo.value, auth.accountId))
+const canReview = computed(() => isArbiter.value && isFinalReviewer.value && !!diagramId.value && hasDiagramContent.value
   && !readOnly.value && !loadError.value && pendingDiagramReview.value)
-// 仲裁员在待图示审查阶段可拖动微调图示布局并自动保存；其他身份/阶段仅只读查看
-const canEditDiagram = computed(() => isArbiter.value && !readOnly.value && !loadError.value
+// 仅最终确认仲裁员在待图示审查阶段可拖动微调图示布局并自动保存；其他身份/阶段仅只读查看
+const canEditDiagram = computed(() => isArbiter.value && isFinalReviewer.value && !readOnly.value && !loadError.value
   && pendingDiagramReview.value && !submitting.value)
 
 function reviewReasonOf(review) {
@@ -339,7 +419,13 @@ async function load() {
   if (needsPicker.value) {
     await ai.resetToSite()
     loading.value = true
-    try { pickerTasks.value = (await fetchAllMyTasks()).tasks || [] } catch (e) { pickerTasks.value = [] } finally { loading.value = false }
+    try {
+      const tasks = (await fetchAllMyTasks()).tasks || []
+      // 仲裁员选择列表只保留本人担任最终确认仲裁员（未单独指定时回退任务仲裁员）的任务
+      pickerTasks.value = isArbiter.value
+        ? tasks.filter((task) => matchesFinalReviewer(task, auth.accountId))
+        : tasks
+    } catch (e) { pickerTasks.value = [] } finally { loading.value = false }
     return
   }
   if (taskId.value && !documentId.value) {
@@ -411,9 +497,15 @@ async function load() {
       }, { silent: true }).catch(() => null)
       const payload = authoritative?.diagram || authoritative?.data?.diagram || []
       const authoritativeSegments = authoritative?.segments || authoritative?.data?.segments || []
+      const authoritativeRelations = authoritative?.relations ?? authoritative?.data?.relations
+      if (Array.isArray(authoritativeSegments) && authoritativeSegments.length) {
+        segments.value = authoritativeSegments
+      }
+      if (Array.isArray(authoritativeRelations)) {
+        relations.value = authoritativeRelations
+      }
       if (Array.isArray(payload) && payload.length) {
         const typeMap = Object.fromEntries(authoritativeSegments.map((s) => [s.id, s.type || '']))
-        if (authoritativeSegments.length) segments.value = authoritativeSegments
         diagram.value = payload.filter(Boolean).map((item) => ({
           ...item,
           nodes: (item.nodes || []).map((node) => ({ ...node, type: node.type || typeMap[node.id] || '' })),
@@ -540,11 +632,28 @@ watch([taskId, documentId], load)
     <el-card shadow="never" class="picker-card">
       <template #header>
         <div class="picker-head">
-          <span class="title">待审查图示的任务</span>
-          <span class="picker-sub">只列当前待图示审查的任务；其他未结项任务与历史已结项任务在下方分类查看。</span>
+          <div>
+            <div class="title">图示审查</div>
+            <div class="picker-sub">按阶段查看待图示审查、未结项与已确认任务；点击去审查进入当前任务图示审查页。</div>
+          </div>
         </div>
       </template>
-      <el-table :data="pendingPickerRows" empty-text="当前没有待图示审查的任务">
+      <div class="picker-tabs" role="tablist" aria-label="图示审查任务筛选">
+        <button
+          v-for="tab in reviewTabs"
+          :key="tab.key"
+          type="button"
+          role="tab"
+          class="picker-tab"
+          :class="{ active: reviewPickerTab === tab.key }"
+          :aria-selected="reviewPickerTab === tab.key"
+          @click="setReviewPickerTab(tab.key)"
+        >
+          {{ tab.label }}
+          <span class="picker-tab-count">{{ tab.count }}</span>
+        </button>
+      </div>
+      <el-table :data="currentReviewPickerRows" :empty-text="pickerRows.length ? '当前筛选下没有任务' : '没有分配给你的任务'">
         <el-table-column prop="name" label="任务名称" min-width="220" />
         <el-table-column prop="documentText" label="文书" min-width="160" show-overflow-tooltip />
         <el-table-column prop="currentRoundLabel" label="轮次" width="110" />
@@ -553,59 +662,17 @@ watch([taskId, documentId], load)
             <el-tag size="small" :type="rowPhaseTag(row)">{{ rowPhaseLabel(row) }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="120">
+        <el-table-column label="操作" width="130">
           <template #default="{ row }">
-            <el-button type="primary" size="small" @click="openPickerReview(row)">去审查</el-button>
+            <el-button
+              :type="pickerAction(row).primary ? 'primary' : undefined"
+              size="small"
+              @click="pickerAction(row).run()"
+            >{{ pickerAction(row).label }}</el-button>
           </template>
         </el-table-column>
       </el-table>
     </el-card>
-
-    <el-card shadow="never" class="picker-card">
-      <template #header>
-        <div class="picker-head">
-          <span class="title">未结项任务</span>
-          <span class="picker-sub">尚未最终确认的流程任务（标注中、待裁定、待最终确认等），可查看当前进度。</span>
-        </div>
-      </template>
-      <el-table :data="unfinishedPickerRows" empty-text="暂无其他未结项任务">
-        <el-table-column prop="name" label="任务名称" min-width="220" />
-        <el-table-column prop="documentText" label="文书" min-width="160" show-overflow-tooltip />
-        <el-table-column prop="currentRoundLabel" label="轮次" width="110" />
-        <el-table-column label="状态" width="140">
-          <template #default="{ row }">
-            <el-tag size="small" :type="rowPhaseTag(row)">{{ rowPhaseLabel(row) }}</el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column label="操作" width="120">
-          <template #default="{ row }">
-            <el-button size="small" @click="router.push({ path: '/task/progress', query: { taskId: row.id } })">查看进度</el-button>
-          </template>
-        </el-table-column>
-      </el-table>
-    </el-card>
-
-    <div v-if="confirmedPickerRows.length" class="history-toggle">
-      <el-button link type="primary" class="history-toggle-btn" @click="showPickerHistory = !showPickerHistory">
-        {{ showPickerHistory ? '收起历史已结项任务' : `展开历史已结项任务（${confirmedPickerRows.length}）` }}
-      </el-button>
-      <span class="history-toggle-hint">仅包含已最终确认的历史任务</span>
-    </div>
-    <el-table v-if="showPickerHistory" :data="confirmedPickerRows" empty-text="暂无历史已结项任务" class="picker-history-table">
-      <el-table-column prop="name" label="任务名称" min-width="220" />
-      <el-table-column prop="documentText" label="文书" min-width="160" show-overflow-tooltip />
-      <el-table-column prop="currentRoundLabel" label="轮次" width="110" />
-      <el-table-column label="状态" width="140">
-        <template #default="{ row }">
-          <el-tag size="small" :type="rowPhaseTag(row)">{{ rowPhaseLabel(row) }}</el-tag>
-        </template>
-      </el-table-column>
-      <el-table-column label="操作" width="130">
-        <template #default="{ row }">
-          <el-button size="small" @click="router.push({ path: '/task/progress', query: { taskId: row.id } })">查看进度</el-button>
-        </template>
-      </el-table-column>
-    </el-table>
   </div>
 
   <el-card v-else-if="loadError" shadow="never">
@@ -623,125 +690,52 @@ watch([taskId, documentId], load)
         <el-tag size="small" :type="PHASE_TAGS[phase] || 'info'">{{ phaseLabel }}</el-tag>
         <span class="task-meta">文书 {{ documentOptions.find((doc) => doc.id === documentId)?.title || documentId }}</span>
         <el-button size="small" @click="guideVisible = true">查看标注指南</el-button>
+        <el-button size="small" @click="goPicker">{{ backButtonLabel }}</el-button>
       </div>
       <div v-if="taskInfo.description" class="task-desc">{{ taskInfo.description }}</div>
     </div>
-    <el-card shadow="never" class="mb">
-      <template #header>
-        <div class="head">
-          <span class="title">图示审查</span>
-          <el-select
-            v-if="documentOptions.length > 1"
-            :model-value="documentId"
-            size="small"
-            class="doc-select"
-            placeholder="切换文书"
-            @change="switchDocument"
-          >
-            <el-option v-for="doc in documentOptions" :key="doc.id" :label="doc.title" :value="doc.id" />
-          </el-select>
-          <span v-if="isArbiter && !readOnly">
-            <el-button type="danger" :disabled="!canReview || submitting" @click="openReturn">退回修改</el-button>
-            <el-button type="success" :disabled="!canReview || submitting" :loading="submitting" @click="onPass">审查通过</el-button>
-          </span>
-        </div>
-      </template>
-      <el-alert
-        v-if="isWithdrawnPhase"
-        type="warning"
-        :closable="false"
-        show-icon
-        title="任务已撤回，当前为只读状态，不能继续审查图示"
-        class="mb"
-      />
-      <el-alert
-        v-else-if="isConfirmedPhase"
-        type="info"
-        :closable="false"
-        show-icon
-        title="任务已确认，当前为只读状态，不能继续审查图示"
-        class="mb"
-      />
-      <el-alert
-        v-else-if="!isArbiter"
-        type="info"
-        :closable="false"
-        show-icon
-        title="当前身份以只读方式查看图示；通过/退回仅仲裁员可操作"
-        class="mb"
-      />
-      <el-alert
-        v-else-if="!diagramId || !hasDiagramContent"
-        type="warning"
-        :closable="false"
-        show-icon
-        title="尚未生成可审查图示，通过/退回操作已禁用"
-        class="mb"
-      />
-      <el-alert
-        v-else-if="phase && !pendingDiagramReview"
-        type="info"
-        :closable="false"
-        show-icon
-        :title="`当前阶段：${phaseLabel}，当前不在待图示审查阶段`"
-        class="mb"
-      />
-      <p class="hint">对照关系区检查命题节点、关系节点、箭头方向、符号与嵌套层级是否一致。</p>
-    </el-card>
 
-    <el-card shadow="never" class="mb">
+    <el-card shadow="never" class="mb review-main-card">
       <template #header>
         <div class="head">
-          <span class="title">最新审查结论</span>
-          <el-tag v-if="latestReview" size="small" :type="reviewPassed ? 'success' : 'danger'">
-            {{ reviewPassed ? '已通过' : '已退回修改' }}
-          </el-tag>
-          <el-tag v-else size="small" type="info">暂无审查记录</el-tag>
-        </div>
-      </template>
-      <template v-if="latestReview">
-        <p class="review-line">
-          <b>结论：</b>{{ reviewPassed ? '通过' : '退回修改' }}
-          <span class="muted">（通过/退回以最新一次审查为准，重新审查会覆盖该结论）</span>
-        </p>
-        <p class="review-line"><b>审查对象：</b>当前权威图示</p>
-        <p class="review-line"><b>审查时间：</b>{{ fmtDateTime(latestReview.reviewedAt) || '—' }}</p>
-        <p class="review-line" v-if="latestReview.reviewer || latestReview.reviewedBy">
-          <b>审查人：</b>{{ latestReview.reviewer || latestReview.reviewedBy }}
-        </p>
-        <el-alert
-          v-if="!reviewPassed && reviewReason"
-          type="warning"
-          :closable="false"
-          show-icon
-          :title="`退回原因：${reviewReason}`"
-        />
-      </template>
-      <el-empty v-else description="暂无审查结论" :image-size="60" />
-    </el-card>
-
-    <el-card shadow="never" class="mb">
-      <template #header>
-        <div class="head">
-          <span class="title">论证图示</span>
-          <el-select
-            v-if="multiDiagram"
-            v-model="selectedDiagramId"
-            size="small"
-            class="diagram-select"
-            placeholder="选择图示"
-          >
-            <el-option v-for="item in diagramOptions" :key="item.id" :label="`${item.title}（${item.id}）`" :value="item.id" />
-          </el-select>
+          <div>
+            <div class="title">图示审查</div>
+            <div class="card-sub">对照关系区核对图示；确认无误后通过，需要修改则退回。</div>
+          </div>
+          <div class="head-actions">
+            <el-select
+              v-if="documentOptions.length > 1"
+              :model-value="documentId"
+              size="small"
+              class="doc-select"
+              placeholder="切换文书"
+              @change="switchDocument"
+            >
+              <el-option v-for="doc in documentOptions" :key="doc.id" :label="doc.title" :value="doc.id" />
+            </el-select>
+            <el-select
+              v-if="multiDiagram"
+              v-model="selectedDiagramId"
+              size="small"
+              class="diagram-select"
+              placeholder="选择图示"
+            >
+              <el-option v-for="item in diagramOptions" :key="item.id" :label="`${item.title}（${item.id}）`" :value="item.id" />
+            </el-select>
+            <span v-if="isArbiter && isFinalReviewer && !readOnly" class="review-actions">
+              <el-button type="danger" :disabled="!canReview || submitting" @click="openReturn">退回修改</el-button>
+              <el-button type="success" :disabled="!canReview || submitting" :loading="submitting" @click="onPass">审查通过</el-button>
+            </span>
+          </div>
         </div>
       </template>
       <el-alert
-        v-if="multiDiagram"
-        type="info"
+        v-if="reviewNotice"
+        :type="reviewNotice.type"
         :closable="false"
         show-icon
-        title="该文书包含多张图示，请切换选择后逐一审查"
-        class="mb-sm"
+        :title="reviewNotice.text"
+        class="review-notice"
       />
       <ArgumentDiagram
         :diagrams="visibleDiagrams"
@@ -752,10 +746,71 @@ watch([taskId, documentId], load)
       />
     </el-card>
 
+    <el-card shadow="never" class="mb">
+      <template #header>
+        <div class="head">
+          <div>
+            <div class="title">关系区（{{ relations.length }} 条）</div>
+            <div class="card-sub">按语法树列出每条关系及原文，便于与上方图示核对。</div>
+          </div>
+        </div>
+      </template>
+      <div v-if="relations.length" class="rel-tree-list">
+        <div v-for="r in relations" :key="r.id || r.relationNo || r.relationId" class="rel-tree-card">
+          <span class="rid">{{ r.id || r.relationNo || r.relationId }}</span>
+          <RelationExpression
+            :relation="r"
+            :relations="relations"
+            :segments="segments"
+            :word="relationWord(r)"
+            :names="relationNames"
+            :type-names="segmentTypeNames"
+            :active-id="activeSegmentId"
+            @pick="toggleRelationSegment"
+          />
+        </div>
+      </div>
+      <el-empty v-else description="暂无关系" />
+    </el-card>
+
     <el-card shadow="never">
-      <template #header><span class="title">关系区（{{ relations.length }} 条）</span></template>
-      <div v-for="r in relations" :key="r.id" class="rel"><span class="rid">{{ r.id }}</span><code>{{ r.formal }}</code></div>
-      <el-empty v-if="relations.length === 0" description="暂无关系" />
+      <template #header>
+        <div class="head">
+          <div>
+            <div class="title">审查记录</div>
+            <div class="card-sub">历次审查结论与退回原因，最新一次记录为准。</div>
+          </div>
+          <el-tag size="small" :type="reviewStateTag">{{ reviewStateLabel }}</el-tag>
+        </div>
+      </template>
+      <template v-if="latestReview">
+        <div class="latest-review">
+          <div class="latest-review-head">
+            <el-tag size="small" :type="reviewPassed ? 'success' : 'danger'">{{ reviewPassed ? '通过' : '退回修改' }}</el-tag>
+            <span class="latest-review-time">{{ fmtDateTime(latestReview.reviewedAt) || '—' }}</span>
+            <span class="latest-review-by">审查人：{{ reviewReviewer(latestReview) }}</span>
+          </div>
+          <div v-if="!reviewPassed && reviewReason" class="latest-reason"><b>退回原因：</b>{{ reviewReason }}</div>
+          <div v-else-if="reviewPassed" class="latest-pass-note">当前权威图示已通过本次审查。</div>
+        </div>
+        <div v-if="sortedReviews.length > 1" class="review-history">
+          <div class="history-title">全部审查记录（{{ sortedReviews.length }}）</div>
+          <div
+            v-for="(item, index) in sortedReviews"
+            :key="(item.diagramId || 'review') + '-' + (item.reviewedAt || index)"
+            class="history-row"
+          >
+            <el-tag size="small" :type="item.passed ? 'success' : 'danger'">{{ item.passed ? '通过' : '退回修改' }}</el-tag>
+            <span class="history-time">{{ fmtDateTime(item.reviewedAt) || '—' }}</span>
+            <span class="history-by">{{ reviewReviewer(item) }}</span>
+            <span v-if="!item.passed && reviewReasonOf(item)" class="history-reason">{{ reviewReasonOf(item) }}</span>
+          </div>
+        </div>
+      </template>
+      <div v-else class="review-empty">
+        <el-empty description="暂无审查记录" :image-size="54" />
+        <p class="empty-hint">提交审查结论后，这里会记录审查结果、审查人与时间。</p>
+      </div>
     </el-card>
 
     <el-dialog v-model="errorVisible" title="退回修改" width="460px">
@@ -772,6 +827,7 @@ watch([taskId, documentId], load)
 
 <style scoped>
 .title { font-weight: 600; }
+.card-sub { margin-top: 3px; color: var(--faint); font-size: 12px; font-weight: 400; line-height: 1.55; }
 .task-banner { background: #fff; border-radius: 8px; padding: 12px 16px; margin-bottom: 12px; }
 .task-banner-main { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .task-name { font-family: var(--font-display); font-size: 17px; font-weight: 700; }
@@ -779,20 +835,48 @@ watch([taskId, documentId], load)
 .task-desc { margin-top: 4px; color: var(--muted); font-size: 13px; }
 .picker-card { margin-bottom: 14px; }
 .picker-card :deep(.el-card__body) { padding-top: 8px; }
+.picker-tabs { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+.picker-tab { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line); background: #faf8f3; color: var(--muted); border-radius: 8px; padding: 6px 12px; font-size: 13px; cursor: pointer; transition: all .15s ease; }
+.picker-tab:hover { color: var(--ink); border-color: var(--line-strong); }
+.picker-tab.active { background: var(--ink); border-color: var(--ink); color: #fff; font-weight: 600; }
+.picker-tab-count { display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 18px; padding: 0 5px; border-radius: 9px; background: rgba(0, 0, 0, .07); font-size: 11px; font-weight: 600; }
+.picker-tab.active .picker-tab-count { background: rgba(255, 255, 255, .2); }
 .picker-history-table { margin-top: 8px; }
 .picker-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
 .picker-sub { color: var(--faint); font-size: 12px; font-weight: 400; }
 .history-toggle { display: flex; align-items: center; gap: 8px; margin: 14px 0 8px; color: var(--muted); font-size: 13px; flex-wrap: wrap; }
 .history-toggle-btn { padding: 0; height: auto; }
 .history-toggle-hint { color: var(--faint); font-size: 12px; }
-.mb { margin-bottom: 14px; }
-.mb-sm { margin-bottom: 10px; }
+.mb { margin-bottom: 10px; }
+.mb-sm { margin-bottom: 8px; }
 .head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
-.doc-select { width: 220px; margin-left: auto; }
+.head-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.review-actions { display: inline-flex; align-items: center; gap: 6px; }
+.doc-select { width: 200px; }
 .hint { color: var(--faint); font-size: 12px; }
 .review-line { margin: 0 0 8px; font-size: 13px; line-height: 1.7; }
 .muted { color: var(--faint); font-size: 12px; }
-.diagram-select { width: 240px; }
-.rel { padding: 4px 0; border-bottom: 1px dashed #f0f0f0; }
+.diagram-select { width: 220px; }
+.review-main-card :deep(.el-card__body) { padding: 10px 14px 12px; }
+.review-main-card :deep(.diagram-wrap) { border: none; padding: 0; margin-bottom: 0; background: transparent; border-radius: 0; }
+.review-notice { margin-bottom: 10px; }
+.latest-review { padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: #faf8f3; }
+.latest-review-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 12.5px; color: var(--muted); }
+.latest-review-time { color: var(--faint); }
+.latest-review-by { color: var(--muted); }
+.latest-reason { margin-top: 8px; padding: 7px 9px; border-radius: 6px; background: #fff4f2; border: 1px solid #f3d3cc; color: #8b3d30; font-size: 12.5px; line-height: 1.65; word-break: break-word; }
+.latest-pass-note { margin-top: 8px; color: #4b6b52; font-size: 12.5px; }
+.review-history { margin-top: 12px; padding-top: 10px; border-top: 1px dashed var(--line); }
+.history-title { font-size: 12.5px; font-weight: 600; color: var(--muted); margin-bottom: 6px; }
+.history-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 5px 0; font-size: 12.5px; color: var(--muted); }
+.history-time { color: var(--faint); }
+.history-reason { flex: 1 1 220px; min-width: 0; color: #8b3d30; word-break: break-word; }
+.review-empty { text-align: center; padding: 4px 0 8px; }
+.review-empty :deep(.el-empty) { padding: 8px 0; }
+.empty-hint { margin: 0 auto; max-width: 560px; color: var(--faint); font-size: 12.5px; line-height: 1.7; }
+.rel-tree-list { display: flex; flex-direction: column; gap: 10px; }
+.rel-tree-card { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 9px; background: #fffdf9; min-width: 0; }
+.rel-tree-card > .rid { flex: none; margin-top: 5px; }
+.rel-tree-card > .rel-tree { flex: 1; min-width: 0; }
 .rid { font-weight: 700; color: #e6a23c; margin-right: 8px; }
 </style>

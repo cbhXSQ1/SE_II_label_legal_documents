@@ -230,10 +230,7 @@ public class JdbcAnnotationRepository implements AnnotationRepository {
     @Override
     public String saveElements(String cutVersionId, List<Element> elements) {
         String versionId = UUID.randomUUID().toString();
-        List<Element> snapshot = elements.stream().map(e -> new Element(
-                idOrNew(e.elementId()), cutVersionId, versionId, e.paragraph(), e.typeCode(), e.subtype(),
-                e.sequence(), e.startOffset(), e.endOffset(), e.proposition(), e.difficultQuestion(), e.content()
-        )).toList();
+        List<Element> snapshot = snapshotElements(cutVersionId, versionId, elements);
         int inserted = jdbc.update("""
                 INSERT INTO element_version(version_id, cut_version_id, elements)
                 SELECT ?, version_id, ? FROM cut_version WHERE version_id = ?
@@ -242,6 +239,14 @@ public class JdbcAnnotationRepository implements AnnotationRepository {
             throw new DataConflictException("切分版本不存在");
         }
         return versionId;
+    }
+
+    static List<Element> snapshotElements(String cutVersionId, String versionId, List<Element> elements) {
+        return elements.stream().map(e -> new Element(
+                idOrNew(e.elementId()), cutVersionId, versionId, e.paragraph(), e.typeCode(), e.subtype(),
+                e.sequence(), e.startOffset(), e.endOffset(), e.proposition(), e.difficultQuestion(),
+                e.content(), e.reason()
+        )).toList();
     }
 
     @Override
@@ -390,6 +395,82 @@ public class JdbcAnnotationRepository implements AnnotationRepository {
             return;
         }
         jdbc.update("UPDATE annotation_diagram SET authoritative=0 WHERE round_id=?", roundId);
+    }
+
+    @Override
+    @Transactional
+    public void deleteUnifiedCutVersion(String roundId, String annotatorId) {
+        if (roundId == null || roundId.isBlank()) {
+            return;
+        }
+        List<String> cutIds = annotatorId == null || annotatorId.isBlank()
+                ? jdbc.queryForList("SELECT version_id FROM cut_version WHERE round_id=? AND annotator_id IS NULL",
+                        String.class, roundId)
+                : jdbc.queryForList("SELECT version_id FROM cut_version WHERE round_id=? AND annotator_id=?",
+                        String.class, roundId, annotatorId);
+        if (cutIds.isEmpty()) {
+            return;
+        }
+        List<String> elementIds = inClause(jdbc, "SELECT version_id FROM element_version WHERE cut_version_id IN",
+                cutIds);
+        List<String> relationIds = elementIds.isEmpty() ? List.of()
+                : inClause(jdbc, "SELECT version_id FROM relation_version WHERE element_version_id IN", elementIds);
+        List<String> diagramIds = relationIds.isEmpty() ? List.of()
+                : inClause(jdbc, "SELECT diagram_id FROM annotation_diagram WHERE relation_version_id IN", relationIds);
+        if (!diagramIds.isEmpty()) {
+            jdbc.update("DELETE FROM diagram_review WHERE diagram_id IN (" + placeholders(diagramIds.size()) + ")",
+                    diagramIds.toArray());
+            jdbc.update("DELETE FROM final_version WHERE diagram_id IN ("
+                    + placeholders(diagramIds.size()) + ")", diagramIds.toArray());
+            updateIn(jdbc, "UPDATE adjudication_decision SET diagram_id=NULL WHERE diagram_id IN", diagramIds);
+        }
+        if (!relationIds.isEmpty()) {
+            jdbc.update("DELETE FROM final_version WHERE relation_version_id IN ("
+                    + placeholders(relationIds.size()) + ")", relationIds.toArray());
+            updateIn(jdbc, "UPDATE adjudication_decision SET relation_version_id=NULL WHERE relation_version_id IN",
+                    relationIds);
+        }
+        if (!elementIds.isEmpty()) {
+            jdbc.update("DELETE FROM final_version WHERE element_version_id IN ("
+                    + placeholders(elementIds.size()) + ")", elementIds.toArray());
+            updateIn(jdbc, "UPDATE adjudication_decision SET element_version_id=NULL WHERE element_version_id IN",
+                    elementIds);
+        }
+        jdbc.update("DELETE FROM final_version WHERE cut_version_id IN ("
+                + placeholders(cutIds.size()) + ")", cutIds.toArray());
+        if (!diagramIds.isEmpty()) {
+            jdbc.update("DELETE FROM annotation_diagram WHERE diagram_id IN ("
+                    + placeholders(diagramIds.size()) + ")", diagramIds.toArray());
+        }
+        if (!relationIds.isEmpty()) {
+            jdbc.update("DELETE FROM relation_version WHERE version_id IN ("
+                    + placeholders(relationIds.size()) + ")", relationIds.toArray());
+        }
+        if (!elementIds.isEmpty()) {
+            jdbc.update("DELETE FROM element_version WHERE version_id IN ("
+                    + placeholders(elementIds.size()) + ")", elementIds.toArray());
+        }
+        jdbc.update("DELETE FROM cut_version WHERE version_id IN ("
+                + placeholders(cutIds.size()) + ")", cutIds.toArray());
+    }
+
+    private static List<String> inClause(JdbcTemplate jdbc, String selectPrefix, List<String> values) {
+        if (values == null || values.isEmpty()) {
+            return List.of();
+        }
+        return jdbc.queryForList(selectPrefix + " (" + placeholders(values.size()) + ")",
+                String.class, values.toArray());
+    }
+
+    private static void updateIn(JdbcTemplate jdbc, String updatePrefix, List<String> values) {
+        if (values == null || values.isEmpty()) {
+            return;
+        }
+        jdbc.update(updatePrefix + " (" + placeholders(values.size()) + ")", values.toArray());
+    }
+
+    private static String placeholders(int count) {
+        return String.join(",", java.util.Collections.nCopies(count, "?"));
     }
 
     @Override

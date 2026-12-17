@@ -5,51 +5,42 @@ import LoadError from '@/components/LoadError.vue'
 import WorkbenchStats from '@/components/workbench/WorkbenchStats.vue'
 import WorkbenchPanel from '@/components/workbench/WorkbenchPanel.vue'
 import WorkItemList from '@/components/workbench/WorkItemList.vue'
-import { MY_SUBMISSION, presentTasks } from '@/utils/taskPresentation'
+import { presentTasks } from '@/utils/taskPresentation'
 import { fetchAllMyTasks, isHiddenForRole } from '@/utils/tasks'
+import {
+  annotatorReturnedOf,
+  isAnnotatorOverdueRow,
+  isAnnotatorSubmittedWaitingRow,
+  isAnnotatorTodoRow
+} from '@/utils/workbenchFilters'
 
 const { loading, data, error: loadError, warning: refreshWarning, run } = useLoadState({ tasks: [] })
 const rows = computed(() => presentTasks(data.value.tasks, { identity: 'ANNOTATOR' })
   .filter((row) => !isHiddenForRole(row.raw, 'ANNOTATOR')))
 
-const ANNOTATING_PHASES = ['CUTTING_ANNOTATING', 'STRUCTURED_ANNOTATING']
-const SUBMITTED_WAITING_PHASES = [
-  'CUTTING_ARBITRATING',
-  'STRUCTURED_ARBITRATING',
-  'DIAGRAM_REVIEW_PENDING',
-  'FINAL_CONFIRM_PENDING'
-]
-
-function mineReturnedOf(row) {
-  if (row.mySubmissionStatus === MY_SUBMISSION.RETURNED) return true
-  return row.returned && row.mySubmissionStatus !== MY_SUBMISSION.SUBMITTED
-}
-
 // 待我标注：标注中（含重开/已退回），且本人未提交或提交已退回。
 const todoRows = computed(() => rows.value
-  .filter((row) => ANNOTATING_PHASES.includes(row.phase)
-    && (row.mySubmissionStatus !== MY_SUBMISSION.SUBMITTED || mineReturnedOf(row)))
+  .filter(isAnnotatorTodoRow)
   .sort((a, b) => String(a.deadline || '').localeCompare(String(b.deadline || ''))))
 
 // 已提交且进入仲裁/图示审查/最终确认阶段，等待后续处理。
-const submittedRows = computed(() => rows.value
-  .filter((row) => row.mySubmissionStatus === MY_SUBMISSION.SUBMITTED
-    && SUBMITTED_WAITING_PHASES.includes(row.phase)))
+const submittedRows = computed(() => rows.value.filter(isAnnotatorSubmittedWaitingRow))
 
 const confirmedRows = computed(() => rows.value.filter((row) => row.phase === 'CONFIRMED').slice(0, 6))
 const confirmedAllRows = computed(() => rows.value.filter((row) => row.phase === 'CONFIRMED'))
 
 const stats = computed(() => [
-  { key: 'todo', label: '待我标注', value: todoRows.value.length, hint: '含待完成、重开继续标注与已退回待重交', tone: 'warning', to: '/annotate' },
-  { key: 'submitted', label: '已提交待处理', value: submittedRows.value.length, hint: '等待裁定、图示审查或最终确认', tone: 'primary', to: '/task/progress' },
-  { key: 'confirmed', label: '已完成', value: confirmedAllRows.value.length, hint: '任务已最终确认', tone: 'success', to: '/task/progress' },
+  { key: 'todo', label: '待我标注', value: todoRows.value.length, hint: '含待完成、重开继续标注与已退回待重交', tone: 'warning', to: '/annotate', query: { tab: 'todo' } },
+  { key: 'submitted', label: '已提交待处理', value: submittedRows.value.length, hint: '等待裁定、图示审查或最终确认', tone: 'primary', to: '/annotate', query: { tab: 'submitted' } },
+  { key: 'confirmed', label: '已完成', value: confirmedAllRows.value.length, hint: '任务已最终确认', tone: 'success', to: '/annotate', query: { tab: 'confirmed' } },
   {
     key: 'overdue',
     label: '已逾期',
-    value: rows.value.filter((row) => row.overdue && row.phase !== 'CONFIRMED' && row.phase !== 'WITHDRAWN').length,
+    value: rows.value.filter(isAnnotatorOverdueRow).length,
     hint: '逾期后为只读',
     tone: 'danger',
-    to: '/task/progress'
+    to: '/annotate',
+    query: { tab: 'overdue' }
   }
 ])
 
@@ -75,7 +66,7 @@ function annotateTargetOf(row) {
 
 const todos = computed(() => todoRows.value.slice(0, 8).map((row) => {
   const target = annotateTargetOf(row)
-  const returned = mineReturnedOf(row)
+  const returned = annotatorReturnedOf(row)
   return {
     key: row.id,
     title: row.name,
@@ -112,11 +103,14 @@ onMounted(load)
         action-text="打开标注任务"
         action-to="/annotate"
         :more-text="todoMoreText"
+        more-to="/annotate"
+        :more-query="{ tab: 'todo' }"
         :loading="loading"
         :empty="todos.length === 0"
         :empty-text="rows.length === 0 ? '还没有分配给你的任务，请联系任务管理者' : '当前没有待提交的标注任务'"
         empty-action-text="查看全部任务"
-        empty-action-to="/task/progress"
+        empty-action-to="/annotate"
+        :empty-action-query="{ tab: 'todo' }"
       >
         <WorkItemList :items="todos" />
       </WorkbenchPanel>
@@ -125,7 +119,8 @@ onMounted(load)
         <WorkbenchPanel
           title="已提交，等待处理"
           action-text="查看全部任务"
-          action-to="/task/progress"
+          action-to="/annotate"
+          :action-query="{ tab: 'submitted' }"
           :more-text="submittedMoreText"
           :loading="loading"
           :empty="submittedRows.length === 0"
@@ -147,7 +142,8 @@ onMounted(load)
         <WorkbenchPanel
           title="最近完成"
           action-text="查看全部任务"
-          action-to="/task/progress"
+          action-to="/annotate"
+          :action-query="{ tab: 'confirmed' }"
           :more-text="confirmedMoreText"
           :loading="loading"
           :empty="confirmedRows.length === 0"
