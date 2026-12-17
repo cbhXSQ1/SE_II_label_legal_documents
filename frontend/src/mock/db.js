@@ -2,6 +2,7 @@
 import { getSession, saveSession, clearSession } from '@/utils/session'
 import { IDENTITIES, IDENTITY_SYSTEM, SYSTEMS, IDENTITY_DESC } from '@/utils/dict'
 import { DEFAULT_GUIDE_CONTENT } from '@/utils/guide'
+import { DIAGRAM_EXAMPLES, buildDiagramExample } from './diagramExamples'
 
 const D1_REASON =
   '本院认为，依法成立的合同，自成立时生效。当事人应当按照约定全面履行自己的义务。' +
@@ -165,6 +166,37 @@ function buildAnnotation(segPairs) {
   return { pieces, segments, relations: [], diagram: null }
 }
 
+// 演示任务始终有可编辑的期限，方便以后重新启动 Mock 时使用。
+const demoDeadline = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10) + ' 23:59:00'
+const diagramExampleTasks = DIAGRAM_EXAMPLES.map(example => ({
+  id: 'T-DG' + example.id,
+  name: '【图示示例】' + example.name,
+  guide: 'v1.2',
+  documentId: 'D-DG' + example.id,
+  annotators: ['刘标注', '陈标注'],
+  annotatorIds: ['u3', 'u4'],
+  arbiter: '王仲裁',
+  arbiterId: 'u6',
+  managerId: 'u8',
+  due: demoDeadline,
+  status: 'CUTTING_CONFIRMED',
+  teaching: false,
+  publishedAt: '2026-12-16 09:00:00',
+  workflow: { template: 'DIRECT_STRUCTURED', cuttingRequired: false, structuredRequired: true, diagramReviewRequired: true, arbitrationRequired: true }
+}))
+
+const diagramExampleDocuments = DIAGRAM_EXAMPLES.map(example => {
+  const segments = example.segments.map(([text, type]) => [text, type])
+  const id = 'D-DG' + example.id
+  DOC_SEGMENTS[id] = segments
+  return {
+    id, taskId: 'T-DG' + example.id,
+    title: example.name.split(' · ')[0] + '（模拟案例）',
+    caseNo: '图示示例 ' + example.id,
+    type: '原始判决书'
+  }
+})
+
 // 仲裁员查看非 D1 文书时，根据段落推导一份可审查的示例关系与图示，
 // 避免图示审查页拿到空数据。标注员的工作台仍使用原始空关系/图示。
 function derivedAnnotation(data, docId) {
@@ -223,6 +255,7 @@ const seed = {
     ]
   },
   tasks: [
+    ...diagramExampleTasks,
     { id: 'T1', name: '劳务合同纠纷标注（第一期）', guide: 'v1.2', documentId: 'D1', annotators: ['刘标注', '陈标注'], annotatorIds: ['u3', 'u4'], arbiter: '王仲裁', arbiterId: 'u6', managerId: 'u8', due: '2027-01-15 23:59:00', status: 'PUBLISHED', teaching: false, publishedAt: '2026-09-20 09:30:00', workflow: { template: 'FULL', cuttingRequired: true, structuredRequired: true, diagramReviewRequired: true, arbitrationRequired: true } },
     { id: 'T2', name: '买卖合同纠纷标注', guide: 'v1.2', documentId: 'D4', annotators: ['刘标注', '陈标注'], annotatorIds: ['u3', 'u4'], arbiter: '王仲裁', arbiterId: 'u6', managerId: 'u8', due: '2027-02-15 23:59:00', status: 'STRUCTURED_PENDING', teaching: false, publishedAt: '2026-09-15 10:00:00', workflow: { template: 'DIRECT_STRUCTURED', cuttingRequired: false, structuredRequired: true, diagramReviewRequired: true, arbitrationRequired: true } },
     { id: 'T3', name: '租赁合同纠纷标注', guide: 'v1.1', documentId: 'D6', annotators: ['刘标注', '陈标注'], annotatorIds: ['u3', 'u4'], arbiter: '王仲裁', arbiterId: 'u6', managerId: 'u8', due: '2026-11-30 23:59:00', status: 'CONFIRMED', teaching: false, publishedAt: '2026-09-01 08:45:00', workflow: { template: 'LIGHT', cuttingRequired: true, structuredRequired: true, diagramReviewRequired: false, arbitrationRequired: true } },
@@ -239,7 +272,8 @@ const seed = {
     { id: 'D8', taskId: 'T3', title: '孙某与某物业公司房屋租赁合同纠纷民事一审民事判决书', caseNo: '(2023)苏0106民初30028号', type: '原始判决书' },
     { id: 'D9', taskId: 'T3', title: '李某与某某公司房屋租赁合同纠纷民事一审民事判决书', caseNo: '(2023)苏0106民初30044号', type: '原始判决书' },
     { id: 'D10', taskId: 'T4', title: '教学练习：文书一标准样例', caseNo: '教学样例', type: '原始判决书' },
-    { id: 'D11', taskId: '', title: '教学示例：买卖合同纠纷民事一审判决书', caseNo: '(2024)苏0106民初10001号', type: '原始判决书', system: 'TEACHING' }
+    { id: 'D11', taskId: '', title: '教学示例：买卖合同纠纷民事一审判决书', caseNo: '(2024)苏0106民初10001号', type: '原始判决书', system: 'TEACHING' },
+    ...diagramExampleDocuments
   ],
   D1: {
     reasonText: D1_REASON,
@@ -330,7 +364,12 @@ const seed = {
 }
 
 // 每次请求临时保存的标注修改（内存态，刷新后回到种子）
-const annotations = {}
+const annotations = Object.fromEntries(DIAGRAM_EXAMPLES.flatMap(example =>
+  ['u3', 'u4'].map(annotatorId => [
+    `${annotatorId}:T-DG${example.id}:D-DG${example.id}`,
+    { ...buildDiagramExample(example, buildAnnotation), annotatorId }
+  ])
+))
 
 function docSegmentsOf(docId) {
   return DOC_SEGMENTS[docId] || []

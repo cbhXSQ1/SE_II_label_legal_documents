@@ -938,37 +938,56 @@ function autoLayout(rels, segs) {
     if (r) return r.members.flatMap((m) => expand(m))
     return []
   }
-  rels.forEach((r) => r.members.forEach((m) => expand(m)))
+  const membersByRelation = rels.map(r => r.members.map(m => expand(m)[0]).filter(Boolean))
   const props = [...propSet].sort((a, b) => pNum(a) - pNum(b))
   const typeOf = Object.fromEntries((segs || []).map((s) => [s.id, s.type || '']))
-  const COLS = 3
-  const rowCounts = {}
-  props.forEach((_, i) => {
-    const row = Math.floor(i / COLS)
-    rowCounts[row] = (rowCounts[row] || 0) + 1
-  })
-  const nodes = props.map((p, i) => {
-    const row = Math.floor(i / COLS)
-    const col = i % COLS
-    const offset = (COLS - (rowCounts[row] || 1)) * 150
-    return {
-      id: p,
-      type: typeOf[p] || '',
-      x: 220 + offset + col * 300,
-      y: 180 + row * 250
-    }
-  })
-  const posMap = Object.fromEntries(nodes.map((n) => [n.id, n]))
+  const posMap = new Map()
+  const columns = props.length === 4 ? 2 : 3
+  const gapX = 328
+  const gapY = 282
+  // 同一排的命题靠近上一排与它相连的命题，减少交叉。这里只改新图的坐标。
+  for (let i = 0; i < props.length; i += columns) {
+    const row = props.slice(i, i + columns)
+    const points = row.map((id, index) => {
+      const parents = membersByRelation.filter(ids => ids.includes(id))
+        .flatMap(ids => ids.map(other => posMap.get(other))).filter(Boolean)
+      const preferred = parents.length
+        ? parents.reduce((sum, n) => sum + n.x, 0) / parents.length
+        : 220 + (index + (columns - row.length) / 2) * gapX
+      return { id, preferred }
+    }).sort((a, b) => a.preferred - b.preferred)
+    let left = 220
+    points.forEach(({ id, preferred }, index) => {
+      const right = 220 + (columns - row.length + index) * gapX
+      const x = Math.round(Math.min(right, Math.max(left, preferred)))
+      const node = { id, type: typeOf[id] || '', x, y: 180 + (i / columns) * gapY }
+      posMap.set(id, node)
+      left = x + gapX
+    })
+  }
+  const nodes = props.map(id => posMap.get(id))
   const relNodes = []
   const edges = []
   rels.forEach((r, i) => {
-    const members = r.members.map((m) => expand(m)[0]).filter((m) => posMap[m])
+    const members = membersByRelation[i]
     if (members.length === 0) return
-    const cx = members.reduce((s, m) => s + posMap[m].x, 0) / members.length
-    const cy = members.reduce((s, m) => s + posMap[m].y, 0) / members.length
+    const points = members.map(id => posMap.get(id))
+    const first = points[0]
+    const otherRow = points.find(n => n.y !== first.y)
+    const center = points.reduce((sum, n) => sum + n.x, 0) / points.length
+    let x = otherRow ? first.x : Math.round(center)
+    let y = first.y
+    const occupied = () => relNodes.some(n => n.y === y && Math.abs(n.x - x) < 48)
+    if (otherRow) {
+      y += Math.sign(otherRow.y - first.y) * gapY / 2
+    } else if (points.length !== 2 || occupied() || nodes.some(n => n.y === y && Math.abs(n.x - x) < 155)) {
+      y -= gapY / 2
+    }
+    // 相同起点的多条关系在行间分开，保留每个关系节点的独立拖动区域。
+    while (occupied()) x += 52
     const rid = r.id || ('R' + (i + 1))
     const kind = r.type === 'S' ? 'support' : r.type === 'A' ? 'attack' : 'plus'
-    relNodes.push({ id: rid, kind, type: r.type, x: Math.round(cx), y: Math.round(cy) - 96 })
+    relNodes.push({ id: rid, kind, type: r.type, x, y })
     members.forEach((m) => edges.push({ from: m, to: rid, type: r.type, arrow: false }))
     if (['S', 'A', 'M'].includes(r.type) && members.length >= 2) {
       edges.push({ from: rid, to: members[1], type: r.type, arrow: true })
@@ -2344,7 +2363,7 @@ function onGuideConfirmed() {
           <!-- 图示 -->
           <el-tab-pane v-if="effectiveRound === 'STRUCTURED'" label="图示" name="diagram">
             <div class="diagram-tab-head">
-              <div class="tab-tip">按关系区生成论证图示，支持拖动节点与缩放；节点内显示命题摘要。</div>
+              <div class="tab-tip">{{ canEdit ? '可拖动命题和关系节点调整布局，悬停查看原文。' : '只读查看，悬停命题可查看原文。' }}</div>
               <el-button size="small" type="primary" :disabled="!canEdit" @click="regenerate">重新生成</el-button>
             </div>
             <ArgumentDiagram :diagrams="diagram" :segments="segments" :rules="diagramRules" :readonly="!canEdit" :active-node-id="activeSegmentId" @change="onDiagramChange" />
