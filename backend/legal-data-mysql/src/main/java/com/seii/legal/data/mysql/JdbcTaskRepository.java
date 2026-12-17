@@ -44,7 +44,8 @@ public class JdbcTaskRepository implements TaskRepository {
             rs.getString("arbiter_id"), TaskStatus.valueOf(rs.getString("status")),
             rs.getBoolean("draft_allowed"), rs.getString("publisher_id"),
             rs.getObject("published_at", LocalDateTime.class), rs.getString("withdraw_reason"),
-            TaskWorkflowJson.decode(rs.getString("workflow")));
+            TaskWorkflowJson.decode(rs.getString("workflow")),
+            rs.getString("final_reviewer_id"));
 
     private final JdbcTemplate jdbc;
 
@@ -126,11 +127,19 @@ public class JdbcTaskRepository implements TaskRepository {
     }
 
     @Override
+    public void reopenRound(String roundId) {
+        int changed = jdbc.update("UPDATE task_round SET closed_at = NULL WHERE round_id = ?", roundId);
+        if (changed == 0) {
+            throw new DataConflictException("轮次不存在，无法重新打开");
+        }
+    }
+
+    @Override
     public String save(AnnotationTask task) {
         String id = JdbcRows.id(task.taskId());
         jdbc.update("""
-            INSERT INTO annotation_task (task_id, source_system, name, description, deadline, guide_version, document_id, annotator_ids, arbiter_id, status, draft_allowed, publisher_id, published_at, withdraw_reason, workflow)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO annotation_task (task_id, source_system, name, description, deadline, guide_version, document_id, annotator_ids, arbiter_id, final_reviewer_id, status, draft_allowed, publisher_id, published_at, withdraw_reason, workflow)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
                 id,
                 task.system() == null ? null : task.system().name(),
@@ -141,6 +150,7 @@ public class JdbcTaskRepository implements TaskRepository {
                 task.documentId(),
                 JsonLists.encode(task.annotatorIds()),
                 task.arbiterId(),
+                task.effectiveFinalReviewerId(),
                 task.status() == null ? null : task.status().name(),
                 task.draftAllowed(),
                 task.publisherId(),
@@ -159,11 +169,12 @@ public class JdbcTaskRepository implements TaskRepository {
     public void update(String taskId, AnnotationTask changes, String operatorId, LocalDateTime time) {
         int changed = jdbc.update("""
                 UPDATE annotation_task SET name=?, description=?, deadline=?, guide_version=?, document_id=?,
-                    annotator_ids=?, arbiter_id=?, status=?, draft_allowed=?, withdraw_reason=?, workflow=?,
+                    annotator_ids=?, arbiter_id=?, final_reviewer_id=?, status=?, draft_allowed=?, withdraw_reason=?, workflow=?,
                     updated_by=?, updated_at=?
                 WHERE task_id=? AND status <> 'CONFIRMED'
                 """, changes.name(), changes.description(), changes.deadline(), changes.guideVersion(),
                 changes.documentId(), JsonLists.encode(changes.annotatorIds()), changes.arbiterId(),
+                changes.effectiveFinalReviewerId(),
                 changes.status().name(), changes.draftAllowed(), changes.withdrawReason(),
                 TaskWorkflowJson.encode(changes.workflow()), operatorId, time, taskId);
         if (changed == 0) throw new DataConflictException("任务不存在或任务已确认");
@@ -225,8 +236,8 @@ public class JdbcTaskRepository implements TaskRepository {
     @Override
     public PageResult<AnnotationTask> findByArbiter(String arbiterId, int page, int size) {
         return JdbcRows.page(jdbc, ANNOTATION_TASK,
-                "annotation_task WHERE arbiter_id=? AND status NOT IN ('DRAFT','WITHDRAWN')",
-                "published_at DESC, task_id", page, size, arbiterId);
+                "annotation_task WHERE (arbiter_id=? OR final_reviewer_id=?) AND status NOT IN ('DRAFT','WITHDRAWN')",
+                "published_at DESC, task_id", page, size, arbiterId, arbiterId);
     }
 
     @Override
@@ -236,9 +247,9 @@ public class JdbcTaskRepository implements TaskRepository {
             return findByArbiter(arbiterId, page, size);
         }
         return JdbcRows.page(jdbc, ANNOTATION_TASK,
-                "annotation_task WHERE arbiter_id=? AND status NOT IN ('DRAFT','WITHDRAWN')"
+                "annotation_task WHERE (arbiter_id=? OR final_reviewer_id=?) AND status NOT IN ('DRAFT','WITHDRAWN')"
                         + " AND (INSTR(name,?)>0 OR INSTR(description,?)>0)",
-                "published_at DESC, task_id", page, size, arbiterId, query, query);
+                "published_at DESC, task_id", page, size, arbiterId, arbiterId, query, query);
     }
 
     @Override
@@ -289,10 +300,10 @@ public class JdbcTaskRepository implements TaskRepository {
                 SELECT EXISTS(
                     SELECT 1 FROM annotation_task
                     WHERE document_id = ?
-                      AND (publisher_id = ? OR arbiter_id = ?
+                      AND (publisher_id = ? OR arbiter_id = ? OR final_reviewer_id = ?
                            OR JSON_CONTAINS(annotator_ids, JSON_QUOTE(?)))
                 )
-                """, Boolean.class, documentId, accountId, accountId, accountId);
+                """, Boolean.class, documentId, accountId, accountId, accountId, accountId);
         return Boolean.TRUE.equals(exists);
     }
 

@@ -2,13 +2,17 @@
 import { computed, onMounted, ref } from 'vue'
 import { adjudicationApi } from '@/api'
 import { useLoadState } from '@/composables/useLoadState'
+import { useAuthStore } from '@/store/auth'
 import { defaultRound, fetchAllMyTasks, isHiddenForRole } from '@/utils/tasks'
 import LoadError from '@/components/LoadError.vue'
 import WorkbenchStats from '@/components/workbench/WorkbenchStats.vue'
 import WorkbenchPanel from '@/components/workbench/WorkbenchPanel.vue'
 import WorkItemList from '@/components/workbench/WorkItemList.vue'
 import { presentTasks } from '@/utils/taskPresentation'
+import { isOwnArbiter, isOwnFinalReviewer } from '@/utils/workbenchFilters'
 
+const auth = useAuthStore()
+const accountId = computed(() => auth.accountId || '')
 const { loading, data, error: loadError, warning: refreshWarning, run } = useLoadState({ tasks: [] })
 const conflictCounts = ref({})
 const countsLoading = ref(false)
@@ -19,13 +23,21 @@ const rows = computed(() => presentTasks(data.value.tasks, { identity: 'ARBITER'
     && row.phase !== 'WITHDRAWN'
     && row.status !== 'WITHDRAWN'))
 
+// /task/my 返回“我是仲裁员或我是最终审查人”的并集；不同职责按归属拆分统计与待办。
+const isArbiterRow = (row) => isOwnArbiter(row, accountId.value)
+const isFinalReviewerRow = (row) => isOwnFinalReviewer(row, accountId.value)
+
 // 待裁定 = 当前轮所有标注员均已提交且本轮裁定尚未提交；未做完标注的任务只算未结项任务。
-const pendingArbitrationRows = computed(() => rows.value.filter((row) => row.pendingArbitration === true))
-const pendingDiagramReviewRows = computed(() => rows.value.filter((row) => row.pendingDiagramReview === true))
-const pendingFinalRows = computed(() => rows.value.filter((row) => row.pendingFinalConfirm === true))
-const confirmedAllRows = computed(() => rows.value.filter((row) => row.phase === 'CONFIRMED'))
+const pendingArbitrationRows = computed(() => rows.value.filter((row) => isArbiterRow(row) && row.pendingArbitration === true))
+const pendingDiagramReviewRows = computed(() => rows.value.filter((row) => isFinalReviewerRow(row) && row.pendingDiagramReview === true))
+const pendingFinalRows = computed(() => rows.value.filter((row) => isFinalReviewerRow(row) && row.pendingFinalConfirm === true))
+// 已确认任务：仲裁员与最终审查人均可查看最终版本
+const confirmedAllRows = computed(() => rows.value.filter((row) => row.phase === 'CONFIRMED'
+  && (isArbiterRow(row) || isFinalReviewerRow(row))))
 const confirmedRows = computed(() => confirmedAllRows.value.slice(0, 6))
+// 未结项任务归属仲裁员；仅作为最终审查人关联的任务不进入未结项列表
 const waitingRows = computed(() => rows.value.filter((row) => {
+  if (!isArbiterRow(row)) return false
   if (['CONFIRMED', 'WITHDRAWN', 'DRAFT'].includes(row.phase)) return false
   if (['CONFIRMED', 'WITHDRAWN', 'DRAFT'].includes(row.status)) return false
   if (row.pendingArbitration || row.pendingDiagramReview || row.pendingFinalConfirm) return false

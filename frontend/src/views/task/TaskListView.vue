@@ -124,7 +124,7 @@ const detailProgress = ref(null)
 const createVisible = ref(false)
 const createForm = reactive({
   name: '', description: '', deadline: '', guideVersion: '', documentId: '',
-  annotatorIds: [], arbiterId: '', draft: false,
+  annotatorIds: [], arbiterId: '', finalReviewerId: '', draft: false,
   workflowTemplate: DEFAULT_WORKFLOW_TEMPLATE, arbitrationRequired: true
 })
 // 仲裁开关决定最少标注员数量，创建/修改时都按同一规则校验
@@ -136,7 +136,7 @@ const arbiters = ref([])
 const creating = ref(false)
 
 const editVisible = ref(false)
-const editForm = reactive({ id: '', name: '', description: '', deadline: '', annotatorIds: [], arbiterId: '', arbiterReason: '' })
+const editForm = reactive({ id: '', name: '', description: '', deadline: '', annotatorIds: [], arbiterId: '', finalReviewerId: '', arbiterReason: '' })
 const editOriginalDeadline = ref('')
 const editOriginalStatus = ref('')
 const editHint = ref('')
@@ -237,10 +237,27 @@ async function openCreate() {
   Object.assign(createForm, {
     name: '', description: '', deadline: '',
     guideVersion: '',
-    documentId: '', annotatorIds: [], arbiterId: '', draft: false,
+    documentId: '', annotatorIds: [], arbiterId: '', finalReviewerId: '', draft: false,
     workflowTemplate: DEFAULT_WORKFLOW_TEMPLATE, arbitrationRequired: true
   })
   createVisible.value = true
+}
+
+// 最终审查人默认同仲裁员：未单独指定或原本跟随旧仲裁员时，随仲裁员变更自动跟随。
+function onCreateArbiterChange(value) {
+  const previous = createForm.arbiterId
+  createForm.arbiterId = value
+  if (value && (!createForm.finalReviewerId || createForm.finalReviewerId === previous)) {
+    createForm.finalReviewerId = value
+  }
+}
+
+function onEditArbiterChange(value) {
+  const previous = editForm.arbiterId
+  editForm.arbiterId = value
+  if (value && (!editForm.finalReviewerId || editForm.finalReviewerId === previous)) {
+    editForm.finalReviewerId = value
+  }
 }
 
 async function onCreate() {
@@ -248,6 +265,10 @@ async function onCreate() {
   const min = createMinAnnotators.value
   if (!createForm.name || !createForm.guideVersion || !createForm.documentId || createForm.annotatorIds.length < min || !createForm.arbiterId) {
     ElMessage.warning(`请填写任务名称，并选择指南版本、至少一份文书、至少 ${min} 名标注员和一名仲裁员`)
+    return
+  }
+  if (!createForm.finalReviewerId) {
+    ElMessage.warning('请选择最终审查人')
     return
   }
   if (!createForm.deadline) {
@@ -263,6 +284,7 @@ async function onCreate() {
     const { workflowTemplate, arbitrationRequired, ...rest } = createForm
     await taskApi.create({
       ...rest,
+      finalReviewerId: createForm.finalReviewerId || createForm.arbiterId,
       workflow: buildWorkflow(workflowTemplate, arbitrationRequired)
     })
     ElMessage.success(createForm.draft ? '草稿已保存' : '任务已发布')
@@ -353,6 +375,11 @@ async function openEdit(row) {
     const arbiter = d.arbiterId
       ? arbiters.value.find((u) => u.id === d.arbiterId)
       : arbiters.value.find((u) => u.name === d.arbiter)
+    // 最终审查人回填：优先 finalReviewerId，其次默认跟随仲裁员，再按姓名匹配
+    const finalReviewer = (d.finalReviewerId && arbiters.value.find((u) => u.id === d.finalReviewerId))
+      || (d.arbiterId && arbiters.value.find((u) => u.id === d.arbiterId))
+      || (d.finalReviewer && arbiters.value.find((u) => u.name === d.finalReviewer))
+      || arbiter
     Object.assign(editForm, {
       id: row.id,
       name: d.name || '',
@@ -360,6 +387,7 @@ async function openEdit(row) {
       deadline: d.deadline || '',
       annotatorIds,
       arbiterId: arbiter ? arbiter.id : '',
+      finalReviewerId: finalReviewer ? finalReviewer.id : '',
       arbiterReason: ''
     })
     editOriginalDeadline.value = d.deadline || ''
@@ -389,6 +417,10 @@ async function onEdit() {
     ElMessage.warning('请选择一名仲裁员')
     return
   }
+  if (!editForm.finalReviewerId) {
+    ElMessage.warning('请选择最终审查人')
+    return
+  }
   if (editForm.deadline && editForm.deadline !== editOriginalDeadline.value && isPastDeadline(editForm.deadline)) {
     ElMessage.warning('截止时间不能早于当前时间')
     return
@@ -399,7 +431,8 @@ async function onEdit() {
       name: editForm.name.trim(),
       description: editForm.description,
       annotatorIds: editForm.annotatorIds,
-      arbiterId: editForm.arbiterId
+      arbiterId: editForm.arbiterId,
+      finalReviewerId: editForm.finalReviewerId || editForm.arbiterId
     }
     if (editForm.deadline && editForm.deadline !== editOriginalDeadline.value) payload.deadline = editForm.deadline
     if (editForm.arbiterReason) payload.arbiterReason = editForm.arbiterReason
@@ -442,6 +475,28 @@ async function confirmReopen() {
     reopenVisible.value = false
     load()
   } catch (e) { /* 拦截器已提示 */ } finally { reopening.value = false }
+}
+
+// 详情展示最终审查人：优先后端下发的姓名，其次按 finalReviewerId 匹配，缺省回退仲裁员
+function finalReviewerNameOf(task) {
+  if (!task) return '—'
+  if (task.finalReviewer) return task.finalReviewer
+  const reviewerId = task.finalReviewerId || task.arbiterId
+  if (reviewerId) {
+    const hit = arbiters.value.find((u) => u.id === reviewerId)
+    if (hit) return hit.name
+  }
+  return task.arbiter || '—'
+}
+
+// 列表人员列：仅在最终审查人与仲裁员不同时额外展示
+function hasDistinctFinalReviewer(row) {
+  const raw = row?.raw || {}
+  if (!raw.finalReviewer) return false
+  if (raw.finalReviewerId && raw.arbiterId) {
+    return String(raw.finalReviewerId) !== String(raw.arbiterId)
+  }
+  return raw.finalReviewer !== raw.arbiter
 }
 
 async function openTaskDetail(row) {
@@ -565,6 +620,7 @@ onMounted(load)
         <template #default="{ row }">
           <div class="people-line"><span>标注</span>{{ (row.raw.annotators || []).join('、') || '—' }}</div>
           <div class="people-line"><span>仲裁</span>{{ row.raw.arbiter || '—' }}</div>
+          <div v-if="hasDistinctFinalReviewer(row)" class="people-line"><span>审查</span>{{ row.raw.finalReviewer }}</div>
         </template>
       </el-table-column>
       <el-table-column v-if="!narrow" label="状态" width="140">
@@ -669,9 +725,24 @@ onMounted(load)
         <div class="form-hint">当前流程至少需要 {{ createMinAnnotators }} 名标注员（已选 {{ createForm.annotatorIds.length }} 名）</div>
       </el-form-item>
       <el-form-item label="仲裁员" required>
-        <el-select v-model="createForm.arbiterId" style="width: 100%;" placeholder="选择一名仲裁员">
+        <el-select
+          :model-value="createForm.arbiterId"
+          style="width: 100%;"
+          placeholder="选择一名仲裁员"
+          @change="onCreateArbiterChange"
+        >
           <el-option v-for="a in arbiters" :key="a.id" :label="a.name" :value="a.id" />
         </el-select>
+      </el-form-item>
+      <el-form-item label="最终审查人" required>
+        <el-select
+          v-model="createForm.finalReviewerId"
+          style="width: 100%;"
+          placeholder="选择负责图示审查与最终确认的审查人"
+        >
+          <el-option v-for="a in arbiters" :key="a.id" :label="a.name" :value="a.id" />
+        </el-select>
+        <div class="form-hint">负责图示审查与最终确认；默认同仲裁员</div>
       </el-form-item>
       <el-form-item label="保存为草稿"><el-switch v-model="createForm.draft" /></el-form-item>
     </el-form>
@@ -729,9 +800,24 @@ onMounted(load)
         <div v-if="editHint" class="form-hint">{{ editHint }}</div>
       </el-form-item>
       <el-form-item label="仲裁员">
-        <el-select v-model="editForm.arbiterId" style="width: 100%;" placeholder="选择一名仲裁员">
+        <el-select
+          :model-value="editForm.arbiterId"
+          style="width: 100%;"
+          placeholder="选择一名仲裁员"
+          @change="onEditArbiterChange"
+        >
           <el-option v-for="a in arbiters" :key="a.id" :label="a.name" :value="a.id" />
         </el-select>
+      </el-form-item>
+      <el-form-item label="最终审查人" required>
+        <el-select
+          v-model="editForm.finalReviewerId"
+          style="width: 100%;"
+          placeholder="选择负责图示审查与最终确认的审查人"
+        >
+          <el-option v-for="a in arbiters" :key="a.id" :label="a.name" :value="a.id" />
+        </el-select>
+        <div class="form-hint">负责图示审查与最终确认；默认同仲裁员</div>
       </el-form-item>
       <el-form-item label="更换仲裁员原因">
         <el-input v-model="editForm.arbiterReason" placeholder="可选，更换仲裁员时建议填写" />
@@ -798,6 +884,7 @@ onMounted(load)
       </template>
       <el-descriptions-item label="标注员" :span="2">{{ (detailView.raw.annotators || []).join('、') || '—' }}</el-descriptions-item>
       <el-descriptions-item label="仲裁员">{{ detailView.raw.arbiter || '—' }}</el-descriptions-item>
+      <el-descriptions-item label="最终审查人">{{ finalReviewerNameOf(detailView.raw) }}</el-descriptions-item>
       <el-descriptions-item label="创建人">{{ detailView.raw.publisher || '—' }}</el-descriptions-item>
       <el-descriptions-item label="发布时间">{{ detailView.raw.publishedAt || '—' }}</el-descriptions-item>
       <el-descriptions-item label="文书" :span="2">

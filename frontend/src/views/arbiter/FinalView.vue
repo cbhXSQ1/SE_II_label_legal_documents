@@ -8,7 +8,24 @@ import { fmtDateTime } from '@/utils/format'
 import { resolveUnifiedCutSourceName } from '@/utils/unifiedCutPresentation'
 import { TASK_STATUS, TASK_STATUS_TAG } from '@/utils/dict'
 import { fetchAllMyTasks } from '@/utils/tasks'
+import {
+  RELATION_TYPE_OPTIONS,
+  buildFinalContent,
+  createFinalEditState,
+  createRelation,
+  formatRelationFormal,
+  matchesFinalReviewer,
+  mergeSegment,
+  mergeSegmentIdMap,
+  remapDiagramIds,
+  removeRelation,
+  splitSegment,
+  splitSegmentIdMap,
+  relationMemberOptions,
+  validateFinalEditContent
+} from '@/utils/finalEdit'
 import { useAiStore } from '@/store/ai'
+import { useAuthStore } from '@/store/auth'
 import SourceDocumentPanel from '@/components/SourceDocumentPanel.vue'
 import ArgumentDiagram from '@/components/ArgumentDiagram.vue'
 import RelationExpression from '@/components/RelationExpression.vue'
@@ -16,6 +33,7 @@ import RelationExpression from '@/components/RelationExpression.vue'
 const route = useRoute()
 const router = useRouter()
 const ai = useAiStore()
+const auth = useAuthStore()
 const taskId = computed(() => String(route.query.taskId || ''))
 const documentId = computed(() => String(route.query.documentId || ''))
 const needsPicker = computed(() => !taskId.value)
@@ -82,6 +100,15 @@ const decisionRecords = ref([])
 const activeTab = ref('segments')
 const selectedSegmentId = ref('')
 const confirming = ref(false)
+const editMode = ref(false)
+const editSegments = ref([])
+const editRelations = ref([])
+const editDiagram = ref([])
+const submittingFinal = ref(false)
+const returnDialogVisible = ref(false)
+const returnTargetRound = ref('STRUCTURED')
+const returnReason = ref('')
+const returning = ref(false)
 
 // 统一切分来源：后端 readiness 已返回 unifiedCutSourceName；旧数据只给
 // unifiedCutSourceAnnotatorId 时按任务标注员列表映射姓名；确认后轮次关闭、
@@ -106,6 +133,21 @@ const unifiedCutReady = computed(() => readinessDocument.value?.cuttingRequired 
   && readinessDocument.value?.unifiedCutReady === true)
 
 const confirmed = computed(() => result.value?.status === 'CONFIRMED' || readiness.value?.status === 'CONFIRMED')
+const isFinalReviewer = computed(() => matchesFinalReviewer(taskInfo.value, auth.accountId))
+const pendingFinalConfirm = computed(() => {
+  const raw = taskInfo.value
+  if (!raw) return false
+  if (raw.pendingFinalConfirm === true) return true
+  const phase = String(raw.phase || readiness.value?.phase || '').toUpperCase()
+  if (phase === 'FINAL_CONFIRM_PENDING') return true
+  // 旧版后端/旧 Mock 未提供阶段字段时，保持原先可确认的回退行为
+  if (raw.pendingFinalConfirm === undefined && !raw.phase && !readiness.value?.phase) {
+    return !gateError.value && !confirmed.value && !!result.value
+  }
+  return false
+})
+const canFinalEdit = computed(() => isFinalReviewer.value && pendingFinalConfirm.value
+  && !confirmed.value && !gateError.value)
 const segments = computed(() => result.value?.segments || [])
 const relations = computed(() => result.value?.relations || [])
 const diagram = computed(() => result.value?.diagram || [])
@@ -167,6 +209,41 @@ const segmentTypeNames = computed(() => Object.fromEntries(
     .map((item) => [String(item.code || ''), item.name])
 ))
 
+const segmentTypeOptions = computed(() => [...(guideContent.value?.nonProps || []), ...(guideContent.value?.props || [])]
+  .filter((item) => item?.code)
+  .map((item) => ({
+    value: String(item.code),
+    label: `${item.code} · ${item.name || item.code}`
+  })))
+const relationTypeChoices = computed(() => {
+  const names = Object.fromEntries((guideContent.value?.relations || [])
+    .map((item) => [String(item.code || '').toUpperCase(), item.name]))
+  return RELATION_TYPE_OPTIONS.map((item) => ({ ...item, name: names[item.code] || item.name }))
+})
+const relationMemberOptionsMap = computed(() => Object.fromEntries(
+  editRelations.value.map((rel) => [rel.id, relationMemberOptions(editSegments.value, editRelations.value, rel.id)])
+))
+const editDocumentText = computed(() => String(result.value?.documentText || ''))
+const editValidationError = computed(() => {
+  if (!editMode.value) return ''
+  const relationError = validateFinalEditContent({ segments: editSegments.value, relations: editRelations.value })
+  if (relationError) return relationError
+  const mergedText = editSegments.value.map((seg) => String(seg?.text ?? '')).join('')
+  if (editDocumentText.value && mergedText !== editDocumentText.value) {
+    return '要素文本与原文字不一致，请检查拆分/合并结果'
+  }
+  return ''
+})
+const canSubmitEdit = computed(() => editMode.value && !submittingFinal.value
+  && !editValidationError.value && !confirmed.value)
+
+function resetEditState() {
+  const state = createFinalEditState(result.value)
+  editSegments.value = state.segments
+  editRelations.value = state.relations
+  editDiagram.value = state.diagram
+}
+
 function goPicker() {
   router.push({ path: '/arbiter/final' })
 }
@@ -203,24 +280,27 @@ async function loadPicker() {
   pickerLoading.value = true
   try {
     const { tasks } = await fetchAllMyTasks()
-    const rows = (tasks || []).map((task) => {
-      const docs = Array.isArray(task.documents) ? task.documents : []
-      const rawDoc = task.documentId || docs[0]?.id || docs[0]?.documentId || ''
-      const phase = String(task.phase || '').toUpperCase()
-      const label = task.phaseLabel || PHASE_LABELS[phase] || TASK_STATUS[task.status] || task.status || '—'
-      return {
-        id: task.id || task.taskId,
-        name: task.name || '未命名任务',
-        status: task.status || '',
-        phase,
-        phaseLabel: label,
-        statusLabel: label,
-        statusTag: PHASE_TAGS[phase] || TASK_STATUS_TAG[task.status] || 'info',
-        pendingFinalConfirm: task.pendingFinalConfirm === true || phase === 'FINAL_CONFIRM_PENDING',
-        documentId: rawDoc,
-        documentTitle: docs[0]?.title || docs[0]?.name || rawDoc
-      }
-    })
+    // 仅保留当前账号担任最终确认仲裁员的任务（未单独指定时回退任务仲裁员；两字段都缺失时兼容旧数据）
+    const rows = (tasks || [])
+      .filter((task) => matchesFinalReviewer(task, auth.accountId))
+      .map((task) => {
+        const docs = Array.isArray(task.documents) ? task.documents : []
+        const rawDoc = task.documentId || docs[0]?.id || docs[0]?.documentId || ''
+        const phase = String(task.phase || '').toUpperCase()
+        const label = task.phaseLabel || PHASE_LABELS[phase] || TASK_STATUS[task.status] || task.status || '—'
+        return {
+          id: task.id || task.taskId,
+          name: task.name || '未命名任务',
+          status: task.status || '',
+          phase,
+          phaseLabel: label,
+          statusLabel: label,
+          statusTag: PHASE_TAGS[phase] || TASK_STATUS_TAG[task.status] || 'info',
+          pendingFinalConfirm: task.pendingFinalConfirm === true || phase === 'FINAL_CONFIRM_PENDING',
+          documentId: rawDoc,
+          documentTitle: docs[0]?.title || docs[0]?.name || rawDoc
+        }
+      })
     // 待最终确认只接受后端 pendingFinalConfirm/phase，不再按粗 status 猜测。
     pendingPickerRows.value = rows.filter((row) => row.pendingFinalConfirm
       && !['WITHDRAWN', 'DRAFT', 'CONFIRMED'].includes(row.phase))
@@ -251,6 +331,12 @@ async function load() {
   expertQuestions.value = []
   difficultQuestions.value = []
   selectedSegmentId.value = ''
+  editMode.value = false
+  editSegments.value = []
+  editRelations.value = []
+  editDiagram.value = []
+  returnDialogVisible.value = false
+  returnReason.value = ''
   try {
     let detail = await taskApi.detail(taskId.value)
     let docId = documentId.value || detail?.documentId || detail?.documents?.[0]?.id || detail?.documents?.[0]?.documentId || ''
@@ -308,7 +394,7 @@ async function load() {
 }
 
 async function onConfirm() {
-  if (confirming.value || confirmed.value) return
+  if (confirming.value || confirmed.value || !canFinalEdit.value) return
   try {
     await ElMessageBox.confirm('确认后生成最终版本并将全部结果设为只读，是否继续？', '确认最终版本', {
       type: 'warning',
@@ -330,6 +416,174 @@ async function onConfirm() {
     // 拦截器提示
   } finally {
     confirming.value = false
+  }
+}
+
+function onEnterEdit() {
+  if (!canFinalEdit.value || confirmed.value) return
+  resetEditState()
+  selectedSegmentId.value = ''
+  editMode.value = true
+}
+
+async function onCancelEdit() {
+  if (submittingFinal.value) return
+  try {
+    await ElMessageBox.confirm('确定取消修改吗？未提交的修改将被丢弃。', '取消修改', {
+      type: 'warning',
+      confirmButtonText: '丢弃修改',
+      cancelButtonText: '继续编辑'
+    })
+  } catch (e) {
+    return
+  }
+  editMode.value = false
+  resetEditState()
+}
+
+async function onSplitSegment(seg, index) {
+  if (!editMode.value) return
+  const text = String(seg?.text ?? '')
+  if (text.length < 2) {
+    ElMessage.warning('当前要素文本过短，无法拆分')
+    return
+  }
+  let inputValue = ''
+  try {
+    const res = await ElMessageBox.prompt(`请输入拆分位置（第 1 ~ ${text.length - 1} 个字符之后）`, `拆分 ${seg.id}`, {
+      confirmButtonText: '拆分',
+      cancelButtonText: '取消',
+      inputValidator: (value) => {
+        const raw = String(value ?? '').trim()
+        if (!/^\d+$/.test(raw)) return `请输入 1 到 ${text.length - 1} 之间的整数`
+        const pos = Number(raw)
+        if (!Number.isInteger(pos) || pos < 1 || pos >= text.length) {
+          return `请输入 1 到 ${text.length - 1} 之间的整数`
+        }
+        return true
+      }
+    })
+    inputValue = res.value
+  } catch (e) {
+    return
+  }
+  const pos = Number(String(inputValue).trim())
+  try {
+    const idMap = splitSegmentIdMap(editSegments.value, index)
+    const { segments: nextSegments, relations: nextRelations } = splitSegment(editSegments.value, editRelations.value, index, pos)
+    editDiagram.value = remapDiagramIds(editDiagram.value, idMap)
+    editSegments.value = nextSegments
+    editRelations.value = nextRelations
+    selectedSegmentId.value = ''
+    ElMessage.success('已拆分要素，请检查关系成员与图示节点')
+  } catch (e) {
+    ElMessage.warning(e?.message || '拆分失败')
+  }
+}
+
+function onMergeNext(seg, index) {
+  if (!editMode.value) return
+  if (index >= editSegments.value.length - 1) return
+  try {
+    const idMap = mergeSegmentIdMap(editSegments.value, index)
+    const { segments: nextSegments, relations: nextRelations } = mergeSegment(editSegments.value, editRelations.value, index)
+    editDiagram.value = remapDiagramIds(editDiagram.value, idMap, { dedupeNodes: true })
+    editSegments.value = nextSegments
+    editRelations.value = nextRelations
+    selectedSegmentId.value = ''
+    ElMessage.success('已合并要素，请检查关系成员与图示节点')
+  } catch (e) {
+    ElMessage.warning(e?.message || '合并失败')
+  }
+}
+
+function onRelationChange(rel) {
+  if (!rel) return
+  rel.type = String(rel.type || 'S').trim().toUpperCase() || 'S'
+  rel.formal = formatRelationFormal(rel.type, rel.members)
+}
+
+function onAddRelation() {
+  if (!editMode.value) return
+  editRelations.value.push(createRelation(editRelations.value, editSegments.value))
+}
+
+function onDeleteRelation(rel) {
+  if (!rel) return
+  editRelations.value = removeRelation(editRelations.value, rel.id)
+}
+
+function onEditDiagramChange(value) {
+  editDiagram.value = Array.isArray(value) ? JSON.parse(JSON.stringify(value)) : []
+}
+
+async function onSubmitFinal() {
+  if (submittingFinal.value || !editMode.value) return
+  if (editValidationError.value) {
+    ElMessage.warning(editValidationError.value)
+    return
+  }
+  try {
+    await ElMessageBox.confirm('提交后直接成为最终版本，不再保留修订版本，是否继续？', '提交最终版本', {
+      type: 'warning',
+      confirmButtonText: '提交最终版本',
+      cancelButtonText: '取消'
+    })
+  } catch (e) {
+    return
+  }
+  submittingFinal.value = true
+  try {
+    if (unifiedSourceName.value) {
+      rememberedUnifiedSource.value = { key: unifiedSourceKey.value, name: unifiedSourceName.value }
+    }
+    const content = buildFinalContent({
+      segments: editSegments.value,
+      relations: editRelations.value,
+      diagram: editDiagram.value
+    })
+    await adjudicationApi.finalConfirmTask({ taskId: taskId.value, content })
+    ElMessage.success('最终版本已确认')
+    editMode.value = false
+    await load()
+  } catch (e) {
+    // 拦截器提示；提交失败时保留编辑状态
+  } finally {
+    submittingFinal.value = false
+  }
+}
+
+function openReturnDialog() {
+  if (!canFinalEdit.value) return
+  returnTargetRound.value = 'STRUCTURED'
+  returnReason.value = ''
+  returnDialogVisible.value = true
+}
+
+async function onSubmitReturn() {
+  if (returning.value) return
+  const reason = returnReason.value.trim()
+  if (!reason) {
+    ElMessage.warning('请填写退回原因')
+    return
+  }
+  returning.value = true
+  try {
+    await adjudicationApi.returnToRound({
+      taskId: taskId.value,
+      documentId: documentId.value,
+      targetRound: returnTargetRound.value,
+      reason
+    })
+    ElMessage.success('已退回重新裁定')
+    returnDialogVisible.value = false
+    returnReason.value = ''
+    editMode.value = false
+    await router.replace({ path: '/arbiter/final' })
+  } catch (e) {
+    // 拦截器提示
+  } finally {
+    returning.value = false
   }
 }
 
@@ -455,58 +709,179 @@ watch(() => [taskId.value, documentId.value], load)
           :title="`最终版本已确认${result?.confirmedBy ? ' · ' + result.confirmedBy : ''}${result?.confirmedAt ? ' · ' + fmtDateTime(result.confirmedAt) : ''}`"
           class="mb"
         />
+        <el-alert
+          v-if="editMode"
+          type="warning"
+          :closable="false"
+          show-icon
+          title="修改模式：可调整要素标注、关系与图示布局；提交后直接成为最终版本"
+          class="mb"
+        />
+        <el-alert
+          v-else-if="pendingFinalConfirm && !confirmed && !isFinalReviewer"
+          type="info"
+          :closable="false"
+          show-icon
+          title="当前为只读查看，仅最终确认仲裁员可修改、退回或确认最终版本"
+          class="mb"
+        />
+        <el-alert
+          v-if="editMode && editValidationError"
+          type="error"
+          :closable="false"
+          show-icon
+          :title="editValidationError"
+          class="mb"
+        />
         <el-tabs v-model="activeTab" class="result-tabs">
           <el-tab-pane label="切分与要素" name="segments">
-            <el-empty v-if="!segments.length" description="暂无切分与要素结果" :image-size="56" />
-            <div v-else class="segment-list">
-              <div
-                v-for="seg in segments"
-                :key="seg.id + '-' + (seg.elementId || '')"
-                class="segment-card"
-                :class="{ active: seg.id === selectedSegmentId }"
-                @click="toggleSegmentSelection(seg.id)"
-              >
-                <div class="segment-head">
-                  <span class="segment-id">{{ seg.id }}</span>
-                  <el-tag v-if="seg.type" size="small" effect="plain">{{ seg.type }}</el-tag>
-                  <el-tag v-if="seg.subtype" size="small" type="info" effect="plain">{{ seg.subtype }}</el-tag>
-                  <el-tag v-if="seg.proposition" size="small" type="success" effect="plain">命题</el-tag>
+            <template v-if="editMode">
+              <el-empty v-if="!editSegments.length" description="暂无可编辑的要素" :image-size="56" />
+              <div v-else class="segment-list">
+                <div v-for="(seg, index) in editSegments" :key="seg.id + '-' + index" class="segment-card edit-card">
+                  <div class="segment-head edit-seg-head">
+                    <span class="segment-id">{{ seg.id }}</span>
+                    <span class="edit-seg-actions">
+                      <el-button size="small" :disabled="String(seg.text || '').length < 2" @click.stop="onSplitSegment(seg, index)">拆分</el-button>
+                      <el-button size="small" :disabled="index >= editSegments.length - 1" @click.stop="onMergeNext(seg, index)">合并下段</el-button>
+                    </span>
+                  </div>
+                  <div class="segment-text">{{ seg.text || '（空段落）' }}</div>
+                  <div class="edit-grid">
+                    <div class="edit-field">
+                      <label class="edit-label">要素类型</label>
+                      <el-select v-model="seg.type" size="small" placeholder="请选择要素类型" clearable filterable>
+                        <el-option v-for="opt in segmentTypeOptions" :key="opt.value" :label="opt.label" :value="opt.value" />
+                      </el-select>
+                    </div>
+                    <div class="edit-field">
+                      <label class="edit-label">子类型</label>
+                      <el-input v-model="seg.subtype" size="small" placeholder="可选" clearable />
+                    </div>
+                    <div class="edit-field edit-field-inline">
+                      <label class="edit-label">命题</label>
+                      <el-switch v-model="seg.proposition" />
+                    </div>
+                  </div>
+                  <div class="edit-grid edit-grid-two">
+                    <div class="edit-field">
+                      <label class="edit-label">理由</label>
+                      <el-input v-model="seg.reason" size="small" placeholder="理由（可选）" />
+                    </div>
+                    <div class="edit-field">
+                      <label class="edit-label">疑难问题</label>
+                      <el-input v-model="seg.difficultQuestion" size="small" placeholder="疑难问题（可选）" />
+                    </div>
+                  </div>
                 </div>
-                <div class="segment-text">{{ seg.text || '（空段落）' }}</div>
-                <div v-if="seg.reason" class="segment-extra">理由：{{ seg.reason }}</div>
-                <div v-if="seg.difficultQuestion" class="segment-extra">疑难：{{ seg.difficultQuestion }}</div>
               </div>
-            </div>
+            </template>
+            <template v-else>
+              <el-empty v-if="!segments.length" description="暂无切分与要素结果" :image-size="56" />
+              <div v-else class="segment-list">
+                <div
+                  v-for="seg in segments"
+                  :key="seg.id + '-' + (seg.elementId || '')"
+                  class="segment-card"
+                  :class="{ active: seg.id === selectedSegmentId }"
+                  @click="toggleSegmentSelection(seg.id)"
+                >
+                  <div class="segment-head">
+                    <span class="segment-id">{{ seg.id }}</span>
+                    <el-tag v-if="seg.type" size="small" effect="plain">{{ seg.type }}</el-tag>
+                    <el-tag v-if="seg.subtype" size="small" type="info" effect="plain">{{ seg.subtype }}</el-tag>
+                    <el-tag v-if="seg.proposition" size="small" type="success" effect="plain">命题</el-tag>
+                  </div>
+                  <div class="segment-text">{{ seg.text || '（空段落）' }}</div>
+                  <div v-if="seg.reason" class="segment-extra">理由：{{ seg.reason }}</div>
+                  <div v-if="seg.difficultQuestion" class="segment-extra">疑难：{{ seg.difficultQuestion }}</div>
+                </div>
+              </div>
+            </template>
           </el-tab-pane>
 
           <el-tab-pane label="关系" name="relations">
-            <el-empty v-if="!relationViews.length" description="暂无关系结果" :image-size="56" />
-            <div v-else class="relation-list">
-              <div v-for="rel in relationViews" :key="rel.id || rel.relationNo" class="relation-card">
-                <span class="relation-id">{{ rel.id || rel.relationNo }}</span>
-                <RelationExpression
-                  :relation="rel"
-                  :relations="relationViews"
-                  :segments="segments"
-                  :word="rel.name"
-                  :names="relationNames"
-                  :type-names="segmentTypeNames"
-                  :active-id="selectedSegmentId"
-                  @pick="toggleSegmentSelection"
-                />
+            <template v-if="editMode">
+              <div class="edit-toolbar">
+                <el-button type="primary" size="small" @click="onAddRelation">添加关系</el-button>
+                <span class="hint-text">成员可引用全部当前要素或已有关系（不能引用自身），至少选择 2 个。</span>
               </div>
-            </div>
+              <el-empty v-if="!editRelations.length" description="暂无关系，可点击「添加关系」创建" :image-size="56" />
+              <div v-else class="relation-list">
+                <div v-for="rel in editRelations" :key="rel.id" class="relation-card edit-relation-card">
+                  <div class="edit-relation-head">
+                    <span class="relation-id">{{ rel.id }}</span>
+                    <el-select v-model="rel.type" size="small" class="rel-type-select" @change="onRelationChange(rel)">
+                      <el-option v-for="opt in relationTypeChoices" :key="opt.code" :label="`${opt.code} · ${opt.name}`" :value="opt.code" />
+                    </el-select>
+                    <el-button type="danger" size="small" plain @click="onDeleteRelation(rel)">删除</el-button>
+                  </div>
+                  <div class="edit-relation-body">
+                    <label class="edit-label">成员（至少 2 个）</label>
+                    <el-select
+                      v-model="rel.members"
+                      multiple
+                      filterable
+                      size="small"
+                      class="rel-members-select"
+                      placeholder="选择要素或关系"
+                      @change="onRelationChange(rel)"
+                    >
+                      <el-option
+                        v-for="opt in (relationMemberOptionsMap[rel.id] || [])"
+                        :key="opt.value"
+                        :label="opt.label"
+                        :value="opt.value"
+                      />
+                    </el-select>
+                    <div class="edit-formal" :class="{ invalid: (rel.members || []).length < 2 }">
+                      {{ rel.formal || formatRelationFormal(rel.type, rel.members) }}
+                      <span v-if="(rel.members || []).length < 2" class="invalid-hint">至少需要 2 个成员</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </template>
+            <template v-else>
+              <el-empty v-if="!relationViews.length" description="暂无关系结果" :image-size="56" />
+              <div v-else class="relation-list">
+                <div v-for="rel in relationViews" :key="rel.id || rel.relationNo" class="relation-card">
+                  <span class="relation-id">{{ rel.id || rel.relationNo }}</span>
+                  <RelationExpression
+                    :relation="rel"
+                    :relations="relationViews"
+                    :segments="segments"
+                    :word="rel.name"
+                    :names="relationNames"
+                    :type-names="segmentTypeNames"
+                    :active-id="selectedSegmentId"
+                    @pick="toggleSegmentSelection"
+                  />
+                </div>
+              </div>
+            </template>
           </el-tab-pane>
 
           <el-tab-pane label="论证图示" name="diagram">
-            <ArgumentDiagram
-              v-if="diagram.length"
-              :diagrams="diagram"
-              :segments="segments"
-              :rules="guideContent.diagramRules"
-              readonly
-            />
-            <el-empty v-else description="暂无论证图示" :image-size="56" />
+            <template v-if="editMode">
+              <ArgumentDiagram
+                :diagrams="editDiagram"
+                :segments="editSegments"
+                :rules="guideContent.diagramRules"
+                :readonly="false"
+                @change="onEditDiagramChange"
+              />
+            </template>
+            <template v-else>
+              <ArgumentDiagram
+                v-if="diagram.length"
+                :diagrams="diagram"
+                :segments="segments"
+                :rules="guideContent.diagramRules"
+                readonly
+              />
+              <el-empty v-else description="暂无论证图示" :image-size="56" />
+            </template>
           </el-tab-pane>
 
           <el-tab-pane label="裁定与疑难" name="records">
@@ -566,14 +941,63 @@ watch(() => [taskId.value, documentId.value], load)
     <div class="final-footer">
       <div class="footer-inner">
         <el-button @click="goBackDecide">返回裁定结果</el-button>
-        <el-button
-          type="primary"
-          :disabled="confirmed || confirming || !result"
-          :loading="confirming"
-          @click="onConfirm"
-        >{{ confirmed ? '已确认，只读' : '确认最终版本' }}</el-button>
+        <template v-if="editMode">
+          <el-button :disabled="submittingFinal" @click="onCancelEdit">取消修改</el-button>
+          <el-button
+            type="primary"
+            :disabled="!canSubmitEdit"
+            :loading="submittingFinal"
+            @click="onSubmitFinal"
+          >提交最终版本</el-button>
+        </template>
+        <template v-else-if="canFinalEdit">
+          <el-button :disabled="!result || loading" @click="onEnterEdit">修改内容</el-button>
+          <el-button type="danger" plain :disabled="!result || loading" @click="openReturnDialog">退回重新裁定</el-button>
+          <el-button
+            type="primary"
+            :disabled="!result || confirming"
+            :loading="confirming"
+            @click="onConfirm"
+          >确认最终版本</el-button>
+        </template>
+        <el-button v-else-if="confirmed" type="primary" disabled>已确认，只读</el-button>
       </div>
     </div>
+
+    <el-dialog
+      v-model="returnDialogVisible"
+      title="退回重新裁定"
+      width="480px"
+      :close-on-click-modal="!returning"
+      :close-on-press-escape="!returning"
+    >
+      <div class="return-form">
+        <div class="return-field">
+          <label class="edit-label">退回轮次</label>
+          <el-radio-group v-model="returnTargetRound" :disabled="returning">
+            <el-radio value="CUTTING">切分轮</el-radio>
+            <el-radio value="STRUCTURED">标注轮</el-radio>
+          </el-radio-group>
+          <div class="hint-text">退回给对应轮次仲裁员重新裁定，必须填写理由</div>
+        </div>
+        <div class="return-field">
+          <label class="edit-label">退回原因</label>
+          <el-input
+            v-model="returnReason"
+            type="textarea"
+            :rows="4"
+            maxlength="500"
+            show-word-limit
+            :disabled="returning"
+            placeholder="请填写退回原因（必填）"
+          />
+        </div>
+      </div>
+      <template #footer>
+        <el-button :disabled="returning" @click="returnDialogVisible = false">取消</el-button>
+        <el-button type="danger" :loading="returning" @click="onSubmitReturn">确认退回</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -624,8 +1048,34 @@ watch(() => [taskId.value, documentId.value], load)
 .record-quote { border-left: 3px solid #c9a46b; background: #f7f0e2; border-radius: 4px; padding: 6px 8px; margin-bottom: 6px; font-size: 12.5px; line-height: 1.7; white-space: pre-wrap; word-break: break-word; }
 .record-text { font-size: 13px; line-height: 1.7; color: var(--ink-2); white-space: pre-wrap; word-break: break-word; }
 .record-reply { margin-top: 6px; padding: 6px 8px; background: #f4f9f1; border-radius: 5px; font-size: 13px; line-height: 1.7; white-space: pre-wrap; word-break: break-word; }
+.edit-card { cursor: default; }
+.edit-card:hover { background: #fff; border-color: var(--line); }
+.edit-seg-head { justify-content: space-between; }
+.edit-seg-actions { display: inline-flex; align-items: center; gap: 6px; }
+.edit-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 10px; }
+.edit-grid-two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.edit-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.edit-field-inline { flex-direction: row; align-items: center; gap: 8px; }
+.edit-field :deep(.el-select), .edit-field :deep(.el-input) { width: 100%; }
+.edit-label { font-size: 12px; color: var(--muted); font-weight: 600; }
+.hint-text { font-size: 12px; color: var(--faint); line-height: 1.6; }
+.edit-toolbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
+.edit-relation-card { flex-direction: column; align-items: stretch; gap: 8px; }
+.edit-relation-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.edit-relation-body { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.rel-type-select { width: 180px; }
+.rel-members-select { width: 100%; }
+.edit-formal { font-size: 12px; color: var(--muted); font-family: Consolas, Monaco, monospace; word-break: break-word; }
+.edit-formal.invalid { color: #c45656; }
+.invalid-hint { margin-left: 8px; font-family: inherit; }
+.return-form { display: flex; flex-direction: column; gap: 14px; }
+.return-field { display: flex; flex-direction: column; gap: 6px; }
+@media (max-width: 640px) {
+  .edit-grid, .edit-grid-two { grid-template-columns: 1fr; }
+}
 .final-footer { position: sticky; bottom: 0; z-index: 5; margin-top: 12px; padding: 10px 0 2px; background: linear-gradient(180deg, rgba(247, 245, 239, 0), var(--paper) 30%); }
-.footer-inner { display: flex; justify-content: flex-end; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 14px; background: #fff; border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 -4px 16px rgba(45, 36, 22, .06); }
+/* 右侧预留固定 AI 悬浮按钮（约 147px，right:22px）的安全区，避免操作按钮被遮挡 */
+.footer-inner { display: flex; justify-content: flex-end; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 180px 10px 14px; background: #fff; border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 -4px 16px rgba(45, 36, 22, .06); }
 @media (max-width: 1150px) {
   .final-layout { flex-direction: column; }
   .final-layout :deep(.source-shell) { --source-expanded: 100%; width: 100%; position: relative; height: 320px; min-height: 240px; }
@@ -633,6 +1083,7 @@ watch(() => [taskId.value, documentId.value], load)
 }
 @media (max-width: 640px) {
   .final-head { padding: 10px 12px; }
-  .footer-inner { padding: 8px 10px; }
+  /* 窄屏改为底部预留安全区，让按钮在悬浮按钮上方换行排列，避免横向溢出 */
+  .footer-inner { justify-content: flex-start; padding: 8px 10px 82px; }
 }
 </style>

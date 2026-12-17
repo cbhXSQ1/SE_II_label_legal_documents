@@ -1336,6 +1336,7 @@ public class AiConversationService {
         return "ADMIN".equals(identityName(ctx))
                 || accountId.equals(task.publisherId())
                 || accountId.equals(task.arbiterId())
+                || accountId.equals(task.effectiveFinalReviewerId())
                 || (task.annotatorIds() != null && task.annotatorIds().contains(accountId));
     }
 

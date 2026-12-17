@@ -41,6 +41,10 @@ public interface TaskRepository {
 
     void closeRound(String roundId, LocalDateTime time);
 
+    /** 重新打开指定轮次（退回上游时复用历史轮次）；默认实现兼容测试替身。 */
+    default void reopenRound(String roundId) {
+    }
+
     /** 本轮裁定是否已正式提交（提交后冻结修改）。默认实现兼容测试替身。 */
     default boolean isRoundSubmitted(String roundId) {
         return false;
@@ -51,7 +55,7 @@ public interface TaskRepository {
                                     String roundType, String submittedBy, LocalDateTime time) {
     }
 
-    /** 撤回本轮裁定提交（仅最终确认前允许）。 */
+    /** 删除本轮裁定提交记录（供退回、重开等内部流转使用）。 */
     default void withdrawRoundSubmission(String roundId, LocalDateTime time) {
     }
 

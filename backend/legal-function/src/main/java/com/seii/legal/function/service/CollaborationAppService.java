@@ -96,7 +96,9 @@ public class CollaborationAppService {
         }
         String accountId = actor.account().accountId();
         IdentityType identity = actor.user().identity();
-        if (identity == IdentityType.ARBITER && accountId.equals(task.arbiterId())) {
+        if (identity == IdentityType.ARBITER
+                && (accountId.equals(task.arbiterId())
+                || accountId.equals(task.effectiveFinalReviewerId()))) {
             return null;
         }
         if (identity == IdentityType.ANNOTATOR
@@ -121,6 +123,10 @@ public class CollaborationAppService {
         String accountId = actor.account().accountId();
         if (actor.user().identity() == IdentityType.ARBITER && accountId.equals(task.arbiterId())) {
             return "仲裁员";
+        }
+        if (actor.user().identity() == IdentityType.ARBITER
+                && accountId.equals(task.effectiveFinalReviewerId())) {
+            return "最终审核员";
         }
         if (task.annotatorIds() != null && task.annotatorIds().contains(accountId)) {
             return "标注员";
@@ -662,6 +668,9 @@ public class CollaborationAppService {
         String accountId = sender.accountId();
         if (accountId.equals(task.arbiterId())) {
             return "仲裁员";
+        }
+        if (accountId.equals(task.effectiveFinalReviewerId())) {
+            return "最终审核员";
         }
         if (task.annotatorIds() != null && task.annotatorIds().contains(accountId)) {
             return "标注员";

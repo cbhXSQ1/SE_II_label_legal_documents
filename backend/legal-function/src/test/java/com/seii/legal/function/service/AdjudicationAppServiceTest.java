@@ -8,6 +8,7 @@ import com.seii.legal.common.enums.LoginUser;
 import com.seii.legal.common.enums.QuestionStatus;
 import com.seii.legal.common.enums.RoundType;
 import com.seii.legal.common.enums.SystemType;
+import com.seii.legal.common.enums.TaskPhase;
 import com.seii.legal.common.enums.TaskStatus;
 import com.seii.legal.common.enums.VersionType;
 import com.seii.legal.common.page.PageResult;
@@ -48,10 +49,12 @@ import com.seii.legal.function.dto.adjudication.ExpertReplyCommand;
 import com.seii.legal.function.dto.adjudication.FinalConfirmCommand;
 import com.seii.legal.function.dto.adjudication.FinalConfirmTaskCommand;
 import com.seii.legal.function.dto.adjudication.FinalQuery;
+import com.seii.legal.function.dto.adjudication.FinalResultView;
 import com.seii.legal.function.dto.adjudication.FinalReadinessView;
 import com.seii.legal.function.dto.adjudication.FinalVersionView;
 import com.seii.legal.function.dto.adjudication.IntervalConflictList;
 import com.seii.legal.function.dto.adjudication.IntervalConflictQuery;
+import com.seii.legal.function.dto.adjudication.ReturnToRoundCommand;
 import com.seii.legal.function.dto.adjudication.RoundReturnCommand;
 import com.seii.legal.function.dto.adjudication.RoundSubmitCommand;
 import com.seii.legal.function.dto.adjudication.IntervalValue;
@@ -63,6 +66,7 @@ import com.seii.legal.function.support.ExpertQuestionDraftFactory;
 import com.seii.legal.function.support.ExpertQuestionReadModel;
 import com.seii.legal.function.support.FinalAnnotationComposer;
 import com.seii.legal.function.support.RoundPolicy;
+import com.seii.legal.function.support.TaskStateResolver;
 import com.seii.legal.rule.adjudication.AdjudicationRule;
 import com.seii.legal.rule.annotation.DiagramRule;
 import com.seii.legal.rule.identity.IdentityRule;
@@ -104,6 +108,8 @@ class AdjudicationAppServiceTest {
     private final FakeNotificationService notifications = new FakeNotificationService();
     private final List<com.seii.legal.function.event.DomainNotificationEvent> events = new ArrayList<>();
     private final RoundPolicy roundPolicy = new RoundPolicy();
+    private final TaskStateResolver stateResolver =
+            new TaskStateResolver(tasks, annotations, adjudications, roundPolicy);
     private final ExpertQuestionReadModel expertQuestionReadModel =
             new ExpertQuestionReadModel(adjudications, tasks, documents, annotations);
     private final AdjudicationAppService service = new AdjudicationAppService(
@@ -111,7 +117,7 @@ class AdjudicationAppServiceTest {
             new AnnotationPayloadAdapter(new ObjectMapper()),
             new FinalAnnotationComposer(new AnnotationPayloadAdapter(new ObjectMapper())),
             intervalRule, notifications,
-            roundPolicy, new TaskLifecycleService(tasks, roundPolicy),
+            roundPolicy, new TaskLifecycleService(tasks, roundPolicy), stateResolver,
             expertQuestionReadModel, new ExpertQuestionDraftFactory(documents),
             event -> events.add((DomainNotificationEvent) event));
 
@@ -1258,7 +1264,7 @@ class AdjudicationAppServiceTest {
     }
 
     @Test
-    void submitStructuredRoundFreezesUntilWithdrawn() {
+    void submitStructuredRoundStaysFrozenWithoutWithdrawCapability() {
         login("u-arb", IdentityType.ARBITER);
         annotator("a1", "刘标注");
         annotator("a2", "陈标注");
@@ -1284,18 +1290,15 @@ class AdjudicationAppServiceTest {
         assertFalse(blocked.success());
         assertEquals("本轮裁定已提交，当前不可修改", blocked.message());
 
-        AppResult<Void> withdrawn = service.withdrawRound("cred",
+        // 提交后的结构化轮保持冻结；重复提交幂等且不会解除冻结状态。
+        AppResult<Void> repeat = service.submitRound("cred",
                 new RoundSubmitCommand("t1", "d1", RoundType.STRUCTURED));
-        assertTrue(withdrawn.success());
-        assertFalse(tasks.isRoundSubmitted("r1"));
-        AppResult<IntervalConflictList> reopened = service.intervalConflicts("cred",
-                new IntervalConflictQuery("t1", "d1", RoundType.STRUCTURED, List.of()));
-        assertTrue(reopened.success());
-        assertFalse(reopened.data().roundSubmitted());
-
-        assertTrue(service.submitRound("cred",
-                new RoundSubmitCommand("t1", "d1", RoundType.STRUCTURED)).success());
+        assertTrue(repeat.success());
         assertTrue(tasks.isRoundSubmitted("r1"));
+        AppResult<IntervalConflictList> stillFrozen = service.intervalConflicts("cred",
+                new IntervalConflictQuery("t1", "d1", RoundType.STRUCTURED, List.of()));
+        assertTrue(stillFrozen.success());
+        assertTrue(stillFrozen.data().roundSubmitted());
     }
 
     @Test
@@ -1457,6 +1460,7 @@ class AdjudicationAppServiceTest {
         adjudications.decisionsByRound = List.of(decision("d1", "t1", "d1", "r1", "u-arb"));
         adjudications.reviews = List.of(new DiagramReview("rv1", "t1", "d1", "dg1",
                 "u-arb", NOW, "通过", List.of()));
+        tasks.submittedRounds.add("r1");
 
         AppResult<Void> result = service.finalConfirm("cred", new FinalConfirmCommand("t1", "d1"));
 
@@ -1501,7 +1505,7 @@ class AdjudicationAppServiceTest {
         AppResult<Void> result = service.finalConfirm("cred", new FinalConfirmCommand("t1", "d1"));
 
         assertFalse(result.success());
-        assertEquals("只有本任务仲裁员可以裁定", result.message());
+        assertEquals("只有本任务最终审查人可以执行图示审查或最终确认", result.message());
     }
 
     @Test
@@ -1721,7 +1725,7 @@ class AdjudicationAppServiceTest {
         AppResult<FinalReadinessView> result = service.finalReadiness("cred", "t1");
 
         assertFalse(result.success());
-        assertEquals("只有本任务仲裁员可以裁定", result.message());
+        assertEquals("只有本任务最终审查人可以执行图示审查或最终确认", result.message());
     }
 
     @Test
@@ -1822,6 +1826,7 @@ class AdjudicationAppServiceTest {
         annotations.submissions = List.of(
                 submission("s1", "t1", "d1", RoundType.STRUCTURED, "r1", "a1", "A"),
                 submission("s2", "t1", "d1", RoundType.STRUCTURED, "r1", "a2", "B"));
+        tasks.submittedRounds.add("r1");
 
         AppResult<FinalReadinessView> result = service.finalReadiness("cred", "t1");
 
@@ -1909,7 +1914,7 @@ class AdjudicationAppServiceTest {
                 new RoundReturnCommand("t1", "d1", RoundType.STRUCTURED,
                         List.of("a1"), "图示有误"));
         assertFalse(frozen.success());
-        assertEquals("本轮裁定已提交，请先撤回本轮提交后再退回", frozen.message());
+        assertEquals("本轮裁定已提交，当前轮次已冻结，请退回上游轮次后重新处理", frozen.message());
         assertTrue(annotations.returnedSubmissionIds.isEmpty());
         assertTrue(adjudications.deletedDecisionRounds.isEmpty());
         assertEquals(TaskStatus.STRUCTURED_PENDING, tasks.findById("t1").orElseThrow().status());
@@ -1967,22 +1972,24 @@ class AdjudicationAppServiceTest {
     }
 
     @Test
-    void returnRoundRejectsCuttingRoundWithUnifiedCut() {
+    void returnRoundAllowsCuttingRoundWithUnifiedCutWhenArbitratingAndClearsArtifacts() {
         login("u-arb", IdentityType.ARBITER);
         task("t1", "u-arb", TaskStatus.CUTTING_PENDING, "d1");
         round("r1", "t1", "d1", RoundType.CUTTING);
         activeSubmissions("r1", "d1", RoundType.CUTTING);
         annotations.unifiedCutsByRound.put("r1", new CutVersion("cut-1", "t1", "d1", null,
                 RoundType.CUTTING, "r1", List.of("2"), List.of("P1", "P2"), NOW));
+        adjudications.decisionsByRound = List.of(decision("c1", "t1", "d1", "r1", "u-arb"));
 
         AppResult<Void> result = service.returnRoundSubmissions("cred",
                 new RoundReturnCommand("t1", "d1", RoundType.CUTTING,
                         List.of("a1"), "切分有误"));
 
-        assertFalse(result.success());
-        assertEquals("本轮已生成统一切分，不能直接退回，请由任务管理者重开本轮", result.message());
-        assertTrue(annotations.returnedSubmissionIds.isEmpty());
-        assertTrue(adjudications.deletedDecisionRounds.isEmpty());
+        assertTrue(result.success(), result.message());
+        assertEquals(List.of("s-r1-a1"), annotations.returnedSubmissionIds);
+        assertTrue(adjudications.deletedDecisionRounds.contains("r1"));
+        assertFalse(annotations.findCutVersionByRound("r1", null).isPresent());
+        assertEquals(TaskStatus.REOPENED, tasks.findById("t1").orElseThrow().status());
     }
 
     @Test
@@ -2121,6 +2128,394 @@ class AdjudicationAppServiceTest {
         assertNotNull(adjudications.lastQuestion);
     }
 
+    @Test
+    void finalReviewerPermissionsAreSeparatedFromArbiterDecisions() {
+        login("u-arb", IdentityType.ARBITER);
+        login("u-final", IdentityType.ARBITER);
+        taskWithFinalReviewer("t1", "u-arb", "u-final", TaskStatus.STRUCTURED_PENDING, "d1");
+        round("r1", "t1", "d1", RoundType.STRUCTURED);
+        activeSubmissions("r1", "d1", RoundType.STRUCTURED);
+        annotations.diagrams.put("dg1", new Diagram("dg1", "rel1", List.of("P1"),
+                List.of("P1->n1"), "{}", 1, null, "u-arb", NOW));
+        annotations.diagramRounds.put("dg1", "r1");
+        intervalRule.result = new IntervalResult(100.0, 0.0, List.of());
+
+        // 任务仲裁员仍可做裁定，但不能做图示审查/最终就绪/最终确认。
+        login("u-arb", IdentityType.ARBITER);
+        AppResult<Void> decided = service.decide("cred", new DecideCommand(
+                "t1", "d1", RoundType.STRUCTURED, "i-2-3", "标签选择", "P4",
+                "SM", "SF", "认可甲", "SM", "理由", null));
+        assertTrue(decided.success(), decided.message());
+        AppResult<Void> arbiterReview = service.reviewDiagram("cred",
+                new DiagramReviewCommand("t1", "d1", "dg1", true, List.of()));
+        assertFalse(arbiterReview.success());
+        assertEquals("只有本任务最终审查人可以执行图示审查或最终确认", arbiterReview.message());
+        AppResult<FinalReadinessView> arbiterReadiness = service.finalReadiness("cred", "t1");
+        assertFalse(arbiterReadiness.success());
+        assertEquals("只有本任务最终审查人可以执行图示审查或最终确认", arbiterReadiness.message());
+        AppResult<Void> arbiterConfirm = service.finalConfirm("cred",
+                new FinalConfirmCommand("t1", "d1"));
+        assertFalse(arbiterConfirm.success());
+        assertEquals("只有本任务最终审查人可以执行图示审查或最终确认", arbiterConfirm.message());
+        AppResult<String> arbiterSaveDiagram = service.saveArbiterDiagram("cred",
+                new com.seii.legal.function.dto.adjudication.SaveArbiterDiagramCommand(
+                        "t1", "d1", RoundType.STRUCTURED, List.of()));
+        assertFalse(arbiterSaveDiagram.success());
+        assertEquals("只有本任务最终审查人可以执行图示审查或最终确认", arbiterSaveDiagram.message());
+
+        // 独立最终审查人可以审查图示、查看最终就绪。
+        login("u-final", IdentityType.ARBITER);
+        AppResult<Void> reviewerReview = service.reviewDiagram("cred",
+                new DiagramReviewCommand("t1", "d1", "dg1", true, List.of()));
+        assertTrue(reviewerReview.success(), reviewerReview.message());
+        assertEquals("u-final", adjudications.lastReview.reviewerId());
+        AppResult<FinalReadinessView> reviewerReadiness = service.finalReadiness("cred", "t1");
+        assertTrue(reviewerReadiness.success(), reviewerReadiness.message());
+    }
+
+    @Test
+    void finalReviewerCanEditContentAndConfirmWithoutBeingTaskArbiter() {
+        login("u-arb", IdentityType.ARBITER);
+        login("u-final", IdentityType.ARBITER);
+        workflowTaskWithFinalReviewer("t1", "u-arb", "u-final", TaskStatus.STRUCTURED_PENDING,
+                "d1", new TaskWorkflow("DIRECT_STRUCTURED", false, true, false, false));
+        round("r1", "t1", "d1", RoundType.STRUCTURED);
+        annotations.submissions = List.of(
+                submission("s1", "t1", "d1", RoundType.STRUCTURED, "r1", "a1", structuredSubmissionJson()),
+                submission("s2", "t1", "d1", RoundType.STRUCTURED, "r1", "a2", structuredSubmissionJson()));
+        annotations.unifiedCutsByRound.put("r1", structuredUnifiedCut());
+        tasks.submittedRounds.add("r1");
+        login("u-final", IdentityType.ARBITER);
+
+        AppResult<Void> result = service.finalConfirmTask("cred",
+                new FinalConfirmTaskCommand("t1", List.of(), finalEditContent()));
+
+        assertTrue(result.success(), result.message());
+        FinalVersion saved = adjudications.lastFinalVersion;
+        assertNotNull(saved);
+        assertEquals("u-final", saved.confirmedBy());
+        assertEquals(VersionType.FINAL, saved.versionType());
+        assertEquals("r1", saved.roundId());
+        CutVersion savedCut = annotations.savedCuts.get(annotations.savedCuts.size() - 1);
+        assertEquals(List.of("2"), savedCut.cutPoints());
+        assertEquals(List.of("P1", "P2"), savedCut.paragraphIds());
+        List<com.seii.legal.data.entity.Element> elements =
+                annotations.findElementsByVersion(saved.elementVersionId());
+        assertEquals(2, elements.size());
+        assertEquals("P1", elements.get(0).elementId());
+        assertEquals("甲乙", elements.get(0).content());
+        assertEquals("SF", elements.get(0).typeCode());
+        assertEquals("理由1", elements.get(0).reason());
+        assertEquals(0, elements.get(0).startOffset());
+        assertEquals(2, elements.get(0).endOffset());
+        assertTrue(elements.get(0).proposition());
+        assertEquals("单称", elements.get(0).subtype());
+        assertEquals("GF", elements.get(1).typeCode());
+        assertEquals("理由2", elements.get(1).reason());
+        assertEquals("难题", elements.get(1).difficultQuestion());
+        assertEquals(2, elements.get(1).startOffset());
+        assertEquals(4, elements.get(1).endOffset());
+        assertFalse(elements.get(1).proposition());
+        List<Relation> relations = annotations.findRelationsByVersion(saved.relationVersionId());
+        assertEquals(1, relations.size());
+        assertEquals("R1", relations.get(0).relationId());
+        assertEquals("S", relations.get(0).type());
+        assertEquals(List.of("P1", "P2"), relations.get(0).elementIds());
+        assertEquals("S(P1, P2)", relations.get(0).formalExpression());
+        Diagram diagram = annotations.findDiagram(saved.diagramId()).orElseThrow();
+        assertEquals("u-final", diagram.createdBy());
+        assertEquals("ARBITER", diagram.authorRole());
+        assertTrue(diagram.authoritative());
+        assertEquals("r1", diagram.roundId());
+        assertTrue(diagram.layout().contains("dg-edit"));
+
+        assertEquals("t1", adjudications.confirmedTaskId);
+        assertEquals("u-final", adjudications.confirmedBy);
+        com.seii.legal.data.entity.TaskChangeLog log =
+                tasks.changeLogs.get(tasks.changeLogs.size() - 1);
+        assertEquals("FINAL_EDIT_CONFIRM", log.action());
+        assertEquals("u-final", log.operatorId());
+        assertEquals(TaskStatus.STRUCTURED_PENDING, log.beforeStatus());
+        assertEquals(TaskStatus.CONFIRMED, log.afterStatus());
+        assertTrue(log.reason().contains("切分变更"));
+        assertTrue(log.reason().contains("要素变更"));
+        assertTrue(log.reason().contains("关系变更"));
+        assertTrue(log.reason().contains("图示变更"));
+
+        AppResult<FinalResultView> finalResult = service.finalResult("cred", "t1", "d1");
+        assertTrue(finalResult.success(), finalResult.message());
+        assertTrue(finalResult.data().finalVersionReady());
+        assertEquals(2, finalResult.data().segments().size());
+        assertEquals("P1", finalResult.data().segments().get(0).get("id"));
+        assertEquals("甲乙", finalResult.data().segments().get(0).get("text"));
+        assertEquals("SF", finalResult.data().segments().get(0).get("type"));
+        assertEquals("单称", finalResult.data().segments().get(0).get("subtype"));
+        assertEquals("理由1", finalResult.data().segments().get(0).get("reason"));
+        assertEquals("GF", finalResult.data().segments().get(1).get("type"));
+        assertEquals("理由2", finalResult.data().segments().get(1).get("reason"));
+        assertEquals("难题", finalResult.data().segments().get(1).get("difficultQuestion"));
+        assertEquals(1, finalResult.data().relations().size());
+        assertEquals("S(P1, P2)", finalResult.data().relations().get(0).get("formal"));
+        assertEquals(1, finalResult.data().diagram().size());
+        assertEquals("u-final", finalResult.data().confirmedBy());
+    }
+
+    @Test
+    void nonFinalReviewerCannotEditConfirmOrRejectContentMismatch() {
+        login("u-arb", IdentityType.ARBITER);
+        login("u-final", IdentityType.ARBITER);
+        workflowTaskWithFinalReviewer("t1", "u-arb", "u-final", TaskStatus.STRUCTURED_PENDING,
+                "d1", new TaskWorkflow("DIRECT_STRUCTURED", false, true, false, false));
+        round("r1", "t1", "d1", RoundType.STRUCTURED);
+        annotations.submissions = List.of(
+                submission("s1", "t1", "d1", RoundType.STRUCTURED, "r1", "a1", structuredSubmissionJson()),
+                submission("s2", "t1", "d1", RoundType.STRUCTURED, "r1", "a2", structuredSubmissionJson()));
+        annotations.unifiedCutsByRound.put("r1", structuredUnifiedCut());
+        tasks.submittedRounds.add("r1");
+
+        login("u-arb", IdentityType.ARBITER);
+        AppResult<Void> arbiterEdit = service.finalConfirmTask("cred",
+                new FinalConfirmTaskCommand("t1", List.of(), finalEditContent()));
+        assertFalse(arbiterEdit.success());
+        assertEquals("只有本任务最终审查人可以执行图示审查或最终确认", arbiterEdit.message());
+        assertNull(adjudications.lastFinalVersion);
+        assertTrue(tasks.changeLogs.isEmpty());
+
+        login("u-final", IdentityType.ARBITER);
+        Map<String, Object> mismatch = finalEditContent();
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> segments = (List<Map<String, Object>>) mismatch.get("segments");
+        segments.get(0).put("text", "甲乙丙");
+        AppResult<Void> rejected = service.finalConfirmTask("cred",
+                new FinalConfirmTaskCommand("t1", List.of(), mismatch));
+        assertFalse(rejected.success());
+        assertTrue(rejected.message().contains("分段文本与文书原文不一致"));
+        assertNull(adjudications.lastFinalVersion);
+        assertTrue(tasks.changeLogs.isEmpty());
+    }
+
+    @Test
+    void finalReviewerReturnToStructuredYieldsArbitrationAndResubmitNeedsReviewAgain() {
+        login("u-arb", IdentityType.ARBITER);
+        login("u-final", IdentityType.ARBITER);
+        workflowTaskWithFinalReviewer("t1", "u-arb", "u-final", TaskStatus.STRUCTURED_PENDING,
+                "d1", new TaskWorkflow("DIRECT_STRUCTURED", false, true, true, false));
+        round("r1", "t1", "d1", RoundType.STRUCTURED);
+        annotations.submissions = List.of(
+                submission("s1", "t1", "d1", RoundType.STRUCTURED, "r1", "a1", structuredSubmissionJson()),
+                submission("s2", "t1", "d1", RoundType.STRUCTURED, "r1", "a2", structuredSubmissionJson()));
+        annotations.unifiedCutsByRound.put("r1", structuredUnifiedCut());
+        tasks.submittedRounds.add("r1");
+        adjudications.reviewsByDocument.put("t1:d1", List.of(
+                new DiagramReview("rv1", "t1", "d1", "dg1", "u-final", NOW, "通过", List.of(), "r1")));
+        adjudications.finalVersions.put("t1:d1", finalVersion("d1", "r1", "c1"));
+
+        login("u-final", IdentityType.ARBITER);
+        AppResult<Void> returned = service.returnToRound("cred",
+                new ReturnToRoundCommand("t1", "d1", "STRUCTURED", "需要补充裁定"));
+        assertTrue(returned.success(), returned.message());
+        assertFalse(tasks.isRoundSubmitted("r1"));
+        assertTrue(annotations.invalidatedRounds.contains("r1"));
+        assertTrue(adjudications.findDiagramReviews("t1", "d1").isEmpty());
+        assertTrue(adjudications.findFinalVersion("t1", "d1", VersionType.FINAL).isEmpty());
+        assertEquals(TaskPhase.STRUCTURED_ARBITRATING,
+                stateResolver.resolve(tasks.findById("t1").orElseThrow()).phase());
+        com.seii.legal.data.entity.TaskChangeLog log =
+                tasks.changeLogs.get(tasks.changeLogs.size() - 1);
+        assertEquals("RETURN_TO_STRUCTURED", log.action());
+        assertEquals(TaskStatus.STRUCTURED_PENDING, log.afterStatus());
+        assertTrue(log.reason().contains("STRUCTURED"));
+        assertTrue(log.reason().contains("需要补充裁定"));
+
+        login("u-arb", IdentityType.ARBITER);
+        AppResult<Void> resubmitted = service.submitRound("cred",
+                new RoundSubmitCommand("t1", "d1", RoundType.STRUCTURED));
+        assertTrue(resubmitted.success(), resubmitted.message());
+        assertTrue(tasks.isRoundSubmitted("r1"));
+        assertEquals(TaskPhase.DIAGRAM_REVIEW_PENDING,
+                stateResolver.resolve(tasks.findById("t1").orElseThrow()).phase());
+    }
+
+    @Test
+    void finalReviewerReturnToCuttingYieldsCuttingArbitratingAndResubmitOpensNewStructuredRound() {
+        login("u-arb", IdentityType.ARBITER);
+        login("u-final", IdentityType.ARBITER);
+        workflowTaskWithFinalReviewer("t1", "u-arb", "u-final", TaskStatus.STRUCTURED_PENDING,
+                "d1", new TaskWorkflow("LIGHT", true, true, false, false));
+        tasks.rounds.put("r-cut", new TaskRound("r-cut", "t1", "d1", RoundType.CUTTING, 1,
+                "CLOSED", NOW.minusHours(2), NOW.minusHours(1)));
+        tasks.rounds.put("r-s1", new TaskRound("r-s1", "t1", "d1", RoundType.STRUCTURED, 1,
+                "OPEN", NOW.minusHours(1), null));
+        tasks.submittedRounds.add("r-s1");
+        annotations.submissions = List.of(
+                submission("s-s1", "t1", "d1", RoundType.STRUCTURED, "r-s1", "a1", structuredSubmissionJson()),
+                submission("s-s2", "t1", "d1", RoundType.STRUCTURED, "r-s1", "a2", structuredSubmissionJson()),
+                submission("c1", "t1", "d1", RoundType.CUTTING, "r-cut", "a1", cuttingSubmissionJson()),
+                submission("c2", "t1", "d1", RoundType.CUTTING, "r-cut", "a2", cuttingSubmissionJson()));
+        annotations.unifiedCutsByRound.put("r-cut", new CutVersion("cut-old", "t1", "d1", null,
+                RoundType.CUTTING, "r-cut", List.of("2"), List.of("P1", "P2"), NOW));
+        adjudications.reviewsByDocument.put("t1:d1", List.of(
+                new DiagramReview("rv1", "t1", "d1", "dg1", "u-final", NOW, "通过", List.of(), "r-s1")));
+        adjudications.finalVersions.put("t1:d1", finalVersion("d1", "r-s1", null));
+
+        login("u-final", IdentityType.ARBITER);
+        AppResult<Void> returned = service.returnToRound("cred",
+                new ReturnToRoundCommand("t1", "d1", "CUTTING", "切分需重做"));
+        assertTrue(returned.success(), returned.message());
+        assertEquals(TaskStatus.CUTTING_PENDING, tasks.findById("t1").orElseThrow().status());
+        assertEquals(TaskPhase.CUTTING_ARBITRATING,
+                stateResolver.resolve(tasks.findById("t1").orElseThrow()).phase());
+        TaskRound reopenedCut = tasks.findRound("r-cut").orElseThrow();
+        assertNull(reopenedCut.closedAt());
+        assertNotNull(tasks.findRound("r-s1").orElseThrow().closedAt());
+        assertTrue(annotations.invalidatedRounds.contains("r-cut"));
+        assertTrue(annotations.invalidatedRounds.contains("r-s1"));
+        assertFalse(annotations.findCutVersionByRound("r-cut", null).isPresent());
+        assertTrue(adjudications.findDiagramReviews("t1", "d1").isEmpty());
+        assertTrue(adjudications.findFinalVersion("t1", "d1", VersionType.FINAL).isEmpty());
+        com.seii.legal.data.entity.TaskChangeLog log =
+                tasks.changeLogs.get(tasks.changeLogs.size() - 1);
+        assertEquals("RETURN_TO_CUTTING", log.action());
+        assertEquals(TaskStatus.CUTTING_PENDING, log.afterStatus());
+        assertTrue(log.reason().contains("CUTTING"));
+        assertTrue(log.reason().contains("切分需重做"));
+
+        login("u-arb", IdentityType.ARBITER);
+        AppResult<Void> resubmitted = service.submitRound("cred",
+                new RoundSubmitCommand("t1", "d1", RoundType.CUTTING));
+        assertTrue(resubmitted.success(), resubmitted.message());
+        assertEquals(TaskStatus.CUTTING_CONFIRMED, tasks.findById("t1").orElseThrow().status());
+        TaskRound newStructured = tasks.findCurrentRound("t1", "d1", RoundType.STRUCTURED)
+                .orElseThrow();
+        assertEquals(2, newStructured.sequence());
+        assertFalse("r-s1".equals(newStructured.roundId()));
+        assertNotNull(tasks.findRound("r-s1").orElseThrow().closedAt());
+        assertTrue(annotations.findCutVersionByRound(newStructured.roundId(), null).isPresent());
+        assertEquals(TaskPhase.STRUCTURED_ANNOTATING,
+                stateResolver.resolve(tasks.findById("t1").orElseThrow()).phase());
+    }
+
+    @Test
+    void returnToRoundValidatesReviewerReasonAndAllowsStructuredArbiterUpstreamReturn() {
+        login("u-arb", IdentityType.ARBITER);
+        login("u-final", IdentityType.ARBITER);
+        workflowTaskWithFinalReviewer("t1", "u-arb", "u-final", TaskStatus.STRUCTURED_PENDING,
+                "d1", new TaskWorkflow("DIRECT_STRUCTURED", false, true, true, false));
+        round("r1", "t1", "d1", RoundType.STRUCTURED);
+        annotations.submissions = List.of(
+                submission("s1", "t1", "d1", RoundType.STRUCTURED, "r1", "a1", structuredSubmissionJson()),
+                submission("s2", "t1", "d1", RoundType.STRUCTURED, "r1", "a2", structuredSubmissionJson()));
+        annotations.unifiedCutsByRound.put("r1", structuredUnifiedCut());
+        tasks.submittedRounds.add("r1");
+        adjudications.reviewsByDocument.put("t1:d1", List.of(
+                new DiagramReview("rv1", "t1", "d1", "dg1", "u-final", NOW, "通过", List.of(), "r1")));
+
+        // 非最终审查人的任务仲裁员不能在最终确认阶段退回。
+        login("u-arb", IdentityType.ARBITER);
+        AppResult<Void> arbiterReturn = service.returnToRound("cred",
+                new ReturnToRoundCommand("t1", "d1", "STRUCTURED", "退回"));
+        assertFalse(arbiterReturn.success());
+        assertTrue(arbiterReturn.message().contains("最终审查人"));
+
+        login("u-final", IdentityType.ARBITER);
+        AppResult<Void> blankReason = service.returnToRound("cred",
+                new ReturnToRoundCommand("t1", "d1", "STRUCTURED", "   "));
+        assertFalse(blankReason.success());
+        assertEquals("请填写退回原因", blankReason.message());
+
+        // 结构化待裁定阶段（未冻结）任务仲裁员可以继续退回切分轮。
+        tasks.submittedRounds.remove("r1");
+        tasks.rounds.put("r-cut", new TaskRound("r-cut", "t1", "d1", RoundType.CUTTING, 1,
+                "CLOSED", NOW.minusHours(2), NOW.minusHours(1)));
+        login("u-arb", IdentityType.ARBITER);
+        AppResult<Void> wrongTarget = service.returnToRound("cred",
+                new ReturnToRoundCommand("t1", "d1", "STRUCTURED", "退回结构化"));
+        assertFalse(wrongTarget.success());
+        assertEquals("当前阶段只能退回到切分轮", wrongTarget.message());
+        AppResult<Void> cutReturn = service.returnToRound("cred",
+                new ReturnToRoundCommand("t1", "d1", "CUTTING", "继续退回切分"));
+        assertTrue(cutReturn.success(), cutReturn.message());
+        assertEquals(TaskStatus.CUTTING_PENDING, tasks.findById("t1").orElseThrow().status());
+        assertEquals("RETURN_TO_CUTTING", tasks.changeLogs.get(tasks.changeLogs.size() - 1).action());
+    }
+
+    @Test
+    void finalConfirmRejectsWhenStructuredRoundNotSubmitted() {
+        login("u-final", IdentityType.ARBITER);
+        workflowTaskWithFinalReviewer("t1", "u-arb", "u-final", TaskStatus.STRUCTURED_PENDING,
+                "d1", new TaskWorkflow("DIRECT_STRUCTURED", false, true, false, false));
+        round("r1", "t1", "d1", RoundType.STRUCTURED);
+        annotations.submissions = List.of(
+                submission("s1", "t1", "d1", RoundType.STRUCTURED, "r1", "a1", structuredSubmissionJson()),
+                submission("s2", "t1", "d1", RoundType.STRUCTURED, "r1", "a2", structuredSubmissionJson()));
+        annotations.unifiedCutsByRound.put("r1", structuredUnifiedCut());
+
+        AppResult<Void> result = service.finalConfirmTask("cred",
+                new FinalConfirmTaskCommand("t1", List.of(), finalEditContent()));
+
+        assertFalse(result.success());
+        assertTrue(result.message().contains("本轮标注裁定尚未提交"), result.message());
+        assertNull(adjudications.lastFinalVersion);
+    }
+
+    private static CutVersion structuredUnifiedCut() {
+        return new CutVersion("c1", "t1", "d1", null, RoundType.STRUCTURED, "r1",
+                List.of("2"), List.of("P1", "P2"), NOW);
+    }
+
+    private static String structuredSubmissionJson() {
+        return "{\"segments\":[{\"id\":\"P1\",\"start\":0,\"end\":2,\"type\":\"SF\"},"
+                + "{\"id\":\"P2\",\"start\":2,\"end\":4,\"type\":\"GF\"}],"
+                + "\"pieces\":[],\"relations\":[],\"diagram\":[]}";
+    }
+
+    private static String cuttingSubmissionJson() {
+        return "{\"segments\":[{\"id\":\"P1\",\"start\":0,\"end\":2,\"text\":\"甲乙\",\"type\":\"\"},"
+                + "{\"id\":\"P2\",\"start\":2,\"end\":4,\"text\":\"丙丁\",\"type\":\"\"}],"
+                + "\"pieces\":[],\"relations\":[],\"diagram\":[]}";
+    }
+
+    private static Map<String, Object> finalEditContent() {
+        Map<String, Object> p1 = new java.util.LinkedHashMap<>();
+        p1.put("id", "P1");
+        p1.put("text", "甲乙");
+        p1.put("type", "SF");
+        p1.put("subtype", "单称");
+        p1.put("proposition", true);
+        p1.put("reason", "理由1");
+        p1.put("difficultQuestion", "");
+        Map<String, Object> p2 = new java.util.LinkedHashMap<>();
+        p2.put("id", "P2");
+        p2.put("text", "丙丁");
+        p2.put("type", "GF");
+        p2.put("subtype", "");
+        p2.put("proposition", false);
+        p2.put("reason", "理由2");
+        p2.put("difficultQuestion", "难题");
+        Map<String, Object> relation = new java.util.LinkedHashMap<>();
+        relation.put("id", "R1");
+        relation.put("type", "S");
+        relation.put("members", List.of("P1", "P2"));
+        Map<String, Object> node = new java.util.LinkedHashMap<>();
+        node.put("id", "n1");
+        Map<String, Object> relNode = new java.util.LinkedHashMap<>();
+        relNode.put("id", "r1");
+        Map<String, Object> edge = new java.util.LinkedHashMap<>();
+        edge.put("from", "n1");
+        edge.put("to", "r1");
+        Map<String, Object> diagram = new java.util.LinkedHashMap<>();
+        diagram.put("id", "dg-edit");
+        diagram.put("title", "编辑图示");
+        diagram.put("nodes", List.of(node));
+        diagram.put("relNodes", List.of(relNode));
+        diagram.put("edges", List.of(edge));
+        Map<String, Object> content = new java.util.LinkedHashMap<>();
+        content.put("segments", List.of(p1, p2));
+        content.put("relations", List.of(relation));
+        content.put("diagram", List.of(diagram));
+        return content;
+    }
+
     private void login(String accountId, IdentityType identity) {
         LoginUser user = new LoginUser(accountId, SystemType.ANNOTATION, identity,
                 "cred", NOW.plusHours(1));
@@ -2170,11 +2565,25 @@ class AdjudicationAppServiceTest {
                 status, true, "u-mgr", NOW.minusDays(1), null));
     }
 
+    private void taskWithFinalReviewer(String taskId, String arbiterId, String finalReviewerId,
+                                       TaskStatus status, String documentId) {
+        tasks.tasks.put(taskId, new AnnotationTask(taskId, SystemType.ANNOTATION, "任务", "说明",
+                NOW.plusDays(1), "v1", documentId, List.of("a1", "a2"), arbiterId,
+                status, true, "u-mgr", NOW.minusDays(1), null, TaskWorkflow.full(), finalReviewerId));
+    }
+
     private void workflowTask(String taskId, String arbiterId, TaskStatus status,
                               List<String> documentIds, TaskWorkflow workflow) {
         tasks.tasks.put(taskId, new AnnotationTask(taskId, SystemType.ANNOTATION, "任务", "说明",
                 NOW.plusDays(1), "v1", documentIds, List.of("a1", "a2"), arbiterId,
                 status, true, "u-mgr", NOW.minusDays(1), null, workflow));
+    }
+
+    private void workflowTaskWithFinalReviewer(String taskId, String arbiterId, String finalReviewerId,
+                                               TaskStatus status, String documentId, TaskWorkflow workflow) {
+        tasks.tasks.put(taskId, new AnnotationTask(taskId, SystemType.ANNOTATION, "任务", "说明",
+                NOW.plusDays(1), "v1", documentId, List.of("a1", "a2"), arbiterId,
+                status, true, "u-mgr", NOW.minusDays(1), null, workflow, finalReviewerId));
     }
 
     private static DiffItem diff(String object) {
@@ -2193,7 +2602,7 @@ class AdjudicationAppServiceTest {
 
 
     private void round(String roundId, String taskId, String documentId, RoundType type) {
-        tasks.rounds.put(taskId + "|" + documentId + "|" + type,
+        tasks.rounds.put(roundId,
                 new TaskRound(roundId, taskId, documentId, type, 1, "OPEN", NOW, null));
     }
 
@@ -2355,8 +2764,10 @@ class AdjudicationAppServiceTest {
 
     private static final class FakeTaskRepository implements TaskRepository {
         private final Map<String, AnnotationTask> tasks = new HashMap<>();
-        private final Map<String, TaskRound> rounds = new HashMap<>();
+        private final Map<String, TaskRound> rounds = new java.util.LinkedHashMap<>();
         private final Set<String> submittedRounds = new java.util.HashSet<>();
+        private final List<com.seii.legal.data.entity.TaskChangeLog> changeLogs = new ArrayList<>();
+        private int roundSequence;
 
         @Override
         public boolean isRoundSubmitted(String roundId) {
@@ -2404,9 +2815,10 @@ class AdjudicationAppServiceTest {
             AnnotationTask task = tasks.get(taskId);
             if (task != null) {
                 tasks.put(taskId, new AnnotationTask(task.taskId(), task.system(), task.name(),
-                        task.description(), task.deadline(), task.guideVersion(), task.documentIds(),
+                        task.description(), task.deadline(), task.guideVersion(), task.documentId(),
                         task.annotatorIds(), task.arbiterId(), status, task.draftAllowed(),
-                        task.publisherId(), task.publishedAt(), task.withdrawReason(), task.workflow()));
+                        task.publisherId(), task.publishedAt(), task.withdrawReason(), task.workflow(),
+                        task.finalReviewerId()));
             }
         }
 
@@ -2422,18 +2834,15 @@ class AdjudicationAppServiceTest {
 
         @Override
         public String saveRound(TaskRound round) {
-            String id = round.roundId() == null ? "round-" + (rounds.size() + 1) : round.roundId();
-            rounds.put(round.taskId() + "|" + round.documentId() + "|" + round.type(),
-                    new TaskRound(id, round.taskId(), round.documentId(), round.type(),
-                            round.sequence(), round.status(), round.openedAt(), round.closedAt()));
+            String id = round.roundId() == null ? "round-" + (++roundSequence) : round.roundId();
+            rounds.put(id, new TaskRound(id, round.taskId(), round.documentId(), round.type(),
+                    round.sequence(), round.status(), round.openedAt(), round.closedAt()));
             return id;
         }
 
         @Override
         public Optional<TaskRound> findRound(String roundId) {
-            return rounds.values().stream()
-                    .filter(round -> round.roundId().equals(roundId))
-                    .findFirst();
+            return Optional.ofNullable(rounds.get(roundId));
         }
 
         @Override
@@ -2441,6 +2850,7 @@ class AdjudicationAppServiceTest {
             return rounds.values().stream()
                     .filter(round -> round.taskId().equals(taskId)
                             && round.documentId().equals(documentId))
+                    .sorted(java.util.Comparator.comparingInt(TaskRound::sequence))
                     .toList();
         }
 
@@ -2449,6 +2859,14 @@ class AdjudicationAppServiceTest {
             rounds.replaceAll((key, round) -> round.roundId().equals(roundId)
                     ? new TaskRound(round.roundId(), round.taskId(), round.documentId(),
                             round.type(), round.sequence(), "CLOSED", round.openedAt(), time)
+                    : round);
+        }
+
+        @Override
+        public void reopenRound(String roundId) {
+            rounds.replaceAll((key, round) -> round.roundId().equals(roundId)
+                    ? new TaskRound(round.roundId(), round.taskId(), round.documentId(),
+                            round.type(), round.sequence(), "OPEN", round.openedAt(), null)
                     : round);
         }
 
@@ -2479,7 +2897,7 @@ class AdjudicationAppServiceTest {
 
         @Override
         public void saveChangeLog(com.seii.legal.data.entity.TaskChangeLog log) {
-            throw new UnsupportedOperationException();
+            changeLogs.add(log);
         }
     }
 
@@ -2499,7 +2917,13 @@ class AdjudicationAppServiceTest {
         private Optional<Diagram> diagramByRelationVersion = Optional.empty();
         private final Map<String, Diagram> diagrams = new HashMap<>();
         private final Map<String, String> diagramRounds = new HashMap<>();
+        private final Map<String, List<com.seii.legal.data.entity.Element>> elementsByVersion = new HashMap<>();
         private final Map<String, List<Relation>> relationsByVersion = new HashMap<>();
+        private final Map<String, String> elementVersionByCut = new HashMap<>();
+        private final Map<String, String> relationVersionByElement = new HashMap<>();
+        private int elementVersionSequence;
+        private int relationVersionSequence;
+        private int diagramSequence;
         private String lastSubmissionRoundId;
 
         @Override
@@ -2574,47 +2998,90 @@ class AdjudicationAppServiceTest {
 
         @Override
         public String saveElements(String cutVersionId, List<com.seii.legal.data.entity.Element> elements) {
-            throw new UnsupportedOperationException();
+            String versionId = "ev-" + (++elementVersionSequence);
+            List<com.seii.legal.data.entity.Element> snapshot = elements == null ? List.of()
+                    : elements.stream()
+                    .map(element -> new com.seii.legal.data.entity.Element(
+                            element.elementId(), cutVersionId, versionId, element.paragraph(),
+                            element.typeCode(), element.subtype(), element.sequence(),
+                            element.startOffset(), element.endOffset(), element.proposition(),
+                            element.difficultQuestion(), element.content(), element.reason()))
+                    .toList();
+            elementsByVersion.put(versionId, snapshot);
+            elementVersionByCut.put(cutVersionId, versionId);
+            return versionId;
         }
 
         @Override
         public List<com.seii.legal.data.entity.Element> findElements(String cutVersionId) {
-            throw new UnsupportedOperationException();
+            String versionId = elementVersionByCut.get(cutVersionId);
+            return versionId == null ? List.of() : elementsByVersion.getOrDefault(versionId, List.of());
         }
 
         @Override
         public List<com.seii.legal.data.entity.Element> findElementsByVersion(String elementVersionId) {
-            throw new UnsupportedOperationException();
+            return elementsByVersion.getOrDefault(elementVersionId, List.of());
         }
 
         @Override
         public Optional<String> findLatestElementVersion(String cutVersionId) {
+            if (elementVersionByCut.containsKey(cutVersionId)) {
+                return Optional.of(elementVersionByCut.get(cutVersionId));
+            }
             return latestElementVersion;
         }
 
         @Override
         public String saveRelations(String elementVersionId, List<Relation> relations) {
-            throw new UnsupportedOperationException();
+            String versionId = "rv-" + (++relationVersionSequence);
+            List<Relation> snapshot = relations == null ? List.of()
+                    : relations.stream()
+                    .map(relation -> new Relation(relation.relationId(), elementVersionId,
+                            relation.relationNo(), relation.type(), relation.elementIds(),
+                            relation.direction(), relation.formalExpression(), relation.nestingLevel()))
+                    .toList();
+            relationsByVersion.put(versionId, snapshot);
+            relationVersionByElement.put(elementVersionId, versionId);
+            return versionId;
         }
 
         @Override
         public List<Relation> findRelations(String elementVersionId) {
-            throw new UnsupportedOperationException();
+            String versionId = relationVersionByElement.get(elementVersionId);
+            return versionId == null ? List.of() : relationsByVersion.getOrDefault(versionId, List.of());
         }
 
         @Override
         public Optional<String> findLatestRelationVersion(String elementVersionId) {
+            if (relationVersionByElement.containsKey(elementVersionId)) {
+                return Optional.of(relationVersionByElement.get(elementVersionId));
+            }
             return latestRelationVersion;
         }
 
         @Override
         public String saveDiagram(Diagram diagram) {
-            throw new UnsupportedOperationException();
+            String id = diagram.diagramId() == null || diagram.diagramId().isBlank()
+                    ? "dg-" + (++diagramSequence) : diagram.diagramId();
+            Diagram saved = new Diagram(id, diagram.relationVersionId(), diagram.nodes(),
+                    diagram.edges(), diagram.layout(), diagram.version(), diagram.reviewStatus(),
+                    diagram.createdBy(), diagram.createdAt(), diagram.roundId(),
+                    diagram.authorRole(), diagram.authoritative());
+            diagrams.put(id, saved);
+            if (diagram.roundId() != null) {
+                diagramRounds.put(id, diagram.roundId());
+            }
+            return id;
         }
 
         @Override
         public Optional<Diagram> findDiagramByRelationVersion(String relationVersionId) {
-            return diagramByRelationVersion;
+            if (diagramByRelationVersion.isPresent()) {
+                return diagramByRelationVersion;
+            }
+            return diagrams.values().stream()
+                    .filter(diagram -> relationVersionId.equals(diagram.relationVersionId()))
+                    .findFirst();
         }
 
         @Override
@@ -2622,7 +3089,10 @@ class AdjudicationAppServiceTest {
             if (diagramByRelationVersion.isPresent()) {
                 return diagramByRelationVersion;
             }
-            return diagrams.values().stream().findFirst();
+            return diagrams.values().stream()
+                    .filter(diagram -> roundId != null && roundId.equals(diagram.roundId()))
+                    .findFirst()
+                    .or(() -> diagrams.values().stream().findFirst());
         }
 
         @Override
@@ -2637,12 +3107,34 @@ class AdjudicationAppServiceTest {
 
         @Override
         public Optional<Diagram> findAuthoritativeDiagram(String roundId) {
-            return Optional.empty();
+            return diagrams.values().stream()
+                    .filter(diagram -> roundId != null && roundId.equals(diagram.roundId())
+                            && diagram.authoritative())
+                    .findFirst();
         }
 
         @Override
         public void invalidateAuthoritativeDiagrams(String roundId) {
             invalidatedRounds.add(roundId);
+            diagrams.replaceAll((id, diagram) -> roundId != null && roundId.equals(diagram.roundId())
+                    && diagram.authoritative()
+                    ? new Diagram(diagram.diagramId(), diagram.relationVersionId(), diagram.nodes(),
+                            diagram.edges(), diagram.layout(), diagram.version(),
+                            diagram.reviewStatus(), diagram.createdBy(), diagram.createdAt(),
+                            diagram.roundId(), diagram.authorRole(), false)
+                    : diagram);
+        }
+
+        @Override
+        public void deleteUnifiedCutVersion(String roundId, String annotatorId) {
+            if (annotatorId == null || annotatorId.isBlank()) {
+                unifiedCutsByRound.remove(roundId);
+                if (unifiedCut.isPresent() && roundId.equals(unifiedCut.get().roundId())) {
+                    unifiedCut = Optional.empty();
+                }
+            } else {
+                cuts.remove(roundId + "|" + annotatorId);
+            }
         }
 
         @Override
@@ -2859,6 +3351,28 @@ class AdjudicationAppServiceTest {
         @Override
         public void saveDiagramReview(DiagramReview review) {
             lastReview = review;
+            reviewsByDocument.compute(review.taskId() + ":" + review.documentId(), (key, existing) -> {
+                List<DiagramReview> updated = existing == null ? new ArrayList<>() : new ArrayList<>(existing);
+                updated.add(review);
+                return updated;
+            });
+        }
+
+        @Override
+        public void deleteDiagramReviews(String taskId, String documentId) {
+            reviewsByDocument.remove(taskId + ":" + documentId);
+            reviews = List.of();
+        }
+
+        @Override
+        public void deleteFinalVersions(String taskId, String documentId, VersionType versionType) {
+            finalVersions.remove(taskId + ":" + documentId);
+            if (finalVersion.isPresent()
+                    && taskId.equals(finalVersion.get().taskId())
+                    && documentId.equals(finalVersion.get().documentId())
+                    && versionType == finalVersion.get().versionType()) {
+                finalVersion = Optional.empty();
+            }
         }
 
         @Override

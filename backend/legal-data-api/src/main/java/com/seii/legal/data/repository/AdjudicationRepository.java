@@ -57,7 +57,15 @@ public interface AdjudicationRepository {
 
     void saveDiagramReview(DiagramReview review);
 
+    /** 删除任务/文书下全部图示审查记录（含历史无轮次记录），退回上游时使审查失效。 */
+    default void deleteDiagramReviews(String taskId, String documentId) {
+    }
+
     String saveFinalVersion(FinalVersion version);
+
+    /** 删除任务/文书下指定类型的最终版本记录，退回或重新确认前清理旧产物。 */
+    default void deleteFinalVersions(String taskId, String documentId, VersionType versionType) {
+    }
 
     Optional<FinalVersion> findFinalVersion(String taskId, String documentId);
 

@@ -13,6 +13,7 @@ import { useAiStore } from '@/store/ai'
 import { TASK_STATUS } from '@/utils/dict'
 import { fmtDateTime } from '@/utils/format'
 import { fetchAllMyTasks } from '@/utils/tasks'
+import { matchesFinalReviewer } from '@/utils/finalEdit'
 
 const route = useRoute()
 const router = useRouter()
@@ -213,6 +214,7 @@ const reviewNotice = computed(() => {
   if (isWithdrawnPhase.value) return { type: 'warning', text: '任务已撤回，当前为只读状态，不能继续审查图示' }
   if (isConfirmedPhase.value) return { type: 'info', text: '任务已确认，当前为只读状态，不能继续审查图示' }
   if (!isArbiter.value) return { type: 'info', text: '当前身份以只读方式查看图示；通过/退回仅仲裁员可操作' }
+  if (!isFinalReviewer.value) return { type: 'info', text: '仅最终确认仲裁员可审查图示；当前为只读状态' }
   if (!diagramId.value || !hasDiagramContent.value) return { type: 'warning', text: '尚未生成可审查图示，通过/退回操作已禁用' }
   if (phase.value && !pendingDiagramReview.value) return { type: 'info', text: `当前阶段：${phaseLabel.value}，当前不在待图示审查阶段` }
   return null
@@ -280,10 +282,12 @@ const pendingDiagramReview = computed(() => {
 })
 const readOnly = computed(() => isWithdrawnPhase.value || isConfirmedPhase.value
   || taskInfo.value?.status === 'WITHDRAWN')
-const canReview = computed(() => isArbiter.value && !!diagramId.value && hasDiagramContent.value
+// 有效最终确认仲裁员（缺省回退 arbiterId；旧数据两字段都缺失时放行以兼容 Mock）
+const isFinalReviewer = computed(() => matchesFinalReviewer(taskInfo.value, auth.accountId))
+const canReview = computed(() => isArbiter.value && isFinalReviewer.value && !!diagramId.value && hasDiagramContent.value
   && !readOnly.value && !loadError.value && pendingDiagramReview.value)
-// 仲裁员在待图示审查阶段可拖动微调图示布局并自动保存；其他身份/阶段仅只读查看
-const canEditDiagram = computed(() => isArbiter.value && !readOnly.value && !loadError.value
+// 仅最终确认仲裁员在待图示审查阶段可拖动微调图示布局并自动保存；其他身份/阶段仅只读查看
+const canEditDiagram = computed(() => isArbiter.value && isFinalReviewer.value && !readOnly.value && !loadError.value
   && pendingDiagramReview.value && !submitting.value)
 
 function reviewReasonOf(review) {
@@ -415,7 +419,13 @@ async function load() {
   if (needsPicker.value) {
     await ai.resetToSite()
     loading.value = true
-    try { pickerTasks.value = (await fetchAllMyTasks()).tasks || [] } catch (e) { pickerTasks.value = [] } finally { loading.value = false }
+    try {
+      const tasks = (await fetchAllMyTasks()).tasks || []
+      // 仲裁员选择列表只保留本人担任最终确认仲裁员（未单独指定时回退任务仲裁员）的任务
+      pickerTasks.value = isArbiter.value
+        ? tasks.filter((task) => matchesFinalReviewer(task, auth.accountId))
+        : tasks
+    } catch (e) { pickerTasks.value = [] } finally { loading.value = false }
     return
   }
   if (taskId.value && !documentId.value) {
@@ -712,7 +722,7 @@ watch([taskId, documentId], load)
             >
               <el-option v-for="item in diagramOptions" :key="item.id" :label="`${item.title}（${item.id}）`" :value="item.id" />
             </el-select>
-            <span v-if="isArbiter && !readOnly" class="review-actions">
+            <span v-if="isArbiter && isFinalReviewer && !readOnly" class="review-actions">
               <el-button type="danger" :disabled="!canReview || submitting" @click="openReturn">退回修改</el-button>
               <el-button type="success" :disabled="!canReview || submitting" :loading="submitting" @click="onPass">审查通过</el-button>
             </span>

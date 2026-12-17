@@ -47,7 +47,8 @@ public class JdbcDocumentRepository implements DocumentRepository {
             rs.getString("arbiter_id"), TaskStatus.valueOf(rs.getString("status")),
             rs.getBoolean("draft_allowed"), rs.getString("publisher_id"),
             rs.getObject("published_at", LocalDateTime.class), rs.getString("withdraw_reason"),
-            TaskWorkflowJson.decode(rs.getString("workflow")));
+            TaskWorkflowJson.decode(rs.getString("workflow")),
+            rs.getString("final_reviewer_id"));
 
     private final JdbcTemplate jdbc;
 

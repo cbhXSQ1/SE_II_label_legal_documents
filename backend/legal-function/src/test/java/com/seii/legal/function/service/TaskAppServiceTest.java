@@ -89,6 +89,8 @@ class TaskAppServiceTest {
             account("liu", "liu", "刘标注", IdentityType.ANNOTATOR),
             account("chen", "chen", "陈标注", IdentityType.ANNOTATOR),
             account("arb", "arbiter", "赵仲裁", IdentityType.ARBITER),
+            account("arb2", "arbiter2", "孙复核", IdentityType.ARBITER),
+            account("arb3", "arbiter3", "周仲裁", IdentityType.ARBITER),
             account("tea", "teacher", "李老师", IdentityType.TEACHER),
             account("root", "admin", "钱管理", IdentityType.ADMIN)));
     private final FakeIdentityRule identities = new FakeIdentityRule();
@@ -132,6 +134,10 @@ class TaskAppServiceTest {
                 IdentityType.ANNOTATOR, "cred-chen", LocalDateTime.now().plusHours(1)));
         sessions.saved.put("cred-arb", new LoginUser("arb", SystemType.ANNOTATION,
                 IdentityType.ARBITER, "cred-arb", LocalDateTime.now().plusHours(1)));
+        sessions.saved.put("cred-arb2", new LoginUser("arb2", SystemType.ANNOTATION,
+                IdentityType.ARBITER, "cred-arb2", LocalDateTime.now().plusHours(1)));
+        sessions.saved.put("cred-arb3", new LoginUser("arb3", SystemType.ANNOTATION,
+                IdentityType.ARBITER, "cred-arb3", LocalDateTime.now().plusHours(1)));
         sessions.saved.put("cred-tea", new LoginUser("tea", SystemType.TEACHING,
                 IdentityType.TEACHER, "cred-tea", LocalDateTime.now().plusHours(1)));
         sessions.saved.put("cred-root", new LoginUser("root", SystemType.ANNOTATION,
@@ -1131,6 +1137,101 @@ class TaskAppServiceTest {
                 "定位：/task/progress?taskId=" + taskId + "&documentId=d1"));
     }
 
+    @Test
+    void createPersistsDistinctFinalReviewerAndNotifiesFinalReviewer() {
+        CreateTaskCommand command = new CreateTaskCommand(
+                "合同标注", "说明", "2030-01-01 10:00:00", "v1.2", "d1",
+                List.of("a1", "a2"), "arb", false, TaskWorkflow.full(), null, "arb2");
+
+        AppResult<TaskIdView> result = service.create("cred-mgr", command);
+
+        assertTrue(result.success(), result.message());
+        AnnotationTask saved = tasks.tasks.get(result.data().taskId());
+        assertEquals("arb", saved.arbiterId());
+        assertEquals("arb2", saved.finalReviewerId());
+        assertEquals("arb2", saved.effectiveFinalReviewerId());
+        DomainNotificationEvent published = events.stream()
+                .filter(event -> "TASK_PUBLISHED".equals(event.type()))
+                .findFirst().orElseThrow();
+        assertTrue(published.receiverIds().contains("arb"));
+        assertTrue(published.receiverIds().contains("arb2"));
+
+        TaskDetailView detail = service.detail("cred-mgr", result.data().taskId()).data();
+        assertEquals("arb", detail.arbiterId());
+        assertEquals("arb2", detail.finalReviewerId());
+        assertEquals("孙复核", detail.finalReviewer());
+        TaskListItem item = service.myTasks("cred-mgr", SystemType.ANNOTATION, 1, 20)
+                .data().tasks().stream()
+                .filter(task -> result.data().taskId().equals(task.id()))
+                .findFirst().orElseThrow();
+        assertEquals("arb", item.arbiterId());
+        assertEquals("arb2", item.finalReviewerId());
+        assertEquals("孙复核", item.finalReviewer());
+    }
+
+    @Test
+    void createRejectsFinalReviewerWithoutArbiterRole() {
+        CreateTaskCommand command = new CreateTaskCommand(
+                "合同标注", "说明", "2030-01-01 10:00:00", "v1.2", "d1",
+                List.of("a1", "a2"), "arb", true, TaskWorkflow.full(), null, "a1");
+
+        AppResult<TaskIdView> result = service.create("cred-mgr", command);
+
+        assertFalse(result.success());
+        assertEquals("所选最终审核人不存在或没有仲裁员角色", result.message());
+        assertTrue(tasks.tasks.isEmpty());
+    }
+
+    @Test
+    void updateFinalReviewerFollowsNewArbiterWhenUnsetOrKeepsCustomReviewer() {
+        tasks.put(task("t1", TaskStatus.PUBLISHED));
+
+        AppResult<Void> follow = service.update("cred-mgr", "t1", new UpdateTaskCommand(
+                null, null, null, null, "arb2", null, null, null));
+        assertTrue(follow.success(), follow.message());
+        assertEquals("arb2", tasks.tasks.get("t1").arbiterId());
+        assertEquals("arb2", tasks.tasks.get("t1").effectiveFinalReviewerId());
+
+        AnnotationTask custom = new AnnotationTask("t2", SystemType.ANNOTATION, "复核任务", "说明",
+                LocalDateTime.of(2030, 1, 1, 10, 0), "v1.2", "d1", List.of("a1", "a2"),
+                "arb", TaskStatus.PUBLISHED, true, "mgr", null, null, TaskWorkflow.full(), "arb2");
+        tasks.put(custom);
+
+        AppResult<Void> keep = service.update("cred-mgr", "t2", new UpdateTaskCommand(
+                null, null, null, null, "arb3", null, null, null));
+        assertTrue(keep.success(), keep.message());
+        assertEquals("arb3", tasks.tasks.get("t2").arbiterId());
+        assertEquals("arb2", tasks.tasks.get("t2").effectiveFinalReviewerId());
+
+        AppResult<Void> invalid = service.update("cred-mgr", "t2", new UpdateTaskCommand(
+                null, null, null, null, "arb3", null, null, null, null, null, "a1"));
+        assertFalse(invalid.success());
+        assertEquals("所选最终审核人不存在或没有仲裁员角色", invalid.message());
+    }
+
+    @Test
+    void finalReviewerSeesTaskInMyTasksAndCanViewDetail() {
+        AnnotationTask assigned = new AnnotationTask("t9", SystemType.ANNOTATION, "复核任务", "说明",
+                LocalDateTime.of(2030, 1, 1, 10, 0), "v1.2", "d1", List.of("a1", "a2"),
+                "arb", TaskStatus.PUBLISHED, true, "mgr", null, null, TaskWorkflow.full(), "arb2");
+        tasks.put(assigned);
+
+        AppResult<TaskListView> finalReviewer = service.myTasks("cred-arb2",
+                SystemType.ANNOTATION, 1, 20);
+        assertTrue(finalReviewer.success());
+        assertEquals(1, finalReviewer.data().tasks().size());
+        assertEquals("t9", finalReviewer.data().tasks().get(0).id());
+
+        AppResult<TaskDetailView> detail = service.detail("cred-arb2", "t9");
+        assertTrue(detail.success());
+        assertEquals("arb2", detail.data().finalReviewerId());
+
+        AppResult<TaskListView> unrelatedArbiter = service.myTasks("cred-arb3",
+                SystemType.ANNOTATION, 1, 20);
+        assertTrue(unrelatedArbiter.success());
+        assertTrue(unrelatedArbiter.data().tasks().isEmpty());
+    }
+
     private static TaskRound openRound(String roundId, String taskId, String documentId,
                                        RoundType type, int sequence) {
         return new TaskRound(roundId, taskId, documentId, type, sequence, "OPEN",
@@ -1301,9 +1402,10 @@ class TaskAppServiceTest {
         public String save(AnnotationTask task) {
             String id = task.taskId() != null ? task.taskId() : "t" + (tasks.size() + 1);
             tasks.put(id, new AnnotationTask(id, task.system(), task.name(), task.description(),
-                    task.deadline(), task.guideVersion(), task.documentIds(), task.annotatorIds(),
+                    task.deadline(), task.guideVersion(), task.documentId(), task.annotatorIds(),
                     task.arbiterId(), task.status(), task.draftAllowed(), task.publisherId(),
-                    task.publishedAt(), task.withdrawReason(), task.workflow()));
+                    task.publishedAt(), task.withdrawReason(), task.workflow(),
+                    task.effectiveFinalReviewerId()));
             return id;
         }
 
@@ -1316,9 +1418,10 @@ class TaskAppServiceTest {
         public void update(String taskId, AnnotationTask changes, String operatorId, LocalDateTime time) {
             AnnotationTask old = tasks.get(taskId);
             tasks.put(taskId, new AnnotationTask(taskId, old.system(), changes.name(), changes.description(),
-                    changes.deadline(), changes.guideVersion(), changes.documentIds(), changes.annotatorIds(),
+                    changes.deadline(), changes.guideVersion(), changes.documentId(), changes.annotatorIds(),
                     changes.arbiterId(), changes.status(), changes.draftAllowed(), old.publisherId(),
-                    changes.publishedAt(), changes.withdrawReason(), changes.workflow()));
+                    changes.publishedAt(), changes.withdrawReason(), changes.workflow(),
+                    changes.effectiveFinalReviewerId()));
         }
 
         @Override
@@ -1328,9 +1431,9 @@ class TaskAppServiceTest {
                     || status == TaskStatus.CUTTING_CONFIRMED) && old.publishedAt() == null
                     ? time : old.publishedAt();
             tasks.put(taskId, new AnnotationTask(taskId, old.system(), old.name(), old.description(),
-                    old.deadline(), old.guideVersion(), old.documentIds(), old.annotatorIds(),
+                    old.deadline(), old.guideVersion(), old.documentId(), old.annotatorIds(),
                     old.arbiterId(), status, old.draftAllowed(), old.publisherId(),
-                    publishedAt, old.withdrawReason(), old.workflow()));
+                    publishedAt, old.withdrawReason(), old.workflow(), old.finalReviewerId()));
         }
 
         @Override
@@ -1416,7 +1519,8 @@ class TaskAppServiceTest {
         public PageResult<AnnotationTask> findByArbiter(String arbiterId, int page, int size) {
             arbiterQueried = true;
             return page(tasks.values().stream()
-                    .filter(t -> arbiterId.equals(t.arbiterId()))
+                    .filter(t -> arbiterId.equals(t.arbiterId())
+                            || arbiterId.equals(t.effectiveFinalReviewerId()))
                     .filter(t -> t.status() != TaskStatus.DRAFT
                             && t.status() != TaskStatus.WITHDRAWN)
                     .toList(), page, size);

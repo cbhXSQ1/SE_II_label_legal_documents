@@ -450,6 +450,7 @@ public class DocumentAppService {
         if (identity == IdentityType.ANNOTATOR || identity == IdentityType.ARBITER) {
             boolean participant = referencing.stream().anyMatch(task ->
                     accountId.equals(task.arbiterId())
+                            || accountId.equals(task.effectiveFinalReviewerId())
                             || (task.annotatorIds() != null
                                     && task.annotatorIds().contains(accountId)));
             return participant ? null : READ_FORBIDDEN;

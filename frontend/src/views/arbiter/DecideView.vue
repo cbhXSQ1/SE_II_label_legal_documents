@@ -6,7 +6,7 @@ import { annotationApi, taskApi, adjudicationApi, userApi, documentApi } from '@
 import { normalizeGuideContent } from '@/utils/guide'
 import { fetchAllMyTasks } from '@/utils/tasks'
 import { presentTasks } from '@/utils/taskPresentation'
-import { isArbiterTodoRow, isArbiterWaitingRow, isConfirmedRow } from '@/utils/workbenchFilters'
+import { isArbiterTodoRow, isArbiterWaitingRow, isConfirmedRow, isOwnArbiter } from '@/utils/workbenchFilters'
 import { percent, fmtDateTime } from '@/utils/format'
 import {
   AI_FIELD_LIMITS,
@@ -19,9 +19,11 @@ import SourceDocumentPanel from '@/components/SourceDocumentPanel.vue'
 import GuideReferenceDialog from '@/components/GuideReferenceDialog.vue'
 import DifficultQuestionsDialog from '@/components/DifficultQuestionsDialog.vue'
 import { useAiStore } from '@/store/ai'
+import { useAuthStore } from '@/store/auth'
 
 const route = useRoute()
 const router = useRouter()
+const auth = useAuthStore()
 const taskId = computed(() => route.query.taskId || '')
 const documentId = computed(() => route.query.documentId || '')
 const hasParams = computed(() => !!taskId.value && !!documentId.value)
@@ -88,11 +90,13 @@ function resolveDecideTab(value) {
   const mapped = DECIDE_TAB_ALIASES[raw] || raw
   return DECIDE_TAB_DEFS.some((tab) => tab.key === mapped) ? mapped : 'arbitration'
 }
+// /task/my 对仲裁员返回“仲裁员或最终审查人”的并集；裁定页只展示当前账号担任仲裁员的任务。
 const pickerRows = computed(() => presentTasks(pickerTasks.value, { identity: 'ARBITER' })
   .filter((row) => {
     const raw = row.raw || {}
     const p = String(raw.phase || row.phase || '').toUpperCase()
-    return !['WITHDRAWN', 'DRAFT'].includes(p) && !['WITHDRAWN', 'DRAFT'].includes(raw.status)
+    if (['WITHDRAWN', 'DRAFT'].includes(p) || ['WITHDRAWN', 'DRAFT'].includes(raw.status)) return false
+    return isOwnArbiter(row, auth.accountId)
   }))
 const decideTab = computed(() => resolveDecideTab(route.query.tab || route.query.preset))
 const decideTabRows = computed(() => {
@@ -143,6 +147,9 @@ const returnVisible = ref(false)
 const returnAnnotatorIds = ref([])
 const returnReason = ref('')
 const returnSubmitting = ref(false)
+const upstreamReturnVisible = ref(false)
+const upstreamReturnReason = ref('')
+const upstreamReturnSubmitting = ref(false)
 
 function documentsOfTask(task) {
   const list = Array.isArray(task?.documents) ? task.documents : []
@@ -398,8 +405,16 @@ const tableAnnotators = computed(() => {
 const decidedCount = computed(() => (data.value.conflicts || []).filter((item) => item.decided).length)
 const undecidedCount = computed(() => (data.value.conflicts || []).filter((item) => !item.decided).length)
 const roundFrozen = computed(() => readOnly.value || isSubmittedPhase.value || !!data.value.roundSubmitted)
+const isTaskArbiter = computed(() => isOwnArbiter(taskInfo.value, auth.accountId))
 const arbitratingRound = computed(() => (phase.value === 'CUTTING_ARBITRATING' ? 'CUTTING'
   : (phase.value === 'STRUCTURED_ARBITRATING' ? 'STRUCTURED' : '')))
+// 结构化裁定未冻结时，任务仲裁员可将任务退回切分轮重新裁定。
+const canReturnToCutting = computed(() => round.value === 'STRUCTURED'
+  && phase.value === 'STRUCTURED_ARBITRATING'
+  && isArbitratingPhase.value
+  && !roundFrozen.value
+  && !readOnly.value
+  && isTaskArbiter.value)
 const canReturn = computed(() => stageReady.value && !readOnly.value && !roundFrozen.value
   && pendingArbitration.value && isArbitratingPhase.value
   && (!arbitratingRound.value || round.value === arbitratingRound.value))
@@ -1027,28 +1042,42 @@ async function submitCurrentRound() {
   }
 }
 
-async function withdrawCurrentRound() {
-  const targetRound = isSubmittedPhase.value ? 'STRUCTURED' : round.value
-  if (roundBusy.value || targetRound !== 'STRUCTURED') return
-  try {
-    await ElMessageBox.confirm('撤回后可继续修改本轮裁定，是否撤回提交？', '撤回本轮提交', { type: 'warning' })
-  } catch (e) {
+function openUpstreamReturnDialog() {
+  if (!canReturnToCutting.value) return
+  upstreamReturnReason.value = ''
+  upstreamReturnVisible.value = true
+}
+
+async function confirmUpstreamReturn() {
+  if (upstreamReturnSubmitting.value) return
+  const text = upstreamReturnReason.value.trim()
+  if (!text) {
+    ElMessage.warning('请填写退回切分轮的原因')
     return
   }
-  roundBusy.value = true
+  upstreamReturnSubmitting.value = true
   try {
-    await adjudicationApi.roundWithdraw({
+    await adjudicationApi.returnToRound({
       taskId: taskId.value,
       documentId: documentId.value,
-      round: targetRound
+      targetRound: 'CUTTING',
+      reason: text
     })
-    if (round.value !== targetRound) round.value = targetRound
-    ElMessage.success('已撤回本轮提交')
+    upstreamReturnVisible.value = false
+    upstreamReturnReason.value = ''
+    ElMessage.success('已退回切分轮重新裁定')
+    phaseNotice.value = ''
+    round.value = 'CUTTING'
+    if (route.query.round) {
+      const query = { ...route.query }
+      delete query.round
+      await router.replace({ path: route.path, query })
+    }
     await load(true)
   } catch (e) {
     // 拦截器已提示
   } finally {
-    roundBusy.value = false
+    upstreamReturnSubmitting.value = false
   }
 }
 
@@ -1480,7 +1509,6 @@ watch([taskId, documentId], () => load(false))
             <div class="frozen-actions">
               <el-button v-if="pendingDiagramReview" size="small" type="primary" @click="goReview">去图示审查</el-button>
               <el-button v-else-if="pendingFinalConfirm || !isSubmittedPhase" size="small" type="primary" @click="goFinal">进入最终结果确认</el-button>
-              <el-button size="small" :loading="roundBusy" @click="withdrawCurrentRound">撤回本轮提交</el-button>
             </div>
           </template>
         </el-alert>
@@ -1568,7 +1596,10 @@ watch([taskId, documentId], () => load(false))
       <template #header>
         <div class="head">
           <span class="title">需裁定的分歧</span>
-          <el-button v-if="canReturn" type="warning" plain size="small" @click="openReturnDialog">退回修改</el-button>
+          <div class="head-actions">
+            <el-button v-if="canReturnToCutting" type="danger" plain size="small" @click="openUpstreamReturnDialog">退回切分轮</el-button>
+            <el-button v-if="canReturn" type="warning" plain size="small" @click="openReturnDialog">退回修改</el-button>
+          </div>
         </div>
       </template>
       <IntervalDiffTable
@@ -1787,6 +1818,31 @@ watch([taskId, documentId], () => load(false))
     </template>
   </el-dialog>
 
+  <el-dialog v-model="upstreamReturnVisible" title="退回切分轮" width="min(520px, 94vw)" top="10vh">
+    <el-alert
+      type="warning"
+      :closable="false"
+      show-icon
+      class="mb"
+      title="退回后任务将回到切分轮重新进行裁定，请填写退回原因。"
+    />
+    <div class="return-block">
+      <div class="dialog-label">退回原因（必填）</div>
+      <el-input
+        v-model="upstreamReturnReason"
+        type="textarea"
+        :rows="4"
+        maxlength="500"
+        show-word-limit
+        placeholder="请说明需要退回切分轮重新裁定的原因"
+      />
+    </div>
+    <template #footer>
+      <el-button :disabled="upstreamReturnSubmitting" @click="upstreamReturnVisible = false">取消</el-button>
+      <el-button type="danger" :loading="upstreamReturnSubmitting" @click="confirmUpstreamReturn">确认退回</el-button>
+    </template>
+  </el-dialog>
+
   <GuideReferenceDialog v-model="guideVisible" :task-id="taskId" />
   <DifficultQuestionsDialog
     v-model="difficultVisible"
@@ -1815,6 +1871,7 @@ watch([taskId, documentId], () => load(false))
 .history-toggle-btn { padding: 0; height: auto; }
 .history-toggle-hint { color: var(--faint); font-size: 12px; }
 .head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+.head-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .table-hint { color: var(--faint); font-size: 12px; }
 .task-banner { background: #fff; border-radius: 8px; padding: 12px 16px; margin-bottom: 12px; }
 .task-banner-main { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }

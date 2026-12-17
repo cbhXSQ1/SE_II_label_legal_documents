@@ -56,6 +56,32 @@ export function isArbiterWaitingRow(row) {
   return !isArbiterTodoRow(row)
 }
 
+// 任务归属判定：/task/my 对仲裁员返回“仲裁员或最终审查人”的并集，
+// 各页面需按当前账号进一步拆分职责；缺少归属字段的旧数据/Mock 保持原行为。
+function rawTaskOf(row) {
+  if (!row || typeof row !== 'object') return null
+  return row.raw && typeof row.raw === 'object' ? row.raw : row
+}
+
+function hasAccountId(value) {
+  return value != null && String(value).trim() !== ''
+}
+
+export function isOwnArbiter(row, accountId) {
+  const raw = rawTaskOf(row)
+  if (!raw) return false
+  if (!hasAccountId(raw.arbiterId)) return true
+  return String(raw.arbiterId) === String(accountId ?? '')
+}
+
+export function isOwnFinalReviewer(row, accountId) {
+  const raw = rawTaskOf(row)
+  if (!raw) return false
+  const reviewerId = hasAccountId(raw.finalReviewerId) ? raw.finalReviewerId : raw.arbiterId
+  if (!hasAccountId(reviewerId)) return true
+  return String(reviewerId) === String(accountId ?? '')
+}
+
 export function isManagerActiveRow(row) {
   return !!row && MANAGER_ACTIVE_STATUSES.includes(row.status)
 }
