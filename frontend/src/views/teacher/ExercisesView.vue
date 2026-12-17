@@ -393,6 +393,12 @@ async function onSaveQuestion() {
     if (CHOICE_TYPES.includes(questionForm.type)) {
       const options = filledOptions()
       if (options.length < 2) { ElMessage.warning('单选/多选题至少需要两个非空选项'); return }
+      const seen = new Set()
+      for (const option of options) {
+        const key = option.toLowerCase()
+        if (seen.has(key)) { ElMessage.warning('选项内容不能重复：' + option); return }
+        seen.add(key)
+      }
       const tokens = choiceTokens(answer)
       if (questionForm.type === '单选' && tokens.length > 1) { ElMessage.warning('单选题只能填写一个正确答案'); return }
       const invalid = tokens.filter((token) => !matchesOption(token, options))
