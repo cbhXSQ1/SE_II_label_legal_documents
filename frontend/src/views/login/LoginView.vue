@@ -23,17 +23,48 @@ const mobileLoginOpen = ref(false)
 const showPassword = ref(false)
 const rememberPassword = ref(false)
 const passwordInputRef = ref(null)
+const accountInputRef = ref(null)
 
-// ====== 历史登录记录下拉框 ======
+// ====== 历史登录账号（并入账号输入框） ======
 const historyRecords = ref([])
 const historyOpen = ref(false)
+const historyFilterActive = ref(false)
 const historyRef = ref(null)
 const selectedHistoryItem = computed(() =>
   historyRecords.value.find((item) => item.account === form.account.trim()) || null
 )
+const filteredHistoryRecords = computed(() => {
+  const keyword = historyFilterActive.value ? form.account.trim().toLowerCase() : ''
+  if (!keyword) return historyRecords.value
+  return historyRecords.value.filter((item) =>
+    String(item.account || '').toLowerCase().includes(keyword)
+    || String(item.meta || '').toLowerCase().includes(keyword)
+  )
+})
+
+function closeHistoryMenu() {
+  historyOpen.value = false
+  historyFilterActive.value = false
+}
+
+function openHistoryMenu() {
+  if (!historyRecords.value.length) {
+    closeHistoryMenu()
+    return
+  }
+  historyFilterActive.value = false
+  historyOpen.value = true
+  nextTick(() => accountInputRef.value?.focus())
+}
 
 function toggleHistoryMenu() {
-  historyOpen.value = !historyOpen.value
+  if (historyOpen.value) closeHistoryMenu()
+  else openHistoryMenu()
+}
+
+function onAccountInput() {
+  if (!historyOpen.value) return
+  historyFilterActive.value = true
 }
 
 function selectHistoryItem(item) {
@@ -46,24 +77,26 @@ function selectHistoryItem(item) {
     rememberPassword.value = false
     nextTick(() => passwordInputRef.value?.focus())
   }
-  historyOpen.value = false
+  closeHistoryMenu()
 }
 
 function onDeleteHistory(account, event) {
   event.stopPropagation()
   historyRecords.value = removeLoginRecord(account)
   ElMessage.success(`已移除记录 ${account}`)
+  if (!historyRecords.value.length) closeHistoryMenu()
 }
 
 function onClearHistory() {
   if (!historyRecords.value.length) return
   historyRecords.value = clearLoginHistory()
   ElMessage.success('已清空历史登录记录')
+  closeHistoryMenu()
 }
 
 function handleDocumentClick(event) {
   if (historyRef.value && !historyRef.value.contains(event.target)) {
-    historyOpen.value = false
+    closeHistoryMenu()
   }
 }
 
@@ -90,12 +123,12 @@ function pickRandomQuote() {
 
 function openLoginPanel() {
   pickRandomQuote()
-  historyOpen.value = false
+  closeHistoryMenu()
   mobileLoginOpen.value = true
 }
 
 function closeLoginPanel() {
-  historyOpen.value = false
+  closeHistoryMenu()
   mobileLoginOpen.value = false
 }
 
@@ -684,40 +717,55 @@ async function onSubmitApply() {
           <div class="form-title">登录</div>
           <div class="form-sub">使用系统分配的账号进入工作台</div>
 
-          <!-- 历史登录记录下拉框 -->
-          <div class="field-group">
-            <div class="field-label-row">
-              <span class="field-label">历史登录记录</span>
-              <span class="field-tip">点击即填入</span>
-            </div>
-            <div ref="historyRef" class="history-dropdown" :class="{ open: historyOpen }">
-              <div
-                class="history-trigger"
-                tabindex="0"
-                role="button"
-                @click.stop="toggleHistoryMenu"
-                @keydown.enter.prevent="toggleHistoryMenu"
-              >
-                <div class="history-trigger-left">
-                  <template v-if="selectedHistoryItem">
-                    <span class="history-selected-acc">{{ selectedHistoryItem.account }}</span>
-                    <span v-if="selectedHistoryItem.meta" class="history-selected-meta">· {{ selectedHistoryItem.meta }}</span>
-                  </template>
-                  <span v-else class="history-placeholder">
-                    {{ historyRecords.length ? '选择最近登录过的账号...' : '暂无历史记录（登录后自动保存）' }}
-                  </span>
-                </div>
-                <span class="history-chevron">▼</span>
+          <form @submit.prevent="onLogin">
+            <div
+              ref="historyRef"
+              class="field-group account-combo"
+              :class="{ open: historyOpen, 'has-history': historyRecords.length > 0 }"
+            >
+              <div class="field-label-row">
+                <label class="field-label" for="loginAccountInput">账号</label>
+                <span v-if="selectedHistoryItem && selectedHistoryItem.meta" class="field-tip">{{ selectedHistoryItem.meta }}</span>
+                <span v-else-if="historyRecords.length" class="field-tip">可从历史账号选择</span>
+              </div>
+              <div class="dark-input-wrap">
+                <input
+                  id="loginAccountInput"
+                  ref="accountInputRef"
+                  v-model="form.account"
+                  class="dark-input account-input"
+                  type="text"
+                  placeholder="请输入账号"
+                  autocomplete="username"
+                  role="combobox"
+                  :aria-expanded="historyOpen"
+                  aria-autocomplete="list"
+                  @input="onAccountInput"
+                  @keydown.down.prevent="openHistoryMenu"
+                  @keydown.esc="closeHistoryMenu"
+                  @keydown.tab="closeHistoryMenu"
+                />
+                <button
+                  v-if="historyRecords.length"
+                  type="button"
+                  class="account-history-toggle"
+                  title="选择历史账号"
+                  aria-label="选择历史账号"
+                  :aria-expanded="historyOpen"
+                  @mousedown.prevent
+                  @click.stop="toggleHistoryMenu"
+                >
+                  <span class="history-chevron">▼</span>
+                </button>
               </div>
 
-              <div class="history-menu">
-                <div v-if="!historyRecords.length" class="history-empty">
-                  暂无保存的登录记录，登录成功后会自动出现在这里
-                </div>
+              <div v-if="historyRecords.length" class="history-menu" role="listbox" aria-label="历史账号">
                 <div
-                  v-for="item in historyRecords"
+                  v-for="item in filteredHistoryRecords"
                   :key="item.account"
                   class="history-option"
+                  role="option"
+                  :aria-selected="selectedHistoryItem && selectedHistoryItem.account === item.account"
                   :class="{ selected: selectedHistoryItem && selectedHistoryItem.account === item.account }"
                   @click="selectHistoryItem(item)"
                 >
@@ -741,24 +789,9 @@ async function onSubmitApply() {
                     </button>
                   </div>
                 </div>
-              </div>
-            </div>
-          </div>
-
-          <form @submit.prevent="onLogin">
-            <div class="field-group">
-              <div class="field-label-row">
-                <label class="field-label" for="loginAccountInput">账号</label>
-              </div>
-              <div class="dark-input-wrap">
-                <input
-                  id="loginAccountInput"
-                  v-model="form.account"
-                  class="dark-input"
-                  type="text"
-                  placeholder="请输入账号"
-                  autocomplete="username"
-                />
+                <div v-if="!filteredHistoryRecords.length" class="history-empty">
+                  没有匹配的历史账号
+                </div>
               </div>
             </div>
 
@@ -1427,42 +1460,39 @@ async function onSubmitApply() {
 .field-label { font-size: 12.5px; font-weight: 500; color: #e2dcd2; }
 .field-tip { font-size: 11px; color: #9c9489; }
 
-/* 定制暗色历史账号下拉框 */
-.history-dropdown { position: relative; width: 100%; }
-.history-trigger {
-  width: 100%;
-  height: 40px;
-  padding: 0 12px;
-  border-radius: 10px;
-  background: rgba(18, 17, 15, .65);
-  border: 1px solid rgba(255, 255, 255, .14);
-  color: #f0ebe2;
-  font-size: 13px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
+/* 历史账号已并入账号输入框 */
+.account-combo .account-input { padding-right: 14px; }
+.account-combo.has-history .account-input { padding-right: 40px; }
+.account-combo.open .account-input {
+  border-color: rgba(222, 192, 157, .72);
+  background: rgba(14, 13, 11, .92);
+  box-shadow: 0 0 0 3px rgba(222, 192, 157, .14);
+}
+.account-history-toggle {
+  position: absolute;
+  right: 6px;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: #b5ad9f;
+  display: grid;
+  place-items: center;
   cursor: pointer;
-  outline: none;
-  transition: border-color .2s ease, background .2s ease;
+  transition: background .15s ease, color .15s ease;
 }
-.history-trigger:hover,
-.history-dropdown.open .history-trigger {
-  border-color: rgba(222, 192, 157, .65);
-  background: rgba(18, 17, 15, .85);
+.account-history-toggle:hover { background: rgba(222, 192, 157, .12); color: #ecd1b0; }
+.account-combo.open .account-history-toggle { background: rgba(222, 192, 157, .12); color: #ecd1b0; }
+.history-chevron {
+  display: inline-block;
+  font-size: 10px;
+  line-height: 1;
+  color: currentColor;
+  transition: transform .2s ease;
 }
-.history-trigger-left {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-}
-.history-selected-acc { color: #faf8f2; font-weight: 500; }
-.history-selected-meta { color: #968f84; font-size: 12px; overflow: hidden; text-overflow: ellipsis; }
-.history-placeholder { color: #968f84; overflow: hidden; text-overflow: ellipsis; }
-.history-chevron { font-size: 11px; color: #b5ad9f; transition: transform .2s ease; flex: none; }
-.history-dropdown.open .history-chevron { transform: rotate(180deg); }
+.account-combo.open .history-chevron { transform: rotate(180deg); }
 
 .history-menu {
   position: absolute;
@@ -1479,7 +1509,7 @@ async function onSubmitApply() {
   max-height: 220px;
   overflow-y: auto;
 }
-.history-dropdown.open .history-menu { display: block; }
+.account-combo.open .history-menu { display: block; }
 
 .history-option {
   display: flex;
