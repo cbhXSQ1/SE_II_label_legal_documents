@@ -199,7 +199,8 @@ const seed = {
     { id: 'u5', account: 'zhangsan', password: '123456', name: '张三', unit: '法学院', status: 'ENABLED', roles: ['STUDENT', 'ANNOTATOR'] },
     { id: 'u6', account: 'wang', password: '123456', name: '王仲裁', unit: '课程组', status: 'ENABLED', roles: ['ARBITER'] },
     { id: 'u7', account: 'sun', password: '123456', name: '孙专家', unit: '法学院', status: 'ENABLED', roles: ['EXPERT'] },
-    { id: 'u8', account: 'qian', password: '123456', name: '钱任务', unit: '课程组', status: 'ENABLED', roles: ['TASK_MANAGER'] }
+    { id: 'u8', account: 'qian', password: '123456', name: '钱任务', unit: '课程组', status: 'ENABLED', roles: ['TASK_MANAGER'] },
+    { id: 'u9', account: 'unitadmin', password: '123456', name: '王单元', unit: '软件学院', status: 'ENABLED', roles: ['UNIT_ADMIN'] }
   ],
   guide: {
     version: 'v1.2',
@@ -328,6 +329,19 @@ const seed = {
     { taskId: 'T3', documentId: 'D7', round: 'CUTTING', sourceAnnotatorId: 'u3', createdAt: '2026-09-05 10:00:00' },
     { taskId: 'T3', documentId: 'D8', round: 'CUTTING', sourceAnnotatorId: 'u3', createdAt: '2026-09-05 10:00:00' },
     { taskId: 'T3', documentId: 'D9', round: 'CUTTING', sourceAnnotatorId: 'u3', createdAt: '2026-09-05 10:00:00' }
+  ],
+  // 单位（单元）与申请（演示数据）
+  units: [
+    { unitId: 'unit1', name: '软件学院', nameNorm: '软件学院', code: 'SE', status: 'ACTIVE', adminAccountId: 'u9', adminName: '王单元', adminLogin: 'unitadmin', memberCount: 1, createdAt: '2026-09-01 10:00:00' },
+    { unitId: 'unit2', name: '法学院', nameNorm: '法学院', code: 'LAW', status: 'ACTIVE', adminAccountId: 'u2', adminName: '赵老师', adminLogin: 'zhao', memberCount: 2, createdAt: '2026-09-01 10:00:00' }
+  ],
+  // 单位管理员审批：申请加入已有单位
+  unitApplications: [
+    { applicationId: 'uja1', name: '周同学', unitId: 'unit1', unitName: '软件学院', identity: 'STUDENT', identityName: '学生', systemName: '教学系统', studentNo: '20250002', submittedAt: '2026-09-25 09:00', status: 'PENDING', note: '申请加入软件学院', approvals: [] }
+  ],
+  // 总管理员审批：申请新建单位
+  newUnitApplications: [
+    { applicationId: 'nua1', name: '郑老师', unitMode: 'NEW', requestedUnitName: '数学学院', identity: 'TEACHER', identityName: '教师', teacherNo: 'T003', submittedAt: '2026-09-24 14:00', status: 'PENDING', note: '申请新建数学学院单元', approvals: [] }
   ]
 }
 
@@ -359,6 +373,9 @@ const db = {
   classes: seed.classes,
   classMembers: seed.classMembers,
   unifiedCuts: seed.unifiedCuts,
+  units: seed.units,
+  unitApplications: seed.unitApplications,
+  newUnitApplications: seed.newUnitApplications,
   annotations,
   guideReadings: {},
   materialReadings: {},
