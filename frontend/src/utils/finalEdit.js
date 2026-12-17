@@ -335,6 +335,266 @@ export function createRelation(relations, segments) {
   return { id, type: 'S', members, formal: formatRelationFormal('S', members) }
 }
 
+function cloneSegmentMeta(seg) {
+  if (!seg || typeof seg !== 'object') return {}
+  const { id: _id, text: _text, ...rest } = seg
+  return rest
+}
+
+function rangesWithOffsets(list) {
+  let cursor = 0
+  return list.map((seg, index) => {
+    const text = String(seg?.text ?? '')
+    const start = cursor
+    cursor += text.length
+    return { seg, index, start, end: cursor, text }
+  })
+}
+
+function identityIdMap(list) {
+  return Object.fromEntries(list.map((seg) => [seg.id, seg.id]))
+}
+
+/**
+ * 把拖选区间 [start, end) 的边界作为新切分边界：
+ * - 选区本身成为独立段落；
+ * - 选区之前/之后的原文保留（原有切分边界保留，选区内部的旧边界移除）；
+ * - 若选区跨多段，则选区内文字合并为一段并保留前后缀；
+ * - 不改写任何文字，保证 join === 原文；
+ * - 重编号 P1..Pn，重映射关系成员（旧段 -> 其第一个新片段）并清理失效关系。
+ */
+export function recutBySelection(segments, relations, start, end) {
+  const list = normalizeBaseSegments(segments)
+  const relList = Array.isArray(relations) ? relations : []
+  const source = list.map((seg) => seg.text).join('')
+  const total = source.length
+  const s = Number(start)
+  const e = Number(end)
+  if (!Number.isInteger(s) || !Number.isInteger(e) || s < 0 || e > total || e <= s) {
+    throw new Error('选区无效，无法切分')
+  }
+  if (!total) throw new Error('原文为空，无法切分')
+  const allRanges = rangesWithOffsets(list)
+  const oldRanges = allRanges.filter((range) => range.end > range.start)
+  const oldBoundaries = [...new Set([0, ...oldRanges.map((range) => range.end)])].sort((a, b) => a - b)
+  const boundaries = new Set([0, total, s, e])
+  for (const range of oldRanges) {
+    if (range.end > 0 && range.end < total && (range.end <= s || range.end >= e)) {
+      boundaries.add(range.end)
+    }
+  }
+  const cuts = [...boundaries].sort((a, b) => a - b)
+  const unchanged = cuts.length === oldBoundaries.length
+    && cuts.every((value, index) => value === oldBoundaries[index])
+  if (unchanged) {
+    return { segments: list, relations: relList, changed: false, idMap: identityIdMap(list), createdId: '' }
+  }
+  const firstSelectedOld = oldRanges.find((range) => range.start < e && range.end > s)?.seg
+  const pieceDrafts = []
+  for (let i = 0; i < cuts.length - 1; i += 1) {
+    const from = cuts[i]
+    const to = cuts[i + 1]
+    if (to <= from) continue
+    const isSelected = from === s && to === e
+    const refOld = isSelected
+      ? firstSelectedOld
+      : (oldRanges.find((range) => range.start <= from && range.end >= to)?.seg || firstSelectedOld)
+    pieceDrafts.push({
+      from,
+      to,
+      meta: cloneSegmentMeta(refOld),
+      text: source.slice(from, to)
+    })
+  }
+  const pieceOffsets = []
+  const nextSegments = pieceDrafts.map((piece, index) => {
+    const id = `P${index + 1}`
+    pieceOffsets.push({ id, start: piece.from, end: piece.to })
+    return { ...piece.meta, id, text: piece.text }
+  })
+  const idMap = {}
+  for (const range of allRanges) {
+    const hit = pieceOffsets.find((piece) => piece.start < range.end && piece.end > range.start)
+      || pieceOffsets.find((piece) => piece.start <= range.start && range.start <= piece.end)
+      || pieceOffsets[0]
+    if (hit) idMap[range.seg.id] = hit.id
+  }
+  const nextRelations = remapRelations(relList, idMap, { dropInvalid: true })
+  const selectedPiece = pieceOffsets.find((piece) => piece.start === s && piece.end === e)
+  return {
+    segments: nextSegments,
+    relations: nextRelations,
+    changed: true,
+    idMap,
+    createdId: selectedPiece?.id || ''
+  }
+}
+
+/**
+ * 合并多选（必须为相邻且连续）的段落为一段；重编号、重映射关系并清理失效关系。
+ */
+export function mergeSelected(segments, relations, indexes) {
+  const list = normalizeBaseSegments(segments)
+  const relList = Array.isArray(relations) ? relations : []
+  const idxs = [...new Set((Array.isArray(indexes) ? indexes : []).map((value) => Number(value)))]
+    .filter((value) => Number.isInteger(value))
+    .sort((a, b) => a - b)
+  if (idxs.length < 2) throw new Error('请至少选择两个段落进行合并')
+  for (let i = 0; i < idxs.length; i += 1) {
+    const index = idxs[i]
+    if (index < 0 || index >= list.length) throw new Error('合并的段落索引无效')
+    if (i > 0 && index !== idxs[i - 1] + 1) throw new Error('只能合并相邻且连续选中的段落')
+  }
+  const firstIndex = idxs[0]
+  const lastIndex = idxs[idxs.length - 1]
+  const count = idxs.length
+  const chosen = idxs.map((index) => list[index])
+  const merged = {
+    ...chosen[0],
+    text: chosen.map((seg) => seg.text).join('')
+  }
+  const mergedIndex = firstIndex
+  const raw = []
+  for (let i = 0; i < firstIndex; i += 1) raw.push(list[i])
+  raw.push(merged)
+  for (let i = lastIndex + 1; i < list.length; i += 1) raw.push(list[i])
+  const nextSegments = raw.map((seg, index) => ({ ...seg, id: `P${index + 1}` }))
+  const oldToNewIndex = (index) => {
+    if (index < firstIndex) return index
+    if (index > lastIndex) return index - (count - 1)
+    return mergedIndex
+  }
+  const idMap = {}
+  list.forEach((seg, index) => {
+    idMap[seg.id] = `P${oldToNewIndex(index) + 1}`
+  })
+  const nextRelations = remapRelations(relList, idMap, { dropInvalid: true })
+  return {
+    segments: nextSegments,
+    relations: nextRelations,
+    changed: true,
+    idMap,
+    focusId: `P${mergedIndex + 1}`
+  }
+}
+
+const SENTENCE_END_CHARS = new Set(['。', '！', '？', '；', '!', '?', ';', '…'])
+const SENTENCE_CLOSERS = new Set(['”', '’', '」', '』', '）', ')', '】', '》', '"', "'"])
+
+function sentenceCutPositions(source) {
+  const positions = []
+  for (let i = 0; i < source.length; i += 1) {
+    if (!SENTENCE_END_CHARS.has(source[i])) continue
+    let j = i
+    while (j + 1 < source.length
+      && (SENTENCE_END_CHARS.has(source[j + 1]) || SENTENCE_CLOSERS.has(source[j + 1]))) {
+      j += 1
+    }
+    const pos = j + 1
+    if (pos > 0 && pos < source.length) positions.push(pos)
+    i = j
+  }
+  return [...new Set(positions)].sort((a, b) => a - b)
+}
+
+export function hasUncutSentence(text) {
+  const source = String(text ?? '')
+  if (!source) return false
+  return sentenceCutPositions(source).some((pos) => source.slice(pos).trim().length > 0)
+}
+
+/**
+ * 按句号/分号等句末标点对整篇原文重新切分（仅移动切分边界，不丢失任何字符）。
+ * 旧段落元数据按“首个重叠的原段落”继承；旧关系重映射并清理失效关系。
+ */
+export function autoSentenceSplit(segments, relations) {
+  const list = normalizeBaseSegments(segments)
+  const relList = Array.isArray(relations) ? relations : []
+  const source = list.map((seg) => seg.text).join('')
+  const total = source.length
+  const rawPositions = sentenceCutPositions(source)
+  if (!total || !rawPositions.length) {
+    return {
+      segments: list,
+      relations: relList,
+      changed: false,
+      idMap: identityIdMap(list),
+      removedRelations: 0
+    }
+  }
+  const intervals = []
+  let prev = 0
+  for (const pos of rawPositions) {
+    if (pos > prev && pos < total) {
+      intervals.push({ start: prev, end: pos })
+      prev = pos
+    }
+  }
+  if (prev < total) intervals.push({ start: prev, end: total })
+  // 合并纯空白片段，避免出现仅含空白/换行的段落，同时保持全文严格一致
+  const mergedIntervals = []
+  let carryStart = null
+  for (const interval of intervals) {
+    const text = source.slice(interval.start, interval.end)
+    if (!text.trim()) {
+      if (mergedIntervals.length) {
+        mergedIntervals[mergedIntervals.length - 1].end = interval.end
+      } else if (carryStart === null) {
+        carryStart = interval.start
+      }
+      continue
+    }
+    mergedIntervals.push({
+      start: carryStart !== null ? carryStart : interval.start,
+      end: interval.end
+    })
+    carryStart = null
+  }
+  if (!mergedIntervals.length) mergedIntervals.push({ start: 0, end: total })
+  const allRanges = rangesWithOffsets(list)
+  const oldRanges = allRanges.filter((range) => range.end > range.start)
+  const oldBoundaries = [...new Set([0, ...oldRanges.map((range) => range.end)])].sort((a, b) => a - b)
+  const newBoundaries = [...new Set([0, ...mergedIntervals.map((range) => range.end)])].sort((a, b) => a - b)
+  const unchanged = oldBoundaries.length === newBoundaries.length
+    && oldBoundaries.every((value, index) => value === newBoundaries[index])
+  if (unchanged) {
+    return {
+      segments: list,
+      relations: relList,
+      changed: false,
+      idMap: identityIdMap(list),
+      removedRelations: 0
+    }
+  }
+  const nextSegments = mergedIntervals.map((interval, index) => {
+    const ref = oldRanges.find((range) => range.start < interval.end && range.end > interval.start)?.seg
+    return {
+      ...cloneSegmentMeta(ref),
+      id: `P${index + 1}`,
+      text: source.slice(interval.start, interval.end)
+    }
+  })
+  const idMap = {}
+  for (const range of allRanges) {
+    const hit = mergedIntervals.find((interval) => interval.start < range.end && interval.end > range.start)
+      || mergedIntervals.find((interval) => interval.start <= range.start && range.start <= interval.end)
+      || mergedIntervals[0]
+    if (hit) {
+      const targetSeg = nextSegments[mergedIntervals.indexOf(hit)]
+      idMap[range.seg.id] = targetSeg.id
+    }
+  }
+  const nextRelations = remapRelations(relList, idMap, { dropInvalid: true })
+  const removedRelations = Math.max(0, relList.length - nextRelations.length)
+  return {
+    segments: nextSegments,
+    relations: nextRelations,
+    changed: true,
+    idMap,
+    removedRelations
+  }
+}
+
 export function relationMemberOptions(segments, relations, currentRelationId = '') {
   const selfId = String(currentRelationId ?? '')
   const options = []

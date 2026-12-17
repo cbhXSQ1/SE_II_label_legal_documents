@@ -3,30 +3,31 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { adjudicationApi, annotationApi, collabApi, taskApi } from '@/api'
-import { normalizeGuideContent } from '@/utils/guide'
+import { basePropTypes, normalizeGuideContent, subtypeItems } from '@/utils/guide'
 import { fmtDateTime } from '@/utils/format'
 import { resolveUnifiedCutSourceName } from '@/utils/unifiedCutPresentation'
 import { TASK_STATUS, TASK_STATUS_TAG } from '@/utils/dict'
 import { fetchAllMyTasks } from '@/utils/tasks'
 import {
   RELATION_TYPE_OPTIONS,
+  autoSentenceSplit,
   buildFinalContent,
   createFinalEditState,
   createRelation,
   formatRelationFormal,
+  hasUncutSentence,
   matchesFinalReviewer,
-  mergeSegment,
-  mergeSegmentIdMap,
+  mergeSelected,
+  recutBySelection,
   remapDiagramIds,
   removeRelation,
-  splitSegment,
-  splitSegmentIdMap,
   relationMemberOptions,
   validateFinalEditContent
 } from '@/utils/finalEdit'
 import { useAiStore } from '@/store/ai'
 import { useAuthStore } from '@/store/auth'
 import SourceDocumentPanel from '@/components/SourceDocumentPanel.vue'
+import EditableDocumentPanel from '@/components/EditableDocumentPanel.vue'
 import ArgumentDiagram from '@/components/ArgumentDiagram.vue'
 import RelationExpression from '@/components/RelationExpression.vue'
 
@@ -104,6 +105,8 @@ const editMode = ref(false)
 const editSegments = ref([])
 const editRelations = ref([])
 const editDiagram = ref([])
+const mergeCheckedIds = ref([])
+const editDocPanelRef = ref(null)
 const submittingFinal = ref(false)
 const returnDialogVisible = ref(false)
 const returnTargetRound = ref('STRUCTURED')
@@ -209,12 +212,51 @@ const segmentTypeNames = computed(() => Object.fromEntries(
     .map((item) => [String(item.code || ''), item.name])
 ))
 
-const segmentTypeOptions = computed(() => [...(guideContent.value?.nonProps || []), ...(guideContent.value?.props || [])]
-  .filter((item) => item?.code)
-  .map((item) => ({
-    value: String(item.code),
-    label: `${item.code} · ${item.name || item.code}`
-  })))
+const nonPropOptions = computed(() => (guideContent.value?.nonProps || []).filter((item) => item?.code))
+const basePropOptions = computed(() => basePropTypes(guideContent.value) || [])
+const BASE_PROP_CODES = ['SF', 'GF', 'SM', 'GM']
+function normalizeBaseType(code) {
+  const raw = String(code || '').trim()
+  if (!raw) return ''
+  if (BASE_PROP_CODES.includes(raw)) return raw
+  if (raw === 'SM-C') return 'SM'
+  if (/^GM[-_]/i.test(raw)) return 'GM'
+  if (/^SM[-_]/i.test(raw)) return 'SM'
+  return raw
+}
+function baseTypeOf(seg) {
+  return normalizeBaseType(seg?.type)
+}
+function segmentSubtypeOf(seg) {
+  const explicit = String(seg?.subtype ?? '').trim()
+  if (explicit) return explicit
+  const rawType = String(seg?.type ?? '').trim()
+  const base = normalizeBaseType(rawType)
+  if (rawType && base && rawType !== base) return rawType
+  return ''
+}
+function subtypeOptionsForSegment(seg) {
+  const base = baseTypeOf(seg)
+  const list = []
+  const seen = new Set()
+  const add = (code, name) => {
+    const value = String(code || '').trim()
+    if (!value || seen.has(value)) return
+    seen.add(value)
+    list.push({ value, label: name && name !== value ? `${value} ${name}` : value })
+  }
+  for (const item of subtypeItems(guideContent.value, base)) add(item.code, item.name)
+  if (!list.length) {
+    for (const item of (guideContent.value?.props || [])) {
+      if (item?.code && item.code !== base && String(item.code).startsWith(`${base}-`)) {
+        add(item.code, item.name)
+      }
+    }
+  }
+  const current = segmentSubtypeOf(seg)
+  if (current) add(current, '')
+  return list
+}
 const relationTypeChoices = computed(() => {
   const names = Object.fromEntries((guideContent.value?.relations || [])
     .map((item) => [String(item.code || '').toUpperCase(), item.name]))
@@ -242,6 +284,13 @@ function resetEditState() {
   editSegments.value = state.segments
   editRelations.value = state.relations
   editDiagram.value = state.diagram
+  mergeCheckedIds.value = []
+  editDocPanelRef.value?.clearSelection?.()
+}
+
+function clearEditSelection() {
+  mergeCheckedIds.value = []
+  editDocPanelRef.value?.clearSelection?.()
 }
 
 function goPicker() {
@@ -335,6 +384,8 @@ async function load() {
   editSegments.value = []
   editRelations.value = []
   editDiagram.value = []
+  mergeCheckedIds.value = []
+  if (['cut', 'elements'].includes(activeTab.value)) activeTab.value = 'segments'
   returnDialogVisible.value = false
   returnReason.value = ''
   try {
@@ -424,6 +475,7 @@ function onEnterEdit() {
   resetEditState()
   selectedSegmentId.value = ''
   editMode.value = true
+  activeTab.value = 'cut'
 }
 
 async function onCancelEdit() {
@@ -439,62 +491,140 @@ async function onCancelEdit() {
   }
   editMode.value = false
   resetEditState()
+  selectedSegmentId.value = ''
+  activeTab.value = 'segments'
 }
 
-async function onSplitSegment(seg, index) {
+function onSelectEditSegment(id) {
+  if (!id) return
+  selectedSegmentId.value = String(id)
+}
+
+function toggleMergeChecked(id) {
+  if (!id) return
+  const key = String(id)
+  const set = new Set(mergeCheckedIds.value)
+  if (set.has(key)) set.delete(key)
+  else set.add(key)
+  mergeCheckedIds.value = [...set]
+}
+
+function onPaperCut(payload) {
   if (!editMode.value) return
-  const text = String(seg?.text ?? '')
-  if (text.length < 2) {
-    ElMessage.warning('当前要素文本过短，无法拆分')
-    return
-  }
-  let inputValue = ''
+  const { start, end } = payload || {}
   try {
-    const res = await ElMessageBox.prompt(`请输入拆分位置（第 1 ~ ${text.length - 1} 个字符之后）`, `拆分 ${seg.id}`, {
-      confirmButtonText: '拆分',
-      cancelButtonText: '取消',
-      inputValidator: (value) => {
-        const raw = String(value ?? '').trim()
-        if (!/^\d+$/.test(raw)) return `请输入 1 到 ${text.length - 1} 之间的整数`
-        const pos = Number(raw)
-        if (!Number.isInteger(pos) || pos < 1 || pos >= text.length) {
-          return `请输入 1 到 ${text.length - 1} 之间的整数`
-        }
-        return true
-      }
-    })
-    inputValue = res.value
+    const result = recutBySelection(editSegments.value, editRelations.value, start, end)
+    if (!result.changed) {
+      ElMessage.info('当前选区已是独立段落，无需调整切分')
+      return
+    }
+    const removed = Math.max(0, editRelations.value.length - result.relations.length)
+    editDiagram.value = remapDiagramIds(editDiagram.value, result.idMap, { dedupeNodes: true })
+    editSegments.value = result.segments
+    editRelations.value = result.relations
+    clearEditSelection()
+    selectedSegmentId.value = result.createdId || ''
+    ElMessage.success(removed > 0
+      ? `已完成切分，共 ${result.segments.length} 段；已清理 ${removed} 条失效关系`
+      : `已完成切分，共 ${result.segments.length} 段`)
+  } catch (e) {
+    ElMessage.warning(e?.message || '切分失败')
+  }
+}
+
+async function onAutoSentenceSplit() {
+  if (!editMode.value) return
+  try {
+    await ElMessageBox.confirm(
+      '将按句号/分号重新切分全文（仅调整切分边界，不改写原文）；原有关系会自动重映射，失效关系将被清理，是否继续？',
+      '按句号/分号切分',
+      { type: 'warning', confirmButtonText: '重新切分', cancelButtonText: '取消' }
+    )
   } catch (e) {
     return
   }
-  const pos = Number(String(inputValue).trim())
   try {
-    const idMap = splitSegmentIdMap(editSegments.value, index)
-    const { segments: nextSegments, relations: nextRelations } = splitSegment(editSegments.value, editRelations.value, index, pos)
-    editDiagram.value = remapDiagramIds(editDiagram.value, idMap)
-    editSegments.value = nextSegments
-    editRelations.value = nextRelations
+    const result = autoSentenceSplit(editSegments.value, editRelations.value)
+    if (!result.changed) {
+      ElMessage.info('当前文本已按句号/分号切分，无需调整')
+      return
+    }
+    const removed = Math.max(0, editRelations.value.length - result.relations.length)
+    editDiagram.value = remapDiagramIds(editDiagram.value, result.idMap, { dedupeNodes: true })
+    editSegments.value = result.segments
+    editRelations.value = result.relations
+    clearEditSelection()
     selectedSegmentId.value = ''
-    ElMessage.success('已拆分要素，请检查关系成员与图示节点')
+    ElMessage.success(removed > 0
+      ? `已按句号/分号切分为 ${result.segments.length} 段，已移除 ${removed} 条失效关系`
+      : `已按句号/分号切分为 ${result.segments.length} 段`)
   } catch (e) {
-    ElMessage.warning(e?.message || '拆分失败')
+    ElMessage.warning(e?.message || '按句号/分号切分失败')
   }
 }
 
-function onMergeNext(seg, index) {
+function onMergeSelected() {
   if (!editMode.value) return
-  if (index >= editSegments.value.length - 1) return
+  const indexes = [...new Set(mergeCheckedIds.value
+    .map((id) => editSegments.value.findIndex((seg) => seg.id === id))
+    .filter((index) => index >= 0))]
+    .sort((a, b) => a - b)
+  if (indexes.length < 2) {
+    ElMessage.warning('请先勾选至少两个相邻段落')
+    return
+  }
+  if (indexes.some((value, i) => i > 0 && value !== indexes[i - 1] + 1)) {
+    ElMessage.warning('只能合并相邻且连续勾选的段落')
+    return
+  }
   try {
-    const idMap = mergeSegmentIdMap(editSegments.value, index)
-    const { segments: nextSegments, relations: nextRelations } = mergeSegment(editSegments.value, editRelations.value, index)
-    editDiagram.value = remapDiagramIds(editDiagram.value, idMap, { dedupeNodes: true })
-    editSegments.value = nextSegments
-    editRelations.value = nextRelations
-    selectedSegmentId.value = ''
-    ElMessage.success('已合并要素，请检查关系成员与图示节点')
+    const result = mergeSelected(editSegments.value, editRelations.value, indexes)
+    const removed = Math.max(0, editRelations.value.length - result.relations.length)
+    editDiagram.value = remapDiagramIds(editDiagram.value, result.idMap, { dedupeNodes: true })
+    editSegments.value = result.segments
+    editRelations.value = result.relations
+    clearEditSelection()
+    selectedSegmentId.value = result.focusId || ''
+    ElMessage.success(removed > 0
+      ? `已合并所选段落，并清理 ${removed} 条失效关系`
+      : '已合并所选段落，请检查关系与图示')
   } catch (e) {
     ElMessage.warning(e?.message || '合并失败')
   }
+}
+
+function onEditBaseTypeChange(seg, base) {
+  if (!seg) return
+  const previousBase = baseTypeOf(seg)
+  const previousSubtype = segmentSubtypeOf(seg)
+  const value = String(base || '')
+  if (!value) {
+    seg.type = ''
+    seg.subtype = ''
+    seg.proposition = false
+    return
+  }
+  seg.type = value
+  const propCodes = new Set((guideContent.value?.props || []).map((item) => String(item.code)))
+  const isProp = propCodes.has(value) || BASE_PROP_CODES.includes(value)
+  seg.proposition = isProp
+  if (!isProp) {
+    seg.subtype = ''
+    return
+  }
+  const allowed = (subtypeItems(guideContent.value, value) || []).map((item) => item.code)
+  if (previousBase === value) {
+    seg.subtype = previousSubtype || (value === 'GM' && allowed.includes('GM-L') ? 'GM-L' : '')
+    return
+  }
+  if (value === 'GM' && allowed.includes('GM-L')) seg.subtype = 'GM-L'
+  else if (previousSubtype && allowed.includes(previousSubtype)) seg.subtype = previousSubtype
+  else seg.subtype = ''
+}
+
+function onEditSubtypeChange(seg, value) {
+  if (!seg) return
+  seg.subtype = String(value ?? '').trim()
 }
 
 function onRelationChange(rel) {
@@ -660,6 +790,7 @@ watch(() => [taskId.value, documentId.value], load)
   </el-card>
 
   <div v-else v-loading="loading" class="final-page">
+    <div class="final-scroll">
     <div class="final-head">
       <div class="head-main">
         <div class="final-title">{{ result?.taskName || readiness?.taskName || taskInfo?.name || '最终结果确认' }}</div>
@@ -690,7 +821,21 @@ watch(() => [taskId.value, documentId.value], load)
     </div>
 
     <div class="final-layout">
+      <EditableDocumentPanel
+        v-if="editMode"
+        ref="editDocPanelRef"
+        :text="result?.documentText || ''"
+        :title="documentTitle"
+        :case-no="result?.caseNo || ''"
+        :document-id="documentId"
+        :segments="editSegments"
+        :active-id="selectedSegmentId"
+        :checked-ids="mergeCheckedIds"
+        @select="onSelectEditSegment"
+        @confirm-cut="onPaperCut"
+      />
       <SourceDocumentPanel
+        v-else
         :text="result?.documentText || ''"
         :title="documentTitle"
         :case-no="result?.caseNo || ''"
@@ -714,7 +859,7 @@ watch(() => [taskId.value, documentId.value], load)
           type="warning"
           :closable="false"
           show-icon
-          title="修改模式：可调整要素标注、关系与图示布局；提交后直接成为最终版本"
+          title="修改模式：左侧原文可拖选切分或点击段落；在「切分」「要素」「关系」「论证图示」中调整，提交后直接成为最终版本"
           class="mb"
         />
         <el-alert
@@ -734,70 +879,150 @@ watch(() => [taskId.value, documentId.value], load)
           class="mb"
         />
         <el-tabs v-model="activeTab" class="result-tabs">
-          <el-tab-pane label="切分与要素" name="segments">
-            <template v-if="editMode">
-              <el-empty v-if="!editSegments.length" description="暂无可编辑的要素" :image-size="56" />
-              <div v-else class="segment-list">
-                <div v-for="(seg, index) in editSegments" :key="seg.id + '-' + index" class="segment-card edit-card">
-                  <div class="segment-head edit-seg-head">
-                    <span class="segment-id">{{ seg.id }}</span>
-                    <span class="edit-seg-actions">
-                      <el-button size="small" :disabled="String(seg.text || '').length < 2" @click.stop="onSplitSegment(seg, index)">拆分</el-button>
-                      <el-button size="small" :disabled="index >= editSegments.length - 1" @click.stop="onMergeNext(seg, index)">合并下段</el-button>
-                    </span>
-                  </div>
-                  <div class="segment-text">{{ seg.text || '（空段落）' }}</div>
-                  <div class="edit-grid">
-                    <div class="edit-field">
-                      <label class="edit-label">要素类型</label>
-                      <el-select v-model="seg.type" size="small" placeholder="请选择要素类型" clearable filterable>
-                        <el-option v-for="opt in segmentTypeOptions" :key="opt.value" :label="opt.label" :value="opt.value" />
-                      </el-select>
-                    </div>
-                    <div class="edit-field">
-                      <label class="edit-label">子类型</label>
-                      <el-input v-model="seg.subtype" size="small" placeholder="可选" clearable />
-                    </div>
-                    <div class="edit-field edit-field-inline">
-                      <label class="edit-label">命题</label>
-                      <el-switch v-model="seg.proposition" />
-                    </div>
-                  </div>
-                  <div class="edit-grid edit-grid-two">
-                    <div class="edit-field">
-                      <label class="edit-label">理由</label>
-                      <el-input v-model="seg.reason" size="small" placeholder="理由（可选）" />
-                    </div>
-                    <div class="edit-field">
-                      <label class="edit-label">疑难问题</label>
-                      <el-input v-model="seg.difficultQuestion" size="small" placeholder="疑难问题（可选）" />
-                    </div>
+          <el-tab-pane v-if="editMode" label="切分" name="cut">
+            <div class="cut-toolbar">
+              <el-button size="small" type="primary" plain @click="onAutoSentenceSplit">按句号/分号切分</el-button>
+              <el-button size="small" :disabled="mergeCheckedIds.length < 2" @click="onMergeSelected">合并选中</el-button>
+              <span class="cut-count">共 {{ editSegments.length }} 段</span>
+            </div>
+            <div class="tab-tip cut-tip">
+              在左侧原文拖选文字后点击「确认切分」可把选区边界设为新切分边界（不改写原文）；点击段落可选中并同步右侧；勾选左侧圆点选择相邻连续段落后点击「合并选中」。
+            </div>
+            <div v-if="!editSegments.length" class="cut-empty">
+              <div class="cut-empty-title">尚未切分</div>
+              <div class="cut-empty-sub">在左侧原文中拖选文字后点击「确认切分」，或点击上方「按句号/分号切分」。</div>
+            </div>
+            <div v-else class="seg-list cut-list">
+              <div
+                v-for="seg in editSegments"
+                :key="seg.id"
+                class="cut-row"
+                :class="{ active: selectedSegmentId === seg.id, checked: mergeCheckedIds.includes(seg.id) }"
+                :data-edit-seg="seg.id"
+                @click="onSelectEditSegment(seg.id)"
+              >
+                <button
+                  type="button"
+                  class="merge-dot"
+                  :class="{ checked: mergeCheckedIds.includes(seg.id) }"
+                  title="勾选相邻连续段落可合并"
+                  @click.stop="toggleMergeChecked(seg.id)"
+                ><span v-if="mergeCheckedIds.includes(seg.id)">✓</span></button>
+                <span class="seg-id">{{ seg.id }}</span>
+                <div class="cut-body">
+                  <div class="seg-text">{{ seg.text }}</div>
+                  <div class="cut-sub">
+                    <el-tag v-if="hasUncutSentence(seg.text)" size="small" type="warning">句号/分号后未拆</el-tag>
+                    <span class="count">{{ seg.text.length }} 字</span>
                   </div>
                 </div>
+                <el-input
+                  v-model="seg.reason"
+                  size="small"
+                  class="cut-reason-input"
+                  maxlength="500"
+                  placeholder="理由（可空）"
+                  @click.stop
+                />
               </div>
-            </template>
-            <template v-else>
-              <el-empty v-if="!segments.length" description="暂无切分与要素结果" :image-size="56" />
-              <div v-else class="segment-list">
-                <div
-                  v-for="seg in segments"
-                  :key="seg.id + '-' + (seg.elementId || '')"
-                  class="segment-card"
-                  :class="{ active: seg.id === selectedSegmentId }"
-                  @click="toggleSegmentSelection(seg.id)"
-                >
-                  <div class="segment-head">
-                    <span class="segment-id">{{ seg.id }}</span>
-                    <el-tag v-if="seg.type" size="small" effect="plain">{{ seg.type }}</el-tag>
-                    <el-tag v-if="seg.subtype" size="small" type="info" effect="plain">{{ seg.subtype }}</el-tag>
-                    <el-tag v-if="seg.proposition" size="small" type="success" effect="plain">命题</el-tag>
+            </div>
+          </el-tab-pane>
+
+          <el-tab-pane v-if="editMode" label="要素" name="elements">
+            <div class="tab-tip">
+              先选择要素基础类型；一般规范、个别规范等可继续选择子类型（支持自定义文本）。命题状态随类型自动判断，也可手动调整。
+            </div>
+            <div v-if="!editSegments.length" class="cut-empty">
+              <div class="cut-empty-title">暂无要素</div>
+              <div class="cut-empty-sub">请先在「切分」页完成段落切分。</div>
+            </div>
+            <div v-else class="seg-list elem-list">
+              <div
+                v-for="seg in editSegments"
+                :key="seg.id"
+                class="elem-row edit-elem-row"
+                :class="{ active: selectedSegmentId === seg.id }"
+                :data-edit-seg="seg.id"
+                @click="onSelectEditSegment(seg.id)"
+              >
+                <div class="elem-main">
+                  <span class="seg-id">{{ seg.id }}</span>
+                  <span class="seg-text">{{ seg.text }}</span>
+                  <div class="elem-type-controls" @click.stop>
+                    <el-select
+                      :model-value="baseTypeOf(seg)"
+                      placeholder="基础类型"
+                      size="small"
+                      class="elem-type-select"
+                      @change="(v) => onEditBaseTypeChange(seg, v)"
+                    >
+                      <el-option-group label="非命题要素">
+                        <el-option v-for="t in nonPropOptions" :key="t.code" :label="t.code + ' ' + t.name" :value="t.code" />
+                      </el-option-group>
+                      <el-option-group label="命题要素">
+                        <el-option v-for="t in basePropOptions" :key="t.code" :label="t.code + ' ' + t.name" :value="t.code" />
+                      </el-option-group>
+                    </el-select>
+                    <el-select
+                      :model-value="segmentSubtypeOf(seg)"
+                      placeholder="子类型（可选）"
+                      size="small"
+                      class="elem-subtype-select"
+                      clearable
+                      filterable
+                      allow-create
+                      default-first-option
+                      @change="(v) => onEditSubtypeChange(seg, v)"
+                    >
+                      <el-option v-for="st in subtypeOptionsForSegment(seg)" :key="st.value" :label="st.label" :value="st.value" />
+                    </el-select>
                   </div>
-                  <div class="segment-text">{{ seg.text || '（空段落）' }}</div>
-                  <div v-if="seg.reason" class="segment-extra">理由：{{ seg.reason }}</div>
-                  <div v-if="seg.difficultQuestion" class="segment-extra">疑难：{{ seg.difficultQuestion }}</div>
+                </div>
+                <div class="elem-controls" @click.stop>
+                  <label class="elem-prop">
+                    <el-switch v-model="seg.proposition" size="small" />
+                    <span>命题</span>
+                  </label>
+                  <el-input
+                    v-model="seg.reason"
+                    size="small"
+                    class="elem-reason-input"
+                    maxlength="500"
+                    placeholder="理由（可空）"
+                  />
+                  <el-input
+                    v-model="seg.difficultQuestion"
+                    size="small"
+                    class="elem-difficult-input"
+                    maxlength="500"
+                    placeholder="疑难问题（可空）"
+                  />
                 </div>
               </div>
-            </template>
+            </div>
+          </el-tab-pane>
+
+          <el-tab-pane v-if="!editMode" label="切分与要素" name="segments">
+            <el-empty v-if="!segments.length" description="暂无切分与要素结果" :image-size="56" />
+            <div v-else class="segment-list">
+              <div
+                v-for="seg in segments"
+                :key="seg.id + '-' + (seg.elementId || '')"
+                class="segment-card"
+                :class="{ active: seg.id === selectedSegmentId }"
+                @click="toggleSegmentSelection(seg.id)"
+              >
+                <div class="segment-head">
+                  <span class="segment-id">{{ seg.id }}</span>
+                  <el-tag v-if="seg.type" size="small" effect="plain">{{ seg.type }}</el-tag>
+                  <el-tag v-if="seg.subtype" size="small" type="info" effect="plain">{{ seg.subtype }}</el-tag>
+                  <el-tag v-if="seg.proposition" size="small" type="success" effect="plain">命题</el-tag>
+                </div>
+                <div class="segment-text">{{ seg.text || '（空段落）' }}</div>
+                <div v-if="seg.reason" class="segment-extra">理由：{{ seg.reason }}</div>
+                <div v-if="seg.difficultQuestion" class="segment-extra">疑难：{{ seg.difficultQuestion }}</div>
+              </div>
+            </div>
           </el-tab-pane>
 
           <el-tab-pane label="关系" name="relations">
@@ -937,6 +1162,7 @@ watch(() => [taskId.value, documentId.value], load)
         </el-tabs>
       </div>
     </div>
+    </div>
 
     <div class="final-footer">
       <div class="footer-inner">
@@ -1015,7 +1241,29 @@ watch(() => [taskId.value, documentId.value], load)
 .history-toggle-btn { padding: 0; height: auto; }
 .title { font-weight: 600; }
 .mb { margin-bottom: 12px; }
-.final-page { min-height: 100%; padding-bottom: 8px; }
+/* 最终确认详情页：撑满 .main 内容区高度，内容独立滚动，底部操作栏始终停靠在可视区底部 */
+.final-page {
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 26px 30px 0;
+  box-sizing: border-box;
+  overflow: hidden;
+}
+.final-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0 4px 16px 0;
+}
+.final-scroll .final-head,
+.final-scroll .final-layout { box-sizing: border-box; }
+:global(.main:has(.final-page)) {
+  overflow: hidden;
+  padding: 0;
+}
 .final-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; margin-bottom: 12px; }
 .head-main { min-width: 0; }
 .final-title { font-family: var(--font-display); font-size: 18px; font-weight: 700; color: var(--ink); }
@@ -1073,17 +1321,78 @@ watch(() => [taskId.value, documentId.value], load)
 @media (max-width: 640px) {
   .edit-grid, .edit-grid-two { grid-template-columns: 1fr; }
 }
-.final-footer { position: sticky; bottom: 0; z-index: 5; margin-top: 12px; padding: 10px 0 2px; background: linear-gradient(180deg, rgba(247, 245, 239, 0), var(--paper) 30%); }
-/* 右侧预留固定 AI 悬浮按钮（约 147px，right:22px）的安全区，避免操作按钮被遮挡 */
-.footer-inner { display: flex; justify-content: flex-end; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 180px 10px 14px; background: #fff; border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 -4px 16px rgba(45, 36, 22, .06); }
+.cut-toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.cut-toolbar .el-button + .el-button { margin-left: 0; }
+.cut-count { margin-left: auto; color: var(--faint); font-size: 12px; }
+.tab-tip { color: var(--faint); font-size: 12px; margin: 8px 0; line-height: 1.65; }
+.cut-empty { padding: 18px 12px; border: 1px dashed var(--line-strong); border-radius: 8px; background: #faf8f3; }
+.cut-empty-title { font-weight: 600; color: var(--ink); font-size: 13px; margin-bottom: 4px; }
+.cut-empty-sub { color: var(--muted); font-size: 12px; line-height: 1.65; }
+.cut-list, .elem-list { display: flex; flex-direction: column; max-height: min(560px, 58vh); min-height: 160px; overflow: auto; overscroll-behavior: contain; padding-right: 2px; }
+.cut-row { display: flex; align-items: flex-start; gap: 8px; padding: 8px 6px; border-bottom: 1px solid #f0f0f0; border-radius: 6px; cursor: pointer; }
+.cut-row:hover { background: #fdfbf7; }
+.cut-row.checked { background: #f3ede2; }
+.cut-row.active { background: #f7ead6; box-shadow: inset 3px 0 0 var(--accent); }
+.merge-dot { width: 18px; height: 18px; border-radius: 50%; border: 1.5px solid #b9b2a6; background: #fff; padding: 0; line-height: 14px; font-size: 11px; color: #fff; cursor: pointer; flex: none; margin-top: 3px; }
+.merge-dot.checked { background: var(--accent); border-color: var(--accent); }
+.cut-body { flex: 1; min-width: 0; }
+.cut-sub { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 4px; }
+.cut-reason-input { width: 180px; flex: none; }
+.seg-id { font-weight: 700; color: var(--ink); min-width: 32px; flex: none; }
+.seg-text { font-size: 13px; line-height: 1.65; color: var(--ink); word-break: break-word; white-space: pre-wrap; }
+.count { color: #b6afa4; font-size: 12px; white-space: nowrap; }
+.elem-row { display: flex; flex-direction: column; align-items: stretch; gap: 8px; padding: 9px 8px; border-bottom: 1px solid #f0f0f0; border-radius: 8px; cursor: pointer; }
+.elem-row:hover { background: #fdfbf7; }
+.elem-row.active { background: #f7ead6; box-shadow: inset 3px 0 0 var(--accent); }
+.elem-main { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
+.elem-main .seg-text { flex: 1; min-width: 0; }
+.elem-type-controls { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: flex-end; flex: none; }
+.elem-type-select { width: 132px; }
+.elem-subtype-select { width: 148px; }
+.elem-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-left: 40px; }
+.elem-prop { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--muted); white-space: nowrap; }
+.elem-reason-input, .elem-difficult-input { flex: 1 1 160px; min-width: 120px; }
+
+/* 底部操作栏：作为 .final-page 的 flex 兄弟节点固定停靠在可视区底部，完全不透明并遮挡内容区 */
+.final-footer {
+  flex: none;
+  position: relative;
+  z-index: 6;
+  margin: 0 -30px;
+  padding: 12px 30px 14px;
+  background: var(--paper);
+  border-top: 1px solid var(--line);
+  box-shadow: none;
+}
+.footer-inner {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 180px 10px 14px;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: none;
+}
+@media (max-width: 1200px) {
+  .final-page { padding: 20px 18px 0; }
+  .final-footer { margin: 0 -18px; padding: 12px 18px 14px; }
+}
 @media (max-width: 1150px) {
   .final-layout { flex-direction: column; }
-  .final-layout :deep(.source-shell) { --source-expanded: 100%; width: 100%; position: relative; height: 320px; min-height: 240px; }
+  .final-layout :deep(.source-shell) { --source-expanded: 100%; width: 100%; position: relative; top: auto; height: 380px; min-height: 260px; }
   .final-main { width: 100%; box-sizing: border-box; }
 }
 @media (max-width: 640px) {
+  .final-page { padding: 14px 12px 0; }
+  .final-footer { margin: 0 -12px; padding: 10px 12px 0; }
   .final-head { padding: 10px 12px; }
   /* 窄屏改为底部预留安全区，让按钮在悬浮按钮上方换行排列，避免横向溢出 */
   .footer-inner { justify-content: flex-start; padding: 8px 10px 82px; }
+  .cut-row { flex-wrap: wrap; }
+  .cut-reason-input { width: 100%; margin-left: 26px; }
+  .elem-controls { padding-left: 0; }
 }
 </style>
