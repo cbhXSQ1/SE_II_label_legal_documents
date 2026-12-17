@@ -1,8 +1,9 @@
 <script setup>
 import { computed, nextTick, ref, watch } from 'vue'
+import { buildDocumentParts } from '@/utils/finalEdit'
 
 // 最终确认编辑模式下的交互式原文面板：对齐标注员工作台 doc-pane / paper-seg 风格。
-// 全部当前段落以圆角矩形框完整覆盖原文；支持点击选中段落与拖选文字后确认切分。
+// 已切分段落以圆角矩形框展示；选区外未切分的原文保持普通文本，不会自动成为要素；支持拖选文字确认切分。
 const props = defineProps({
   text: { type: String, default: '' },
   title: { type: String, default: '' },
@@ -19,14 +20,15 @@ const paperBodyRef = ref(null)
 const pendingSelection = ref(null)
 let suppressPaperClick = false
 
-const parts = computed(() => (props.segments || [])
-  .filter((seg) => seg && typeof seg === 'object')
-  .map((seg, index) => ({
-    id: String(seg.id ?? `P${index + 1}`),
-    text: String(seg.text ?? '')
-  })))
+const sourceText = computed(() => {
+  if (props.text) return String(props.text)
+  return (props.segments || [])
+    .filter((seg) => seg && typeof seg === 'object')
+    .map((seg) => String(seg.text ?? ''))
+    .join('')
+})
 
-const displaySource = computed(() => parts.value.map((part) => part.text).join(''))
+const parts = computed(() => buildDocumentParts(props.segments, sourceText.value))
 
 function isChecked(id) {
   return (props.checkedIds || []).some((item) => String(item) === String(id))
@@ -73,7 +75,7 @@ function capturePaperSelection() {
   let start = pointOffsetInRoot(root, range.startContainer, range.startOffset)
   let end = pointOffsetInRoot(root, range.endContainer, range.endOffset)
   if (start > end) [start, end] = [end, start]
-  const source = displaySource.value
+  const source = sourceText.value
   start = Math.max(0, Math.min(source.length, start))
   end = Math.max(0, Math.min(source.length, end))
   while (start < end && /\s/.test(source[start])) start += 1
@@ -105,7 +107,8 @@ function onSegmentClick(part) {
   }
   const selection = window.getSelection?.()
   if (selection && String(selection.toString() || '').trim()) return
-  emit('select', part.id)
+  if (!part?.segment?.id) return
+  emit('select', part.segment.id)
 }
 
 async function scrollToActive() {
@@ -141,7 +144,7 @@ defineExpose({ clearSelection })
       <div class="doc-pane-head">
         <div class="doc-pane-titles">
           <div class="doc-pane-title">裁判理由原文</div>
-          <div class="doc-pane-sub">拖选文字后确认切分；点击段落矩形可选中并同步右侧</div>
+          <div class="doc-pane-sub">拖选文字后确认切分；选区外原文保持未切分，不会自动列为要素</div>
         </div>
       </div>
       <div ref="pdfScrollRef" class="pdf-scroll">
@@ -158,21 +161,19 @@ defineExpose({ clearSelection })
             @mouseup="capturePaperSelection"
             @keyup="capturePaperSelection"
           >
-            <template v-if="parts.length">
+            <template v-for="part in parts" :key="part.key">
               <span
-                v-for="part in parts"
-                :key="part.id"
+                v-if="part.segment"
                 class="paper-seg"
-                :class="{ active: part.id === activeId, checked: isChecked(part.id) }"
-                :data-seg="part.id"
+                :class="{ active: part.segment.id === activeId, checked: isChecked(part.segment.id) }"
+                :data-seg="part.segment.id"
                 @click="onSegmentClick(part)"
               >{{ part.text }}</span>
+              <template v-else>{{ part.text }}</template>
             </template>
-            <template v-else>
-              {{ text }}<span v-if="!text" class="paper-empty">（原文为空）</span>
-            </template>
+            <span v-if="!sourceText" class="paper-empty">（原文为空）</span>
           </div>
-          <footer class="paper-foot">— 拖选文字，确认后切分 —</footer>
+          <footer class="paper-foot">— 拖选文字，确认后切分（未选中的原文保持未切分） —</footer>
         </article>
       </div>
       <div v-if="pendingSelection" class="paper-selection-bar">

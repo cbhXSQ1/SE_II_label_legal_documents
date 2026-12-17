@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import {
   autoSentenceSplit,
+  buildDocumentParts,
   buildFinalContent,
   createFinalEditState,
   createRelation,
+  findUncoveredRanges,
   formatRelationFormal,
   hasUncutSentence,
   matchesFinalReviewer,
@@ -185,7 +187,30 @@ describe('finalEdit 辅助函数', () => {
     })).toContain('重复成员')
   })
 
-  it('按选区边界重切：单段内拆出选区并保留前后缀，关系重映射且全文一致', () => {
+  it('进入编辑时保留后端段落原文偏移，供未切分原文展示使用', () => {
+    const state = createFinalEditState({
+      segments: [{ id: 'P1', text: '甲', start: 2, end: 3, type: 'SF' }]
+    })
+    expect(state.segments[0]).toMatchObject({ id: 'P1', text: '甲', start: 2, end: 3, type: 'SF' })
+  })
+
+  it('findUncoveredRanges 与 buildDocumentParts 识别未切分原文并完整还原原文', () => {
+    const segments = [
+      { id: 'P1', text: '乙丙', start: 1, end: 3, type: 'SF' },
+      { id: 'P2', text: '己庚', start: 5, end: 7, type: 'SM' }
+    ]
+    const source = '甲乙丙丁戊己庚'
+    expect(findUncoveredRanges(segments, source)).toEqual([
+      { start: 0, end: 1, text: '甲' },
+      { start: 3, end: 5, text: '丁戊' }
+    ])
+    const parts = buildDocumentParts(segments, source)
+    expect(parts.map((part) => part.text).join('')).toBe(source)
+    expect(parts.map((part) => (part.segment ? part.segment.id : 'gap'))).toEqual(['gap', 'P1', 'gap', 'P2'])
+    expect(findUncoveredRanges([], source)).toEqual([{ start: 0, end: source.length, text: source }])
+  })
+
+  it('按选区切分：仅选区成为独立段落，前后缀保持未切分且不自动列为要素', () => {
     const segments = [
       { id: 'P1', text: '甲乙丙丁戊', type: 'SF', reason: '原段落' },
       { id: 'P2', text: '己庚', type: 'SM' }
@@ -194,24 +219,25 @@ describe('finalEdit 辅助函数', () => {
       { id: 'R1', type: 'S', members: ['P1', 'P2'], formal: 'S(P1, P2)' },
       { id: 'R2', type: 'J', members: ['P1', 'P1'], formal: 'J(P1, P1)' }
     ]
-    const result = recutBySelection(segments, relations, 1, 3)
+    const source = '甲乙丙丁戊己庚'
+    const result = recutBySelection(segments, relations, 1, 3, source)
     expect(result.changed).toBe(true)
-    expect(result.segments.map((seg) => seg.id)).toEqual(['P1', 'P2', 'P3', 'P4'])
-    expect(result.segments.map((seg) => seg.text)).toEqual(['甲', '乙丙', '丁戊', '己庚'])
-    expect(result.segments.map((seg) => seg.text).join('')).toBe('甲乙丙丁戊己庚')
-    expect(result.segments[0]).toMatchObject({ id: 'P1', type: 'SF', reason: '原段落' })
-    expect(result.segments[1]).toMatchObject({ id: 'P2', type: 'SF', reason: '原段落' })
-    expect(result.segments[2]).toMatchObject({ id: 'P3', type: 'SF', reason: '原段落' })
-    expect(result.segments[3]).toMatchObject({ id: 'P4', type: 'SM' })
-    expect(result.createdId).toBe('P2')
-    // 原 P1 拆成三段后，旧引用指向第一个片段 P1；P2 顺延为 P4
-    expect(result.idMap).toEqual({ P1: 'P1', P2: 'P4' })
+    expect(result.segments.map((seg) => seg.id)).toEqual(['P1', 'P2'])
+    expect(result.segments.map((seg) => seg.text)).toEqual(['乙丙', '己庚'])
+    expect(result.segments[0]).toMatchObject({ id: 'P1', type: 'SF', reason: '原段落', start: 1, end: 3 })
+    expect(result.segments[1]).toMatchObject({ id: 'P2', type: 'SM', start: 5, end: 7 })
+    expect(result.createdId).toBe('P1')
+    expect(result.idMap).toEqual({ P1: 'P1', P2: 'P2' })
     expect(result.relations).toEqual([
-      { id: 'R1', type: 'S', members: ['P1', 'P4'], formal: 'S(P1, P4)' }
+      { id: 'R1', type: 'S', members: ['P1', 'P2'], formal: 'S(P1, P2)' }
     ])
+    expect(result.removedRelations).toBe(1)
+    // 选区前后的原文保持未切分，不自动成为段落或要素
+    expect(result.segments.some((seg) => seg.text === '甲' || seg.text === '丁戊')).toBe(false)
+    expect(findUncoveredRanges(result.segments, source).map((gap) => gap.text)).toEqual(['甲', '丁戊'])
   })
 
-  it('跨多段选区合并为一段并保留前后缀，同时清理失效关系与嵌套引用', () => {
+  it('跨多段选区合并为一段：前后未选中的原文保持未切分并清理失效关系', () => {
     const segments = [
       { id: 'P1', text: '甲乙丙', type: 'SF' },
       { id: 'P2', text: '丁戊己', type: 'GM' },
@@ -222,36 +248,47 @@ describe('finalEdit 辅助函数', () => {
       { id: 'R2', type: 'J', members: ['P2', 'P3'], formal: 'J(P2, P3)' },
       { id: 'R3', type: 'M', members: ['R2', 'P1'], formal: 'M(R2, P1)' }
     ]
-    const result = recutBySelection(segments, relations, 2, 7)
+    const source = '甲乙丙丁戊己庚辛'
+    const result = recutBySelection(segments, relations, 2, 7, source)
     expect(result.changed).toBe(true)
-    expect(result.segments.map((seg) => seg.text)).toEqual(['甲乙', '丙丁戊己庚', '辛'])
-    expect(result.segments.map((seg) => seg.text).join('')).toBe('甲乙丙丁戊己庚辛')
-    expect(result.segments.map((seg) => seg.id)).toEqual(['P1', 'P2', 'P3'])
-    expect(result.createdId).toBe('P2')
-    // 原 P1 -> P1；原 P2/P3 的第一重叠片段都是选区段 P2，R2/R3 失效被级联清理
-    expect(result.relations).toEqual([
-      { id: 'R1', type: 'S', members: ['P1', 'P2'], formal: 'S(P1, P2)' }
-    ])
+    expect(result.segments.map((seg) => seg.text)).toEqual(['丙丁戊己庚'])
+    expect(result.segments.map((seg) => seg.id)).toEqual(['P1'])
+    expect(result.segments[0]).toMatchObject({ type: 'SF', start: 2, end: 7 })
+    expect(findUncoveredRanges(result.segments, source).map((gap) => gap.text)).toEqual(['甲乙', '辛'])
+    expect(result.idMap).toEqual({ P1: 'P1', P2: 'P1', P3: 'P1' })
+    expect(result.relations).toEqual([])
+    expect(result.removedRelations).toBe(3)
   })
 
-  it('跨多段选区合并整段时 old id 指向第一个重叠新段，并保留前后缀', () => {
+  it('在未切分原文中确认切分：新段不继承原要素元数据', () => {
     const segments = [
-      { id: 'P1', text: '甲方', type: 'SF' },
-      { id: 'P2', text: '乙方', type: 'SF' },
-      { id: 'P3', text: '丙方', type: 'SM' }
+      { id: 'P1', text: '甲乙丙丁戊', type: 'SF', reason: '原段落' },
+      { id: 'P2', text: '己庚', type: 'SM' }
     ]
-    const relations = [
-      { id: 'R1', type: 'S', members: ['P1', 'P2'], formal: 'S(P1, P2)' },
-      { id: 'R2', type: 'S', members: ['P1', 'P3'], formal: 'S(P1, P3)' }
+    const source = '甲乙丙丁戊己庚'
+    const first = recutBySelection(segments, [], 1, 3, source)
+    const gap = findUncoveredRanges(first.segments, source)[0]
+    const result = recutBySelection(first.segments, [], gap.start, gap.end, source)
+    expect(result.changed).toBe(true)
+    expect(result.segments.map((seg) => seg.text)).toEqual(['甲', '乙丙', '己庚'])
+    expect(result.segments.map((seg) => seg.id)).toEqual(['P1', 'P2', 'P3'])
+    expect(result.segments[0]).toMatchObject({ type: '', reason: '', start: 0, end: 1 })
+    expect(result.segments[1]).toMatchObject({ type: 'SF', reason: '原段落', start: 1, end: 3 })
+    expect(result.segments[2]).toMatchObject({ type: 'SM', start: 5, end: 7 })
+    expect(findUncoveredRanges(result.segments, source).map((item) => item.text)).toEqual(['丁戊'])
+  })
+
+  it('选区边界外仅剩纯空白时自动并入相邻段落，不产生空白缺口', () => {
+    const source = '第一句。 第二句。'
+    const segments = [
+      { id: 'P1', text: '第一句。 ', type: 'SF' },
+      { id: 'P2', text: '第二句。', type: 'SM' }
     ]
-    // 只选中第二段中间与第三段开头 => 跨段选区
-    const result = recutBySelection(segments, relations, 1, 5)
-    expect(result.segments.map((seg) => seg.text)).toEqual(['甲', '方乙方丙', '方'])
-    expect(result.segments.map((seg) => seg.text).join('')).toBe('甲方乙方丙方')
-    expect(result.relations).toEqual([
-      { id: 'R1', type: 'S', members: ['P1', 'P2'], formal: 'S(P1, P2)' },
-      { id: 'R2', type: 'S', members: ['P1', 'P2'], formal: 'S(P1, P2)' }
-    ])
+    const result = recutBySelection(segments, [], 0, 4, source)
+    expect(result.changed).toBe(true)
+    expect(result.segments.map((seg) => seg.id)).toEqual(['P1', 'P2'])
+    expect(result.segments.map((seg) => seg.text)).toEqual(['第一句。 ', '第二句。'])
+    expect(findUncoveredRanges(result.segments, source)).toEqual([])
   })
 
   it('选区重切：无效选区抛错，原样选区不修改', () => {
@@ -262,6 +299,19 @@ describe('finalEdit 辅助函数', () => {
     expect(unchanged.changed).toBe(false)
     expect(unchanged.segments).toEqual(baseSegments())
     expect(unchanged.relations).toEqual(baseRelations())
+  })
+
+  it('合并跨未切分原文的相邻段落时一并包含中间原文，不丢失文字', () => {
+    const source = '甲乙丙丁戊己庚'
+    const segments = [
+      { id: 'P1', text: '甲乙丙丁戊', type: 'SF' },
+      { id: 'P2', text: '己庚', type: 'SM' }
+    ]
+    const recut = recutBySelection(segments, [], 1, 3, source)
+    const merged = mergeSelected(recut.segments, [], [0, 1], source)
+    expect(merged.segments.map((seg) => seg.text)).toEqual(['乙丙丁戊己庚'])
+    expect(merged.segments[0]).toMatchObject({ id: 'P1', type: 'SF', start: 1, end: 7 })
+    expect(findUncoveredRanges(merged.segments, source).map((gap) => gap.text)).toEqual(['甲'])
   })
 
   it('多选合并相邻连续段落：拼接文本、重编号、清理失效关系并支持图示重映射', () => {
@@ -305,7 +355,7 @@ describe('finalEdit 辅助函数', () => {
     expect(() => mergeSelected(baseSegments(), baseRelations(), [0, 5])).toThrow()
   })
 
-  it('按句号/分号自动切分全文：不改写原文、重映射关系并继承元数据', () => {
+  it('按句号/分号自动切分全文：不改写原文、重映射关系，仅旧段首片段继承元数据', () => {
     const segments = [
       { id: 'P1', text: '第一句。第二句；', type: 'SF', reason: 'r1' },
       { id: 'P2', text: '第三句！第四句', type: 'GM', reason: 'r2' }
@@ -320,9 +370,9 @@ describe('finalEdit 辅助函数', () => {
     expect(result.segments.map((seg) => seg.text)).toEqual(['第一句。', '第二句；', '第三句！', '第四句'])
     expect(result.segments.map((seg) => seg.text).join('')).toBe('第一句。第二句；第三句！第四句')
     expect(result.segments[0]).toMatchObject({ type: 'SF', reason: 'r1' })
-    expect(result.segments[1]).toMatchObject({ type: 'SF', reason: 'r1' })
+    expect(result.segments[1]).toMatchObject({ type: '', reason: '' })
     expect(result.segments[2]).toMatchObject({ type: 'GM', reason: 'r2' })
-    expect(result.segments[3]).toMatchObject({ type: 'GM', reason: 'r2' })
+    expect(result.segments[3]).toMatchObject({ type: '', reason: '' })
     expect(result.idMap).toEqual({ P1: 'P1', P2: 'P3' })
     expect(result.relations).toEqual([
       { id: 'R1', type: 'S', members: ['P1', 'P3'], formal: 'S(P1, P3)' },

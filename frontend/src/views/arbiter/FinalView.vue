@@ -14,6 +14,7 @@ import {
   buildFinalContent,
   createFinalEditState,
   createRelation,
+  findUncoveredRanges,
   formatRelationFormal,
   hasUncutSentence,
   matchesFinalReviewer,
@@ -266,8 +267,16 @@ const relationMemberOptionsMap = computed(() => Object.fromEntries(
   editRelations.value.map((rel) => [rel.id, relationMemberOptions(editSegments.value, editRelations.value, rel.id)])
 ))
 const editDocumentText = computed(() => String(result.value?.documentText || ''))
+// 切分编辑允许暂时保留未切分原文：它们只以普通文本显示，不自动成为要素，提交前需补齐
+const editGapCount = computed(() => {
+  if (!editMode.value) return 0
+  return findUncoveredRanges(editSegments.value, editDocumentText.value).length
+})
 const editValidationError = computed(() => {
   if (!editMode.value) return ''
+  if (editGapCount.value > 0) {
+    return `尚有 ${editGapCount.value} 处原文尚未切分：请在左侧原文拖选后点击「确认切分」，或点击「按句号/分号切分」补齐（选区外原文不会自动列为要素）`
+  }
   const relationError = validateFinalEditContent({ segments: editSegments.value, relations: editRelations.value })
   if (relationError) return relationError
   const mergedText = editSegments.value.map((seg) => String(seg?.text ?? '')).join('')
@@ -295,21 +304,6 @@ function clearEditSelection() {
 
 function goPicker() {
   router.push({ path: '/arbiter/final' })
-}
-
-function goBackDecide() {
-  if (!taskId.value) {
-    goPicker()
-    return
-  }
-  router.push({
-    path: '/arbiter/decide',
-    query: {
-      taskId: taskId.value,
-      ...(documentId.value ? { documentId: documentId.value } : {}),
-      round: 'STRUCTURED'
-    }
-  })
 }
 
 function openPickerTask(row) {
@@ -513,7 +507,7 @@ function onPaperCut(payload) {
   if (!editMode.value) return
   const { start, end } = payload || {}
   try {
-    const result = recutBySelection(editSegments.value, editRelations.value, start, end)
+    const result = recutBySelection(editSegments.value, editRelations.value, start, end, editDocumentText.value)
     if (!result.changed) {
       ElMessage.info('当前选区已是独立段落，无需调整切分')
       return
@@ -524,9 +518,11 @@ function onPaperCut(payload) {
     editRelations.value = result.relations
     clearEditSelection()
     selectedSegmentId.value = result.createdId || ''
+    const remainingGaps = findUncoveredRanges(result.segments, editDocumentText.value).length
+    const gapTip = remainingGaps > 0 ? `；选区外有 ${remainingGaps} 处原文保持未切分` : ''
     ElMessage.success(removed > 0
-      ? `已完成切分，共 ${result.segments.length} 段；已清理 ${removed} 条失效关系`
-      : `已完成切分，共 ${result.segments.length} 段`)
+      ? `已完成切分，共 ${result.segments.length} 段；已清理 ${removed} 条失效关系${gapTip}`
+      : `已完成切分，共 ${result.segments.length} 段${gapTip}`)
   } catch (e) {
     ElMessage.warning(e?.message || '切分失败')
   }
@@ -544,7 +540,7 @@ async function onAutoSentenceSplit() {
     return
   }
   try {
-    const result = autoSentenceSplit(editSegments.value, editRelations.value)
+    const result = autoSentenceSplit(editSegments.value, editRelations.value, editDocumentText.value)
     if (!result.changed) {
       ElMessage.info('当前文本已按句号/分号切分，无需调整')
       return
@@ -578,7 +574,7 @@ function onMergeSelected() {
     return
   }
   try {
-    const result = mergeSelected(editSegments.value, editRelations.value, indexes)
+    const result = mergeSelected(editSegments.value, editRelations.value, indexes, editDocumentText.value)
     const removed = Math.max(0, editRelations.value.length - result.relations.length)
     editDiagram.value = remapDiagramIds(editDiagram.value, result.idMap, { dedupeNodes: true })
     editSegments.value = result.segments
@@ -783,7 +779,6 @@ watch(() => [taskId.value, documentId.value], load)
   <el-card v-else-if="gateError" shadow="never">
     <el-result icon="info" title="暂不可确认最终结果" :sub-title="gateError">
       <template #extra>
-        <el-button @click="goBackDecide">返回裁定结果</el-button>
         <el-button type="primary" @click="goPicker">返回任务列表</el-button>
       </template>
     </el-result>
@@ -872,7 +867,7 @@ watch(() => [taskId.value, documentId.value], load)
         />
         <el-alert
           v-if="editMode && editValidationError"
-          type="error"
+          :type="editGapCount > 0 ? 'warning' : 'error'"
           :closable="false"
           show-icon
           :title="editValidationError"
@@ -883,10 +878,13 @@ watch(() => [taskId.value, documentId.value], load)
             <div class="cut-toolbar">
               <el-button size="small" type="primary" plain @click="onAutoSentenceSplit">按句号/分号切分</el-button>
               <el-button size="small" :disabled="mergeCheckedIds.length < 2" @click="onMergeSelected">合并选中</el-button>
-              <span class="cut-count">共 {{ editSegments.length }} 段</span>
+              <span class="cut-count">
+                共 {{ editSegments.length }} 段
+                <span v-if="editGapCount > 0" class="cut-gap-inline"> · 尚有 {{ editGapCount }} 处原文未切分</span>
+              </span>
             </div>
             <div class="tab-tip cut-tip">
-              在左侧原文拖选文字后点击「确认切分」可把选区边界设为新切分边界（不改写原文）；点击段落可选中并同步右侧；勾选左侧圆点选择相邻连续段落后点击「合并选中」。
+              在左侧原文拖选文字后点击「确认切分」：仅选区成为独立段落，选区前后的原文保持未切分，不会自动列为要素；点击段落可选中并同步右侧；勾选左侧圆点选择相邻连续段落后点击「合并选中」。提交前需补齐全部未切分原文。
             </div>
             <div v-if="!editSegments.length" class="cut-empty">
               <div class="cut-empty-title">尚未切分</div>
@@ -1166,7 +1164,6 @@ watch(() => [taskId.value, documentId.value], load)
 
     <div class="final-footer">
       <div class="footer-inner">
-        <el-button @click="goBackDecide">返回裁定结果</el-button>
         <template v-if="editMode">
           <el-button :disabled="submittingFinal" @click="onCancelEdit">取消修改</el-button>
           <el-button
@@ -1324,6 +1321,7 @@ watch(() => [taskId.value, documentId.value], load)
 .cut-toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .cut-toolbar .el-button + .el-button { margin-left: 0; }
 .cut-count { margin-left: auto; color: var(--faint); font-size: 12px; }
+.cut-gap-inline { color: #c9842a; font-weight: 600; }
 .tab-tip { color: var(--faint); font-size: 12px; margin: 8px 0; line-height: 1.65; }
 .cut-empty { padding: 18px 12px; border: 1px dashed var(--line-strong); border-radius: 8px; background: #faf8f3; }
 .cut-empty-title { font-weight: 600; color: var(--ink); font-size: 13px; margin-bottom: 4px; }
