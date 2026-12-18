@@ -11,6 +11,11 @@ import { roleCombinationError } from '@/utils/roles'
 import { normalizeWorkflow, minAnnotators } from '@/utils/workflow'
 import { describeIdentity, accountOptions, makeSession, requireSession } from './db'
 import { buildZipBlob } from './zipBuilder'
+import {
+  buildTeachingAnalytics,
+  buildAnnotationAnalytics,
+  buildAnnotatorAnalytics
+} from './analytics'
 import { readZipEntries, textEntry } from './zipReader'
 import { readXlsxRows } from './xlsxReader'
 import {
@@ -4874,6 +4879,27 @@ function unitAdminMembers(ctx) {
   return ok(page(members, Number(ctx.params.page) || 1, Number(ctx.params.size) || 20))
 }
 
+// —— 分析中心 ——
+function analyticsTeaching(ctx) {
+  const r = requireSession(ctx)
+  if (r.fail) return fail(r.message)
+  return ok(buildTeachingAnalytics(ctx.db, ctx.params || {}, r.session))
+}
+function analyticsAnnotation(ctx) {
+  const r = requireSession(ctx)
+  if (r.fail) return fail(r.message)
+  const taskId = String((ctx.params || {}).taskId || '')
+  if (taskId && !(ctx.db.tasks || []).some((task) => task && task.id === taskId)) {
+    return fail('任务不存在')
+  }
+  return ok(buildAnnotationAnalytics(ctx.db, { taskId }, r.session))
+}
+function analyticsAnnotationMe(ctx) {
+  const r = requireSession(ctx)
+  if (r.fail) return fail(r.message)
+  return ok(buildAnnotatorAnalytics(ctx.db, r.session))
+}
+
 const routes = [
   ['post', '/auth/login', login],
   ['post', '/auth/select', select],
@@ -4997,7 +5023,10 @@ const routes = [
   ['post', '/admin/unit-applications/:applicationId/review', adminReviewNewUnit],
   ['get', '/unit-admin/applications', unitAdminApplications],
   ['post', '/unit-admin/applications/:applicationId/review', unitAdminReview],
-  ['get', '/unit-admin/members', unitAdminMembers]
+  ['get', '/unit-admin/members', unitAdminMembers],
+  ['get', '/analytics/teaching', analyticsTeaching],
+  ['get', '/analytics/annotation/me', analyticsAnnotationMe],
+  ['get', '/analytics/annotation', analyticsAnnotation]
 ]
 
 // 接口 → 允许的身份（不在表里的接口 = 任何已登录用户可访问）
@@ -5056,7 +5085,11 @@ const ROLE_MAP = {
   '/admin/units': ['ADMIN'], '/admin/units/:unitId/status': ['ADMIN'], '/admin/units/:unitId/admin': ['ADMIN'],
   '/admin/unit-applications': ['ADMIN'], '/admin/unit-applications/:applicationId/review': ['ADMIN'],
   '/unit-admin/applications': ['UNIT_ADMIN'], '/unit-admin/applications/:applicationId/review': ['UNIT_ADMIN'],
-  '/unit-admin/members': ['UNIT_ADMIN']
+  '/unit-admin/members': ['UNIT_ADMIN'],
+  // 分析中心
+  '/analytics/teaching': ['TEACHER'],
+  '/analytics/annotation': ['ARBITER', 'TASK_MANAGER', 'ADMIN'],
+  '/analytics/annotation/me': ['ANNOTATOR']
 }
 
 export function matchRoute(method, url) {

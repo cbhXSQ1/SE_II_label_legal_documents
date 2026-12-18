@@ -242,3 +242,10 @@ export const notificationApi = {
   list: (params, config = {}) => request.get('/notification', { params, ...config }),
   read: (notificationId, config = {}) => request.post('/notification/read', { notificationId }, config)
 }
+
+// ==================== 分析中心 ====================
+export const analyticsApi = {
+  teaching: (params, config = {}) => request.get('/analytics/teaching', { params, ...config }),
+  annotation: (params, config = {}) => request.get('/analytics/annotation', { params, ...config }),
+  annotationMe: (config = {}) => request.get('/analytics/annotation/me', { ...config })
+}

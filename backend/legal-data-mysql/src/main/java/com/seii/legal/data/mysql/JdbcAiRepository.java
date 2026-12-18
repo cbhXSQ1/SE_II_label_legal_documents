@@ -254,6 +254,23 @@ public class JdbcAiRepository implements AiRepository {
                 draft.roundType(), draft.contentJson(), draft.updatedAt());
     }
 
+    @Override
+    public List<AiActionUsage> findAnnotationActionUsage() {
+        return jdbc.query("""
+                SELECT c.scope_type, c.scope_id, c.account_id, m.action, COUNT(*) AS action_count
+                FROM ai_message m
+                JOIN ai_conversation c ON c.conversation_id = m.conversation_id
+                WHERE m.action IN ('CUTTING_ANNOTATE', 'ELEMENT_ANNOTATE', 'RELATION_ANNOTATE', 'STRUCTURED_ANNOTATE')
+                GROUP BY c.scope_type, c.scope_id, c.account_id, m.action
+                ORDER BY c.scope_type, c.scope_id, c.account_id, m.action
+                """, (rs, index) -> new AiActionUsage(
+                rs.getString("scope_type"),
+                rs.getString("scope_id"),
+                rs.getString("account_id"),
+                rs.getString("action"),
+                rs.getLong("action_count")));
+    }
+
     private static List<String> decodeList(String value) {
         if (value == null || value.isBlank()) return List.of();
         try {

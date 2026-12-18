@@ -24,6 +24,7 @@ export function navFor(identity) {
         { path: '/admin/accounts', title: '账号列表' },
         { path: '/admin/guide', title: '标注指南' },
         { path: '/admin/overview', title: '总体情况' },
+        { path: '/analytics', title: '分析中心' },
         NOTIFICATIONS_NAV
       ]
       includeAdminAi = true
@@ -52,6 +53,7 @@ export function navFor(identity) {
         { path: '/task/list', title: '全部任务' },
         { path: '/task/documents', title: '文书列表' },
         { path: '/export', title: '导出' },
+        { path: '/analytics', title: '分析中心' },
         NOTIFICATIONS_NAV
       ]
       break
@@ -59,6 +61,7 @@ export function navFor(identity) {
       items = [
         HOME_NAV,
         { path: '/annotate', title: '标注任务' },
+        { path: '/analytics', title: '分析中心' },
         NOTIFICATIONS_NAV
       ]
       break
@@ -68,6 +71,7 @@ export function navFor(identity) {
         { path: '/arbiter/decide', title: '裁定任务' },
         { path: '/arbiter/review', title: '图示审查' },
         { path: '/arbiter/final', title: '最终确认' },
+        { path: '/analytics', title: '分析中心' },
         NOTIFICATIONS_NAV
       ]
       break
@@ -88,6 +92,7 @@ export function navFor(identity) {
         { path: '/teacher/class-learning', title: '班级学习情况' },
         { path: '/teacher/targeted', title: '针对性练习' },
         { path: '/teacher/feedback', title: '教师反馈' },
+        { path: '/analytics', title: '分析中心' },
         NOTIFICATIONS_NAV
       ]
       break
@@ -110,14 +115,14 @@ export function navFor(identity) {
 // 各身份可访问的路由前缀（用于路由鉴权）
 export function modulePrefixes(identity) {
   const map = {
-    ADMIN: ['/admin', '/arbiter/review', '/library', '/ai'],
+    ADMIN: ['/admin', '/analytics', '/arbiter/review', '/library', '/ai'],
     UNIT_ADMIN: ['/unit-admin', '/library', '/ai'],
     TEACHING_ADMIN: ['/teaching-admin', '/library', '/ai'],
-    TASK_MANAGER: ['/task', '/export', '/arbiter/review', '/library', '/ai'],
-    ANNOTATOR: ['/annotate', '/task/progress', '/arbiter/review', '/library', '/ai'],
-    ARBITER: ['/arbiter', '/task/progress', '/library', '/ai'],
+    TASK_MANAGER: ['/task', '/export', '/analytics', '/arbiter/review', '/library', '/ai'],
+    ANNOTATOR: ['/annotate', '/task/progress', '/analytics', '/arbiter/review', '/library', '/ai'],
+    ARBITER: ['/arbiter', '/task/progress', '/analytics', '/library', '/ai'],
     EXPERT: ['/expert', '/library', '/ai'],
-    TEACHER: ['/teacher', '/library', '/ai'],
+    TEACHER: ['/teacher', '/analytics', '/library', '/ai'],
     STUDENT: ['/student', '/library', '/ai']
   }
   return map[identity] || []

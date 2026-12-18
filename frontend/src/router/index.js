@@ -33,6 +33,9 @@ const routes = [
       { path: 'ai/conversations', name: 'ai-conversations', component: () => import('@/views/ai/AiConversationsView.vue'), meta: { title: 'AI对话记录' } },
       { path: 'annotate', name: 'annotate', component: () => import('@/views/annotate/AnnotateView.vue'), meta: { title: '标注任务' } },
 
+      // —— 分析中心（教师 / 仲裁员 / 任务管理者 / 总管理员 / 标注员） ——
+      { path: 'analytics', name: 'analytics', component: () => import('@/views/analytics/AnalyticsView.vue'), meta: { title: '分析中心' } },
+
       // —— 管理后台 ——
       { path: 'admin/unit-applications', name: 'admin-unit-applications', component: () => import('@/views/admin/UnitApplicationsView.vue'), meta: { title: '新单位申请' } },
       { path: 'admin/units', name: 'admin-units', component: () => import('@/views/admin/UnitsView.vue'), meta: { title: '单位管理' } },

@@ -232,7 +232,22 @@ const seed = {
     { id: 'u6', account: 'wang', password: '123456', name: '王仲裁', unit: '课程组', status: 'ENABLED', roles: ['ARBITER'] },
     { id: 'u7', account: 'sun', password: '123456', name: '孙专家', unit: '法学院', status: 'ENABLED', roles: ['EXPERT'] },
     { id: 'u8', account: 'qian', password: '123456', name: '钱任务', unit: '课程组', status: 'ENABLED', roles: ['TASK_MANAGER'] },
-    { id: 'u9', account: 'unitadmin', password: '123456', name: '王单元', unit: '软件学院', status: 'ENABLED', roles: ['UNIT_ADMIN'] }
+    { id: 'u9', account: 'unitadmin', password: '123456', name: '王单元', unit: '软件学院', status: 'ENABLED', roles: ['UNIT_ADMIN'] },
+    // 教学班级补充学生（供班级学习情况、分析中心等多班级/多学生学情数据使用）
+    { id: 'u10', account: 'linxiao', password: '123456', name: '林晓', unit: '法学院', status: 'ENABLED', roles: ['STUDENT'] },
+    { id: 'u11', account: 'zhouran', password: '123456', name: '周然', unit: '法学院', status: 'ENABLED', roles: ['STUDENT'] },
+    { id: 'u12', account: 'wutong', password: '123456', name: '吴桐', unit: '法学院', status: 'ENABLED', roles: ['STUDENT'] },
+    { id: 'u13', account: 'zhengnan', password: '123456', name: '郑楠', unit: '法学院', status: 'ENABLED', roles: ['STUDENT'] },
+    { id: 'u14', account: 'xunuo', password: '123456', name: '许诺', unit: '法学院', status: 'ENABLED', roles: ['STUDENT'] },
+    { id: 'u15', account: 'shenning', password: '123456', name: '沈宁', unit: '法学院', status: 'ENABLED', roles: ['STUDENT'] },
+    { id: 'u16', account: 'suqing', password: '123456', name: '苏晴', unit: '法学院', status: 'ENABLED', roles: ['STUDENT'] },
+    { id: 'u17', account: 'hechuan', password: '123456', name: '何川', unit: '法学院', status: 'ENABLED', roles: ['STUDENT'] },
+    { id: 'u18', account: 'tangyue', password: '123456', name: '唐悦', unit: '法学院', status: 'ENABLED', roles: ['STUDENT'] },
+    { id: 'u19', account: 'luyao', password: '123456', name: '陆遥', unit: '法学院', status: 'ENABLED', roles: ['STUDENT'] },
+    { id: 'u20', account: 'jiangyu', password: '123456', name: '江予', unit: '法学院', status: 'ENABLED', roles: ['STUDENT'] },
+    // 标注员补充账号（供标注质量分析、标注员画像等多标注员统计使用）
+    { id: 'u21', account: 'guming', password: '123456', name: '顾明', unit: '法学院', status: 'ENABLED', roles: ['ANNOTATOR'] },
+    { id: 'u22', account: 'xuning', password: '123456', name: '许宁', unit: '法学院', status: 'ENABLED', roles: ['ANNOTATOR'] }
   ],
   guide: {
     version: 'v1.2',
@@ -334,7 +349,11 @@ const seed = {
   knowledgePoints: [
     { id: 'kp1', teacherId: 'u2', name: '命题要素', category: '命题要素', description: 'SF/GF/SM/GM 及子类型', difficulty: '中', materialCount: 1, questionCount: 2 },
     { id: 'kp2', teacherId: 'u2', name: '支持关系', category: '关系类型', description: 'S 支持关系的判定', difficulty: '中', materialCount: 1, questionCount: 1 },
-    { id: 'kp3', teacherId: 'u2', name: '文本切割', category: '文本切割', description: '按句号/分号/逗号切分', difficulty: '易', materialCount: 0, questionCount: 1 }
+    { id: 'kp3', teacherId: 'u2', name: '文本切割', category: '文本切割', description: '按句号/分号/逗号切分', difficulty: '易', materialCount: 0, questionCount: 1 },
+    { id: 'kp4', teacherId: 'u2', name: '反对关系', category: '关系类型', description: '反对关系 A(po, pc) 的识别与方向', difficulty: '中', materialCount: 0, questionCount: 0 },
+    { id: 'kp5', teacherId: 'u2', name: '组合与匹配关系', category: '关系类型', description: '组合 J 与匹配 M 的区分与嵌套', difficulty: '难', materialCount: 0, questionCount: 0 },
+    { id: 'kp6', teacherId: 'u2', name: '论证图示', category: '论证图示', description: '图示节点、连线与关系链规则', difficulty: '中', materialCount: 0, questionCount: 0 },
+    { id: 'kp7', teacherId: 'u2', name: '判决依据识别', category: '非论证成分', description: '判决依据 JG 与判决结果 JD 的区分', difficulty: '易', materialCount: 0, questionCount: 0 }
   ],
   materials: [
     { id: 'm1', materialId: 'm1', teacherId: 'u2', title: '指南讲解：命题要素', type: '指南讲解', guideVersion: 'v1.2', points: ['kp1'], pointIds: ['kp1'], classId: 'c1', content: '', fileId: 'f_m1', fileName: '指南讲解-命题要素.pdf', fileFormat: 'pdf', status: '已发布', publishedAt: '2026-09-20 10:00' }
@@ -352,10 +371,23 @@ const seed = {
     ] }
   ],
   classes: [
-    { id: 'c1', classId: 'c1', code: 'LAW-2501', classCode: 'LAW-2501', name: '法学2501班', term: '2026-2027-1', teacherId: 'u2', studentCount: 1 }
+    { id: 'c1', classId: 'c1', code: 'LAW-2501', classCode: 'LAW-2501', name: '法学2501班', term: '2026-2027-1', teacherId: 'u2', studentCount: 4 },
+    { id: 'c2', classId: 'c2', code: 'LAW-2502', classCode: 'LAW-2502', name: '法学2502班', term: '2026-2027-1', teacherId: 'u2', studentCount: 4 },
+    { id: 'c3', classId: 'c3', code: 'LAW-2503', classCode: 'LAW-2503', name: '法学2503班', term: '2026-2027-1', teacherId: 'u2', studentCount: 4 }
   ],
   classMembers: [
-    { classId: 'c1', studentId: 'u5', studentNo: '20250001', joinedAt: '2026-09-01', status: '在班' }
+    { classId: 'c1', studentId: 'u5', studentNo: '20250001', joinedAt: '2026-09-01', status: '在班' },
+    { classId: 'c1', studentId: 'u10', studentNo: '20250002', joinedAt: '2026-09-01', status: '在班' },
+    { classId: 'c1', studentId: 'u11', studentNo: '20250003', joinedAt: '2026-09-01', status: '在班' },
+    { classId: 'c1', studentId: 'u12', studentNo: '20250004', joinedAt: '2026-09-01', status: '在班' },
+    { classId: 'c2', studentId: 'u13', studentNo: '20250101', joinedAt: '2026-09-01', status: '在班' },
+    { classId: 'c2', studentId: 'u14', studentNo: '20250102', joinedAt: '2026-09-01', status: '在班' },
+    { classId: 'c2', studentId: 'u15', studentNo: '20250103', joinedAt: '2026-09-01', status: '在班' },
+    { classId: 'c2', studentId: 'u16', studentNo: '20250104', joinedAt: '2026-09-01', status: '在班' },
+    { classId: 'c3', studentId: 'u17', studentNo: '20250201', joinedAt: '2026-09-01', status: '在班' },
+    { classId: 'c3', studentId: 'u18', studentNo: '20250202', joinedAt: '2026-09-01', status: '在班' },
+    { classId: 'c3', studentId: 'u19', studentNo: '20250203', joinedAt: '2026-09-01', status: '在班' },
+    { classId: 'c3', studentId: 'u20', studentNo: '20250204', joinedAt: '2026-09-01', status: '在班' }
   ],
   // 已确认任务对应的统一切分（演示数据）
   unifiedCuts: [

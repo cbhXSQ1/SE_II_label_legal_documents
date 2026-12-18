@@ -62,4 +62,22 @@ public interface AiRepository {
             String accountId, String identity, String taskId, String documentId, String roundType);
 
     void saveWorkspace(AiWorkspaceDraft draft);
+
+    /**
+     * 标注类 AI 动作按会话范围、账号、动作聚合的调用次数，用于分析中心统计。
+     * 默认实现返回空列表，兼容现有测试替身。
+     */
+    default List<AiActionUsage> findAnnotationActionUsage() {
+        return List.of();
+    }
+
+    /** AI 标注动作调用次数聚合行。 */
+    record AiActionUsage(
+            String scopeType,
+            String scopeId,
+            String accountId,
+            String action,
+            long count
+    ) {
+    }
 }

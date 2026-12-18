@@ -94,7 +94,7 @@ const ICONS = {
   工作台: 'HomeFilled', 我的通知: 'Bell',
   账号申请: 'UserFilled', 账号审批: 'UserFilled', 新单位申请: 'OfficeBuilding', 新单位审批: 'OfficeBuilding',
   单位管理: 'OfficeBuilding', 单位成员: 'User', 账号列表: 'User', 账号管理: 'Management',
-  标注指南: 'Document', 总体情况: 'DataAnalysis',
+  标注指南: 'Document', 总体情况: 'DataAnalysis', 分析中心: 'DataAnalysis',
   任务总览: 'DataBoard', 文书列表: 'Files', 全部任务: 'List', 任务列表: 'List', 任务进度: 'TrendCharts', 导出: 'Download',
   我的任务: 'List', 标注任务: 'EditPen', 标注工作台: 'EditPen',
   裁定任务: 'ScaleToOriginal', 比对与裁定: 'ScaleToOriginal',
