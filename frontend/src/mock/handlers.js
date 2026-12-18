@@ -4900,6 +4900,106 @@ function analyticsAnnotationMe(ctx) {
   return ok(buildAnnotatorAnalytics(ctx.db, r.session))
 }
 
+// —— 标注工作台 AI 建议埋点（批次登记 + 应用事件） ——
+function aiSuggestionCoreKey(action, content) {
+  const data = content && typeof content === 'object' ? content : {}
+  if (action === 'CUTTING_ANNOTATE') {
+    return `CUT|${Number(data.start) || 0}:${Number(data.end) || 0}`
+  }
+  if (action === 'ELEMENT_ANNOTATE' || action === 'STRUCTURED_ANNOTATE') {
+    const hasAnchor = data.anchorStart !== undefined && data.anchorStart !== null && data.anchorStart !== ''
+    const anchor = hasAnchor ? `${data.anchorStart}:${data.anchorEnd ?? ''}` : `seg:${data.segmentId || ''}`
+    return `ELEMENT|${anchor}|${String(data.subtype || data.type || '').trim().toUpperCase()}`
+  }
+  if (action === 'RELATION_ANNOTATE') {
+    const members = Array.isArray(data.members)
+      ? data.members.map((item) => String(item || '').trim()).filter(Boolean)
+      : []
+    return `REL|${String(data.type || '').trim().toUpperCase()}|${members.join(',')}`
+  }
+  return `GEN|${JSON.stringify(data)}`
+}
+
+let aiMockBatchSeq = 0
+function aiAnnotationBatch(ctx) {
+  const r = requireSession(ctx)
+  if (r.fail) return fail(r.message)
+  const body = ctx.body || {}
+  const taskId = String(body.taskId || '').trim()
+  const documentId = String(body.documentId || '').trim()
+  const roundType = String(body.roundType || '').trim().toUpperCase()
+  const action = String(body.action || '').trim().toUpperCase()
+  const items = Array.isArray(body.items) ? body.items : []
+  if (!taskId || !documentId) return fail('缺少任务或文书参数')
+  if (!['CUTTING', 'STRUCTURED'].includes(roundType)) return fail('标注轮次不合法')
+  if (!['CUTTING_ANNOTATE', 'ELEMENT_ANNOTATE', 'STRUCTURED_ANNOTATE', 'RELATION_ANNOTATE'].includes(action)) {
+    return fail('AI 标注动作不合法')
+  }
+  if (!items.length) return fail('建议条目不能为空')
+  for (const item of items) {
+    if (!item || !String(item.clientKey || '').trim()) return fail('建议条目缺少 clientKey')
+    if (!item.content || typeof item.content !== 'object' || Array.isArray(item.content)) return fail('建议条目缺少 content')
+  }
+  aiMockBatchSeq += 1
+  const batchId = `ai-batch-${Date.now().toString(36)}-${aiMockBatchSeq}-${Math.random().toString(36).slice(2, 6)}`
+  const seenCoreKeys = new Set()
+  const suggestions = []
+  items.forEach((item) => {
+    const coreKey = aiSuggestionCoreKey(action, item.content)
+    // 同批重复 coreKey 去重：只保留第一条，前端需按 clientKey 回填
+    if (seenCoreKeys.has(coreKey)) return
+    seenCoreKeys.add(coreKey)
+    const ordinal = suggestions.length
+    suggestions.push({
+      suggestionId: `ai-sug-${batchId}-${ordinal + 1}`,
+      clientKey: String(item.clientKey),
+      coreKey,
+      ordinal
+    })
+  })
+  ctx.db.aiBatches = ctx.db.aiBatches || {}
+  ctx.db.aiBatches[batchId] = {
+    batchId,
+    action,
+    taskId,
+    documentId,
+    roundType,
+    suggestionIds: suggestions.map((item) => item.suggestionId),
+    createdAt: now()
+  }
+  return ok({ batchId, action, suggestions })
+}
+
+function aiAnnotationEvent(ctx) {
+  const r = requireSession(ctx)
+  if (r.fail) return fail(r.message)
+  const body = ctx.body || {}
+  const batchId = String(body.batchId || '').trim()
+  const suggestionId = String(body.suggestionId || '').trim()
+  const eventType = String(body.eventType || '').trim().toUpperCase()
+  if (!batchId || !suggestionId) return fail('缺少批次或建议标识')
+  if (!['APPLIED', 'MODIFIED', 'REJECTED'].includes(eventType)) return fail('事件类型不合法')
+  const metadata = body.metadata && typeof body.metadata === 'object' && !Array.isArray(body.metadata)
+    ? body.metadata
+    : {}
+  ctx.db.aiAnnotationEvents = ctx.db.aiAnnotationEvents || {}
+  const dedupeKey = `${batchId}:${suggestionId}:${eventType}`
+  if (ctx.db.aiAnnotationEvents[dedupeKey]) {
+    return ok({ eventId: ctx.db.aiAnnotationEvents[dedupeKey].eventId, duplicate: true })
+  }
+  const eventId = `ai-event-${Date.now().toString(36)}-${Object.keys(ctx.db.aiAnnotationEvents).length + 1}`
+  ctx.db.aiAnnotationEvents[dedupeKey] = {
+    eventId,
+    batchId,
+    suggestionId,
+    eventType,
+    metadata,
+    accountId: r.session.accountId,
+    createdAt: now()
+  }
+  return ok({ eventId, duplicate: false })
+}
+
 const routes = [
   ['post', '/auth/login', login],
   ['post', '/auth/select', select],
@@ -5026,7 +5126,9 @@ const routes = [
   ['get', '/unit-admin/members', unitAdminMembers],
   ['get', '/analytics/teaching', analyticsTeaching],
   ['get', '/analytics/annotation/me', analyticsAnnotationMe],
-  ['get', '/analytics/annotation', analyticsAnnotation]
+  ['get', '/analytics/annotation', analyticsAnnotation],
+  ['post', '/ai/annotation-batches', aiAnnotationBatch],
+  ['post', '/ai/annotation-events', aiAnnotationEvent]
 ]
 
 // 接口 → 允许的身份（不在表里的接口 = 任何已登录用户可访问）
@@ -5089,7 +5191,10 @@ const ROLE_MAP = {
   // 分析中心
   '/analytics/teaching': ['TEACHER'],
   '/analytics/annotation': ['ARBITER', 'TASK_MANAGER', 'ADMIN'],
-  '/analytics/annotation/me': ['ANNOTATOR']
+  '/analytics/annotation/me': ['ANNOTATOR'],
+  // 标注工作台 AI 建议埋点
+  '/ai/annotation-batches': ['ANNOTATOR'],
+  '/ai/annotation-events': ['ANNOTATOR']
 }
 
 export function matchRoute(method, url) {

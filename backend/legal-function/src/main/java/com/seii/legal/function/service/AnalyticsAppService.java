@@ -1,22 +1,37 @@
 package com.seii.legal.function.service;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.seii.legal.common.enums.DataScope;
 import com.seii.legal.common.enums.IdentityType;
 import com.seii.legal.common.enums.LoginUser;
+import com.seii.legal.common.enums.QuestionStatus;
 import com.seii.legal.common.enums.RoundType;
 import com.seii.legal.common.enums.SubmissionStatus;
 import com.seii.legal.common.enums.TaskStatus;
+import com.seii.legal.common.enums.VersionType;
 import com.seii.legal.common.result.AppResult;
 import com.seii.legal.data.entity.Account;
 import com.seii.legal.data.entity.AdjudicationRecord;
+import com.seii.legal.data.entity.AiAnnotationModels.AnnotationAiBatch;
+import com.seii.legal.data.entity.AiAnnotationModels.AnnotationAiEvent;
+import com.seii.legal.data.entity.AiAnnotationModels.AnnotationAiSuggestion;
+import com.seii.legal.data.entity.AiModels.AiWorkspaceDraft;
 import com.seii.legal.data.entity.AnnotationTask;
 import com.seii.legal.data.entity.AnswerItem;
 import com.seii.legal.data.entity.AnswerRecord;
+import com.seii.legal.data.entity.AnswerTiming;
 import com.seii.legal.data.entity.ClassMember;
+import com.seii.legal.data.entity.Diagram;
+import com.seii.legal.data.entity.DiagramReview;
 import com.seii.legal.data.entity.DifferenceItem;
 import com.seii.legal.data.entity.Document;
 import com.seii.legal.data.entity.Exercise;
+import com.seii.legal.data.entity.ExpertQuestion;
+import com.seii.legal.data.entity.FinalVersion;
 import com.seii.legal.data.entity.KnowledgePoint;
+import com.seii.legal.data.entity.LearningMaterial;
+import com.seii.legal.data.entity.LearningRecord;
 import com.seii.legal.data.entity.Question;
 import com.seii.legal.data.entity.Submission;
 import com.seii.legal.data.entity.TaskRound;
@@ -30,8 +45,10 @@ import com.seii.legal.data.repository.SessionRepository;
 import com.seii.legal.data.repository.TaskRepository;
 import com.seii.legal.data.repository.TeachingAdminRepository;
 import com.seii.legal.data.repository.TeachingRepository;
+import com.seii.legal.function.dto.analytics.AnalyticsViews.ActionAdoption;
 import com.seii.legal.function.dto.analytics.AnalyticsViews.AgreementView;
 import com.seii.legal.function.dto.analytics.AnalyticsViews.AiActionStat;
+import com.seii.legal.function.dto.analytics.AnalyticsViews.AiAdoption;
 import com.seii.legal.function.dto.analytics.AnalyticsViews.AiAnnotatorStat;
 import com.seii.legal.function.dto.analytics.AnalyticsViews.AiUsage;
 import com.seii.legal.function.dto.analytics.AnalyticsViews.AnnotatorFeedbackOverview;
@@ -40,6 +57,7 @@ import com.seii.legal.function.dto.analytics.AnalyticsViews.AnnotatorProfile;
 import com.seii.legal.function.dto.analytics.AnalyticsViews.AnnotationAnalyticsView;
 import com.seii.legal.function.dto.analytics.AnalyticsViews.AnnotationOverview;
 import com.seii.legal.function.dto.analytics.AnalyticsViews.ConflictTypeCount;
+import com.seii.legal.function.dto.analytics.AnalyticsViews.DecisionStats;
 import com.seii.legal.function.dto.analytics.AnalyticsViews.ErrorTypeCount;
 import com.seii.legal.function.dto.analytics.AnalyticsViews.FeedbackAiAction;
 import com.seii.legal.function.dto.analytics.AnalyticsViews.FeedbackHint;
@@ -49,7 +67,10 @@ import com.seii.legal.function.dto.analytics.AnalyticsViews.HeatmapCell;
 import com.seii.legal.function.dto.analytics.AnalyticsViews.HeatmapStudent;
 import com.seii.legal.function.dto.analytics.AnalyticsViews.KnowledgePointStat;
 import com.seii.legal.function.dto.analytics.AnalyticsViews.KnowledgeTrend;
+import com.seii.legal.function.dto.analytics.AnalyticsViews.LabelCount;
+import com.seii.legal.function.dto.analytics.AnalyticsViews.ModelUsage;
 import com.seii.legal.function.dto.analytics.AnalyticsViews.PointRef;
+import com.seii.legal.function.dto.analytics.AnalyticsViews.QualityMetrics;
 import com.seii.legal.function.dto.analytics.AnalyticsViews.QuestionTypeStat;
 import com.seii.legal.function.dto.analytics.AnalyticsViews.RecentSubmission;
 import com.seii.legal.function.dto.analytics.AnalyticsViews.Recommendation;
@@ -60,6 +81,10 @@ import com.seii.legal.function.dto.analytics.AnalyticsViews.StudentAnalytics;
 import com.seii.legal.function.dto.analytics.AnalyticsViews.TeachingAnalyticsView;
 import com.seii.legal.function.dto.analytics.AnalyticsViews.TeachingOverview;
 import com.seii.legal.function.dto.analytics.AnalyticsViews.TrendPoint;
+import com.seii.legal.function.support.AiSuggestionKeys;
+import com.seii.legal.function.support.AiSuggestionKeys.CutKey;
+import com.seii.legal.function.support.AiSuggestionKeys.ElementKey;
+import com.seii.legal.function.support.AiSuggestionKeys.RelationKey;
 import com.seii.legal.function.support.AnnotationPayloadAdapter;
 import com.seii.legal.function.support.AnnotationPayloadAdapter.AnnotationContent;
 import com.seii.legal.function.support.IntervalAnnotationExtractor;
@@ -79,6 +104,7 @@ import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -140,6 +166,11 @@ public class AnalyticsAppService {
             CONFLICT_OTHER, "其他分歧");
 
     private static final DateTimeFormatter GENERATED_AT_FORMAT = DateTimeFormatter.ISO_LOCAL_DATE_TIME;
+    private static final ObjectMapper USAGE_MAPPER = new ObjectMapper();
+    private static final String ADOPTION_NOTE =
+            "采纳/修改后采纳需存在 APPLIED 且未移除；未应用但内容一致记为巧合一致，不计采纳；草稿与未提交批次不计入最终分母";
+    private static final List<String> ADOPTION_ACTION_ORDER = List.of(
+            ACTION_CUTTING, ACTION_ELEMENT, ACTION_RELATION);
 
     private final SessionRepository sessionRepository;
     private final AccountRepository accountRepository;
@@ -258,6 +289,8 @@ public class AnalyticsAppService {
             }
         }
 
+        List<LearningMaterial> publishedMaterials = loadPublishedMaterials(resolvedClassId);
+
         // 收集每名学生的已提交作答与逐题明细；草稿/进行中作答不计入。
         Map<String, StudentData> dataByStudent = new LinkedHashMap<>();
         for (String studentIdValue : allMemberIds) {
@@ -292,6 +325,14 @@ public class AnalyticsAppService {
                     Double score = TeachingStatus.scoreOrNull(answer.score(), answer.status());
                     if (score != null) {
                         data.bestScoreByExercise.merge(exercise.exerciseId(), clampScore(score), Math::max);
+                    }
+                    try {
+                        Optional<AnswerTiming> timing = teachingRepository.findAnswerTiming(answer.answerId());
+                        if (timing != null && timing.isPresent() && timing.get().durationSeconds() > 0) {
+                            data.answerDurationSeconds += timing.get().durationSeconds();
+                        }
+                    } catch (RuntimeException ignored) {
+                        // 作答用时缺失不影响学情统计。
                     }
                     List<AnswerItem> items = safe(teachingRepository.findAnswerItems(answer.answerId()));
                     if (items.isEmpty()) {
@@ -516,13 +557,33 @@ public class AnalyticsAppService {
                 weakStudentCount++;
             }
             String name = data.name;
+            int materialsCompleted = 0;
+            long materialDurationSeconds = 0L;
+            for (LearningMaterial material : publishedMaterials) {
+                try {
+                    Optional<LearningRecord> record = teachingRepository.findLearningRecord(
+                            studentIdValue, material.materialId());
+                    if (record != null && record.isPresent()) {
+                        materialsCompleted++;
+                        materialDurationSeconds += Math.max(0L, record.get().durationSeconds());
+                    }
+                } catch (RuntimeException ignored) {
+                    // 单条材料学习记录异常不影响统计。
+                }
+            }
+            long answerDurationSeconds = Math.max(0L, data.answerDurationSeconds);
             students.add(new StudentAnalytics(
                     studentIdValue,
                     name,
                     averageScore,
                     completionLabel(data),
                     weak.stream().map(PointMasteryRef::pointId).toList(),
-                    weak.stream().map(PointMasteryRef::pointName).toList()));
+                    weak.stream().map(PointMasteryRef::pointName).toList(),
+                    answerDurationSeconds,
+                    materialDurationSeconds,
+                    answerDurationSeconds + materialDurationSeconds,
+                    materialsCompleted,
+                    publishedMaterials.size()));
 
             List<HeatmapCell> cells = new ArrayList<>();
             for (String pointId : orderedPointIds) {
@@ -862,6 +923,23 @@ public class AnalyticsAppService {
         return selected;
     }
 
+    private List<LearningMaterial> loadPublishedMaterials(String classId) {
+        try {
+            var result = teachingRepository.findMaterials(classId, "PUBLISHED", 1, MAX_FETCH);
+            if (result == null) {
+                return List.of();
+            }
+            return safe(result.records()).stream()
+                    .filter(material -> material != null && !blank(material.materialId()))
+                    .filter(material -> material.status() == null
+                            || "PUBLISHED".equalsIgnoreCase(material.status().trim())
+                            || material.status().contains("已发布"))
+                    .toList();
+        } catch (RuntimeException ignored) {
+            return List.of();
+        }
+    }
+
     private List<Question> loadQuestionPool(String classId, Map<String, Question> exerciseQuestionCache) {
         List<Question> loaded = safe(teachingRepository.findQuestions(classId, null, 1, MAX_FETCH).records())
                 .stream()
@@ -1136,7 +1214,7 @@ public class AnalyticsAppService {
     // 2. 标注质量分析
     // =====================================================================
 
-    @Transactional(readOnly = true)
+    @Transactional
     public AppResult<AnnotationAnalyticsView> annotation(String credential, String taskId) {
         Auth auth = authenticateAnyRole(credential,
                 Set.of(IdentityType.ARBITER, IdentityType.TASK_MANAGER, IdentityType.ADMIN),
@@ -1189,6 +1267,7 @@ public class AnalyticsAppService {
 
         // 收集范围内所有有效提交（去重）。
         Map<String, SubmissionRecord> submissionMap = new LinkedHashMap<>();
+        List<RoundContext> roundContexts = new ArrayList<>();
         for (AnnotationTask task : scopedTasks) {
             for (String documentId : taskDocumentIds(task)) {
                 String docText = documentTexts.getOrDefault(documentId, "");
@@ -1197,6 +1276,7 @@ public class AnalyticsAppService {
                     if (round == null || blank(round.roundId())) {
                         continue;
                     }
+                    roundContexts.add(new RoundContext(task, documentId, round));
                     for (Submission submission : safe(annotationRepository.findSubmissionsByRound(
                             round.roundId(), null))) {
                         if (!RoundPolicy.active(submission)) {
@@ -1217,6 +1297,41 @@ public class AnalyticsAppService {
             }
         }
         List<SubmissionRecord> records = new ArrayList<>(submissionMap.values());
+        DiagramLookup diagramLookup = loadSavedDiagrams(roundContexts, records);
+        Map<String, List<AdjudicationRecord>> roundDecisions = new LinkedHashMap<>();
+        List<AdjudicationRecord> scopedDecisions = new ArrayList<>();
+        for (RoundContext context : roundContexts) {
+            if (context == null || context.round() == null
+                    || blank(context.round().roundId())
+                    || roundDecisions.containsKey(context.round().roundId())) {
+                continue;
+            }
+            List<AdjudicationRecord> decisions = safe(
+                    adjudicationRepository.findDecisionsByRound(context.round().roundId()));
+            if (decisions.isEmpty() && context.task() != null
+                    && context.round().type() != null) {
+                try {
+                    decisions = safe(adjudicationRepository.findDecisions(
+                            context.task().taskId(), context.documentId(),
+                            context.round().type()));
+                } catch (RuntimeException ignored) {
+                    decisions = List.of();
+                }
+            }
+            roundDecisions.put(context.round().roundId(), decisions);
+            for (AdjudicationRecord decision : decisions) {
+                if (decision != null) {
+                    scopedDecisions.add(decision);
+                }
+            }
+        }
+        Map<SubmissionRecord, AnnotationContent> effectiveDiagramContents = new IdentityHashMap<>();
+        for (SubmissionRecord record : records) {
+            Diagram saved = diagramLookup.diagramFor(record.round().roundId(),
+                    record.submission().annotatorId());
+            effectiveDiagramContents.put(record, saved == null
+                    ? record.content() : withSavedDiagram(record.content(), saved));
+        }
 
         // AI 标注使用统计（仅统计本范围内任务会话）。
         List<AiRepository.AiActionUsage> allAiUsage = safe(aiRepository.findAnnotationActionUsage());
@@ -1253,7 +1368,31 @@ public class AnalyticsAppService {
         }
         Map<String, Account> accounts = loadAccounts(accountIds);
 
-        AiUsage aiUsage = buildAiUsageView(scopedAiUsage, accounts, totalAiActions);
+        List<AiRepository.AiMessageUsageRow> scopedMessageUsage =
+                safe(aiRepository.findAnnotationMessageUsage()).stream()
+                        .filter(row -> row != null && !blank(row.scopeId())
+                                && taskIds.contains(row.scopeId()))
+                        .filter(row -> blank(row.scopeType())
+                                || "TASK".equalsIgnoreCase(row.scopeType().trim()))
+                        .filter(row -> AiSuggestionKeys.normalizeAction(row.action()) != null)
+                        .toList();
+        int workspaceDraftCount = (int) safe(aiRepository.findAllWorkspaces()).stream()
+                .filter(draft -> draft != null && !blank(draft.taskId())
+                        && taskIds.contains(draft.taskId()))
+                .count();
+        List<AnnotationAiBatch> scopedBatches = safe(aiRepository.findAllAnnotationAiBatches())
+                .stream()
+                .filter(batch -> batch != null && batch.taskId() != null
+                        && taskIds.contains(batch.taskId()))
+                .toList();
+        Map<String, SubmissionRecord> latestSubmissions = latestSubmissionByKey(records);
+        AiAdoption adoption = evaluateAdoption(
+                scopedBatches,
+                safe(aiRepository.findAllAnnotationAiSuggestions()),
+                safe(aiRepository.findAllAnnotationAiEvents()),
+                latestSubmissions);
+        AiUsage aiUsage = buildAiUsageView(scopedAiUsage, accounts, totalAiActions,
+                workspaceDraftCount, buildModelUsage(scopedMessageUsage), adoption);
 
         // 关系类型统计与图结构指标。
         Map<String, Integer> relationTypeCounts = collectRelationTypeCounts(records);
@@ -1263,7 +1402,8 @@ public class AnalyticsAppService {
                 .map(entry -> new RelationTypeCount(entry.getKey(),
                         relationTypeLabel(entry.getKey()), entry.getValue()))
                 .toList();
-        GraphMetrics graphMetrics = computeGraphMetrics(records, relationTypeCounts);
+        GraphMetrics graphMetrics = computeGraphMetrics(
+                records, relationTypeCounts, effectiveDiagramContents);
 
         // 按轮次分组做一致度与冲突分析。
         Map<String, List<SubmissionRecord>> byRound = new LinkedHashMap<>();
@@ -1442,7 +1582,8 @@ public class AnalyticsAppService {
                     if (blank(annotatorId)) {
                         annotatorId = "anon:" + record.submission().submissionId();
                     }
-                    AnnotationContent content = record.content();
+                    AnnotationContent content = effectiveDiagramContents.getOrDefault(
+                            record, record.content());
                     boolean hasDiagram = content.diagram() != null && !content.diagram().isEmpty();
                     anyDiagram = anyDiagram || hasDiagram;
                     diagramTokens.put(annotatorId, extractDiagramTokens(content));
@@ -1492,8 +1633,8 @@ public class AnalyticsAppService {
             allAgreementSamples.addAll(roundSamples);
 
             // 已裁定冲突：以本轮裁定记录数为上界，避免把历史裁定算作未决冲突。
-            List<AdjudicationRecord> decisions = safe(
-                    adjudicationRepository.findDecisionsByRound(entry.getKey()));
+            List<AdjudicationRecord> decisions = roundDecisions.getOrDefault(
+                    entry.getKey(), List.of());
             Set<String> decidedKeys = new LinkedHashSet<>();
             int unnamedDecisions = 0;
             for (AdjudicationRecord decision : decisions) {
@@ -1680,6 +1821,9 @@ public class AnalyticsAppService {
                 totalResolvedConflicts,
                 reviewPriorityCount);
 
+        DecisionStats decisionStats = buildDecisionStats(scopedDecisions);
+        QualityMetrics qualityMetrics = buildQualityMetrics(
+                scopedTasks, diagramLookup, roundContexts);
         String generatedAt = LocalDateTime.now().truncatedTo(ChronoUnit.SECONDS)
                 .format(GENERATED_AT_FORMAT);
         return AppResult.ok(new AnnotationAnalyticsView(
@@ -1691,13 +1835,18 @@ public class AnalyticsAppService {
                 List.copyOf(relationTypes),
                 graphMetrics,
                 List.copyOf(reviewPriorities),
-                List.copyOf(annotators)));
+                List.copyOf(annotators),
+                decisionStats,
+                qualityMetrics));
     }
 
     private AiUsage buildAiUsageView(
             List<AiRepository.AiActionUsage> usageRows,
             Map<String, Account> accounts,
-            int totalActions) {
+            int totalActions,
+            int workspaceDraftCount,
+            List<ModelUsage> byModel,
+            AiAdoption adoption) {
         Map<String, Integer> actionCounts = new LinkedHashMap<>();
         Map<String, Set<String>> actionAnnotators = new HashMap<>();
         Map<String, Integer> annotatorCounts = new LinkedHashMap<>();
@@ -1739,7 +1888,10 @@ public class AnalyticsAppService {
                 totalActions,
                 List.copyOf(byAction),
                 List.copyOf(byAnnotator),
-                "统计自 AI 标注生成记录（按调用次数）");
+                "统计自 AI 标注生成记录（按调用次数）",
+                workspaceDraftCount,
+                byModel == null ? List.of() : List.copyOf(byModel),
+                adoption);
     }
 
     private static String aiActionLabel(String action) {
@@ -1791,7 +1943,8 @@ public class AnalyticsAppService {
     }
 
     private GraphMetrics computeGraphMetrics(
-            List<SubmissionRecord> records, Map<String, Integer> relationTypeCounts) {
+            List<SubmissionRecord> records, Map<String, Integer> relationTypeCounts,
+            Map<SubmissionRecord, AnnotationContent> effectiveDiagramContents) {
         if (records.isEmpty()) {
             return new GraphMetrics(0, 0.0, 0.0, 0.0, 0, 0, 0.0, 0.0, 0.0, 0.0, 0.0);
         }
@@ -1803,7 +1956,10 @@ public class AnalyticsAppService {
         double densitySum = 0.0;
         int densityCount = 0;
         for (SubmissionRecord record : records) {
-            SubmissionGraph graph = analyzeSubmissionGraph(record.content());
+            AnnotationContent effectiveContent = effectiveDiagramContents == null ? null
+                    : effectiveDiagramContents.get(record);
+            SubmissionGraph graph = analyzeSubmissionGraph(
+                    effectiveContent == null ? record.content() : effectiveContent);
             totalNodes += graph.nodes;
             totalRelations += graph.relations;
             totalEdges += graph.edges;
@@ -2158,7 +2314,7 @@ public class AnalyticsAppService {
     // 3. 标注员个人反馈
     // =====================================================================
 
-    @Transactional(readOnly = true)
+    @Transactional
     public AppResult<AnnotatorFeedbackView> annotationMe(String credential) {
         Auth auth = authenticateAnyRole(credential, Set.of(IdentityType.ANNOTATOR),
                 "只有标注员可以查看个人反馈");
@@ -2291,6 +2447,28 @@ public class AnalyticsAppService {
         List<FeedbackHint> hints = buildFeedbackHints(records, actionCounts,
                 totalAiActions, relationTypeCounts, typedRelations);
 
+        List<AiRepository.AiMessageUsageRow> ownMessageUsage =
+                safe(aiRepository.findAnnotationMessageUsage()).stream()
+                        .filter(row -> row != null && accountId.equals(row.accountId()))
+                        .toList();
+        int workspaceDraftCount = (int) safe(aiRepository.findAllWorkspaces()).stream()
+                .filter(draft -> draft != null && accountId.equals(draft.accountId()))
+                .count();
+        List<AnnotationAiBatch> ownBatches = safe(aiRepository.findAllAnnotationAiBatches())
+                .stream()
+                .filter(batch -> batch != null && accountId.equals(batch.accountId()))
+                .toList();
+        AiAdoption personalAdoption = evaluateAdoption(
+                ownBatches,
+                safe(aiRepository.findAllAnnotationAiSuggestions()),
+                safe(aiRepository.findAllAnnotationAiEvents()),
+                latestSubmissionByKey(records));
+        Map<String, Account> selfAccounts = new HashMap<>();
+        selfAccounts.put(accountId, auth.account());
+        AiUsage personalAiUsage = buildAiUsageView(
+                ownAiUsage, selfAccounts, totalAiActions, workspaceDraftCount,
+                buildModelUsage(ownMessageUsage), personalAdoption);
+
         return AppResult.ok(new AnnotatorFeedbackView(
                 accountId,
                 name,
@@ -2298,7 +2476,8 @@ public class AnalyticsAppService {
                 List.copyOf(aiByAction),
                 List.copyOf(relationTypes),
                 List.copyOf(hints),
-                List.copyOf(recentSubmissions)));
+                List.copyOf(recentSubmissions),
+                personalAiUsage));
     }
 
     private List<FeedbackHint> buildFeedbackHints(
@@ -2378,6 +2557,850 @@ public class AnalyticsAppService {
                     "success"));
         }
         return hints;
+    }
+
+    // =====================================================================
+    // 既有数据接入：已保存图示、裁定明细、质量指标、AI 采纳与模型用量
+    // =====================================================================
+
+    private DiagramLookup loadSavedDiagrams(
+            List<RoundContext> roundContexts, List<SubmissionRecord> records) {
+        Map<String, Diagram> authoritative = new HashMap<>();
+        Map<String, Diagram> annotatorDiagrams = new HashMap<>();
+        Set<String> diagramIds = new LinkedHashSet<>();
+        Map<String, Set<String>> annotatorsByRound = new LinkedHashMap<>();
+        if (roundContexts != null) {
+            for (RoundContext context : roundContexts) {
+                if (context == null || context.round() == null
+                        || blank(context.round().roundId())) {
+                    continue;
+                }
+                Set<String> annotators = annotatorsByRound.computeIfAbsent(
+                        context.round().roundId(), key -> new LinkedHashSet<>());
+                AnnotationTask task = context.task();
+                if (task != null && task.annotatorIds() != null) {
+                    for (String annotatorId : task.annotatorIds()) {
+                        if (!blank(annotatorId)) {
+                            annotators.add(annotatorId);
+                        }
+                    }
+                }
+            }
+        }
+        if (records != null) {
+            for (SubmissionRecord record : records) {
+                if (record == null || record.round() == null
+                        || blank(record.round().roundId())
+                        || record.submission() == null
+                        || blank(record.submission().annotatorId())) {
+                    continue;
+                }
+                annotatorsByRound.computeIfAbsent(record.round().roundId(),
+                                key -> new LinkedHashSet<>())
+                        .add(record.submission().annotatorId());
+            }
+        }
+        if (roundContexts != null) {
+            Set<String> seenRounds = new LinkedHashSet<>();
+            for (RoundContext context : roundContexts) {
+                if (context == null || context.round() == null
+                        || blank(context.round().roundId())) {
+                    continue;
+                }
+                String roundId = context.round().roundId();
+                if (!seenRounds.add(roundId)) {
+                    continue;
+                }
+                Diagram auth = safeAuthoritativeDiagram(roundId);
+                if (auth != null) {
+                    authoritative.putIfAbsent(roundId, auth);
+                    registerDiagramId(diagramIds, auth, "round:" + roundId + ":authoritative");
+                }
+                boolean foundRoundDiagram = auth != null;
+                for (String annotatorId : annotatorsByRound.getOrDefault(roundId, Set.of())) {
+                    Diagram own = safeDiagramByRound(roundId, annotatorId);
+                    if (own != null) {
+                        foundRoundDiagram = true;
+                        annotatorDiagrams.putIfAbsent(roundId + "|" + annotatorId, own);
+                        registerDiagramId(diagramIds, own,
+                                "round:" + roundId + ":annotator:" + annotatorId);
+                    }
+                }
+                if (!foundRoundDiagram) {
+                    // 兼容只提供“轮次最新图示”查询的仓储实现。
+                    Diagram latest = safeDiagramByRound(roundId, null);
+                    if (latest != null) {
+                        authoritative.putIfAbsent(roundId, latest);
+                        registerDiagramId(diagramIds, latest, "round:" + roundId + ":latest");
+                    }
+                }
+            }
+        }
+        return new DiagramLookup(authoritative, annotatorDiagrams, diagramIds);
+    }
+
+    private Diagram safeAuthoritativeDiagram(String roundId) {
+        try {
+            Optional<Diagram> found = annotationRepository.findAuthoritativeDiagram(roundId);
+            return found == null ? null : found.orElse(null);
+        } catch (RuntimeException ignored) {
+            return null;
+        }
+    }
+
+    private Diagram safeDiagramByRound(String roundId, String annotatorId) {
+        try {
+            Optional<Diagram> found = annotationRepository.findDiagramByRound(roundId, annotatorId);
+            return found == null ? null : found.orElse(null);
+        } catch (RuntimeException ignored) {
+            return null;
+        }
+    }
+
+    private static void registerDiagramId(Set<String> target, Diagram diagram, String fallback) {
+        if (diagram == null) {
+            return;
+        }
+        String id = blank(diagram.diagramId()) ? fallback : diagram.diagramId().trim();
+        if (!blank(id)) {
+            target.add(id);
+        }
+    }
+
+    /**
+     * 把保存的图示（layout JSON 优先，退化用 nodes/edges 列表）转换为与提交内容
+     * 相同的 diagram 载荷结构，便于复用现有图形指标与指纹比较逻辑。
+     */
+    private AnnotationContent withSavedDiagram(AnnotationContent base, Diagram diagram) {
+        if (diagram == null) {
+            return base;
+        }
+        List<Map<String, Object>> diagrams = new ArrayList<>();
+        if (!blank(diagram.layout())) {
+            try {
+                List<Map<String, Object>> parsed = payloadAdapter.listFromJson(diagram.layout());
+                if (parsed != null) {
+                    for (Map<String, Object> map : parsed) {
+                        if (map != null) {
+                            diagrams.add(map);
+                        }
+                    }
+                }
+            } catch (RuntimeException ignored) {
+                // layout 不是标准 diagram 列表时回退 nodes/edges。
+            }
+        }
+        if (diagrams.isEmpty()) {
+            Map<String, Object> synthetic = new LinkedHashMap<>();
+            List<Object> nodes = new ArrayList<>();
+            if (diagram.nodes() != null) {
+                for (String node : diagram.nodes()) {
+                    if (!blank(node)) {
+                        nodes.add(Map.of("id", node.trim()));
+                    }
+                }
+            }
+            synthetic.put("nodes", nodes);
+            synthetic.put("edges", diagram.edges() == null ? List.of() : diagram.edges());
+            synthetic.put("relNodes", List.of());
+            diagrams.add(synthetic);
+        }
+        return new AnnotationContent(
+                base == null ? List.of() : base.pieces(),
+                base == null ? List.of() : base.segments(),
+                base == null ? List.of() : base.relations(),
+                diagrams);
+    }
+
+    private DecisionStats buildDecisionStats(List<AdjudicationRecord> decisions) {
+        if (decisions == null || decisions.isEmpty()) {
+            return new DecisionStats(0, List.of(), List.of());
+        }
+        Map<String, Integer> methods = new LinkedHashMap<>();
+        Map<String, Integer> outcomes = new LinkedHashMap<>();
+        int count = 0;
+        for (AdjudicationRecord decision : decisions) {
+            if (decision == null) {
+                continue;
+            }
+            count++;
+            String method = blank(decision.method()) ? "未注明" : decision.method().trim();
+            String outcome = blank(decision.result()) ? "未注明" : decision.result().trim();
+            methods.merge(method, 1, Integer::sum);
+            outcomes.merge(outcome, 1, Integer::sum);
+        }
+        return new DecisionStats(count, toLabelCounts(methods), toLabelCounts(outcomes));
+    }
+
+    private static List<LabelCount> toLabelCounts(Map<String, Integer> counts) {
+        return counts.entrySet().stream()
+                .sorted(Map.Entry.<String, Integer>comparingByValue().reversed()
+                        .thenComparing(Map.Entry::getKey))
+                .map(entry -> new LabelCount(entry.getKey(), entry.getValue()))
+                .toList();
+    }
+
+    private QualityMetrics buildQualityMetrics(
+            List<AnnotationTask> scopedTasks, DiagramLookup diagramLookup,
+            List<RoundContext> roundContexts) {
+        int diagramReviewCount = 0;
+        int diagramReturnedCount = 0;
+        int expertQuestionCount = 0;
+        int pendingExpertQuestionCount = 0;
+        Set<String> finalVersionKeys = new LinkedHashSet<>();
+        Set<String> diagramIds = new LinkedHashSet<>();
+        if (diagramLookup != null) {
+            diagramIds.addAll(diagramLookup.diagramIds());
+        }
+        Set<String> seenQuestionTasks = new HashSet<>();
+        for (AnnotationTask task : safe(scopedTasks)) {
+            String taskId = task.taskId();
+            if (!blank(taskId) && seenQuestionTasks.add(taskId)) {
+                try {
+                    List<ExpertQuestion> questions = safe(
+                            adjudicationRepository.findExpertQuestionsByTask(taskId, null));
+                    expertQuestionCount += questions.size();
+                    pendingExpertQuestionCount += (int) questions.stream()
+                            .filter(question -> question != null
+                                    && question.status() == QuestionStatus.PENDING)
+                            .count();
+                } catch (RuntimeException ignored) {
+                    // 专家问题查询失败保持 0。
+                }
+            }
+            for (String documentId : taskDocumentIds(task)) {
+                try {
+                    List<DiagramReview> reviews = safe(
+                            adjudicationRepository.findDiagramReviews(taskId, documentId));
+                    diagramReviewCount += reviews.size();
+                    diagramReturnedCount += (int) reviews.stream()
+                            .filter(review -> review != null
+                                    && isDiagramReviewReturned(review.result()))
+                            .count();
+                } catch (RuntimeException ignored) {
+                    // 图示审查查询失败保持 0。
+                }
+                try {
+                    Optional<FinalVersion> finalVersion = adjudicationRepository
+                            .findFinalVersion(taskId, documentId);
+                    if (finalVersion == null) {
+                        finalVersion = Optional.empty();
+                    }
+                    if (finalVersion.isEmpty()) {
+                        Optional<FinalVersion> typed = adjudicationRepository
+                                .findFinalVersion(taskId, documentId, VersionType.FINAL);
+                        if (typed != null) {
+                            finalVersion = typed;
+                        }
+                    }
+                    if (finalVersion != null && finalVersion.isPresent()) {
+                        registerFinalVersion(finalVersion.get(), "task:" + taskId + ":" + documentId,
+                                finalVersionKeys, diagramIds);
+                    }
+                } catch (RuntimeException ignored) {
+                    // 最终版本查询失败保持 0。
+                }
+            }
+        }
+        if (roundContexts != null) {
+            Set<String> seenRounds = new HashSet<>();
+            for (RoundContext context : roundContexts) {
+                if (context == null || context.round() == null
+                        || blank(context.round().roundId())
+                        || !seenRounds.add(context.round().roundId())) {
+                    continue;
+                }
+                try {
+                    Optional<FinalVersion> byRound = adjudicationRepository
+                            .findFinalVersionByRound(context.round().roundId(), VersionType.FINAL);
+                    if (byRound != null && byRound.isPresent()) {
+                        registerFinalVersion(byRound.get(), "round:" + context.round().roundId(),
+                                finalVersionKeys, diagramIds);
+                    }
+                } catch (RuntimeException ignored) {
+                    // 按轮次最终版本查询失败保持 0。
+                }
+            }
+        }
+        return new QualityMetrics(diagramReviewCount, diagramReturnedCount,
+                expertQuestionCount, pendingExpertQuestionCount, finalVersionKeys.size(),
+                diagramIds.size());
+    }
+
+    private static void registerFinalVersion(
+            FinalVersion version, String fallbackKey,
+            Set<String> finalVersionKeys, Set<String> diagramIds) {
+        if (version == null) {
+            return;
+        }
+        String versionId = blank(version.finalVersionId()) ? fallbackKey
+                : version.finalVersionId().trim();
+        finalVersionKeys.add(versionId);
+        if (!blank(version.diagramId())) {
+            diagramIds.add(version.diagramId().trim());
+        }
+    }
+
+    private static boolean isDiagramReviewReturned(String result) {
+        if (blank(result)) {
+            return false;
+        }
+        String value = result.trim().toLowerCase(Locale.ROOT);
+        return value.contains("不通过") || value.contains("未通过") || value.contains("退回")
+                || value.contains("驳回") || value.contains("reject") || value.contains("return")
+                || value.contains("fail");
+    }
+
+    private List<ModelUsage> buildModelUsage(List<AiRepository.AiMessageUsageRow> rows) {
+        if (rows == null || rows.isEmpty()) {
+            return List.of();
+        }
+        Map<String, ModelUsageAccumulator> aggregated = new LinkedHashMap<>();
+        for (AiRepository.AiMessageUsageRow row : rows) {
+            if (row == null || AiSuggestionKeys.normalizeAction(row.action()) == null) {
+                continue;
+            }
+            String model = blank(row.model()) ? "未注明" : row.model().trim();
+            String providerId = blank(row.providerId()) ? "" : row.providerId().trim();
+            String key = model + "\u0000" + providerId;
+            ModelUsageAccumulator accumulator = aggregated.computeIfAbsent(
+                    key, ignored -> new ModelUsageAccumulator(model, providerId));
+            accumulator.count++;
+            long[] tokens = parseUsageTokens(row.usageJson());
+            accumulator.promptTokens += tokens[0];
+            accumulator.completionTokens += tokens[1];
+            accumulator.totalTokens += tokens[2];
+        }
+        return aggregated.values().stream()
+                .sorted(Comparator.comparingInt((ModelUsageAccumulator item) -> item.count).reversed()
+                        .thenComparing(item -> item.model)
+                        .thenComparing(item -> item.providerId))
+                .map(item -> new ModelUsage(item.model, item.providerId, item.count,
+                        item.promptTokens, item.completionTokens, item.totalTokens))
+                .toList();
+    }
+
+    private static long[] parseUsageTokens(String usageJson) {
+        if (blank(usageJson)) {
+            return new long[] {0, 0, 0};
+        }
+        try {
+            JsonNode root = USAGE_MAPPER.readTree(usageJson);
+            if (root == null) {
+                return new long[] {0, 0, 0};
+            }
+            JsonNode usage = root.has("usage") && root.get("usage").isObject()
+                    ? root.get("usage") : root;
+            long prompt = 0;
+            long completion = 0;
+            long total = 0;
+            var fields = usage.fields();
+            while (fields.hasNext()) {
+                var entry = fields.next();
+                JsonNode value = entry.getValue();
+                if (value == null || !value.isNumber()) {
+                    continue;
+                }
+                long number = Math.max(0L, value.asLong());
+                String key = entry.getKey() == null ? ""
+                        : entry.getKey().replace("_", "").replace("-", "")
+                                .toLowerCase(Locale.ROOT);
+                if (key.equals("prompttokens") || key.equals("prompttoken")
+                        || key.equals("inputtokens") || key.equals("inputtoken")
+                        || key.equals("prompt") || key.equals("input")) {
+                    prompt = Math.max(prompt, number);
+                } else if (key.equals("completiontokens") || key.equals("completiontoken")
+                        || key.equals("outputtokens") || key.equals("outputtoken")
+                        || key.equals("completion") || key.equals("output")) {
+                    completion = Math.max(completion, number);
+                } else if (key.equals("totaltokens") || key.equals("totaltoken")
+                        || key.equals("total")) {
+                    total = Math.max(total, number);
+                }
+            }
+            if (total <= 0L && prompt + completion > 0L) {
+                total = prompt + completion;
+            }
+            return new long[] {prompt, completion, total};
+        } catch (Exception ignored) {
+            return new long[] {0, 0, 0};
+        }
+    }
+
+    private Map<String, SubmissionRecord> latestSubmissionByKey(List<SubmissionRecord> records) {
+        Map<String, SubmissionRecord> latest = new LinkedHashMap<>();
+        if (records == null) {
+            return latest;
+        }
+        for (SubmissionRecord record : records) {
+            if (record == null || record.task() == null || record.submission() == null
+                    || record.round() == null || record.round().type() == null
+                    || blank(record.submission().annotatorId())) {
+                continue;
+            }
+            String key = batchBaseKey(record.task().taskId(), record.documentId(),
+                    record.round().type().name(), record.submission().annotatorId());
+            SubmissionRecord existing = latest.get(key);
+            if (existing == null || isLaterSubmission(record, existing)) {
+                latest.put(key, record);
+            }
+        }
+        return latest;
+    }
+
+    private static boolean isLaterSubmission(SubmissionRecord left, SubmissionRecord right) {
+        LocalDateTime leftAt = left.submission().submittedAt();
+        LocalDateTime rightAt = right.submission().submittedAt();
+        if (leftAt != null && rightAt == null) {
+            return true;
+        }
+        if (leftAt == null && rightAt != null) {
+            return false;
+        }
+        if (leftAt != null && rightAt != null && !leftAt.equals(rightAt)) {
+            return leftAt.isAfter(rightAt);
+        }
+        String leftId = left.submission().submissionId() == null ? "" : left.submission().submissionId();
+        String rightId = right.submission().submissionId() == null ? "" : right.submission().submissionId();
+        return leftId.compareTo(rightId) > 0;
+    }
+
+    private static String batchBaseKey(
+            String taskId, String documentId, String roundType, String accountId) {
+        return (taskId == null ? "" : taskId.trim()) + "|"
+                + (documentId == null ? "" : documentId.trim()) + "|"
+                + (roundType == null ? "" : roundType.trim().toUpperCase(Locale.ROOT)) + "|"
+                + (accountId == null ? "" : accountId.trim());
+    }
+
+    private static boolean isLaterBatch(AnnotationAiBatch left, AnnotationAiBatch right) {
+        LocalDateTime leftAt = left.generatedAt();
+        LocalDateTime rightAt = right.generatedAt();
+        if (leftAt != null && rightAt == null) {
+            return true;
+        }
+        if (leftAt == null && rightAt != null) {
+            return false;
+        }
+        if (leftAt != null && rightAt != null && !leftAt.equals(rightAt)) {
+            return leftAt.isAfter(rightAt);
+        }
+        String leftId = left.batchId() == null ? "" : left.batchId();
+        String rightId = right.batchId() == null ? "" : right.batchId();
+        return leftId.compareTo(rightId) > 0;
+    }
+
+    private static String normalizedBatchAction(AnnotationAiBatch batch) {
+        String normalized = batch == null ? null : AiSuggestionKeys.normalizeAction(batch.action());
+        if (normalized != null) {
+            return normalized;
+        }
+        String raw = batch == null || batch.action() == null ? "" : batch.action().trim();
+        return raw.isEmpty() ? "OTHER" : raw.toUpperCase(Locale.ROOT);
+    }
+
+    private AiAdoption evaluateAdoption(
+            List<AnnotationAiBatch> scopedBatches,
+            List<AnnotationAiSuggestion> allSuggestions,
+            List<AnnotationAiEvent> allEvents,
+            Map<String, SubmissionRecord> latestSubmissions) {
+        if (scopedBatches == null || scopedBatches.isEmpty()) {
+            return new AiAdoption(false, "NONE", 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                    null, null, null, null, null, List.of(), ADOPTION_NOTE);
+        }
+        Set<String> batchIds = scopedBatches.stream()
+                .map(AnnotationAiBatch::batchId)
+                .filter(id -> !blank(id))
+                .collect(Collectors.toCollection(LinkedHashSet::new));
+        Map<String, List<AnnotationAiSuggestion>> suggestionsByBatch = new LinkedHashMap<>();
+        Set<String> suggestionIds = new HashSet<>();
+        for (AnnotationAiSuggestion suggestion : safe(allSuggestions)) {
+            if (suggestion == null || !batchIds.contains(suggestion.batchId())) {
+                continue;
+            }
+            suggestionsByBatch.computeIfAbsent(suggestion.batchId(), key -> new ArrayList<>())
+                    .add(suggestion);
+            if (!blank(suggestion.suggestionId())) {
+                suggestionIds.add(suggestion.suggestionId());
+            }
+        }
+        Map<String, List<AnnotationAiEvent>> eventsBySuggestion = new HashMap<>();
+        for (AnnotationAiEvent event : safe(allEvents)) {
+            if (event == null || blank(event.suggestionId())
+                    || !suggestionIds.contains(event.suggestionId())) {
+                continue;
+            }
+            eventsBySuggestion.computeIfAbsent(event.suggestionId(), key -> new ArrayList<>())
+                    .add(event);
+        }
+
+        AdoptionCounts total = new AdoptionCounts();
+        Map<String, AdoptionCounts> actionCounts = new LinkedHashMap<>();
+        int generatedBatches = 0;
+        int draftCount = 0;
+        Map<String, AnnotationAiBatch> effectiveActive = new LinkedHashMap<>();
+        for (AnnotationAiBatch batch : scopedBatches) {
+            if (batch == null) {
+                continue;
+            }
+            generatedBatches++;
+            String action = normalizedBatchAction(batch);
+            AdoptionCounts actionCounter = actionCounts.computeIfAbsent(
+                    action, key -> new AdoptionCounts());
+            int itemCount = Math.max(0, batch.itemCount());
+            total.generatedCount += itemCount;
+            actionCounter.generatedCount += itemCount;
+            if (!"ACTIVE".equalsIgnoreCase(batch.status() == null ? "" : batch.status().trim())) {
+                continue;
+            }
+            String baseKey = batchBaseKey(batch.taskId(), batch.documentId(),
+                    batch.roundType(), batch.accountId());
+            if (!latestSubmissions.containsKey(baseKey)) {
+                draftCount += suggestionsByBatch.getOrDefault(
+                        batch.batchId(), List.of()).size();
+                continue;
+            }
+            String key = baseKey + "|" + action;
+            AnnotationAiBatch current = effectiveActive.get(key);
+            if (current == null || isLaterBatch(batch, current)) {
+                effectiveActive.put(key, batch);
+            }
+        }
+
+        List<AnnotationAiSuggestion> updates = new ArrayList<>();
+        LocalDateTime evaluatedAt = LocalDateTime.now();
+        for (AnnotationAiBatch batch : effectiveActive.values()) {
+            String action = normalizedBatchAction(batch);
+            AdoptionCounts actionCounter = actionCounts.computeIfAbsent(
+                    action, key -> new AdoptionCounts());
+            String baseKey = batchBaseKey(batch.taskId(), batch.documentId(),
+                    batch.roundType(), batch.accountId());
+            SubmissionRecord finalRecord = latestSubmissions.get(baseKey);
+            if (finalRecord == null) {
+                continue;
+            }
+            FinalData finalData = parseFinalData(finalRecord.content());
+            List<AnnotationAiSuggestion> suggestions = suggestionsByBatch.getOrDefault(
+                    batch.batchId(), List.of());
+            for (AnnotationAiSuggestion suggestion : suggestions) {
+                if (suggestion == null) {
+                    continue;
+                }
+                total.activeCount++;
+                actionCounter.activeCount++;
+                List<AnnotationAiEvent> events = eventsBySuggestion.getOrDefault(
+                        suggestion.suggestionId(), List.of());
+                SuggestionOutcome outcome = classifySuggestion(
+                        action, suggestion, events, finalData);
+                boolean effectiveApplied = outcome.applied() && !outcome.removed();
+                if (effectiveApplied) {
+                    total.appliedCount++;
+                    actionCounter.appliedCount++;
+                }
+                if ("FINAL_ADOPTED".equals(outcome.finalOutcome())) {
+                    total.adoptedCount++;
+                    actionCounter.adoptedCount++;
+                } else if ("FINAL_MODIFIED".equals(outcome.finalOutcome())) {
+                    total.modifiedCount++;
+                    actionCounter.modifiedCount++;
+                } else {
+                    total.discardedCount++;
+                    actionCounter.discardedCount++;
+                }
+                if (outcome.coincidentalMatch()) {
+                    total.coincidentalMatchCount++;
+                }
+                if (suggestion.applied() != outcome.applied()
+                        || suggestion.removed() != outcome.removed()
+                        || !Objects.equals(suggestion.finalOutcome(), outcome.finalOutcome())
+                        || suggestion.coincidentalMatch() != outcome.coincidentalMatch()
+                        || !Objects.equals(suggestion.matchedSubmissionItem(),
+                        outcome.matchedSubmissionItem())
+                        || suggestion.evaluatedAt() == null) {
+                    updates.add(new AnnotationAiSuggestion(
+                            suggestion.suggestionId(),
+                            suggestion.batchId(),
+                            suggestion.action(),
+                            suggestion.ordinal(),
+                            suggestion.coreKey(),
+                            suggestion.coreKeyVersion(),
+                            suggestion.contentJson(),
+                            outcome.applied(),
+                            outcome.removed(),
+                            outcome.finalOutcome(),
+                            outcome.coincidentalMatch(),
+                            outcome.matchedSubmissionItem(),
+                            suggestion.createdAt(),
+                            evaluatedAt));
+                }
+            }
+        }
+        if (!updates.isEmpty()) {
+            try {
+                aiRepository.updateAnnotationAiSuggestionOutcomes(updates);
+            } catch (RuntimeException ignored) {
+                // 回写失败不影响本次统计结果（以事件流与 suggestions 字段实时推导）。
+            }
+        }
+
+        List<ActionAdoption> byAction = new ArrayList<>();
+        LinkedHashSet<String> orderedActions = new LinkedHashSet<>(ADOPTION_ACTION_ORDER);
+        orderedActions.addAll(actionCounts.keySet());
+        for (String action : orderedActions) {
+            AdoptionCounts counter = actionCounts.get(action);
+            if (counter == null) {
+                continue;
+            }
+            byAction.add(new ActionAdoption(
+                    action,
+                    aiActionLabel(action),
+                    counter.generatedCount,
+                    counter.activeCount,
+                    counter.appliedCount,
+                    counter.adoptedCount,
+                    counter.modifiedCount,
+                    counter.discardedCount,
+                    percentOrNull(counter.adoptedCount, counter.activeCount),
+                    percentOrNull(counter.modifiedCount, counter.activeCount),
+                    percentOrNull(counter.adoptedCount + counter.modifiedCount,
+                            counter.activeCount),
+                    percentOrNull(counter.discardedCount, counter.activeCount)));
+        }
+        return new AiAdoption(
+                true,
+                "EVENT",
+                generatedBatches,
+                total.generatedCount,
+                draftCount,
+                total.activeCount,
+                total.appliedCount,
+                total.adoptedCount,
+                total.modifiedCount,
+                total.discardedCount,
+                total.coincidentalMatchCount,
+                percentOrNull(total.adoptedCount, total.activeCount),
+                percentOrNull(total.modifiedCount, total.activeCount),
+                percentOrNull(total.adoptedCount + total.modifiedCount, total.activeCount),
+                percentOrNull(total.discardedCount, total.activeCount),
+                percentOrNull(total.modifiedCount, total.adoptedCount + total.modifiedCount),
+                List.copyOf(byAction),
+                ADOPTION_NOTE);
+    }
+
+    private static Double percentOrNull(int numerator, int denominator) {
+        if (denominator <= 0) {
+            return null;
+        }
+        return round1(numerator * 100.0 / denominator);
+    }
+
+    private FinalData parseFinalData(AnnotationContent content) {
+        List<CutKey> cuts = new ArrayList<>();
+        Set<String> seenCuts = new HashSet<>();
+        List<FinalElement> elements = new ArrayList<>();
+        List<RelationKey> relations = new ArrayList<>();
+        if (content == null) {
+            return new FinalData(cuts, elements, relations);
+        }
+        List<Map<String, Object>> rows = new ArrayList<>();
+        if (content.segments() != null) {
+            for (Map<String, Object> row : content.segments()) {
+                if (row != null) {
+                    rows.add(row);
+                }
+            }
+        }
+        if (content.pieces() != null) {
+            for (Map<String, Object> row : content.pieces()) {
+                if (row != null) {
+                    rows.add(row);
+                }
+            }
+        }
+        for (Map<String, Object> row : rows) {
+            Long start = AiSuggestionKeys.longValue(row.get("start"));
+            Long end = AiSuggestionKeys.longValue(row.get("end"));
+            if (start != null && end != null && start >= 0 && end > start) {
+                CutKey cut = new CutKey(start, end);
+                if (seenCuts.add(cut.start() + ":" + cut.end())) {
+                    cuts.add(cut);
+                }
+            }
+            String type = AiSuggestionKeys.finalElementType(row);
+            if (!type.isEmpty()) {
+                Set<String> anchors = AiSuggestionKeys.finalElementAnchors(row);
+                if (!anchors.isEmpty()) {
+                    elements.add(new FinalElement(Set.copyOf(anchors), type));
+                }
+            }
+        }
+        if (content.relations() != null) {
+            for (Map<String, Object> relation : content.relations()) {
+                RelationKey key = AiSuggestionKeys.relationKey(relation, true);
+                if (key != null) {
+                    relations.add(key);
+                }
+            }
+        }
+        return new FinalData(cuts, elements, relations);
+    }
+
+    private SuggestionOutcome classifySuggestion(
+            String action, AnnotationAiSuggestion suggestion,
+            List<AnnotationAiEvent> events, FinalData finalData) {
+        SuggestionState state = replaySuggestionState(suggestion, events);
+        boolean effectiveApplied = state.applied() && !state.removed();
+        if (ACTION_CUTTING.equals(action)) {
+            CutKey key = AiSuggestionKeys.parseCutCore(suggestion.coreKey());
+            if (key == null) {
+                return new SuggestionOutcome("FINAL_DISCARDED",
+                        state.applied(), state.removed(), false, null);
+            }
+            CutKey exact = null;
+            CutKey intersecting = null;
+            for (CutKey finalCut : finalData.cuts()) {
+                if (key.exact(finalCut)) {
+                    exact = finalCut;
+                    break;
+                }
+                if (intersecting == null && key.intersects(finalCut)) {
+                    intersecting = finalCut;
+                }
+            }
+            String exactMatched = exact == null ? null
+                    : "CUT|" + exact.start() + ":" + exact.end();
+            String intersectingMatched = intersecting == null ? null
+                    : "CUT|" + intersecting.start() + ":" + intersecting.end();
+            if (!effectiveApplied) {
+                return new SuggestionOutcome("FINAL_DISCARDED",
+                        state.applied(), state.removed(), exact != null, exactMatched);
+            }
+            if (exact != null) {
+                return new SuggestionOutcome("FINAL_ADOPTED",
+                        state.applied(), state.removed(), false, exactMatched);
+            }
+            if (intersecting != null) {
+                return new SuggestionOutcome("FINAL_MODIFIED",
+                        state.applied(), state.removed(), false, intersectingMatched);
+            }
+            return new SuggestionOutcome("FINAL_DISCARDED",
+                    state.applied(), state.removed(), false, null);
+        }
+        if (ACTION_ELEMENT.equals(action)) {
+            ElementKey key = AiSuggestionKeys.parseElementCore(suggestion.coreKey());
+            if (key == null) {
+                return new SuggestionOutcome("FINAL_DISCARDED",
+                        state.applied(), state.removed(), false, null);
+            }
+            String exactMatched = null;
+            String modifiedMatched = null;
+            boolean sameAnchorSameType = false;
+            boolean sameAnchorDifferentType = false;
+            for (FinalElement element : finalData.elements()) {
+                if (!element.anchors().contains(key.anchor())) {
+                    continue;
+                }
+                String candidateCore = AiSuggestionKeys.elementCoreKey(
+                        key.anchor(), element.type());
+                if (key.type().equals(element.type())) {
+                    sameAnchorSameType = true;
+                    if (exactMatched == null) {
+                        exactMatched = candidateCore;
+                    }
+                } else {
+                    sameAnchorDifferentType = true;
+                    if (modifiedMatched == null) {
+                        modifiedMatched = candidateCore;
+                    }
+                }
+            }
+            if (!effectiveApplied) {
+                return new SuggestionOutcome("FINAL_DISCARDED",
+                        state.applied(), state.removed(), sameAnchorSameType,
+                        sameAnchorSameType ? exactMatched : null);
+            }
+            if (sameAnchorSameType) {
+                return new SuggestionOutcome("FINAL_ADOPTED",
+                        state.applied(), state.removed(), false, exactMatched);
+            }
+            if (sameAnchorDifferentType) {
+                return new SuggestionOutcome("FINAL_MODIFIED",
+                        state.applied(), state.removed(), false, modifiedMatched);
+            }
+            return new SuggestionOutcome("FINAL_DISCARDED",
+                    state.applied(), state.removed(), false, null);
+        }
+        if (ACTION_RELATION.equals(action)) {
+            RelationKey key = AiSuggestionKeys.parseRelationCore(suggestion.coreKey());
+            if (key == null) {
+                return new SuggestionOutcome("FINAL_DISCARDED",
+                        state.applied(), state.removed(), false, null);
+            }
+            String keyCore = AiSuggestionKeys.relationCore(key);
+            RelationKey exact = null;
+            RelationKey modified = null;
+            for (RelationKey relation : finalData.relations()) {
+                String relationCore = AiSuggestionKeys.relationCore(relation);
+                if (keyCore != null && keyCore.equals(relationCore)) {
+                    exact = relation;
+                    break;
+                }
+                boolean sameTypeSharingMember = key.type().equals(relation.type())
+                        && key.sharesMember(relation);
+                boolean sameMembersDifferentType = !key.type().equals(relation.type())
+                        && key.sameMembers(relation);
+                if (modified == null && (sameTypeSharingMember || sameMembersDifferentType)) {
+                    modified = relation;
+                }
+            }
+            String exactMatched = exact == null ? null : AiSuggestionKeys.relationCore(exact);
+            String modifiedMatched = modified == null ? null
+                    : AiSuggestionKeys.relationCore(modified);
+            if (!effectiveApplied) {
+                return new SuggestionOutcome("FINAL_DISCARDED",
+                        state.applied(), state.removed(), exact != null, exactMatched);
+            }
+            if (exact != null) {
+                return new SuggestionOutcome("FINAL_ADOPTED",
+                        state.applied(), state.removed(), false, exactMatched);
+            }
+            if (modified != null) {
+                return new SuggestionOutcome("FINAL_MODIFIED",
+                        state.applied(), state.removed(), false, modifiedMatched);
+            }
+            return new SuggestionOutcome("FINAL_DISCARDED",
+                    state.applied(), state.removed(), false, null);
+        }
+        return new SuggestionOutcome("FINAL_DISCARDED",
+                state.applied(), state.removed(), false, null);
+    }
+
+    private static SuggestionState replaySuggestionState(
+            AnnotationAiSuggestion suggestion, List<AnnotationAiEvent> events) {
+        boolean applied = suggestion != null && suggestion.applied();
+        boolean removed = suggestion != null && suggestion.removed();
+        if (events == null || events.isEmpty()) {
+            return new SuggestionState(applied, removed);
+        }
+        List<AnnotationAiEvent> sorted = new ArrayList<>(events);
+        sorted.sort(Comparator
+                .comparing((AnnotationAiEvent event) -> event == null ? null : event.createdAt(),
+                        Comparator.nullsFirst(Comparator.naturalOrder()))
+                .thenComparing(event -> event == null || event.eventId() == null
+                        ? "" : event.eventId()));
+        for (AnnotationAiEvent event : sorted) {
+            if (event == null || event.eventType() == null) {
+                continue;
+            }
+            String type = event.eventType().trim().toUpperCase(Locale.ROOT);
+            if ("APPLIED".equals(type)) {
+                applied = true;
+                removed = false;
+            } else if ("REJECTED".equals(type) || "REMOVED".equals(type)) {
+                removed = true;
+            }
+        }
+        return new SuggestionState(applied, removed);
     }
 
     // =====================================================================
@@ -2597,6 +3620,74 @@ public class AnalyticsAppService {
     private record Auth(LoginUser user, Account account, String error) {
     }
 
+    private record RoundContext(AnnotationTask task, String documentId, TaskRound round) {
+    }
+
+    private record DiagramLookup(
+            Map<String, Diagram> authoritative,
+            Map<String, Diagram> annotatorDiagrams,
+            Set<String> diagramIds
+    ) {
+        private Diagram diagramFor(String roundId, String annotatorId) {
+            if (blank(roundId)) {
+                return null;
+            }
+            if (!blank(annotatorId)) {
+                Diagram own = annotatorDiagrams.get(roundId + "|" + annotatorId);
+                if (own != null) {
+                    return own;
+                }
+            }
+            return authoritative.get(roundId);
+        }
+    }
+
+    private static final class ModelUsageAccumulator {
+        private final String model;
+        private final String providerId;
+        private int count;
+        private long promptTokens;
+        private long completionTokens;
+        private long totalTokens;
+
+        private ModelUsageAccumulator(String model, String providerId) {
+            this.model = model;
+            this.providerId = providerId;
+        }
+    }
+
+    private static final class AdoptionCounts {
+        private int generatedCount;
+        private int activeCount;
+        private int appliedCount;
+        private int adoptedCount;
+        private int modifiedCount;
+        private int discardedCount;
+        private int coincidentalMatchCount;
+    }
+
+    private record SuggestionState(boolean applied, boolean removed) {
+    }
+
+    private record SuggestionOutcome(
+            String finalOutcome,
+            boolean applied,
+            boolean removed,
+            boolean coincidentalMatch,
+            String matchedSubmissionItem
+    ) {
+    }
+
+    private record FinalElement(Set<String> anchors, String type) {
+    }
+
+    private record FinalData(
+            List<CutKey> cuts,
+            List<FinalElement> elements,
+            List<RelationKey> relations
+    ) {
+    }
+
     private record AnswerInfo(AnswerRecord answer, Exercise exercise, List<AnswerItem> items) {
     }
 
@@ -2608,6 +3699,7 @@ public class AnalyticsAppService {
         private final Map<String, Double> bestScoreByExercise = new LinkedHashMap<>();
         private final Map<String, List<Double>> questionScores = new LinkedHashMap<>();
         private final Set<String> attemptedQuestions = new HashSet<>();
+        private long answerDurationSeconds;
         private boolean graded;
         private boolean pending;
         private boolean submitted;

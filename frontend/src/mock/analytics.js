@@ -20,11 +20,9 @@ const RECOMMEND_TEMPLATES = [
 const ERROR_LABELS = ['要素类型误判', '切分边界偏差', '关系方向错误', '支持与反对混淆', '图示结构缺失']
 
 const AI_ACTIONS = [
-  { action: 'CUT_SUGGEST', label: '切分建议', weight: 0.28 },
-  { action: 'ELEMENT_SUGGEST', label: '要素类型建议', weight: 0.24 },
-  { action: 'RELATION_SUGGEST', label: '关系标注建议', weight: 0.22 },
-  { action: 'DIAGRAM_LAYOUT', label: '图示布局建议', weight: 0.16 },
-  { action: 'CONFLICT_EXPLAIN', label: '冲突说明参考', weight: 0.10 }
+  { action: 'CUTTING_ANNOTATE', label: '切分 AI 标注', weight: 0.36 },
+  { action: 'ELEMENT_ANNOTATE', label: '要素 AI 标注', weight: 0.38 },
+  { action: 'RELATION_ANNOTATE', label: '关系 AI 标注', weight: 0.26 }
 ]
 const REL_ORDER = ['S', 'A', 'J', 'M', 'I']
 const REL_LABELS = { S: '支持关系', A: '反对关系', J: '组合关系', M: '匹配关系', I: '同一关系' }
@@ -283,19 +281,34 @@ export function buildTeachingAnalytics(db, params = {}, session = {}) {
     series: point.series
   }))
 
+  const materialsTotalForClass = 3 + (hashStr('mat-total:' + classId) % 2)
   const studentRows = students.map((student) => {
     const masteries = points
       .map((point) => studentMastery.get(student.studentId + ':' + point.pointId))
       .filter((value) => typeof value === 'number')
     const weakPoints = byKnowledgePoint.filter((point) =>
       (studentMastery.get(student.studentId + ':' + point.pointId) ?? 100) < threshold)
+    const completion = studentCompletion.get(student.studentId) ?? 0
+    const attempted = studentAttempts.get(student.studentId) ?? 1
+    const materialsCompleted = Math.max(1, Math.min(
+      materialsTotalForClass,
+      Math.round(materialsTotalForClass * (0.42 + 0.58 * (completion / 100)) * span('mat-done:' + classId + ':' + student.studentId, 0.86, 1.04))
+    ))
+    const answerDurationSeconds = Math.max(60, Math.round(attempted * span('ans-dur:' + classId + ':' + student.studentId, 360, 840)))
+    const materialDurationSeconds = Math.max(0, Math.round(materialsCompleted * span('mat-dur:' + classId + ':' + student.studentId, 300, 660)))
+    const totalLearningSeconds = answerDurationSeconds + materialDurationSeconds
     return {
       studentId: student.studentId,
       name: student.name,
       averageScore: masteries.length ? round1(average(masteries)) : null,
-      completion: studentCompletion.get(student.studentId) ?? 0,
+      completion,
       weakPointIds: weakPoints.map((point) => point.pointId),
-      weakPointNames: weakPoints.map((point) => point.pointName)
+      weakPointNames: weakPoints.map((point) => point.pointName),
+      answerDurationSeconds,
+      materialDurationSeconds,
+      totalLearningSeconds,
+      materialsCompleted,
+      materialsTotal: materialsTotalForClass
     }
   })
 
@@ -436,6 +449,204 @@ function submissionRateOfStatus(status) {
   return 1
 }
 
+const MODEL_DEFS = [
+  { model: 'gpt-4o-mini', providerId: 'p1', weight: 0.5 },
+  { model: 'deepseek-chat', providerId: 'p2', weight: 0.32 },
+  { model: 'qwen-plus', providerId: 'p3', weight: 0.18 }
+]
+
+function roundRate(count, total) {
+  if (!total || total <= 0) return null
+  return round1((count / total) * 100)
+}
+
+function emptyAdoptionMock() {
+  return {
+    available: false,
+    source: 'NONE',
+    generatedBatches: 0,
+    generatedCount: 0,
+    draftCount: 0,
+    activeCount: 0,
+    appliedCount: 0,
+    adoptedCount: 0,
+    modifiedCount: 0,
+    discardedCount: 0,
+    coincidentalMatchCount: 0,
+    strictAdoptionRate: null,
+    modifiedAdoptionRate: null,
+    utilizationRate: null,
+    discardRate: null,
+    modificationRatio: null,
+    byAction: [],
+    note: ''
+  }
+}
+
+function emptyQualityMetricsMock() {
+  return {
+    diagramReviewCount: 0,
+    diagramReturnedCount: 0,
+    expertQuestionCount: 0,
+    pendingExpertQuestionCount: 0,
+    finalVersionCount: 0,
+    diagramCount: 0
+  }
+}
+
+// AI 建议采纳口径（v1.2）：严格采纳 + 修改后采纳 + 未采纳 = 有效建议数；已应用 = 严格采纳 + 修改后采纳
+function buildAiAdoptionMock(scopeKey, scale = 1) {
+  const generatedBatches = Math.max(1, Math.round(span('adopt-batches:' + scopeKey, 3, 7) * scale))
+  const generatedCount = Math.max(6, Math.round(span('adopt-gen:' + scopeKey, 18, 42) * scale))
+  const draftCount = Math.max(1, Math.min(
+    Math.max(1, generatedCount - 4),
+    Math.round(generatedCount * span('adopt-draft:' + scopeKey, 0.08, 0.16))
+  ))
+  const activeTotal = generatedCount - draftCount
+  const actionDefs = [
+    { action: 'CUTTING_ANNOTATE', label: '切分 AI 标注', weight: 0.36 },
+    { action: 'ELEMENT_ANNOTATE', label: '要素 AI 标注', weight: 0.38 },
+    { action: 'RELATION_ANNOTATE', label: '关系 AI 标注', weight: 0.26 }
+  ]
+  const activeAlloc = allocate(
+    activeTotal,
+    actionDefs.map((def) => Math.max(0.05, def.weight + span('adopt-active-w:' + scopeKey + ':' + def.action, -0.05, 0.05)))
+  )
+  // 各环节生成数 = 有效数 + 待提交/被覆盖的额外数量，保证每环节 generatedCount >= activeCount
+  const extraAlloc = allocate(
+    Math.max(0, generatedCount - activeTotal),
+    actionDefs.map((def) => Math.max(0.05, def.weight + span('adopt-gen-w:' + scopeKey + ':' + def.action, -0.05, 0.05)))
+  )
+  const genAlloc = activeAlloc.map((value, index) => value + (extraAlloc[index] || 0))
+  const byAction = actionDefs.map((def, index) => {
+    const generated = genAlloc[index] || 0
+    const active = activeAlloc[index] || 0
+    const discarded = active > 0
+      ? Math.min(active, Math.max(0, Math.round(active * span('adopt-discard-share:' + scopeKey + ':' + def.action, 0.2, 0.42))))
+      : 0
+    const applied = active - discarded
+    const modified = applied > 0
+      ? Math.min(applied, Math.max(0, Math.round(applied * span('adopt-mod-share:' + scopeKey + ':' + def.action, 0.22, 0.48))))
+      : 0
+    const adopted = applied - modified
+    return {
+      action: def.action,
+      label: def.label,
+      generatedCount: generated,
+      activeCount: active,
+      appliedCount: applied,
+      adoptedCount: adopted,
+      modifiedCount: modified,
+      discardedCount: discarded,
+      strictAdoptionRate: roundRate(adopted, active),
+      modifiedAdoptionRate: roundRate(modified, active),
+      utilizationRate: roundRate(applied, active),
+      discardRate: roundRate(discarded, active)
+    }
+  })
+  const activeCount = byAction.reduce((sum, item) => sum + item.activeCount, 0)
+  const appliedCount = byAction.reduce((sum, item) => sum + item.appliedCount, 0)
+  const adoptedCount = byAction.reduce((sum, item) => sum + item.adoptedCount, 0)
+  const modifiedCount = byAction.reduce((sum, item) => sum + item.modifiedCount, 0)
+  const discardedCount = byAction.reduce((sum, item) => sum + item.discardedCount, 0)
+  const coincidentalMatchCount = Math.min(
+    discardedCount,
+    Math.max(0, Math.round(discardedCount * span('adopt-coinc:' + scopeKey, 0.15, 0.5)))
+  )
+  return {
+    available: true,
+    source: 'EVENT',
+    generatedBatches,
+    generatedCount,
+    draftCount,
+    activeCount,
+    appliedCount,
+    adoptedCount,
+    modifiedCount,
+    discardedCount,
+    coincidentalMatchCount,
+    strictAdoptionRate: roundRate(adoptedCount, activeCount),
+    modifiedAdoptionRate: roundRate(modifiedCount, activeCount),
+    utilizationRate: roundRate(appliedCount, activeCount),
+    discardRate: roundRate(discardedCount, activeCount),
+    modificationRatio: adoptedCount + modifiedCount > 0
+      ? roundRate(modifiedCount, adoptedCount + modifiedCount)
+      : null,
+    byAction,
+    note: '采纳/修改后采纳需存在 APPLIED 且未移除；未应用但内容一致记为巧合一致，不计采纳；草稿与未提交批次不计入最终分母'
+  }
+}
+
+function buildModelUsageMock(scopeKey, totalActions, enabledCount = 3) {
+  const total = Math.max(0, Math.round(Number(totalActions) || 0))
+  if (!total) return []
+  const defs = MODEL_DEFS.slice(0, Math.min(MODEL_DEFS.length, Math.max(1, enabledCount)))
+  const counts = allocate(
+    total,
+    defs.map((def) => Math.max(0.05, def.weight + span('model-w:' + scopeKey + ':' + def.model, -0.05, 0.05)))
+  )
+  return defs.map((def, index) => {
+    const count = counts[index] || 0
+    const promptTokens = count > 0 ? Math.round(count * span('model-prompt:' + scopeKey + ':' + def.model, 620, 1180)) : 0
+    const completionTokens = count > 0 ? Math.round(count * span('model-comp:' + scopeKey + ':' + def.model, 160, 420)) : 0
+    return {
+      model: def.model,
+      providerId: def.providerId,
+      count,
+      promptTokens,
+      completionTokens,
+      totalTokens: promptTokens + completionTokens
+    }
+  })
+}
+
+function buildDecisionStatsMock(scopeKey, factor = 1) {
+  const decidedCount = Math.max(1, Math.round(span('decided:' + scopeKey, 14, 34) * factor))
+  const methodDefs = [
+    { label: '采用标注员意见', weight: 0.54 },
+    { label: '综合多方意见裁定', weight: 0.31 },
+    { label: '参考专家意见', weight: 0.15 }
+  ]
+  const outcomeDefs = [
+    { label: '维持一致结论', weight: 0.48 },
+    { label: '修改后确认', weight: 0.34 },
+    { label: '退回重新标注', weight: 0.18 }
+  ]
+  const methodCounts = allocate(
+    decidedCount,
+    methodDefs.map((def) => Math.max(0.05, def.weight + span('dec-m:' + scopeKey + ':' + def.label, -0.05, 0.05)))
+  )
+  const outcomeCounts = allocate(
+    decidedCount,
+    outcomeDefs.map((def) => Math.max(0.05, def.weight + span('dec-o:' + scopeKey + ':' + def.label, -0.05, 0.05)))
+  )
+  return {
+    decidedCount,
+    methodDistribution: methodDefs.map((def, index) => ({ label: def.label, count: methodCounts[index] || 0 })),
+    outcomeDistribution: outcomeDefs.map((def, index) => ({ label: def.label, count: outcomeCounts[index] || 0 }))
+  }
+}
+
+function buildQualityMetricsMock(scopeKey, documentCount, factor = 1) {
+  const reviewCount = Math.max(0, Math.round(span('qm-review:' + scopeKey, 3, 9) * factor))
+  const returnedCount = Math.min(reviewCount, Math.round(reviewCount * span('qm-returned:' + scopeKey, 0.2, 0.45)))
+  const expertCount = Math.max(0, Math.round(span('qm-expert:' + scopeKey, 1, 6) * factor))
+  const pendingExpert = Math.min(expertCount, Math.round(expertCount * span('qm-pending:' + scopeKey, 0.2, 0.6)))
+  const finalVersionCount = Math.max(0, Math.round(documentCount * span('qm-final:' + scopeKey, 0.45, 0.8)))
+  const diagramCount = Math.min(
+    documentCount,
+    Math.max(finalVersionCount, Math.round(documentCount * span('qm-diagram:' + scopeKey, 0.6, 0.95)))
+  )
+  return {
+    diagramReviewCount: reviewCount,
+    diagramReturnedCount: returnedCount,
+    expertQuestionCount: expertCount,
+    pendingExpertQuestionCount: pendingExpert,
+    finalVersionCount,
+    diagramCount
+  }
+}
+
 function emptyAnnotationResult() {
   return {
     generatedAt: formatNow(),
@@ -449,7 +660,16 @@ function emptyAnnotationResult() {
       resolvedConflictCount: 0,
       reviewPriorityCount: 0
     },
-    aiUsage: { available: false, totalActions: 0, byAction: [], byAnnotator: [], note: '' },
+    aiUsage: {
+      available: false,
+      totalActions: 0,
+      byAction: [],
+      byAnnotator: [],
+      workspaceDraftCount: 0,
+      byModel: [],
+      adoption: emptyAdoptionMock(),
+      note: ''
+    },
     agreement: { averageAgreement: null, byStage: [] },
     conflictTypes: [],
     relationTypes: [],
@@ -467,7 +687,9 @@ function emptyAnnotationResult() {
       otherRatio: 0
     },
     reviewPriorities: [],
-    annotators: []
+    annotators: [],
+    decisionStats: { decidedCount: 0, methodDistribution: [], outcomeDistribution: [] },
+    qualityMetrics: emptyQualityMetricsMock()
   }
 }
 
@@ -524,7 +746,10 @@ export function buildAnnotationAnalytics(db, params = {}, session = {}) {
     totalActions,
     byAction,
     byAnnotator: aiByAnnotator,
-    note: '统计标注员在切分、要素、关系与图示环节使用 AI 建议的次数，仅供参考，不计入最终标注结论。'
+    workspaceDraftCount: Math.max(0, Math.round(span('ws-draft:' + scopeKey, 1, 4))),
+    byModel: buildModelUsageMock(scopeKey, totalActions, tasks.length >= 3 ? 3 : 2),
+    adoption: buildAiAdoptionMock(scopeKey, taskId ? 0.55 : 1),
+    note: '统计标注员在切分、要素、关系三个环节使用 AI 建议的次数，仅供参考，不计入最终标注结论。'
   }
 
   // 冲突总数、已裁定数与冲突类型分布
@@ -664,6 +889,9 @@ export function buildAnnotationAnalytics(db, params = {}, session = {}) {
     averageAgreement: round1(clamp(stageBase + span('ann-agree:' + scopeKey + ':' + annotator.annotatorId, -8, 7), 58, 98))
   })).sort((left, right) => right.submissionCount - left.submissionCount || right.aiActionCount - left.aiActionCount)
 
+  const decisionStats = buildDecisionStatsMock(scopeKey, taskId ? 0.45 : 1)
+  const qualityMetrics = buildQualityMetricsMock(scopeKey, documentCount, taskId ? 0.5 : 1)
+
   return {
     generatedAt: formatNow(),
     overview: {
@@ -682,7 +910,9 @@ export function buildAnnotationAnalytics(db, params = {}, session = {}) {
     relationTypes,
     graphMetrics,
     reviewPriorities,
-    annotators
+    annotators,
+    decisionStats,
+    qualityMetrics
   }
 }
 
@@ -757,7 +987,7 @@ function buildPersonalHints(accountId, stats) {
     { ...warning, level: 'warning' },
     {
       title: '合理使用 AI 建议',
-      description: `你已累计参考 AI 建议 ${stats.aiActionCount} 次，建议在切分与图示布局环节先看建议，再人工确认边界与关系方向。`,
+      description: `你已累计参考 AI 建议 ${stats.aiActionCount} 次，建议在切分与关系环节先看建议，再人工确认边界与关系方向。`,
       level: 'info'
     }
   ]
@@ -790,6 +1020,16 @@ export function buildAnnotatorAnalytics(db, session = {}) {
         diagramCount: 0
       },
       aiByAction: [],
+      aiUsage: {
+        available: false,
+        totalActions: 0,
+        byAction: [],
+        byAnnotator: [],
+        workspaceDraftCount: 0,
+        byModel: [],
+        adoption: emptyAdoptionMock(),
+        note: ''
+      },
       relationTypes: [],
       feedbackHints: [{
         title: '暂无标注记录',
@@ -825,6 +1065,18 @@ export function buildAnnotatorAnalytics(db, session = {}) {
     count: relationCounts[index]
   }))
 
+  const meScopeKey = 'ME:' + accountId
+  const aiUsage = {
+    available: true,
+    totalActions: aiActionCount,
+    byAction: aiByAction.map((item) => ({ ...item, annotatorCount: 1 })),
+    byAnnotator: [{ annotatorId: accountId, name, count: aiActionCount }],
+    workspaceDraftCount: Math.max(0, Math.round(span('ws-draft:' + meScopeKey, 1, 3))),
+    byModel: buildModelUsageMock(meScopeKey, aiActionCount, 2),
+    adoption: buildAiAdoptionMock(meScopeKey, 0.42),
+    note: '统计你在切分、要素、关系环节使用 AI 建议的情况；采纳率按已提交轮次的最终有效批次统计。'
+  }
+
   return {
     annotatorId: accountId,
     name,
@@ -837,6 +1089,7 @@ export function buildAnnotatorAnalytics(db, session = {}) {
       diagramCount
     },
     aiByAction,
+    aiUsage,
     relationTypes,
     feedbackHints: buildPersonalHints(accountId, { aiActionCount, relationCount, relationTypes }),
     recentSubmissions: buildRecentSubmissions(db, accountId, tasks, docsByTask)

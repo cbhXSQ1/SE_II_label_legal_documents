@@ -10,10 +10,14 @@ import LoadError from '@/components/LoadError.vue'
 import MetricCards from '@/components/analytics/MetricCards.vue'
 import BarChart from '@/components/charts/BarChart.vue'
 import DonutChart from '@/components/charts/DonutChart.vue'
+import StackedBar from '@/components/charts/StackedBar.vue'
 import {
   buildActionBars,
+  buildAdoptionActionRows,
+  buildAdoptionComposition,
   buildRelationItems,
   createEmptyAnnotatorAnalytics,
+  formatPercent,
   hintMeta,
   isAnnotatorAnalyticsEmpty,
   normalizeAnnotatorAnalytics
@@ -42,6 +46,19 @@ const overviewCards = computed(() => {
 })
 const aiBars = computed(() => buildActionBars(data.value.aiByAction))
 const relationItems = computed(() => buildRelationItems(data.value.relationTypes))
+const adoption = computed(() => data.value.aiUsage.adoption)
+const adoptionComposition = computed(() => buildAdoptionComposition(adoption.value))
+const adoptionActionRows = computed(() => buildAdoptionActionRows(adoption.value))
+const adoptionMetrics = computed(() => {
+  const info = adoption.value
+  if (!info.available || info.activeCount <= 0) return []
+  return [
+    { key: 'utilization', label: '利用率', value: formatPercent(info.utilizationRate), hint: '含修改后采纳' },
+    { key: 'strict', label: '严格采纳率', value: formatPercent(info.strictAdoptionRate), hint: `${info.adoptedCount} / ${info.activeCount} 条` },
+    { key: 'modified', label: '修改后采纳率', value: formatPercent(info.modifiedAdoptionRate), hint: `${info.modifiedCount} / ${info.activeCount} 条` },
+    { key: 'discard', label: '未采纳率', value: formatPercent(info.discardRate), hint: `${info.discardedCount} / ${info.activeCount} 条` }
+  ]
+})
 
 async function load({ manual = false } = {}) {
   loading.value = true
@@ -107,6 +124,48 @@ onMounted(load)
 
       <template v-else>
         <MetricCards :items="overviewCards" class="mb" />
+
+        <el-card shadow="never" class="adoption-card mb">
+          <template #header>
+            <div class="card-head">
+              <span class="card-title">AI 建议采纳摘要</span>
+              <span v-if="adoption.available && adoption.activeCount > 0" class="card-hint">
+                有效建议 {{ adoption.activeCount }} 条 · 生成 {{ adoption.generatedCount }} 条
+              </span>
+            </div>
+          </template>
+          <div v-if="!adoption.available" class="hint-text">暂无 AI 建议采纳记录（在新版标注工作台应用 AI 建议并提交后生成）</div>
+          <el-alert
+            v-else-if="adoption.activeCount === 0"
+            type="info"
+            :closable="false"
+            show-icon
+            :title="`已生成 ${adoption.generatedCount} 条 AI 建议（草稿/待提交），提交后才会计算采纳情况`"
+          />
+          <div v-else class="me-adoption">
+            <div class="me-adoption-metrics">
+              <div v-for="item in adoptionMetrics" :key="item.key" class="me-adoption-metric">
+                <div class="mini-label">{{ item.label }}</div>
+                <div class="mini-value">{{ item.value }}</div>
+                <div class="mini-hint">{{ item.hint }}</div>
+              </div>
+            </div>
+            <div class="me-adoption-detail">
+              <StackedBar :items="adoptionComposition" />
+              <div v-if="adoptionActionRows.length" class="me-adoption-actions">
+                <span
+                  v-for="row in adoptionActionRows"
+                  :key="row.action"
+                  class="me-adoption-chip"
+                  :title="row.title"
+                >{{ row.label }} · 利用率 {{ formatPercent(row.utilizationRate) }}</span>
+              </div>
+              <div class="me-adoption-note">
+                采纳需有应用记录（APPLIED）；未应用但内容一致仅记巧合一致，不计采纳。
+              </div>
+            </div>
+          </div>
+        </el-card>
 
         <div class="chart-grid">
           <el-card shadow="never" class="chart-card">
@@ -211,6 +270,18 @@ onMounted(load)
 .card-title { font-weight: 600; }
 .card-hint { color: var(--faint); font-size: 12px; font-weight: 400; }
 
+.adoption-card :deep(.el-card__body) { padding-top: 16px; padding-bottom: 16px; }
+.me-adoption { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 20px 24px; align-items: start; }
+.me-adoption-metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.me-adoption-metric { background: #faf8f3; border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 10px 12px; min-width: 0; }
+.mini-label { font-size: 12px; color: var(--muted); line-height: 1.5; }
+.mini-value { margin-top: 4px; font-family: var(--font-display); font-size: 20px; font-weight: 600; color: var(--ink); line-height: 1.2; font-variant-numeric: tabular-nums; }
+.mini-hint { margin-top: 2px; font-size: 11px; color: var(--faint); line-height: 1.45; }
+.me-adoption-detail { min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+.me-adoption-actions { display: flex; flex-wrap: wrap; gap: 6px 8px; }
+.me-adoption-chip { display: inline-flex; align-items: center; padding: 2px 9px; border-radius: 999px; background: #f0ede6; color: var(--info); font-size: 12px; line-height: 1.7; }
+.me-adoption-note { font-size: 12px; color: var(--faint); line-height: 1.6; }
+
 .hint-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
 .feedback-hint { border: 1px solid var(--line); border-left: 4px solid var(--info); border-radius: var(--radius-sm); padding: 12px 14px; background: #f7f5f1; min-width: 0; }
 .feedback-hint.level-success { border-left-color: var(--success); background: #f3f7f3; }
@@ -228,5 +299,7 @@ onMounted(load)
 @media (max-width: 960px) {
   .chart-grid { grid-template-columns: minmax(0, 1fr); }
   .span-2 { grid-column: auto; }
+  .me-adoption { grid-template-columns: minmax(0, 1fr); }
+  .me-adoption-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 </style>

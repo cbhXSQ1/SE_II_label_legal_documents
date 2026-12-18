@@ -14,14 +14,19 @@ import DonutChart from '@/components/charts/DonutChart.vue'
 import StackedBar from '@/components/charts/StackedBar.vue'
 import {
   agreementColor,
+  buildAdoptionActionRows,
+  buildAdoptionComposition,
   buildAgreementBars,
   buildAiActionBars,
   buildAnnotatorTop,
   buildConflictItems,
+  buildDecisionMethodItems,
+  buildDecisionOutcomeItems,
   buildRelationItems,
   buildStructureRatios,
   createEmptyAnnotationAnalytics,
   formatDensity,
+  formatInteger,
   formatPercent,
   formatScore,
   isAnnotationAnalyticsEmpty,
@@ -76,6 +81,38 @@ const overviewCards = computed(() => {
 
 const aiBars = computed(() => buildAiActionBars(data.value.aiUsage))
 const aiTop = computed(() => buildAnnotatorTop(data.value.aiUsage.byAnnotator, 5))
+const adoption = computed(() => data.value.aiUsage.adoption)
+const adoptionComposition = computed(() => buildAdoptionComposition(adoption.value))
+const adoptionActionRows = computed(() => buildAdoptionActionRows(adoption.value))
+const adoptionMetrics = computed(() => {
+  const info = adoption.value
+  if (!info.available || info.activeCount <= 0) return []
+  return [
+    { key: 'strict', label: '严格采纳率', value: formatPercent(info.strictAdoptionRate), hint: `${info.adoptedCount} / ${info.activeCount} 条` },
+    { key: 'modified', label: '修改后采纳率', value: formatPercent(info.modifiedAdoptionRate), hint: `${info.modifiedCount} / ${info.activeCount} 条` },
+    { key: 'discard', label: '未采纳率', value: formatPercent(info.discardRate), hint: `${info.discardedCount} / ${info.activeCount} 条` },
+    { key: 'modratio', label: '修改比例', value: formatPercent(info.modificationRatio), hint: '修改后采纳 / 已利用建议' }
+  ]
+})
+const modelUsage = computed(() => data.value.aiUsage.byModel)
+const qualityCards = computed(() => {
+  const metrics = data.value.qualityMetrics
+  return [
+    { key: 'diagramReview', label: '图示审查', value: formatInteger(metrics.diagramReviewCount), unit: '次' },
+    { key: 'diagramReturned', label: '图示退回', value: formatInteger(metrics.diagramReturnedCount), unit: '次' },
+    { key: 'expertQuestion', label: '专家问题', value: formatInteger(metrics.expertQuestionCount), unit: '个' },
+    { key: 'pendingExpert', label: '待回复专家问题', value: formatInteger(metrics.pendingExpertQuestionCount), unit: '个' },
+    { key: 'finalVersion', label: '最终版本', value: formatInteger(metrics.finalVersionCount), unit: '份' },
+    { key: 'diagram', label: '图示数', value: formatInteger(metrics.diagramCount), unit: '个' }
+  ]
+})
+const decisionStats = computed(() => data.value.decisionStats)
+const hasDecisionData = computed(() => {
+  const stats = decisionStats.value
+  return stats.decidedCount > 0 || stats.methodDistribution.length > 0 || stats.outcomeDistribution.length > 0
+})
+const decisionMethodItems = computed(() => buildDecisionMethodItems(decisionStats.value.methodDistribution))
+const decisionOutcomeItems = computed(() => buildDecisionOutcomeItems(decisionStats.value.outcomeDistribution))
 const agreementBars = computed(() => buildAgreementBars(data.value.agreement))
 const relationItems = computed(() => buildRelationItems(data.value.relationTypes))
 const conflictItems = computed(() => buildConflictItems(data.value.conflictTypes))
@@ -162,7 +199,7 @@ onMounted(async () => {
         <div class="head-main">
           <h2 class="page-title">分析中心 <span class="slash">/</span> 标注质量分析</h2>
           <div class="page-sub">
-            查看 AI 标注使用、三阶段一致度、冲突分布、论证结构指标与优先复核任务<template v-if="data.generatedAt"> · 生成于 {{ fmtDateTime(data.generatedAt) }}</template>
+            查看 AI 使用与建议采纳、三阶段一致度、冲突分布、论证结构指标、审查流程质量与优先复核任务<template v-if="data.generatedAt"> · 生成于 {{ fmtDateTime(data.generatedAt) }}</template>
           </div>
         </div>
         <div class="head-actions">
@@ -216,7 +253,9 @@ onMounted(async () => {
             <template #header>
               <div class="card-head">
                 <span class="card-title">AI 标注使用记录</span>
-                <span v-if="data.aiUsage.available" class="card-hint">共 {{ data.aiUsage.totalActions }} 次调用</span>
+                <span v-if="data.aiUsage.available" class="card-hint">
+                  共 {{ data.aiUsage.totalActions }} 次调用<template v-if="data.aiUsage.workspaceDraftCount"> · 工作区草稿 {{ data.aiUsage.workspaceDraftCount }} 份</template>
+                </span>
               </div>
             </template>
             <el-alert
@@ -243,6 +282,173 @@ onMounted(async () => {
                   </div>
                 </div>
                 <div v-else class="hint-text">暂无按标注员统计的 AI 使用记录</div>
+              </div>
+            </div>
+          </el-card>
+
+          <el-card shadow="never" class="chart-card span-2">
+            <template #header>
+              <div class="card-head">
+                <span class="card-title">AI 建议采纳情况</span>
+                <span class="card-hint">仅统计切分 / 要素 / 关系三类 AI 建议，采纳需有应用记录</span>
+              </div>
+            </template>
+            <div v-if="!adoption.available" class="adoption-empty">
+              <el-empty description="暂无 AI 建议采纳记录" :image-size="64">
+                <div class="empty-tip">在新版标注工作台应用 AI 建议并提交后生成；未归因的旧数据不计算采纳率。</div>
+              </el-empty>
+            </div>
+            <template v-else-if="adoption.activeCount === 0">
+              <el-alert
+                type="info"
+                :closable="false"
+                show-icon
+                :title="`已生成 ${adoption.generatedCount} 条 AI 建议（草稿/待提交），提交后才会计算采纳情况`"
+                description="草稿与未提交批次不计入最终采纳率分母；重新生成前的旧批次也不计入最终评估。"
+              />
+              <div class="adoption-counts">
+                <span>生成批次 <b>{{ adoption.generatedBatches }}</b></span>
+                <span>生成建议 <b>{{ adoption.generatedCount }}</b></span>
+                <span>待提交建议 <b>{{ adoption.draftCount }}</b></span>
+                <span v-if="data.aiUsage.workspaceDraftCount">工作区草稿 <b>{{ data.aiUsage.workspaceDraftCount }}</b></span>
+              </div>
+            </template>
+            <template v-else>
+              <div class="adoption-top">
+                <div class="adoption-main">
+                  <div class="adoption-main-value">{{ formatPercent(adoption.utilizationRate) }}</div>
+                  <div class="adoption-main-label">AI 建议利用率（含修改后采纳）</div>
+                  <div class="adoption-main-sub">有效建议 {{ adoption.activeCount }} 条 · 已应用 {{ adoption.appliedCount }} 条</div>
+                </div>
+                <div class="adoption-metrics">
+                  <div v-for="item in adoptionMetrics" :key="item.key" class="adoption-metric">
+                    <div class="adoption-metric-label">{{ item.label }}</div>
+                    <div class="adoption-metric-value">{{ item.value }}</div>
+                    <div class="adoption-metric-hint">{{ item.hint }}</div>
+                  </div>
+                </div>
+              </div>
+              <div class="adoption-counts">
+                <span>生成批次 <b>{{ adoption.generatedBatches }}</b></span>
+                <span>生成建议 <b>{{ adoption.generatedCount }}</b></span>
+                <span>待提交建议 <b>{{ adoption.draftCount }}</b></span>
+                <span>有效建议 <b>{{ adoption.activeCount }}</b></span>
+                <span>已应用 <b>{{ adoption.appliedCount }}</b></span>
+                <span>严格采纳 <b>{{ adoption.adoptedCount }}</b></span>
+                <span>修改后采纳 <b>{{ adoption.modifiedCount }}</b></span>
+                <span>未采纳 <b>{{ adoption.discardedCount }}</b></span>
+                <span v-if="data.aiUsage.workspaceDraftCount">工作区草稿 <b>{{ data.aiUsage.workspaceDraftCount }}</b></span>
+              </div>
+              <div class="adoption-body">
+                <div class="adoption-composition">
+                  <div class="sub-title">有效建议构成（共 {{ adoption.activeCount }} 条）</div>
+                  <StackedBar :items="adoptionComposition" />
+                  <div class="adoption-audit">
+                    <div class="audit-line">
+                      <b>巧合一致 {{ adoption.coincidentalMatchCount }} 条</b>：未应用但内容相同，仅作审计，不计入采纳。
+                    </div>
+                    <div class="audit-note">
+                      {{ adoption.note || '采纳/修改后采纳需存在 APPLIED 且未移除；未应用但内容一致仅记巧合一致，不计采纳；草稿与未提交批次不计入最终分母。' }}
+                    </div>
+                  </div>
+                </div>
+                <div class="adoption-actions">
+                  <div class="sub-title">按环节采纳情况</div>
+                  <div v-if="adoptionActionRows.length" class="adoption-action-list">
+                    <div v-for="row in adoptionActionRows" :key="row.action" class="adoption-action-row">
+                      <div class="adoption-action-head">
+                        <span class="adoption-action-name">{{ row.label }}</span>
+                        <span class="adoption-action-rates">
+                          利用率 {{ formatPercent(row.utilizationRate) }} · 严格 {{ formatPercent(row.strictAdoptionRate) }} · 修改后 {{ formatPercent(row.modifiedAdoptionRate) }}
+                        </span>
+                      </div>
+                      <div class="adoption-action-track" :title="row.title">
+                        <div
+                          v-for="seg in row.segments"
+                          v-show="seg.share > 0"
+                          :key="seg.key"
+                          class="adoption-action-seg"
+                          :style="{ width: seg.share + '%', background: seg.color }"
+                        />
+                      </div>
+                      <div class="adoption-action-meta">{{ row.metaText }} · 未采纳率 {{ formatPercent(row.discardRate) }}</div>
+                    </div>
+                  </div>
+                  <div v-else class="hint-text">暂无分环节采纳数据</div>
+                </div>
+              </div>
+            </template>
+          </el-card>
+
+          <el-card shadow="never" class="chart-card">
+            <template #header>
+              <div class="card-head">
+                <span class="card-title">AI 模型与 Token 使用</span>
+                <span class="card-hint">按模型统计调用次数与 Token 用量</span>
+              </div>
+            </template>
+            <el-table v-if="modelUsage.length" :data="modelUsage" empty-text="暂无模型 Token 使用记录">
+              <el-table-column label="模型" min-width="140">
+                <template #default="{ row }">
+                  <div class="cell-main">{{ row.model }}</div>
+                  <div v-if="row.providerId" class="cell-sub">供应商 {{ row.providerId }}</div>
+                </template>
+              </el-table-column>
+              <el-table-column label="调用次数" width="90">
+                <template #default="{ row }">{{ row.count }}</template>
+              </el-table-column>
+              <el-table-column label="总 Token" width="150">
+                <template #default="{ row }">
+                  <div class="cell-main">{{ formatInteger(row.totalTokens) }}</div>
+                  <div class="cell-sub">输入 {{ formatInteger(row.promptTokens) }} · 输出 {{ formatInteger(row.completionTokens) }}</div>
+                </template>
+              </el-table-column>
+            </el-table>
+            <el-empty v-else description="暂无模型 Token 使用记录" :image-size="56" />
+          </el-card>
+
+          <el-card shadow="never" class="chart-card">
+            <template #header>
+              <div class="card-head">
+                <span class="card-title">审查与流程质量</span>
+                <span class="card-hint">图示审查、专家问题与最终版本产出</span>
+              </div>
+            </template>
+            <div class="mini-metrics">
+              <div v-for="item in qualityCards" :key="item.key" class="mini-metric">
+                <div class="mini-label">{{ item.label }}</div>
+                <div class="mini-value">{{ item.value }}<span class="mini-unit">{{ item.unit }}</span></div>
+              </div>
+            </div>
+          </el-card>
+
+          <el-card shadow="never" class="chart-card span-2">
+            <template #header>
+              <div class="card-head">
+                <span class="card-title">裁定统计</span>
+                <span class="card-hint">裁定方法分布与裁定结果分布</span>
+              </div>
+            </template>
+            <div v-if="!hasDecisionData" class="decision-empty">
+              <el-empty description="暂无裁定统计数据" :image-size="64">
+                <div class="empty-tip">产生冲突裁定记录后，这里会展示裁定方法与结果分布。</div>
+              </el-empty>
+            </div>
+            <div v-else class="decision-wrap">
+              <div class="decision-summary">
+                <div class="agreement-number">
+                  <div class="agreement-value">{{ formatInteger(decisionStats.decidedCount) }}</div>
+                  <div class="agreement-label">已裁定总数（项）</div>
+                </div>
+                <div class="decision-summary-note">裁定方法与结果分布按已保存的裁定记录统计。</div>
+              </div>
+              <div class="decision-donut">
+                <div class="sub-title">裁定方法分布</div>
+                <DonutChart :items="decisionMethodItems" center-label="方法合计" />
+              </div>
+              <div class="decision-donut">
+                <div class="sub-title">裁定结果分布</div>
+                <DonutChart :items="decisionOutcomeItems" center-label="结果合计" />
               </div>
             </div>
           </el-card>
@@ -412,6 +618,39 @@ onMounted(async () => {
 .agreement-label { margin-top: 4px; font-size: 12px; color: var(--muted); }
 .agreement-bars { flex: 1 1 220px; min-width: 0; }
 
+.adoption-empty { padding: 6px 0; }
+.adoption-top { display: flex; flex-wrap: wrap; gap: 14px; align-items: stretch; }
+.adoption-main { flex: 0 0 220px; padding: 14px 16px; border-radius: var(--radius); background: #faf8f3; border: 1px solid var(--line); text-align: center; }
+.adoption-main-value { font-family: var(--font-display); font-size: 34px; font-weight: 600; color: var(--ink); line-height: 1.15; font-variant-numeric: tabular-nums; }
+.adoption-main-label { margin-top: 4px; font-size: 12px; color: var(--muted); line-height: 1.5; }
+.adoption-main-sub { margin-top: 4px; font-size: 12px; color: var(--faint); }
+.adoption-metrics { flex: 1 1 420px; display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 10px; }
+.adoption-metric { background: #faf8f3; border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 10px 12px; min-width: 0; }
+.adoption-metric-label { font-size: 12px; color: var(--muted); line-height: 1.5; }
+.adoption-metric-value { margin-top: 4px; font-family: var(--font-display); font-size: 22px; font-weight: 600; color: var(--ink); line-height: 1.2; font-variant-numeric: tabular-nums; }
+.adoption-metric-hint { margin-top: 2px; font-size: 11px; color: var(--faint); line-height: 1.45; }
+.adoption-counts { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-top: 12px; font-size: 12px; color: var(--muted); line-height: 1.6; }
+.adoption-counts b { color: var(--ink); font-weight: 600; }
+.adoption-body { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px 24px; margin-top: 16px; align-items: start; }
+.adoption-composition, .adoption-actions { min-width: 0; }
+.adoption-audit { margin-top: 12px; padding: 8px 12px; border-radius: 8px; background: #faf8f3; font-size: 12px; line-height: 1.7; color: var(--ink-2); }
+.audit-line b { color: var(--warning); }
+.audit-note { margin-top: 2px; color: var(--faint); }
+.adoption-action-list { display: flex; flex-direction: column; gap: 12px; }
+.adoption-action-row { min-width: 0; }
+.adoption-action-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 10px; }
+.adoption-action-name { font-size: 13px; font-weight: 600; color: var(--ink-2); }
+.adoption-action-rates { font-size: 12px; color: var(--muted); }
+.adoption-action-track { display: flex; height: 9px; border-radius: 999px; overflow: hidden; background: #efeae0; margin-top: 6px; }
+.adoption-action-seg { height: 100%; }
+.adoption-action-meta { margin-top: 4px; font-size: 12px; color: var(--faint); line-height: 1.5; }
+
+.decision-empty { padding: 4px 0; }
+.decision-wrap { display: grid; grid-template-columns: 170px repeat(2, minmax(0, 1fr)); gap: 20px; align-items: start; }
+.decision-summary { min-width: 0; }
+.decision-summary-note { margin-top: 8px; color: var(--faint); font-size: 12px; line-height: 1.6; }
+.decision-donut { min-width: 0; }
+
 .mini-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(108px, 1fr)); gap: 10px; }
 .mini-metric { background: #faf8f3; border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 10px 12px; min-width: 0; }
 .mini-label { font-size: 12px; color: var(--muted); line-height: 1.5; }
@@ -428,5 +667,8 @@ onMounted(async () => {
   .chart-grid { grid-template-columns: minmax(0, 1fr); }
   .span-2 { grid-column: auto; }
   .ai-usage { grid-template-columns: minmax(0, 1fr); }
+  .adoption-body { grid-template-columns: minmax(0, 1fr); }
+  .decision-wrap { grid-template-columns: minmax(0, 1fr); }
+  .adoption-main { flex-basis: 100%; }
 }
 </style>

@@ -221,7 +221,10 @@ export const aiApi = {
   toolResult: (payload) => request.post('/ai/chat/tool-result', payload, { timeout: 180000 }),
   workspace: (params) => request.get('/ai/workspace', { params, silent: true }),
   saveWorkspace: (payload) => request.post('/ai/workspace', payload),
-  exercisePolicy: (exerciseId) => request.get('/ai/exercise-policy', { params: { exerciseId }, silent: true })
+  exercisePolicy: (exerciseId) => request.get('/ai/exercise-policy', { params: { exerciseId }, silent: true }),
+  // 标注工作台 AI 建议埋点（批次登记 + 应用事件），config 可传 { silent: true } 避免失败提示
+  saveAnnotationBatch: (payload, config = {}) => request.post('/ai/annotation-batches', payload, config),
+  logAnnotationEvent: (payload, config = {}) => request.post('/ai/annotation-events', payload, config)
 }
 
 // ==================== 任务协作（手工疑难问题 / 任务讨论） ====================

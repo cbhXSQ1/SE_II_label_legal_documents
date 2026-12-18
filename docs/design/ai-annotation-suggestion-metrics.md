@@ -254,21 +254,22 @@
 - AI 生成成功：创建批次及建议列表（切分/要素/关系）；
 - 应用 AI 切分卡片：拖入/多选拖入时按卡片上报 `APPLIED`（带 `suggestion_id`）；
 - 应用 AI 要素/关系：点击“应用到 P×”/“添加关系”时上报 `APPLIED`（带 `suggestion_id`）；
-- 编辑已应用的 AI 要素类型/锚点、关系类型/成员：上报 `MODIFIED`（带 `before_key`/`after_key`）；
-- 删除/清空已应用建议：上报 `REJECTED` 或由最终提交派生 `FINAL_DISCARDED`；
-- 提交轮次时由后端统一计算最终归类（切分的拆分/合并/改边界在此时与 `APPLIED` 记录比对）；
+- 编辑已应用的 AI 要素类型/锚点、关系类型/成员：当前 v1.2 首个实现版本前端只上报 `APPLIED`，`MODIFIED`/`REJECTED` 接口已支持但暂未单独埋点，由提交评估时按“APPLIED + 最终内容差异”派生 `FINAL_MODIFIED` / `FINAL_DISCARDED`；后续可补充显式事件提高归因精度；
+- 删除/清空已应用建议：未单独上报时由最终提交派生 `FINAL_DISCARDED`；
+- 提交轮次时由后端按 `APPLIED` 事件与最终内容执行评估并回写 `final_outcome`（切分的拆分/合并/改边界在此时与 `APPLIED` 记录比对；未应用但内容一致只记 `coincidental_match`，不算采纳）；
 - 图示页拖动节点/点击“重新生成”不上报 AI 建议事件（因为图示不是 AI 建议）。
 
 ## 10. 实施清单（避免遗忘）
 
-- [ ] 新增迁移 `V030__annotation_ai_tracking.sql`：创建 8.1～8.3 三张表及索引，并同步更新 `MysqlTestSchema` / `BackendFlowIntegrationTest` 的迁移清单。
-- [ ] 后端新增建议批次/建议/事件仓库与写入接口；前端在 AI 标注生成、应用、修改、删除时埋点（仅切分/要素/关系，不包含图示）。
-- [ ] 标注员提交轮次时计算 `final_outcome`（切分严格按第 4 节；要素/关系优先 `suggestion_id` 溯源；所有采纳/修改后采纳均要求有 APPLIED 且未移除；无 APPLIED 的内容一致仅记 `coincidental_match`；旧数据只做 `DRAFT_DIFF` 参考值，不计算主采纳率）。
-- [ ] 分析中心接口接入采纳率、修改率、利用率、未采纳率，并按 `action`/标注员/时间返回；同时接入 `ai_workspace_draft` 兼容旧数据。
-- [ ] 分析中心页面增加“AI 建议采纳情况”图表与口径说明 tooltip，只展示业务指标，不展示 AUC 等开发指标。
-- [ ] 补充后端单测（切分原样采纳/拆分/合并/删除/重生成/无溯源不推断修改；要素与关系生成/应用/修改/删除；旧数据回退匹配）与前端测试、Mock 数据。
-- [ ] 后续接入未充分利用的数据：`annotation_diagram`（图示表）、`adjudication_decision` 明细、`diagram_review`、`expert_question`、`learning_record`、`answer_timing` 等。
+- [x] 新增迁移 `V030__annotation_ai_tracking.sql`：创建 8.1～8.3 三张表及索引，并同步更新 `MysqlTestSchema` / `BackendFlowIntegrationTest` 的迁移清单。
+- [x] 后端新增建议批次/建议/事件仓库与写入接口（`POST /app/ai/annotation-batches`、`POST /app/ai/annotation-events`）；前端在 AI 标注生成、应用时埋点（仅切分/要素/关系，不包含图示），`MODIFIED`/`REJECTED` 事件接口已预留。
+- [x] 标注员提交轮次后由分析接口评估并回写 `final_outcome`（切分严格按第 4 节；要素/关系优先 `suggestion_id` 溯源；所有采纳/修改后采纳均要求有 APPLIED 且未移除；无 APPLIED 的内容一致仅记 `coincidental_match`；旧数据 `adoption.available=false`，不计算主采纳率）。
+- [x] 分析中心接口接入采纳率、修改率、利用率、未采纳率，并按 `action` 返回；同时返回 `workspaceDraftCount`。
+- [x] 分析中心页面增加“AI 建议采纳情况”图表与口径说明，只展示业务指标，不展示 AUC 等开发指标。
+- [x] 补充后端单测（切分原样采纳/拆分/合并/删除/重生成/未应用巧合；要素与关系生成/应用/修改/删除；SUPERSEDED/草稿；无批次 available=false）与前端测试、Mock 数据。
+- [x] 接入未充分利用的数据：`annotation_diagram`（图示表，优先用于结构指标与图示一致度）、`adjudication_decision` 明细（`decisionStats`）、`diagram_review` / `expert_question` / 最终版本（`qualityMetrics`）、`ai_message` 模型/Token（`byModel`）、`learning_record` 与 `answer_timing`（教学学习投入与材料完成）。
 - [ ] 如未来新增 AI 图示建议，单独评审并升级 `core_key_version` 后再纳入 AI 建议口径。
+- [ ] 后续增强：前端显式上报 `MODIFIED`/`REJECTED` 事件、按任务/标注员细分采纳维度、旧数据 `DRAFT_DIFF` 参考展示（仅参考不并入主采纳率）。
 
 ## 11. 变更记录
 
@@ -277,3 +278,4 @@
 | 2026-12-18 | v1 | 首次明确 AI 建议批次、建议单元、应用/采纳/修改/拒绝定义、指标公式、保守匹配规则与 V030 落库模型 |
 | 2026-12-18 | v1.1 | 明确切分按“AI 卡片 vs 最终分段 + APPLIED 溯源”判定采纳/修改；纠正 `STRUCTURED_ANNOTATE` 为要素别名；确认图示由人工关系自动排版生成，不纳入 AI 建议采纳/修改统计 |
 | 2026-12-18 | v1.2 | 采纳/修改后采纳必须绑定 `APPLIED` 溯源且未移除；未应用但最终内容相同的仅记 `coincidental_match` 并判为未采纳；旧数据不计算主采纳率，仅提供未归因的草稿内容重合参考值 |
+| 2026-12-18 | v1.2 实现 | 落地 V030 三表、`/ai/annotation-batches` 与 `/ai/annotation-events` 接口、分析中心采纳指标/模型 Token/裁定统计/审查质量、教学学习投入及前端分析图表与埋点；当前前端仅上报 `APPLIED`，`MODIFIED`/`REJECTED` 由提交评估派生 |

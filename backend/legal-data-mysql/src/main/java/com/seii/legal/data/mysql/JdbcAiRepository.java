@@ -2,7 +2,11 @@ package com.seii.legal.data.mysql;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.seii.legal.common.enums.RoundType;
 import com.seii.legal.common.page.PageResult;
+import com.seii.legal.data.entity.AiAnnotationModels.AnnotationAiBatch;
+import com.seii.legal.data.entity.AiAnnotationModels.AnnotationAiEvent;
+import com.seii.legal.data.entity.AiAnnotationModels.AnnotationAiSuggestion;
 import com.seii.legal.data.entity.AiModels.AiConversation;
 import com.seii.legal.data.entity.AiModels.AiMessage;
 import com.seii.legal.data.entity.AiModels.AiPreference;
@@ -39,6 +43,30 @@ public class JdbcAiRepository implements AiRepository {
             rs.getString("tool_call_id"), rs.getString("reasoning_content"), rs.getString("model"),
             rs.getString("provider_id"), rs.getString("prompt_version"), rs.getString("usage_json"),
             rs.getObject("created_at", LocalDateTime.class));
+    private static final RowMapper<AnnotationAiBatch> ANNOTATION_AI_BATCH = (rs, i) -> new AnnotationAiBatch(
+            rs.getString("batch_id"), rs.getString("task_id"), rs.getString("document_id"),
+            rs.getString("round_id"), rs.getString("round_type"), rs.getString("account_id"),
+            rs.getString("identity"), rs.getString("action"), rs.getString("provider_id"),
+            rs.getString("model"), rs.getString("prompt_version"), rs.getString("usage_json"),
+            rs.getInt("item_count"), rs.getString("status"),
+            rs.getObject("generated_at", LocalDateTime.class));
+    private static final RowMapper<AnnotationAiSuggestion> ANNOTATION_AI_SUGGESTION = (rs, i) ->
+            new AnnotationAiSuggestion(
+                    rs.getString("suggestion_id"), rs.getString("batch_id"), rs.getString("action"),
+                    rs.getInt("ordinal"), rs.getString("core_key"), rs.getInt("core_key_version"),
+                    rs.getString("content_json"), rs.getBoolean("applied"), rs.getBoolean("removed"),
+                    rs.getString("final_outcome"), rs.getBoolean("coincidental_match"),
+                    rs.getString("matched_submission_item"),
+                    rs.getObject("created_at", LocalDateTime.class),
+                    rs.getObject("evaluated_at", LocalDateTime.class));
+    private static final RowMapper<AnnotationAiEvent> ANNOTATION_AI_EVENT = (rs, i) ->
+            new AnnotationAiEvent(
+                    rs.getString("event_id"), rs.getString("suggestion_id"), rs.getString("batch_id"),
+                    rs.getString("task_id"), rs.getString("document_id"), rs.getString("round_type"),
+                    rs.getString("account_id"), rs.getString("action"), rs.getString("event_type"),
+                    rs.getString("before_key"), rs.getString("after_key"),
+                    rs.getString("metadata_json"),
+                    rs.getObject("created_at", LocalDateTime.class));
 
     private final JdbcTemplate jdbc;
 
@@ -269,6 +297,186 @@ public class JdbcAiRepository implements AiRepository {
                 rs.getString("account_id"),
                 rs.getString("action"),
                 rs.getLong("action_count")));
+    }
+
+    @Override
+    public void supersedeAnnotationAiBatches(
+            String taskId, String documentId, RoundType roundType,
+            String accountId, String action, LocalDateTime time) {
+        jdbc.update("""
+                UPDATE annotation_ai_batch SET status = 'SUPERSEDED'
+                WHERE task_id = ? AND document_id = ? AND round_type = ? AND account_id = ?
+                  AND action = ? AND status = 'ACTIVE'
+                """, taskId, documentId, roundType == null ? null : roundType.name(),
+                accountId, action);
+    }
+
+    @Override
+    public String saveAnnotationAiBatch(AnnotationAiBatch batch) {
+        String id = JdbcRows.id(batch.batchId());
+        jdbc.update("""
+                INSERT INTO annotation_ai_batch
+                    (batch_id, task_id, document_id, round_id, round_type, account_id, identity,
+                     action, provider_id, model, prompt_version, usage_json, item_count, status,
+                     generated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """, id, batch.taskId(), batch.documentId(), batch.roundId(), batch.roundType(),
+                batch.accountId(), batch.identity(), batch.action(), batch.providerId(),
+                batch.model(), batch.promptVersion(), batch.usageJson(), batch.itemCount(),
+                batch.status(), batch.generatedAt());
+        return id;
+    }
+
+    @Override
+    public void updateAnnotationAiBatchStatus(String batchId, String status) {
+        jdbc.update("UPDATE annotation_ai_batch SET status = ? WHERE batch_id = ?", status, batchId);
+    }
+
+    @Override
+    public Optional<AnnotationAiBatch> findAnnotationAiBatch(String batchId) {
+        return jdbc.query("SELECT * FROM annotation_ai_batch WHERE batch_id = ?",
+                ANNOTATION_AI_BATCH, batchId).stream().findFirst();
+    }
+
+    @Override
+    public List<AnnotationAiBatch> findAllAnnotationAiBatches() {
+        return jdbc.query("""
+                SELECT * FROM annotation_ai_batch ORDER BY generated_at, batch_id
+                """, ANNOTATION_AI_BATCH);
+    }
+
+    @Override
+    public void saveAnnotationAiSuggestions(List<AnnotationAiSuggestion> suggestions) {
+        if (suggestions == null || suggestions.isEmpty()) {
+            return;
+        }
+        for (AnnotationAiSuggestion suggestion : suggestions) {
+            if (suggestion == null) {
+                continue;
+            }
+            String id = JdbcRows.id(suggestion.suggestionId());
+            jdbc.update("""
+                    INSERT INTO annotation_ai_suggestion
+                        (suggestion_id, batch_id, action, ordinal, core_key, core_key_version,
+                         content_json, applied, removed, final_outcome, coincidental_match,
+                         matched_submission_item, created_at, evaluated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """, id, suggestion.batchId(), suggestion.action(), suggestion.ordinal(),
+                    suggestion.coreKey(), suggestion.coreKeyVersion(), suggestion.contentJson(),
+                    suggestion.applied(), suggestion.removed(),
+                    suggestion.finalOutcome() == null ? "PENDING" : suggestion.finalOutcome(),
+                    suggestion.coincidentalMatch(), suggestion.matchedSubmissionItem(),
+                    suggestion.createdAt(), suggestion.evaluatedAt());
+        }
+    }
+
+    @Override
+    public Optional<AnnotationAiSuggestion> findAnnotationAiSuggestion(String suggestionId) {
+        return jdbc.query("SELECT * FROM annotation_ai_suggestion WHERE suggestion_id = ?",
+                ANNOTATION_AI_SUGGESTION, suggestionId).stream().findFirst();
+    }
+
+    @Override
+    public List<AnnotationAiSuggestion> findAllAnnotationAiSuggestions() {
+        return jdbc.query("""
+                SELECT * FROM annotation_ai_suggestion ORDER BY batch_id, ordinal, suggestion_id
+                """, ANNOTATION_AI_SUGGESTION);
+    }
+
+    @Override
+    public List<AnnotationAiSuggestion> findAnnotationAiSuggestionsByBatch(String batchId) {
+        return jdbc.query("""
+                SELECT * FROM annotation_ai_suggestion WHERE batch_id = ?
+                ORDER BY ordinal, suggestion_id
+                """, ANNOTATION_AI_SUGGESTION, batchId);
+    }
+
+    @Override
+    public void updateAnnotationAiSuggestionOutcomes(List<AnnotationAiSuggestion> suggestions) {
+        if (suggestions == null || suggestions.isEmpty()) {
+            return;
+        }
+        for (AnnotationAiSuggestion suggestion : suggestions) {
+            if (suggestion == null || suggestion.suggestionId() == null
+                    || suggestion.suggestionId().isBlank()) {
+                continue;
+            }
+            jdbc.update("""
+                    UPDATE annotation_ai_suggestion
+                    SET applied = ?, removed = ?, final_outcome = ?, coincidental_match = ?,
+                        matched_submission_item = ?, evaluated_at = ?
+                    WHERE suggestion_id = ?
+                    """, suggestion.applied(), suggestion.removed(),
+                    suggestion.finalOutcome() == null ? "PENDING" : suggestion.finalOutcome(),
+                    suggestion.coincidentalMatch(), suggestion.matchedSubmissionItem(),
+                    suggestion.evaluatedAt(), suggestion.suggestionId());
+        }
+    }
+
+    @Override
+    public String saveAnnotationAiEvent(AnnotationAiEvent event) {
+        String id = JdbcRows.id(event.eventId());
+        jdbc.update("""
+                INSERT INTO annotation_ai_event
+                    (event_id, suggestion_id, batch_id, task_id, document_id, round_type,
+                     account_id, action, event_type, before_key, after_key, metadata_json,
+                     created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """, id, event.suggestionId(), event.batchId(), event.taskId(),
+                event.documentId(), event.roundType(), event.accountId(), event.action(),
+                event.eventType(), event.beforeKey(), event.afterKey(), event.metadataJson(),
+                event.createdAt());
+        return id;
+    }
+
+    @Override
+    public List<AnnotationAiEvent> findAllAnnotationAiEvents() {
+        return jdbc.query("""
+                SELECT * FROM annotation_ai_event ORDER BY created_at, event_id
+                """, ANNOTATION_AI_EVENT);
+    }
+
+    @Override
+    public List<AnnotationAiEvent> findAnnotationAiEventsBySuggestion(String suggestionId) {
+        return jdbc.query("""
+                SELECT * FROM annotation_ai_event WHERE suggestion_id = ?
+                ORDER BY created_at, event_id
+                """, ANNOTATION_AI_EVENT, suggestionId);
+    }
+
+    @Override
+    public List<AnnotationAiEvent> findAnnotationAiEventsByBatch(String batchId) {
+        return jdbc.query("""
+                SELECT * FROM annotation_ai_event WHERE batch_id = ?
+                ORDER BY created_at, event_id
+                """, ANNOTATION_AI_EVENT, batchId);
+    }
+
+    @Override
+    public List<AiMessageUsageRow> findAnnotationMessageUsage() {
+        return jdbc.query("""
+                SELECT c.scope_type, c.scope_id, c.account_id, m.action, m.model, m.provider_id,
+                       m.usage_json, m.created_at
+                FROM ai_message m
+                JOIN ai_conversation c ON c.conversation_id = m.conversation_id
+                WHERE m.action IN ('CUTTING_ANNOTATE', 'ELEMENT_ANNOTATE',
+                                   'RELATION_ANNOTATE', 'STRUCTURED_ANNOTATE')
+                ORDER BY m.created_at, m.message_id
+                """, (rs, i) -> new AiMessageUsageRow(
+                rs.getString("scope_type"), rs.getString("scope_id"), rs.getString("account_id"),
+                rs.getString("action"), rs.getString("model"), rs.getString("provider_id"),
+                rs.getString("usage_json"), rs.getObject("created_at", LocalDateTime.class)));
+    }
+
+    @Override
+    public List<AiWorkspaceDraft> findAllWorkspaces() {
+        return jdbc.query("""
+                SELECT * FROM ai_workspace_draft
+                ORDER BY task_id, document_id, account_id, round_type, updated_at
+                """, (rs, i) -> new AiWorkspaceDraft(
+                rs.getString("account_id"), rs.getString("identity"), rs.getString("task_id"),
+                rs.getString("document_id"), rs.getString("round_type"),
+                rs.getString("content_json"), rs.getObject("updated_at", LocalDateTime.class)));
     }
 
     private static List<String> decodeList(String value) {

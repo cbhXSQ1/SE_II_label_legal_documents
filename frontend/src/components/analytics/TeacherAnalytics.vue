@@ -11,18 +11,23 @@ import BarChart from '@/components/charts/BarChart.vue'
 import LineChart from '@/components/charts/LineChart.vue'
 import DonutChart from '@/components/charts/DonutChart.vue'
 import HeatmapChart from '@/components/charts/HeatmapChart.vue'
+import StudyEffectChart from '@/components/charts/StudyEffectChart.vue'
 import {
   buildErrorItems,
   buildKnowledgeBars,
   buildMasteryLegend,
   buildQuestionTypeBars,
+  buildStudyEffectPoints,
   buildTrendChips,
   buildTrendSeries,
   completionText,
   createEmptyTeachingAnalytics,
   difficultyTag,
+  formatCount,
+  formatLearningDuration,
   formatPercent,
   formatScore,
+  formatStudyMinutes,
   normalizeTeachingAnalytics
 } from '@/utils/analytics'
 
@@ -104,6 +109,7 @@ const trendOptions = computed(() => data.value.trends.map((trend) => ({
 })))
 const trendSeries = computed(() => buildTrendSeries(data.value.trends, trendPointId.value))
 const errorItems = computed(() => buildErrorItems(data.value.errorDistribution))
+const studyModel = computed(() => buildStudyEffectPoints(data.value.students, threshold.value))
 
 function mergeStudents(list) {
   const map = new Map(studentOptions.value.map((item) => [item.studentId, item]))
@@ -417,6 +423,41 @@ onMounted(async () => {
               <el-card shadow="never" class="chart-card span-2">
                 <template #header>
                   <div class="card-head">
+                    <span class="card-title">学习投入与效果</span>
+                    <span class="card-hint">横轴为总学习时长（分钟），纵轴为平均分；每个点代表一名学生</span>
+                  </div>
+                </template>
+                <div class="study-layout">
+                  <div class="study-chart-panel">
+                    <StudyEffectChart :students="data.students" :threshold="threshold" />
+                  </div>
+                  <div class="study-side">
+                    <div class="study-stat">
+                      <div class="study-stat-label">有效学生</div>
+                      <div class="study-stat-value">{{ studyModel.points.length }}<span>人</span></div>
+                    </div>
+                    <div class="study-stat">
+                      <div class="study-stat-label">人均学习时长</div>
+                      <div class="study-stat-value small">
+                        {{ studyModel.averageMinutes === null ? '—' : formatStudyMinutes(studyModel.averageMinutes * 60) }}
+                      </div>
+                    </div>
+                    <div class="study-stat">
+                      <div class="study-stat-label">人均平均分</div>
+                      <div class="study-stat-value">
+                        {{ formatScore(studyModel.averageScore) }}<span v-if="studyModel.averageScore !== null">分</span>
+                      </div>
+                    </div>
+                    <div class="study-side-note">
+                      学习时长 = 作答用时 + 材料学习用时；无学习时长或尚无成绩的学生不显示在图中。
+                    </div>
+                  </div>
+                </div>
+              </el-card>
+
+              <el-card shadow="never" class="chart-card span-2">
+                <template #header>
+                  <div class="card-head">
                     <span class="card-title">学生列表</span>
                     <span class="card-hint">点击学生行可选中，并在“错题推荐”中查看该生推荐</span>
                   </div>
@@ -432,10 +473,20 @@ onMounted(async () => {
                   <el-table-column label="平均分" width="100">
                     <template #default="{ row }">{{ formatScore(row.averageScore) }}</template>
                   </el-table-column>
-                  <el-table-column label="完成情况" min-width="130">
+                  <el-table-column label="完成情况" min-width="110">
                     <template #default="{ row }">{{ completionText(row.completion) }}</template>
                   </el-table-column>
-                  <el-table-column label="薄弱知识点" min-width="260">
+                  <el-table-column label="学习时长" width="130">
+                    <template #default="{ row }">
+                      <span :title="'作答 ' + formatLearningDuration(row.answerDurationSeconds) + ' · 材料 ' + formatLearningDuration(row.materialDurationSeconds)">
+                        {{ formatLearningDuration(row.totalLearningSeconds) }}
+                      </span>
+                    </template>
+                  </el-table-column>
+                  <el-table-column label="材料完成" width="100">
+                    <template #default="{ row }">{{ formatCount(row.materialsCompleted) }} / {{ formatCount(row.materialsTotal) }}</template>
+                  </el-table-column>
+                  <el-table-column label="薄弱知识点" min-width="240">
                     <template #default="{ row }">
                       <template v-if="row.weakPointNames && row.weakPointNames.length">
                         <el-tag
@@ -545,6 +596,16 @@ onMounted(async () => {
 .card-title { font-weight: 600; }
 .card-hint { color: var(--faint); font-size: 12px; font-weight: 400; }
 
+.study-layout { display: grid; grid-template-columns: minmax(0, 1fr) 220px; gap: 20px; align-items: start; }
+.study-chart-panel { min-width: 0; }
+.study-side { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.study-stat { background: #faf8f3; border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 10px 12px; }
+.study-stat-label { font-size: 12px; color: var(--muted); line-height: 1.5; }
+.study-stat-value { margin-top: 4px; font-family: var(--font-display); font-size: 22px; font-weight: 600; color: var(--ink); line-height: 1.2; font-variant-numeric: tabular-nums; }
+.study-stat-value.small { font-size: 18px; }
+.study-stat-value span { margin-left: 3px; font-family: var(--font-sans); font-size: 12px; font-weight: 400; color: var(--muted); }
+.study-side-note { color: var(--faint); font-size: 12px; line-height: 1.65; }
+
 .trend-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 .trend-chip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; font-size: 12px; line-height: 1.6; background: #f0ede6; color: var(--info); }
 .trend-chip.tone-success { background: #e9f0ea; color: var(--success); }
@@ -577,5 +638,8 @@ onMounted(async () => {
 @media (max-width: 960px) {
   .chart-grid { grid-template-columns: minmax(0, 1fr); }
   .span-2 { grid-column: auto; }
+  .study-layout { grid-template-columns: minmax(0, 1fr); }
+  .study-side { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .study-side-note { grid-column: 1 / -1; }
 }
 </style>

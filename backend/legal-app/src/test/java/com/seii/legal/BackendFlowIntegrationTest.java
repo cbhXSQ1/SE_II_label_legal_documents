@@ -62,7 +62,8 @@ class BackendFlowIntegrationTest {
             "V026__ai_assistant.sql",
             "V027__unit_account_approval.sql",
             "V028__collab_round_submission.sql",
-            "V029__final_reviewer.sql"
+            "V029__final_reviewer.sql",
+            "V030__annotation_ai_tracking.sql"
     };
 
     @Autowired

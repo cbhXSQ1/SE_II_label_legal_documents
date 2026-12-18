@@ -104,7 +104,12 @@ public final class AnalyticsViews {
             Double averageScore,
             String completion,
             List<String> weakPointIds,
-            List<String> weakPointNames
+            List<String> weakPointNames,
+            long answerDurationSeconds,
+            long materialDurationSeconds,
+            long totalLearningSeconds,
+            int materialsCompleted,
+            int materialsTotal
     ) {
     }
 
@@ -137,7 +142,9 @@ public final class AnalyticsViews {
             List<RelationTypeCount> relationTypes,
             GraphMetrics graphMetrics,
             List<ReviewPriority> reviewPriorities,
-            List<AnnotatorProfile> annotators
+            List<AnnotatorProfile> annotators,
+            DecisionStats decisionStats,
+            QualityMetrics qualityMetrics
     ) {
     }
 
@@ -158,7 +165,78 @@ public final class AnalyticsViews {
             int totalActions,
             List<AiActionStat> byAction,
             List<AiAnnotatorStat> byAnnotator,
+            String note,
+            int workspaceDraftCount,
+            List<ModelUsage> byModel,
+            AiAdoption adoption
+    ) {
+    }
+
+    public record ModelUsage(
+            String model,
+            String providerId,
+            int count,
+            long promptTokens,
+            long completionTokens,
+            long totalTokens
+    ) {
+    }
+
+    public record AiAdoption(
+            boolean available,
+            String source,
+            int generatedBatches,
+            int generatedCount,
+            int draftCount,
+            int activeCount,
+            int appliedCount,
+            int adoptedCount,
+            int modifiedCount,
+            int discardedCount,
+            int coincidentalMatchCount,
+            Double strictAdoptionRate,
+            Double modifiedAdoptionRate,
+            Double utilizationRate,
+            Double discardRate,
+            Double modificationRatio,
+            List<ActionAdoption> byAction,
             String note
+    ) {
+    }
+
+    public record ActionAdoption(
+            String action,
+            String label,
+            int generatedCount,
+            int activeCount,
+            int appliedCount,
+            int adoptedCount,
+            int modifiedCount,
+            int discardedCount,
+            Double strictAdoptionRate,
+            Double modifiedAdoptionRate,
+            Double utilizationRate,
+            Double discardRate
+    ) {
+    }
+
+    public record DecisionStats(
+            int decidedCount,
+            List<LabelCount> methodDistribution,
+            List<LabelCount> outcomeDistribution
+    ) {
+    }
+
+    public record LabelCount(String label, int count) {
+    }
+
+    public record QualityMetrics(
+            int diagramReviewCount,
+            int diagramReturnedCount,
+            int expertQuestionCount,
+            int pendingExpertQuestionCount,
+            int finalVersionCount,
+            int diagramCount
     ) {
     }
 
@@ -253,7 +331,8 @@ public final class AnalyticsViews {
             List<FeedbackAiAction> aiByAction,
             List<RelationTypeCount> relationTypes,
             List<FeedbackHint> feedbackHints,
-            List<RecentSubmission> recentSubmissions
+            List<RecentSubmission> recentSubmissions,
+            AiUsage aiUsage
     ) {
     }
 

@@ -13,6 +13,10 @@ import {
   collectFieldLimitErrors
 } from '@/utils/ai'
 import {
+  buildSuggestionContent,
+  mapSuggestionsByClientKey
+} from '@/utils/aiTracking'
+import {
   normalizeGuideContent,
   basePropTypes,
   subtypeItems,
@@ -447,6 +451,8 @@ async function load() {
   loadError.value = ''
   returnReason.value = ''
   returnedFromLoad.value = false
+  // 切换任务/文书或重新加载时清空本地应用事件去重集合
+  aiAppliedReported.clear()
   // 同一组件内切换任务/文书（或重新加载）时丢弃旧页面尚未返回的 AI 请求与工具调用
   ai.cancelSend(false)
   if (needPicker.value) {
@@ -1170,6 +1176,9 @@ async function submit() {
 
 // —— AI 标注栏（独立于人工栏，只依据原文和指南生成） ——
 const aiColumn = reactive({ segments: [], elements: [], relations: [], relationContext: '' })
+// AI 标注建议埋点：本地记录已上报 APPLIED 的 suggestionId，避免重复请求
+const aiAppliedReported = new Set()
+let aiClientKeySeq = 0
 const aiRunning = ref(false)
 const aiElementRunning = ref(false)
 const aiRelationRunning = ref(false)
@@ -1447,11 +1456,78 @@ function normalizeAiCuts(cards) {
   }).filter((card) => card.text)
 }
 
+function nextAiClientKey(action) {
+  aiClientKeySeq += 1
+  const random = Math.random().toString(36).slice(2, 8)
+  return `${String(action || 'AI').toLowerCase()}-${Date.now().toString(36)}-${aiClientKeySeq}-${random}`
+}
+
+// 生成批次登记：把后端返回的 suggestionId / batchId 按 clientKey 回填到 AI 栏条目。
+// 失败静默，不阻塞 AI 结果写入与用户编辑。
+async function registerAiBatch(action, entries, assign) {
+  if (!taskId.value || !documentId.value) return null
+  const list = (Array.isArray(entries) ? entries : []).filter((item) => item && typeof item === 'object')
+  if (!list.length) return null
+  try {
+    const pending = list.map((item) => ({
+      item,
+      clientKey: nextAiClientKey(action),
+      content: buildSuggestionContent(action, item, {
+        segment: item.segmentId
+          ? segments.value.find((segment) => segment.id === item.segmentId) || null
+          : null
+      })
+    }))
+    const response = await aiApi.saveAnnotationBatch({
+      taskId: taskId.value,
+      documentId: documentId.value,
+      roundType: effectiveRound.value,
+      action,
+      items: pending.map((entry) => ({ clientKey: entry.clientKey, content: entry.content }))
+    }, { silent: true })
+    const batchId = String(response?.batchId ?? '')
+    const byClientKey = mapSuggestionsByClientKey(response?.suggestions)
+    pending.forEach((entry) => {
+      const matched = byClientKey.get(entry.clientKey)
+      if (!matched) return
+      if (matched.suggestionId) entry.item.suggestionId = String(matched.suggestionId)
+      const resolvedBatchId = batchId || String(matched.batchId ?? '')
+      if (resolvedBatchId) entry.item.aiBatchId = resolvedBatchId
+      if (typeof assign === 'function') assign(entry.item, matched, resolvedBatchId)
+    })
+    return response
+  } catch (e) {
+    // 埋点失败静默：保留 AI 栏内容与现有编辑流程
+    return null
+  }
+}
+
+// 应用事件上报：仅带 suggestionId + aiBatchId 的建议上报；同一 suggestionId 本地去重。
+function reportAiApplied(item, action) {
+  const suggestionId = item?.suggestionId ? String(item.suggestionId) : ''
+  const batchId = item?.aiBatchId ? String(item.aiBatchId) : ''
+  if (!suggestionId || !batchId) return false
+  if (aiAppliedReported.has(suggestionId)) return false
+  aiAppliedReported.add(suggestionId)
+  try {
+    const request = aiApi.logAnnotationEvent({
+      batchId,
+      suggestionId,
+      eventType: 'APPLIED',
+      metadata: { action }
+    }, { silent: true })
+    if (request && typeof request.catch === 'function') request.catch(() => {})
+  } catch (e) {
+    // 事件上报失败不阻塞标注
+  }
+  return true
+}
+
 function replaceHumanWithAiCut(card) {
   const source = cutSourceText.value || ''
   const start = Number(card.start)
   const end = Number(card.end)
-  if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return false
   const piecesToKeep = []
   for (const range of humanRanges()) {
     if (range.end <= start || range.start >= end) {
@@ -1478,6 +1554,7 @@ function replaceHumanWithAiCut(card) {
   })).filter((piece) => piece.text)
   renumberParts()
   syncSegmentRanges()
+  return true
 }
 
 function onAiCutDragStart(index, event) {
@@ -1492,7 +1569,9 @@ function onDropAiCuts(event) {
   event.preventDefault()
   if (!draggedAiCuts?.length) return
   const cards = [...draggedAiCuts].sort((a, b) => Number(a.start) - Number(b.start))
-  cards.forEach(replaceHumanWithAiCut)
+  cards.forEach((card) => {
+    if (replaceHumanWithAiCut(card)) reportAiApplied(card, 'CUTTING_ANNOTATE')
+  })
   draggedAiCuts = null
   aiSelectedCutIndexes.value = []
 }
@@ -1557,6 +1636,7 @@ function onDropAiElement(event, row) {
     }
     row.type = element.subtype || element.type || row.type
     row.reason = boundedFieldText(element.reason.trim(), AI_FIELD_LIMITS.elementReason, '要素理由')
+    reportAiApplied(element, 'ELEMENT_ANNOTATE')
     ElMessage.success('已把 AI 类型和理由填入人工栏')
   } catch (e) {
     // 不是 AI 卡片拖拽
@@ -1577,6 +1657,7 @@ function applyAiElement(element) {
   }
   row.type = element.subtype || element.type
   row.reason = boundedFieldText(reason, AI_FIELD_LIMITS.elementReason, '要素理由')
+  reportAiApplied(element, 'ELEMENT_ANNOTATE')
   ElMessage.success(`已将 AI 建议应用到 ${element.segmentId}`)
 }
 
@@ -1625,6 +1706,7 @@ function applyAiRelation(relation) {
     members,
     formal: relation.formal || `${type}(${members.join(', ')})`
   })
+  reportAiApplied(relation, 'RELATION_ANNOTATE')
   ElMessage.success('已添加 AI 建议关系，可在「关系」页查看或继续调整')
 }
 
@@ -1655,6 +1737,7 @@ function onDropAiRelation(event) {
       formal: relation.formal || `${relation.type}(${relation.members.join(', ')})`
     })
     relations.value.forEach((item, index) => { item.id = 'R' + (index + 1) })
+    reportAiApplied(relation, 'RELATION_ANNOTATE')
     ElMessage.success('已添加 AI 关系')
   } catch (e) {
     // 不是 AI 卡片拖拽
@@ -1842,6 +1925,7 @@ function installAiToolHandlers() {
       return { ok: false, error: check.error, violations: check.violations }
     }
     aiColumn.segments = normalizeAiCuts(cards)
+    await registerAiBatch('CUTTING_ANNOTATE', aiColumn.segments)
     await saveAiWorkspace()
     return { ok: true, count: aiColumn.segments.length }
   })
@@ -1867,6 +1951,7 @@ function installAiToolHandlers() {
     // 要素重新生成后，基于旧要素的关系建议失效
     aiColumn.relations = []
     aiColumn.relationContext = ''
+    await registerAiBatch('ELEMENT_ANNOTATE', aiColumn.elements)
     await saveAiWorkspace()
     return { ok: true, elements: aiColumn.elements.length }
   })
@@ -1877,6 +1962,7 @@ function installAiToolHandlers() {
       const members = Array.isArray(item.members) ? item.members.filter(Boolean) : []
       return String(item.type || '').trim() !== '' && members.length >= 2
     })
+    await registerAiBatch('RELATION_ANNOTATE', aiColumn.relations)
     await saveAiWorkspace()
     return { ok: true, relations: aiColumn.relations.length }
   })

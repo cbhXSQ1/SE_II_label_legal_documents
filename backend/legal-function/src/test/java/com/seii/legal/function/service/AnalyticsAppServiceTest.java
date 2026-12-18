@@ -5,22 +5,35 @@ import com.seii.legal.common.enums.AccountStatus;
 import com.seii.legal.common.enums.DataScope;
 import com.seii.legal.common.enums.IdentityType;
 import com.seii.legal.common.enums.LoginUser;
+import com.seii.legal.common.enums.QuestionStatus;
 import com.seii.legal.common.enums.RoundType;
 import com.seii.legal.common.enums.SubmissionStatus;
 import com.seii.legal.common.enums.SystemType;
 import com.seii.legal.common.enums.TaskStatus;
+import com.seii.legal.common.enums.VersionType;
 import com.seii.legal.common.page.PageResult;
 import com.seii.legal.common.result.AppResult;
 import com.seii.legal.data.entity.Account;
 import com.seii.legal.data.entity.AdjudicationRecord;
+import com.seii.legal.data.entity.AiAnnotationModels.AnnotationAiBatch;
+import com.seii.legal.data.entity.AiAnnotationModels.AnnotationAiEvent;
+import com.seii.legal.data.entity.AiAnnotationModels.AnnotationAiSuggestion;
+import com.seii.legal.data.entity.AiModels.AiWorkspaceDraft;
 import com.seii.legal.data.entity.AnnotationTask;
 import com.seii.legal.data.entity.AnswerItem;
 import com.seii.legal.data.entity.AnswerRecord;
+import com.seii.legal.data.entity.AnswerTiming;
 import com.seii.legal.data.entity.ClassMember;
+import com.seii.legal.data.entity.Diagram;
+import com.seii.legal.data.entity.DiagramReview;
 import com.seii.legal.data.entity.DifferenceItem;
 import com.seii.legal.data.entity.Document;
 import com.seii.legal.data.entity.Exercise;
+import com.seii.legal.data.entity.ExpertQuestion;
+import com.seii.legal.data.entity.FinalVersion;
 import com.seii.legal.data.entity.KnowledgePoint;
+import com.seii.legal.data.entity.LearningMaterial;
+import com.seii.legal.data.entity.LearningRecord;
 import com.seii.legal.data.entity.Question;
 import com.seii.legal.data.entity.Role;
 import com.seii.legal.data.entity.Submission;
@@ -36,11 +49,14 @@ import com.seii.legal.data.repository.SessionRepository;
 import com.seii.legal.data.repository.TaskRepository;
 import com.seii.legal.data.repository.TeachingAdminRepository;
 import com.seii.legal.data.repository.TeachingRepository;
+import com.seii.legal.function.dto.analytics.AnalyticsViews.ActionAdoption;
+import com.seii.legal.function.dto.analytics.AnalyticsViews.AiAdoption;
 import com.seii.legal.function.dto.analytics.AnalyticsViews.AnnotatorFeedbackView;
 import com.seii.legal.function.dto.analytics.AnalyticsViews.AnnotationAnalyticsView;
 import com.seii.legal.function.dto.analytics.AnalyticsViews.FeedbackHint;
 import com.seii.legal.function.dto.analytics.AnalyticsViews.KnowledgePointStat;
 import com.seii.legal.function.dto.analytics.AnalyticsViews.Recommendation;
+import com.seii.legal.function.dto.analytics.AnalyticsViews.StudentAnalytics;
 import com.seii.legal.function.dto.analytics.AnalyticsViews.TeachingAnalyticsView;
 import com.seii.legal.function.support.AnnotationPayloadAdapter;
 import com.seii.legal.rule.identity.IdentityRule;
@@ -60,6 +76,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -74,6 +91,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class AnalyticsAppServiceTest {
@@ -646,6 +664,449 @@ class AnalyticsAppServiceTest {
                 "success".equals(hint.level())));
     }
 
+    @Test
+    void teachingComputesAnswerAndMaterialLearningDurations() {
+        stubAccounts(
+                account("t1", "赵老师", IdentityType.TEACHER),
+                account("s1", "张三", IdentityType.STUDENT),
+                account("s2", "李四", IdentityType.STUDENT));
+        login("t1", IdentityType.TEACHER);
+        stubTeachingClass();
+        Question q1 = question("q1", "单选", "题", "易", List.of("kp1"));
+        Exercise exercise = exercise("e1", "练习1", NOW.minusDays(1));
+        when(teaching.findExercises(eq("c1"), isNull(), eq(1), anyInt()))
+                .thenReturn(page(exercise));
+        when(teaching.findExerciseQuestions("e1")).thenReturn(List.of(q1));
+        when(teaching.findAnswers("s1", "e1")).thenReturn(List.of(
+                answer("a1", "e1", "s1", 80, "GRADED", "2026-12-16T10:00:00")));
+        when(teaching.findAnswerItems("a1")).thenReturn(List.of(item("a1", "q1", 80, List.of())));
+        when(teaching.findAnswerTiming("a1")).thenReturn(Optional.of(
+                new AnswerTiming("a1", NOW.minusMinutes(2), NOW, 120)));
+        LearningMaterial m1 = new LearningMaterial("m1", "材料1", "内容", List.of("kp1"),
+                null, "c1", "PUBLISHED", "t1", NOW, "文档", "v1", NOW);
+        LearningMaterial m2 = new LearningMaterial("m2", "材料2", "内容", List.of("kp1"),
+                null, "c1", "PUBLISHED", "t1", NOW, "文档", "v1", NOW);
+        when(teaching.findMaterials("c1", "PUBLISHED", 1, 10000)).thenReturn(page(m1, m2));
+        when(teaching.findLearningRecord("s1", "m1")).thenReturn(Optional.of(
+                new LearningRecord("s1", "m1", NOW, 300, NOW)));
+        when(teaching.findLearningRecord("s1", "m2")).thenReturn(Optional.empty());
+        when(teaching.findQuestions(eq("c1"), isNull(), eq(1), anyInt())).thenReturn(page());
+
+        AppResult<TeachingAnalyticsView> result = service.teaching("cred", "c1", "s1", null);
+
+        assertTrue(result.success());
+        StudentAnalytics student = result.data().students().get(0);
+        assertEquals(120L, student.answerDurationSeconds());
+        assertEquals(300L, student.materialDurationSeconds());
+        assertEquals(420L, student.totalLearningSeconds());
+        assertEquals(1, student.materialsCompleted());
+        assertEquals(2, student.materialsTotal());
+    }
+
+    @Test
+    void annotationPrefersSavedDiagramsForGraphMetricsAndAgreement() {
+        stubAccounts(
+                account("u-arb", "仲裁员", IdentityType.ARBITER),
+                account("a1", "刘标注", IdentityType.ANNOTATOR),
+                account("a2", "陈标注", IdentityType.ANNOTATOR));
+        login("u-arb", IdentityType.ARBITER);
+        AnnotationTask own = task("t1", "u-arb", "u-arb", "任务一",
+                TaskStatus.STRUCTURED_PENDING, "d1");
+        when(tasks.findAll(isNull(), eq(1), anyInt())).thenReturn(page(own));
+        when(documents.findById("d1")).thenReturn(Optional.of(document("d1", "文书一")));
+        TaskRound round = round("r1", "t1", "d1", RoundType.STRUCTURED);
+        when(tasks.findRounds("t1", "d1")).thenReturn(List.of(round));
+        String emptyDiagramContent = json(Map.of(
+                "segments", List.of(), "pieces", List.of(),
+                "relations", List.of(), "diagram", List.of()));
+        when(annotations.findSubmissionsByRound("r1", null)).thenReturn(List.of(
+                submission("s1", "t1", "d1", RoundType.STRUCTURED, "r1", "a1",
+                        emptyDiagramContent),
+                submission("s2", "t1", "d1", RoundType.STRUCTURED, "r1", "a2",
+                        emptyDiagramContent)));
+        when(annotations.findAuthoritativeDiagram("r1")).thenReturn(Optional.empty());
+        when(annotations.findDiagramByRound("r1", "a1")).thenReturn(Optional.of(new Diagram(
+                "dg1", "rel1", List.of("n1", "n2", "n3"),
+                List.of("n1->n2", "n2->n3"), null, 1, "APPROVED", "a1", NOW,
+                "r1", "ANNOTATOR", false)));
+        when(annotations.findDiagramByRound("r1", "a2")).thenReturn(Optional.of(new Diagram(
+                "dg2", "rel2", List.of("n1", "n2", "n3"),
+                List.of("n1->n2"), null, 1, "APPROVED", "a2", NOW,
+                "r1", "ANNOTATOR", false)));
+        when(ai.findAnnotationActionUsage()).thenReturn(List.of());
+        when(ai.findAllAnnotationAiBatches()).thenReturn(List.of());
+        when(ai.findAllAnnotationAiSuggestions()).thenReturn(List.of());
+        when(ai.findAllAnnotationAiEvents()).thenReturn(List.of());
+
+        AppResult<AnnotationAnalyticsView> result = service.annotation("cred", null);
+
+        assertTrue(result.success());
+        assertEquals(2, result.data().graphMetrics().submissionCount());
+        assertEquals(3.0, result.data().graphMetrics().avgNodes());
+        assertEquals(1.5, result.data().graphMetrics().avgEdges());
+        assertEquals(1, result.data().graphMetrics().isolatedNodes());
+        assertEquals(0.5, result.data().graphMetrics().density());
+        assertEquals(80.0, stage(result.data(), "DIAGRAM").agreement());
+        assertEquals(1, stage(result.data(), "DIAGRAM").conflictCount());
+    }
+
+    @Test
+    void annotationAggregatesDecisionStatsAndQualityMetrics() {
+        stubAccounts(
+                account("u-arb", "仲裁员", IdentityType.ARBITER),
+                account("a1", "刘标注", IdentityType.ANNOTATOR),
+                account("a2", "陈标注", IdentityType.ANNOTATOR));
+        login("u-arb", IdentityType.ARBITER);
+        AnnotationTask own = task("t1", "u-arb", "u-arb", "任务一",
+                TaskStatus.STRUCTURED_PENDING, "d1");
+        when(tasks.findAll(isNull(), eq(1), anyInt())).thenReturn(page(own));
+        when(documents.findById("d1")).thenReturn(Optional.of(document("d1", "文书一")));
+        TaskRound round = round("r1", "t1", "d1", RoundType.STRUCTURED);
+        when(tasks.findRounds("t1", "d1")).thenReturn(List.of(round));
+        when(annotations.findSubmissionsByRound("r1", null)).thenReturn(List.of());
+        when(annotations.findAuthoritativeDiagram("r1")).thenReturn(Optional.of(new Diagram(
+                "dg-auth", "rel1", List.of("n1", "n2"), List.of("n1->n2"),
+                null, 1, "APPROVED", "u-arb", NOW, "r1", "ARBITER", true)));
+        when(adjudications.findDecisionsByRound("r1")).thenReturn(List.of(
+                decisionWith("dec1", "t1", "d1", "r1", "c1", "选择标注员", "采用A"),
+                decisionWith("dec2", "t1", "d1", "r1", "c2", "  ", "")));
+        when(adjudications.findDiagramReviews("t1", "d1")).thenReturn(List.of(
+                new DiagramReview("rv1", "t1", "d1", "dg1", "u-rev", NOW, "通过",
+                        List.of(), "r1"),
+                new DiagramReview("rv2", "t1", "d1", "dg2", "u-rev", NOW, "退回修改",
+                        List.of("结构错误"), "r1")));
+        when(adjudications.findExpertQuestionsByTask("t1", null)).thenReturn(List.of(
+                new ExpertQuestion("q1", "t1", "d1", "c1", "u-exp", "问题1",
+                        QuestionStatus.PENDING, NOW, null),
+                new ExpertQuestion("q2", "t1", "d1", "c2", "u-exp", "问题2",
+                        QuestionStatus.REPLIED, NOW, NOW)));
+        when(adjudications.findFinalVersion("t1", "d1")).thenReturn(Optional.of(
+                new FinalVersion("fv1", "t1", "d1", "r1", VersionType.FINAL,
+                        null, null, null, "dg-final", "v1", "u-arb", NOW, "CONFIRMED")));
+        when(ai.findAnnotationActionUsage()).thenReturn(List.of());
+        when(ai.findAllAnnotationAiBatches()).thenReturn(List.of());
+        when(ai.findAllAnnotationAiSuggestions()).thenReturn(List.of());
+        when(ai.findAllAnnotationAiEvents()).thenReturn(List.of());
+
+        AppResult<AnnotationAnalyticsView> result = service.annotation("cred", null);
+
+        assertTrue(result.success());
+        assertEquals(2, result.data().decisionStats().decidedCount());
+        assertEquals(2, result.data().decisionStats().methodDistribution().size());
+        assertTrue(result.data().decisionStats().methodDistribution().stream().anyMatch(item ->
+                "选择标注员".equals(item.label()) && item.count() == 1));
+        assertTrue(result.data().decisionStats().methodDistribution().stream().anyMatch(item ->
+                "未注明".equals(item.label()) && item.count() == 1));
+        assertTrue(result.data().decisionStats().outcomeDistribution().stream().anyMatch(item ->
+                "采用A".equals(item.label()) && item.count() == 1));
+        assertTrue(result.data().decisionStats().outcomeDistribution().stream().anyMatch(item ->
+                "未注明".equals(item.label()) && item.count() == 1));
+        assertEquals(2, result.data().qualityMetrics().diagramReviewCount());
+        assertEquals(1, result.data().qualityMetrics().diagramReturnedCount());
+        assertEquals(2, result.data().qualityMetrics().expertQuestionCount());
+        assertEquals(1, result.data().qualityMetrics().pendingExpertQuestionCount());
+        assertEquals(1, result.data().qualityMetrics().finalVersionCount());
+        assertEquals(2, result.data().qualityMetrics().diagramCount());
+    }
+
+    @Test
+    void annotationComputesAdoptionWithStrictAppliedRules() {
+        stubAccounts(
+                account("u-arb", "仲裁员", IdentityType.ARBITER),
+                account("a1", "刘标注", IdentityType.ANNOTATOR),
+                account("a2", "陈标注", IdentityType.ANNOTATOR));
+        login("u-arb", IdentityType.ARBITER);
+        AnnotationTask own = task("t1", "u-arb", "u-arb", "任务一",
+                TaskStatus.STRUCTURED_PENDING, "d1");
+        when(tasks.findAll(isNull(), eq(1), anyInt())).thenReturn(page(own));
+        when(documents.findById("d1")).thenReturn(Optional.of(document("d1", "文书一")));
+        TaskRound cuttingRound = new TaskRound("r0", "t1", "d1", RoundType.CUTTING, 1,
+                "CLOSED", NOW.minusDays(2), NOW.minusDays(2));
+        TaskRound structuredRound = new TaskRound("r1", "t1", "d1", RoundType.STRUCTURED, 1,
+                "OPEN", NOW.minusDays(1), null);
+        when(tasks.findRounds("t1", "d1")).thenReturn(List.of(cuttingRound, structuredRound));
+
+        String cuttingContent = json(Map.of(
+                "segments", List.of(
+                        segment("C1", 0, 2, ""),
+                        segment("C2", 2, 4, ""),
+                        segment("C3", 4, 6, ""),
+                        segment("C4", 5, 9, ""),
+                        segment("C5", 10, 20, ""),
+                        segment("C6", 11, 12, "")),
+                "pieces", List.of(),
+                "relations", List.of(),
+                "diagram", List.of()));
+        String structuredContent = json(Map.of(
+                "segments", List.of(
+                        segment("P1", 0, 2, "SF"),
+                        segment("P2", 2, 4, "SM"),
+                        segment("P4", 4, 6, "SF")),
+                "pieces", List.of(),
+                "relations", List.of(
+                        relation("S", List.of("P1", "P2")),
+                        relation("S", List.of("P2", "P4")),
+                        relation("I", List.of("P1", "P3"))),
+                "diagram", List.of()));
+        when(annotations.findSubmissionsByRound("r0", null)).thenReturn(List.of(
+                submission("s0", "t1", "d1", RoundType.CUTTING, "r0", "a1",
+                        cuttingContent, NOW.minusDays(2))));
+        when(annotations.findSubmissionsByRound("r1", null)).thenReturn(List.of(
+                submission("s1", "t1", "d1", RoundType.STRUCTURED, "r1", "a1",
+                        structuredContent, NOW.minusDays(1))));
+
+        AnnotationAiBatch bCut = aiBatch("b-cut", "CUTTING_ANNOTATE", "CUTTING", 5,
+                "ACTIVE", "a1", NOW.minusDays(2));
+        AnnotationAiBatch bEl = aiBatch("b-el", "ELEMENT_ANNOTATE", "STRUCTURED", 4,
+                "ACTIVE", "a1", NOW.minusDays(1));
+        AnnotationAiBatch bRel = aiBatch("b-rel", "RELATION_ANNOTATE", "STRUCTURED", 4,
+                "ACTIVE", "a1", NOW.minusDays(1).plusSeconds(1));
+        AnnotationAiBatch bSup = aiBatch("b-sup", "ELEMENT_ANNOTATE", "STRUCTURED", 2,
+                "SUPERSEDED", "a1", NOW.minusDays(3));
+        AnnotationAiBatch bDraft = aiBatch("b-draft", "ELEMENT_ANNOTATE", "STRUCTURED", 3,
+                "ACTIVE", "a2", NOW.minusHours(2));
+        List<AnnotationAiSuggestion> suggestions = new ArrayList<>();
+        suggestions.add(aiSuggestion("cut1", "b-cut", "CUTTING_ANNOTATE", "CUT|0:2", 0));
+        suggestions.add(aiSuggestion("cut2", "b-cut", "CUTTING_ANNOTATE", "CUT|2:6", 1));
+        suggestions.add(aiSuggestion("cut3", "b-cut", "CUTTING_ANNOTATE", "CUT|6:8", 2));
+        suggestions.add(aiSuggestion("cut4", "b-cut", "CUTTING_ANNOTATE", "CUT|20:24", 3));
+        suggestions.add(aiSuggestion("cut5", "b-cut", "CUTTING_ANNOTATE", "CUT|11:12", 4));
+        suggestions.add(aiSuggestion("el1", "b-el", "ELEMENT_ANNOTATE", "EL|P1|SF", 0));
+        suggestions.add(aiSuggestion("el2", "b-el", "ELEMENT_ANNOTATE", "EL|P2|GF", 1));
+        suggestions.add(aiSuggestion("el3", "b-el", "ELEMENT_ANNOTATE", "EL|P3|GF", 2));
+        suggestions.add(aiSuggestion("el4", "b-el", "ELEMENT_ANNOTATE", "EL|P4|SF", 3));
+        suggestions.add(aiSuggestion("rel1", "b-rel", "RELATION_ANNOTATE", "REL|S(P1,P2)", 0));
+        suggestions.add(aiSuggestion("rel2", "b-rel", "RELATION_ANNOTATE", "REL|S(P2,P3)", 1));
+        suggestions.add(aiSuggestion("rel3", "b-rel", "RELATION_ANNOTATE", "REL|J(P1,P3)", 2));
+        suggestions.add(aiSuggestion("rel4", "b-rel", "RELATION_ANNOTATE", "REL|A(P1,P4)", 3));
+        suggestions.add(aiSuggestion("sup1", "b-sup", "ELEMENT_ANNOTATE", "EL|P1|SF", 0));
+        suggestions.add(aiSuggestion("sup2", "b-sup", "ELEMENT_ANNOTATE", "EL|P2|SF", 1));
+        suggestions.add(aiSuggestion("draft1", "b-draft", "ELEMENT_ANNOTATE", "EL|P5|SF", 0));
+        suggestions.add(aiSuggestion("draft2", "b-draft", "ELEMENT_ANNOTATE", "EL|P6|SF", 1));
+        suggestions.add(aiSuggestion("draft3", "b-draft", "ELEMENT_ANNOTATE", "EL|P7|SF", 2));
+        List<AnnotationAiEvent> events = new ArrayList<>();
+        for (String id : List.of("cut1", "cut2", "cut3", "cut4")) {
+            events.add(aiEvent("ev-" + id, id, "b-cut", "APPLIED", NOW.minusHours(1)));
+        }
+        for (String id : List.of("el1", "el2")) {
+            events.add(aiEvent("ev-" + id, id, "b-el", "APPLIED", NOW.minusHours(1)));
+        }
+        for (String id : List.of("rel1", "rel2", "rel3")) {
+            events.add(aiEvent("ev-" + id, id, "b-rel", "APPLIED", NOW.minusHours(1)));
+        }
+        when(ai.findAnnotationActionUsage()).thenReturn(List.of());
+        when(ai.findAnnotationMessageUsage()).thenReturn(List.of());
+        when(ai.findAllWorkspaces()).thenReturn(List.of());
+        when(ai.findAllAnnotationAiBatches()).thenReturn(
+                List.of(bCut, bEl, bRel, bSup, bDraft));
+        when(ai.findAllAnnotationAiSuggestions()).thenReturn(suggestions);
+        when(ai.findAllAnnotationAiEvents()).thenReturn(events);
+
+        AppResult<AnnotationAnalyticsView> result = service.annotation("cred", null);
+
+        assertTrue(result.success());
+        AiAdoption adoption = result.data().aiUsage().adoption();
+        assertTrue(adoption.available());
+        assertEquals("EVENT", adoption.source());
+        assertEquals(5, adoption.generatedBatches());
+        assertEquals(18, adoption.generatedCount());
+        assertEquals(3, adoption.draftCount());
+        assertEquals(13, adoption.activeCount());
+        assertEquals(9, adoption.appliedCount());
+        assertEquals(3, adoption.adoptedCount());
+        assertEquals(5, adoption.modifiedCount());
+        assertEquals(5, adoption.discardedCount());
+        assertEquals(2, adoption.coincidentalMatchCount());
+        assertEquals(23.1, adoption.strictAdoptionRate());
+        assertEquals(38.5, adoption.modifiedAdoptionRate());
+        assertEquals(61.5, adoption.utilizationRate());
+        assertEquals(38.5, adoption.discardRate());
+        assertEquals(62.5, adoption.modificationRatio());
+        assertNotNull(adoption.note());
+        ActionAdoption cutting = actionAdoption(adoption, "CUTTING_ANNOTATE");
+        assertEquals(5, cutting.generatedCount());
+        assertEquals(5, cutting.activeCount());
+        assertEquals(4, cutting.appliedCount());
+        assertEquals(1, cutting.adoptedCount());
+        assertEquals(2, cutting.modifiedCount());
+        assertEquals(2, cutting.discardedCount());
+        assertEquals(20.0, cutting.strictAdoptionRate());
+        assertEquals(40.0, cutting.modifiedAdoptionRate());
+        assertEquals(60.0, cutting.utilizationRate());
+        assertEquals(40.0, cutting.discardRate());
+        ActionAdoption element = actionAdoption(adoption, "ELEMENT_ANNOTATE");
+        assertEquals(9, element.generatedCount());
+        assertEquals(4, element.activeCount());
+        assertEquals(2, element.appliedCount());
+        assertEquals(1, element.adoptedCount());
+        assertEquals(1, element.modifiedCount());
+        assertEquals(2, element.discardedCount());
+        assertEquals(25.0, element.strictAdoptionRate());
+        assertEquals(25.0, element.modifiedAdoptionRate());
+        assertEquals(50.0, element.discardRate());
+        ActionAdoption relation = actionAdoption(adoption, "RELATION_ANNOTATE");
+        assertEquals(4, relation.generatedCount());
+        assertEquals(4, relation.activeCount());
+        assertEquals(3, relation.appliedCount());
+        assertEquals(1, relation.adoptedCount());
+        assertEquals(2, relation.modifiedCount());
+        assertEquals(1, relation.discardedCount());
+        assertEquals(25.0, relation.strictAdoptionRate());
+        assertEquals(50.0, relation.modifiedAdoptionRate());
+        assertEquals(75.0, relation.utilizationRate());
+        assertEquals(25.0, relation.discardRate());
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<AnnotationAiSuggestion>> captor = ArgumentCaptor.forClass(List.class);
+        verify(ai).updateAnnotationAiSuggestionOutcomes(captor.capture());
+        Map<String, AnnotationAiSuggestion> updatedById = captor.getValue().stream()
+                .collect(Collectors.toMap(AnnotationAiSuggestion::suggestionId, item -> item));
+        assertEquals("FINAL_ADOPTED", updatedById.get("cut1").finalOutcome());
+        assertEquals("FINAL_MODIFIED", updatedById.get("cut2").finalOutcome());
+        assertEquals("FINAL_DISCARDED", updatedById.get("cut4").finalOutcome());
+        assertFalse(updatedById.get("cut4").coincidentalMatch());
+        assertEquals("FINAL_DISCARDED", updatedById.get("cut5").finalOutcome());
+        assertTrue(updatedById.get("cut5").coincidentalMatch());
+        assertEquals("FINAL_MODIFIED", updatedById.get("el2").finalOutcome());
+        assertEquals("FINAL_DISCARDED", updatedById.get("el4").finalOutcome());
+        assertTrue(updatedById.get("el4").coincidentalMatch());
+        assertEquals("FINAL_MODIFIED", updatedById.get("rel2").finalOutcome());
+        assertEquals("FINAL_MODIFIED", updatedById.get("rel3").finalOutcome());
+        assertEquals("FINAL_DISCARDED", updatedById.get("rel4").finalOutcome());
+    }
+
+    @Test
+    void annotationAiUsageAggregatesModelsWorkspacesAndUnavailableAdoption() {
+        stubAccounts(
+                account("u-arb", "仲裁员", IdentityType.ARBITER),
+                account("a1", "刘标注", IdentityType.ANNOTATOR),
+                account("a2", "陈标注", IdentityType.ANNOTATOR));
+        login("u-arb", IdentityType.ARBITER);
+        AnnotationTask own = task("t1", "u-arb", "u-arb", "任务一",
+                TaskStatus.STRUCTURED_PENDING, "d1");
+        when(tasks.findAll(isNull(), eq(1), anyInt())).thenReturn(page(own));
+        when(documents.findById("d1")).thenReturn(Optional.empty());
+        when(tasks.findRounds("t1", "d1")).thenReturn(List.of());
+        when(ai.findAnnotationActionUsage()).thenReturn(List.of());
+        when(ai.findAllAnnotationAiBatches()).thenReturn(List.of());
+        when(ai.findAllAnnotationAiSuggestions()).thenReturn(List.of());
+        when(ai.findAllAnnotationAiEvents()).thenReturn(List.of());
+        when(ai.findAllWorkspaces()).thenReturn(List.of(
+                new AiWorkspaceDraft("a1", "ANNOTATOR", "t1", "d1", "STRUCTURED", "{}", NOW),
+                new AiWorkspaceDraft("a1", "ANNOTATOR", "t1", "d2", "CUTTING", "{}", NOW),
+                new AiWorkspaceDraft("a1", "ANNOTATOR", "t2", "d1", "STRUCTURED", "{}", NOW)));
+        when(ai.findAnnotationMessageUsage()).thenReturn(List.of(
+                new AiRepository.AiMessageUsageRow("TASK", "t1", "a1", "CUTTING_ANNOTATE",
+                        "gpt-4o", "p1",
+                        "{\"prompt_tokens\":100,\"completion_tokens\":50,\"total_tokens\":150}",
+                        NOW),
+                new AiRepository.AiMessageUsageRow("TASK", "t1", "a2", "ELEMENT_ANNOTATE",
+                        "gpt-4o", "p1",
+                        "{\"promptTokens\":10,\"completionTokens\":5}",
+                        NOW.plusMinutes(1)),
+                new AiRepository.AiMessageUsageRow("TASK", "t1", "a1", "RELATION_ANNOTATE",
+                        "deepseek", "p2", null, NOW.plusMinutes(2)),
+                new AiRepository.AiMessageUsageRow("TASK", "t2", "a1", "CUTTING_ANNOTATE",
+                        "other-model", "p3", "{\"prompt_tokens\":99}", NOW),
+                new AiRepository.AiMessageUsageRow("TASK", "t1", "a1", "GUIDE_CONTEXT",
+                        "guide-model", "p4", "{\"prompt_tokens\":99}", NOW)));
+
+        AppResult<AnnotationAnalyticsView> result = service.annotation("cred", null);
+
+        assertTrue(result.success());
+        assertEquals(2, result.data().aiUsage().workspaceDraftCount());
+        assertEquals(2, result.data().aiUsage().byModel().size());
+        var gpt = result.data().aiUsage().byModel().get(0);
+        assertEquals("gpt-4o", gpt.model());
+        assertEquals("p1", gpt.providerId());
+        assertEquals(2, gpt.count());
+        assertEquals(110L, gpt.promptTokens());
+        assertEquals(55L, gpt.completionTokens());
+        assertEquals(165L, gpt.totalTokens());
+        var deepseek = result.data().aiUsage().byModel().get(1);
+        assertEquals("deepseek", deepseek.model());
+        assertEquals(1, deepseek.count());
+        assertEquals(0L, deepseek.totalTokens());
+
+        AiAdoption adoption = result.data().aiUsage().adoption();
+        assertFalse(adoption.available());
+        assertEquals("NONE", adoption.source());
+        assertEquals(0, adoption.generatedBatches());
+        assertEquals(0, adoption.generatedCount());
+        assertEquals(0, adoption.activeCount());
+        assertEquals(0, adoption.adoptedCount());
+        assertEquals(0, adoption.modifiedCount());
+        assertEquals(0, adoption.discardedCount());
+        assertEquals(0, adoption.appliedCount());
+        assertEquals(0, adoption.coincidentalMatchCount());
+        assertNull(adoption.strictAdoptionRate());
+        assertNull(adoption.modifiedAdoptionRate());
+        assertNull(adoption.utilizationRate());
+        assertNull(adoption.discardRate());
+        assertNull(adoption.modificationRatio());
+        assertTrue(adoption.byAction().isEmpty());
+    }
+
+    @Test
+    void annotationMeIncludesPersonalAiUsageAndAdoption() {
+        stubAccounts(account("u3", "刘标注", IdentityType.ANNOTATOR));
+        login("u3", IdentityType.ANNOTATOR);
+        AnnotationTask task = new AnnotationTask("t1", SystemType.ANNOTATION, "任务一", "说明",
+                NOW.plusDays(1), "v1", "d1", List.of("u3"), "u-arb", TaskStatus.STRUCTURED_PENDING,
+                true, "u-mgr", NOW.minusDays(1), null, TaskWorkflow.full(), "u-arb");
+        when(tasks.findAll(isNull(), eq(1), anyInt())).thenReturn(page(task));
+        when(documents.findById("d1")).thenReturn(Optional.of(document("d1", "文书一")));
+        TaskRound round = round("r1", "t1", "d1", RoundType.CUTTING);
+        when(tasks.findRounds("t1", "d1")).thenReturn(List.of(round));
+        String cuttingContent = json(Map.of(
+                "segments", List.of(segment("C1", 0, 2, "")),
+                "pieces", List.of(), "relations", List.of(), "diagram", List.of()));
+        when(annotations.findSubmissionsByRound("r1", "u3")).thenReturn(List.of(
+                submission("s1", "t1", "d1", RoundType.CUTTING, "r1", "u3",
+                        cuttingContent, NOW.minusDays(1))));
+        when(ai.findAnnotationActionUsage()).thenReturn(List.of(
+                new AiRepository.AiActionUsage("TASK", "t1", "u3", "CUTTING_ANNOTATE", 1)));
+        AnnotationAiBatch ownBatch = aiBatch("b-own", "CUTTING_ANNOTATE", "CUTTING", 1,
+                "ACTIVE", "u3", NOW.minusDays(1));
+        AnnotationAiBatch otherBatch = aiBatch("b-other", "CUTTING_ANNOTATE", "CUTTING", 1,
+                "ACTIVE", "other", NOW.minusDays(1));
+        AnnotationAiSuggestion suggestion = aiSuggestion("sug1", "b-own",
+                "CUTTING_ANNOTATE", "CUT|0:2", 0);
+        AnnotationAiSuggestion otherSuggestion = aiSuggestion("sug2", "b-other",
+                "CUTTING_ANNOTATE", "CUT|0:2", 0);
+        when(ai.findAllAnnotationAiBatches()).thenReturn(List.of(ownBatch, otherBatch));
+        when(ai.findAllAnnotationAiSuggestions()).thenReturn(List.of(suggestion, otherSuggestion));
+        when(ai.findAllAnnotationAiEvents()).thenReturn(List.of(
+                aiEvent("ev1", "sug1", "b-own", "APPLIED", NOW.minusHours(1))));
+        when(ai.findAnnotationMessageUsage()).thenReturn(List.of(
+                new AiRepository.AiMessageUsageRow("TASK", "t1", "u3", "CUTTING_ANNOTATE",
+                        "gpt-4o", "p1",
+                        "{\"prompt_tokens\":5,\"completion_tokens\":2}", NOW),
+                new AiRepository.AiMessageUsageRow("TASK", "t1", "other", "CUTTING_ANNOTATE",
+                        "gpt-4o", "p1", "{\"prompt_tokens\":50}", NOW)));
+        when(ai.findAllWorkspaces()).thenReturn(List.of(
+                new AiWorkspaceDraft("u3", "ANNOTATOR", "t1", "d1", "CUTTING", "{}", NOW),
+                new AiWorkspaceDraft("other", "ANNOTATOR", "t1", "d1", "CUTTING", "{}", NOW)));
+
+        AppResult<AnnotatorFeedbackView> result = service.annotationMe("cred");
+
+        assertTrue(result.success());
+        var aiUsage = result.data().aiUsage();
+        assertNotNull(aiUsage);
+        assertEquals(1, aiUsage.workspaceDraftCount());
+        assertEquals(1, aiUsage.byModel().size());
+        assertEquals(1, aiUsage.byModel().get(0).count());
+        assertEquals(5L, aiUsage.byModel().get(0).promptTokens());
+        assertEquals(2L, aiUsage.byModel().get(0).completionTokens());
+        assertEquals(7L, aiUsage.byModel().get(0).totalTokens());
+        assertTrue(aiUsage.adoption().available());
+        assertEquals("EVENT", aiUsage.adoption().source());
+        assertEquals(1, aiUsage.adoption().activeCount());
+        assertEquals(1, aiUsage.adoption().adoptedCount());
+        assertEquals(100.0, aiUsage.adoption().strictAdoptionRate());
+        assertEquals(1, aiUsage.totalActions());
+    }
+
     // ------------------------------------------------------------------
     // 测试夹具
     // ------------------------------------------------------------------
@@ -758,9 +1219,74 @@ class AnalyticsAppServiceTest {
 
     private static AdjudicationRecord decision(String decisionId, String taskId, String documentId,
                                                String roundId, String conflictId) {
+        return decisionWith(decisionId, taskId, documentId, roundId, conflictId,
+                "选择标注员", "采用A");
+    }
+
+    private static AdjudicationRecord decisionWith(
+            String decisionId, String taskId, String documentId, String roundId,
+            String conflictId, String method, String result) {
         return new AdjudicationRecord(decisionId, taskId, documentId, RoundType.STRUCTURED,
-                roundId, conflictId, "区间标注", "要素", "A", "B", "选择标注员", "采用A",
+                roundId, conflictId, "区间标注", "要素", "A", "B", method, result,
                 "u-arb", NOW, null, null, null, null, null);
+    }
+
+    private static Document document(String id, String title) {
+        return new Document(id, title, "案号", "判决书", "甲乙丙丁戊己庚辛",
+                null, "u-mgr", NOW, "PUBLIC", SystemType.ANNOTATION, null, null);
+    }
+
+    private static final ObjectMapper TEST_JSON = new ObjectMapper();
+
+    private static String json(Object value) {
+        try {
+            return TEST_JSON.writeValueAsString(value);
+        } catch (Exception exception) {
+            throw new IllegalStateException(exception);
+        }
+    }
+
+    private static Map<String, Object> segment(String id, int start, int end, String type) {
+        Map<String, Object> row = new LinkedHashMap<>();
+        row.put("id", id);
+        row.put("start", start);
+        row.put("end", end);
+        row.put("type", type);
+        return row;
+    }
+
+    private static Map<String, Object> relation(String type, List<String> members) {
+        Map<String, Object> row = new LinkedHashMap<>();
+        row.put("type", type);
+        row.put("members", members);
+        return row;
+    }
+
+    private static AnnotationAiBatch aiBatch(
+            String id, String action, String roundType, int itemCount,
+            String status, String accountId, LocalDateTime generatedAt) {
+        return new AnnotationAiBatch(id, "t1", "d1", "r1", roundType, accountId,
+                "ANNOTATOR", action, "p1", "gpt-4o", "v1", null, itemCount, status,
+                generatedAt);
+    }
+
+    private static AnnotationAiSuggestion aiSuggestion(
+            String id, String batchId, String action, String coreKey, int ordinal) {
+        return new AnnotationAiSuggestion(id, batchId, action, ordinal, coreKey, 1,
+                "{}", false, false, "PENDING", false, null, NOW, null);
+    }
+
+    private static AnnotationAiEvent aiEvent(
+            String id, String suggestionId, String batchId, String eventType,
+            LocalDateTime createdAt) {
+        return new AnnotationAiEvent(id, suggestionId, batchId, "t1", "d1", "CUTTING",
+                "a1", "CUTTING_ANNOTATE", eventType, null, null, null, createdAt);
+    }
+
+    private static ActionAdoption actionAdoption(AiAdoption adoption, String action) {
+        return adoption.byAction().stream()
+                .filter(item -> action.equals(item.action()))
+                .findFirst().orElseThrow();
     }
 
     private static <T> PageResult<T> page(T... records) {

@@ -1,6 +1,10 @@
 package com.seii.legal.data.repository;
 
+import com.seii.legal.common.enums.RoundType;
 import com.seii.legal.common.page.PageResult;
+import com.seii.legal.data.entity.AiAnnotationModels.AnnotationAiBatch;
+import com.seii.legal.data.entity.AiAnnotationModels.AnnotationAiEvent;
+import com.seii.legal.data.entity.AiAnnotationModels.AnnotationAiSuggestion;
 import com.seii.legal.data.entity.AiModels.AiConversation;
 import com.seii.legal.data.entity.AiModels.AiMessage;
 import com.seii.legal.data.entity.AiModels.AiPreference;
@@ -79,5 +83,86 @@ public interface AiRepository {
             String action,
             long count
     ) {
+    }
+
+    // ------------------------------------------------------------------
+    // AI 标注建议追踪（V030）：以下方法均提供 default 实现兼容既有测试替身
+    // ------------------------------------------------------------------
+
+    default void supersedeAnnotationAiBatches(
+            String taskId, String documentId, RoundType roundType,
+            String accountId, String action, LocalDateTime time) {
+    }
+
+    default String saveAnnotationAiBatch(AnnotationAiBatch batch) {
+        return batch == null ? null : batch.batchId();
+    }
+
+    default void updateAnnotationAiBatchStatus(String batchId, String status) {
+    }
+
+    default Optional<AnnotationAiBatch> findAnnotationAiBatch(String batchId) {
+        return Optional.empty();
+    }
+
+    default List<AnnotationAiBatch> findAllAnnotationAiBatches() {
+        return List.of();
+    }
+
+    default void saveAnnotationAiSuggestions(List<AnnotationAiSuggestion> suggestions) {
+    }
+
+    default Optional<AnnotationAiSuggestion> findAnnotationAiSuggestion(String suggestionId) {
+        return Optional.empty();
+    }
+
+    default List<AnnotationAiSuggestion> findAllAnnotationAiSuggestions() {
+        return List.of();
+    }
+
+    default List<AnnotationAiSuggestion> findAnnotationAiSuggestionsByBatch(String batchId) {
+        return List.of();
+    }
+
+    /** 评估后幂等回写建议的 applied/removed/finalOutcome/coincidentalMatch/evaluatedAt。 */
+    default void updateAnnotationAiSuggestionOutcomes(List<AnnotationAiSuggestion> suggestions) {
+    }
+
+    default String saveAnnotationAiEvent(AnnotationAiEvent event) {
+        return event == null ? null : event.eventId();
+    }
+
+    default List<AnnotationAiEvent> findAllAnnotationAiEvents() {
+        return List.of();
+    }
+
+    default List<AnnotationAiEvent> findAnnotationAiEventsBySuggestion(String suggestionId) {
+        return List.of();
+    }
+
+    default List<AnnotationAiEvent> findAnnotationAiEventsByBatch(String batchId) {
+        return List.of();
+    }
+
+    /** 标注类 AI 消息逐条明细：用于按模型/供应商聚合调用次数与 Token 用量。 */
+    default List<AiMessageUsageRow> findAnnotationMessageUsage() {
+        return List.of();
+    }
+
+    record AiMessageUsageRow(
+            String scopeType,
+            String scopeId,
+            String accountId,
+            String action,
+            String model,
+            String providerId,
+            String usageJson,
+            LocalDateTime createdAt
+    ) {
+    }
+
+    /** 全部 AI 标注栏草稿行（ai_workspace_draft），供分析中心统计草稿数。 */
+    default List<AiWorkspaceDraft> findAllWorkspaces() {
+        return List.of();
     }
 }

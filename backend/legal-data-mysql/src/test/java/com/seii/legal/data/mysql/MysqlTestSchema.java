@@ -49,7 +49,8 @@ final class MysqlTestSchema {
                     "V022__question_version_model.sql", "V023__single_document_task.sql",
                     "V024__reference_faq_documents.sql", "V025__guide_documents.sql",
                     "V026__ai_assistant.sql", "V027__unit_account_approval.sql",
-                    "V028__collab_round_submission.sql", "V029__final_reviewer.sql"}) {
+                    "V028__collab_round_submission.sql", "V029__final_reviewer.sql",
+                    "V030__annotation_ai_tracking.sql"}) {
                 scripts.addScript(new ClassPathResource("db/mysql/" + script));
             }
             scripts.execute(db);

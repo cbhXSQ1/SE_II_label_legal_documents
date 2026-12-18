@@ -12,6 +12,8 @@ export const CHART_PALETTE = ['#8a5a3b', '#3f6b4f', '#9a6b2f', '#5b6b7d', '#7c5b
 export const ERROR_COLORS = ['#9c3f3a', '#9a6b2f', '#8a5a3b', '#5b6b7d', '#3f6b4f', '#7c5b74']
 export const RELATION_COLORS = ['#3f6b4f', '#9c3f3a', '#8a5a3b', '#5b6b7d', '#9a6b2f', '#7c5b74']
 export const CONFLICT_COLORS = ['#9c3f3a', '#9a6b2f', '#8a5a3b', '#5b6b7d', '#7c5b74', '#3f6b4f']
+export const DECISION_METHOD_COLORS = ['#8a5a3b', '#3f6b4f', '#9a6b2f', '#5b6b7d', '#7c5b74', '#6b665e']
+export const DECISION_OUTCOME_COLORS = ['#3f6b4f', '#8a5a3b', '#9c3f3a', '#9a6b2f', '#5b6b7d', '#7c5b74']
 
 // 分析中心允许进入的角色（路由守卫 / 导航 / 页面兜底共用同一口径）
 export const ANALYTICS_IDENTITIES = ['TEACHER', 'ARBITER', 'TASK_MANAGER', 'ADMIN', 'ANNOTATOR']
@@ -30,12 +32,16 @@ const AI_ACTION_LABELS = {
   CUT: '切分建议',
   CUT_SUGGEST: '切分建议',
   SEGMENT: '切分建议',
+  CUTTING_ANNOTATE: '切分 AI 标注',
   ELEMENT: '要素类型建议',
   ELEMENT_SUGGEST: '要素类型建议',
   TAG: '要素类型建议',
   TAG_SUGGEST: '要素类型建议',
+  ELEMENT_ANNOTATE: '要素 AI 标注',
+  STRUCTURED_ANNOTATE: '要素 AI 标注',
   RELATION: '关系标注建议',
   RELATION_SUGGEST: '关系标注建议',
+  RELATION_ANNOTATE: '关系 AI 标注',
   DIAGRAM: '图示布局建议',
   DIAGRAM_SUGGEST: '图示布局建议',
   DIAGRAM_LAYOUT: '图示布局建议',
@@ -134,6 +140,36 @@ export function formatScore(value, digits = 1) {
 
 export function formatCount(value) {
   return String(Math.max(0, Math.round(toNumber(value))))
+}
+
+/** 整数千分位展示（用于 Token、裁定数等大数字）。 */
+export function formatInteger(value) {
+  const numeric = finiteOrNull(value)
+  if (numeric === null) return '0'
+  return String(Math.round(numeric)).replace(/\B(?=(\d{3})+(?!\d))/g, ',')
+}
+
+/** 学习时长可读文案：秒 → 秒/分钟/小时；无值显示“—”。 */
+export function formatLearningDuration(seconds) {
+  const numeric = finiteOrNull(seconds)
+  if (numeric === null) return '—'
+  const total = Math.max(0, Math.round(numeric))
+  if (total < 60) return `${total} 秒`
+  const hours = Math.floor(total / 3600)
+  const minutes = Math.floor((total % 3600) / 60)
+  const rest = total % 60
+  if (hours > 0) return minutes > 0 ? `${hours} 小时 ${minutes} 分钟` : `${hours} 小时`
+  return rest > 0 ? `${minutes} 分 ${rest} 秒` : `${minutes} 分钟`
+}
+
+/** 学习投入文案（分钟/小时，用于散点图与摘要）。 */
+export function formatStudyMinutes(seconds) {
+  const numeric = finiteOrNull(seconds)
+  if (numeric === null) return '—'
+  const total = Math.max(0, numeric)
+  const minutes = Math.round(total / 60)
+  if (minutes < 60) return `${minutes} 分钟`
+  return `${Number((total / 3600).toFixed(1))} 小时`
 }
 
 export function formatDelta(value) {
@@ -384,13 +420,23 @@ function normalizeStudentRow(item, index) {
       .map((point) => (typeof point === 'string' ? point : String(point?.pointName ?? point?.name ?? point?.pointId ?? '')))
       .filter(Boolean)
   }
+  const answerDurationSeconds = toNumber(raw.answerDurationSeconds)
+  const materialDurationSeconds = toNumber(raw.materialDurationSeconds)
+  const totalLearningSeconds = raw.totalLearningSeconds !== undefined && raw.totalLearningSeconds !== null && raw.totalLearningSeconds !== ''
+    ? toNumber(raw.totalLearningSeconds)
+    : answerDurationSeconds + materialDurationSeconds
   return {
     studentId: String(raw.studentId ?? raw.id ?? ''),
     name: String(raw.name ?? raw.studentName ?? '') || `学生 ${index + 1}`,
     averageScore: finiteOrNull(raw.averageScore),
     completion: raw.completion ?? raw.completionRate ?? raw.completionStatus ?? null,
     weakPointIds,
-    weakPointNames
+    weakPointNames,
+    answerDurationSeconds,
+    materialDurationSeconds,
+    totalLearningSeconds,
+    materialsCompleted: toNumber(raw.materialsCompleted),
+    materialsTotal: toNumber(raw.materialsTotal)
   }
 }
 
@@ -581,7 +627,146 @@ export function buildTrendSeries(trends, pointId = '') {
   }))
 }
 
+/** 学习投入与效果散点：仅保留有学习时长且已有平均分的学生。 */
+export function buildStudyEffectPoints(students, threshold = 60) {
+  const list = safeArray(students).map((item, index) => {
+    const raw = isObject(item) ? item : {}
+    const secondsRaw = raw.totalLearningSeconds !== undefined && raw.totalLearningSeconds !== null && raw.totalLearningSeconds !== ''
+      ? toNumber(raw.totalLearningSeconds)
+      : toNumber(raw.answerDurationSeconds) + toNumber(raw.materialDurationSeconds)
+    const seconds = Math.max(0, secondsRaw)
+    const score = finiteOrNull(raw.averageScore)
+    const level = masteryLevel(score, threshold)
+    return {
+      studentId: String(raw.studentId ?? raw.id ?? index),
+      name: String(raw.name ?? raw.studentName ?? '') || `学生 ${index + 1}`,
+      seconds,
+      minutes: Number((seconds / 60).toFixed(1)),
+      score,
+      completion: raw.completion ?? null,
+      materialsCompleted: toNumber(raw.materialsCompleted),
+      materialsTotal: toNumber(raw.materialsTotal),
+      level,
+      color: level === 'none'
+        ? 'var(--faint)'
+        : (level === 'low' || level === 'fair' ? masteryColor(level) : masteryColor('high'))
+    }
+  }).filter((item) => item.seconds > 0 && item.score !== null)
+  list.sort((left, right) => left.minutes - right.minutes || left.name.localeCompare(right.name))
+  const validScores = list.map((item) => item.score)
+  const validMinutes = list.map((item) => item.minutes)
+  return {
+    points: list,
+    maxMinutes: validMinutes.length ? Math.max(...validMinutes) : 0,
+    averageScore: validScores.length
+      ? Number((validScores.reduce((sum, value) => sum + value, 0) / validScores.length).toFixed(1))
+      : null,
+    averageMinutes: validMinutes.length
+      ? Number((validMinutes.reduce((sum, value) => sum + value, 0) / validMinutes.length).toFixed(1))
+      : null
+  }
+}
+
 // —— 标注质量分析：标准化与图表整理 ——
+
+export function createEmptyAiAdoption() {
+  return {
+    available: false,
+    source: 'NONE',
+    generatedBatches: 0,
+    generatedCount: 0,
+    draftCount: 0,
+    activeCount: 0,
+    appliedCount: 0,
+    adoptedCount: 0,
+    modifiedCount: 0,
+    discardedCount: 0,
+    coincidentalMatchCount: 0,
+    strictAdoptionRate: null,
+    modifiedAdoptionRate: null,
+    utilizationRate: null,
+    discardRate: null,
+    modificationRatio: null,
+    byAction: [],
+    note: ''
+  }
+}
+
+function normalizeAdoptionAction(item, index, available) {
+  const raw = isObject(item) ? item : {}
+  const code = String(raw.action ?? '')
+  const activeCount = available ? toNumber(raw.activeCount) : 0
+  const adoptedCount = available ? toNumber(raw.adoptedCount) : 0
+  const modifiedCount = available ? toNumber(raw.modifiedCount) : 0
+  const discardedCount = available ? toNumber(raw.discardedCount) : 0
+  const appliedCount = available
+    ? (raw.appliedCount !== undefined && raw.appliedCount !== null ? toNumber(raw.appliedCount) : adoptedCount + modifiedCount)
+    : 0
+  const rate = (value) => (available && activeCount > 0 ? normalizeAgreement(value) : null)
+  return {
+    action: code,
+    label: String(raw.label ?? '') || aiActionLabel(code) || `AI 环节 ${index + 1}`,
+    generatedCount: available ? toNumber(raw.generatedCount) : 0,
+    activeCount,
+    appliedCount,
+    adoptedCount,
+    modifiedCount,
+    discardedCount,
+    strictAdoptionRate: rate(raw.strictAdoptionRate),
+    modifiedAdoptionRate: rate(raw.modifiedAdoptionRate),
+    utilizationRate: rate(raw.utilizationRate),
+    discardRate: rate(raw.discardRate)
+  }
+}
+
+/**
+ * AI 建议采纳口径（v1.2）：available=false 或 activeCount=0 时所有比率为 null，不伪造 0%。
+ */
+export function normalizeAiAdoption(raw) {
+  const src = isObject(raw) ? raw : null
+  if (!src) return createEmptyAiAdoption()
+  const hasShape = ['available', 'source', 'generatedCount', 'activeCount', 'adoptedCount', 'byAction']
+    .some((key) => src[key] !== undefined && src[key] !== null)
+  const available = src.available === undefined ? hasShape : !!src.available
+  if (!available) {
+    return {
+      ...createEmptyAiAdoption(),
+      source: String(src.source ?? '').trim().toUpperCase() || 'NONE',
+      note: String(src.note ?? '')
+    }
+  }
+  const activeCount = toNumber(src.activeCount)
+  const adoptedCount = toNumber(src.adoptedCount)
+  const modifiedCount = toNumber(src.modifiedCount)
+  const discardedCount = toNumber(src.discardedCount)
+  const appliedCount = src.appliedCount !== undefined && src.appliedCount !== null
+    ? toNumber(src.appliedCount)
+    : adoptedCount + modifiedCount
+  const rate = (value) => (activeCount > 0 ? normalizeAgreement(value) : null)
+  const modificationRatio = adoptedCount + modifiedCount > 0
+    ? normalizeAgreement(src.modificationRatio)
+    : null
+  return {
+    available: true,
+    source: String(src.source ?? '').trim().toUpperCase() || 'EVENT',
+    generatedBatches: toNumber(src.generatedBatches),
+    generatedCount: toNumber(src.generatedCount),
+    draftCount: toNumber(src.draftCount),
+    activeCount,
+    appliedCount,
+    adoptedCount,
+    modifiedCount,
+    discardedCount,
+    coincidentalMatchCount: toNumber(src.coincidentalMatchCount),
+    strictAdoptionRate: rate(src.strictAdoptionRate),
+    modifiedAdoptionRate: rate(src.modifiedAdoptionRate),
+    utilizationRate: rate(src.utilizationRate),
+    discardRate: rate(src.discardRate),
+    modificationRatio,
+    byAction: safeArray(src.byAction).map((item, index) => normalizeAdoptionAction(item, index, true)),
+    note: String(src.note ?? '')
+  }
+}
 
 export function normalizeAiUsage(raw) {
   const src = isObject(raw) ? raw : null
@@ -603,6 +788,20 @@ export function normalizeAiUsage(raw) {
       count: toNumber(annotator.count)
     }
   })
+  const byModel = safeArray(src?.byModel).map((item, index) => {
+    const model = isObject(item) ? item : {}
+    const promptTokens = toNumber(model.promptTokens)
+    const completionTokens = toNumber(model.completionTokens)
+    const hasTotal = model.totalTokens !== undefined && model.totalTokens !== null && model.totalTokens !== ''
+    return {
+      model: String(model.model ?? model.name ?? '') || `模型 ${index + 1}`,
+      providerId: String(model.providerId ?? ''),
+      count: toNumber(model.count),
+      promptTokens,
+      completionTokens,
+      totalTokens: hasTotal ? toNumber(model.totalTokens) : promptTokens + completionTokens
+    }
+  })
   const fallbackTotal = byAction.reduce((sum, item) => sum + item.count, 0)
   const totalActions = src && src.totalActions !== undefined && src.totalActions !== null
     ? toNumber(src.totalActions, fallbackTotal)
@@ -615,6 +814,9 @@ export function normalizeAiUsage(raw) {
     totalActions,
     byAction,
     byAnnotator,
+    workspaceDraftCount: src ? toNumber(src.workspaceDraftCount) : 0,
+    byModel,
+    adoption: normalizeAiAdoption(src?.adoption),
     note: String(src?.note ?? '')
   }
 }
@@ -676,6 +878,37 @@ function normalizeAnnotatorProfile(item, index) {
   }
 }
 
+function normalizeDistributionList(list) {
+  return safeArray(list).map((item, index) => {
+    const raw = isObject(item) ? item : {}
+    return {
+      label: String(raw.label ?? raw.name ?? raw.type ?? '') || `类型 ${index + 1}`,
+      count: toNumber(raw.count)
+    }
+  })
+}
+
+export function normalizeDecisionStats(raw) {
+  const src = isObject(raw) ? raw : {}
+  return {
+    decidedCount: toNumber(src.decidedCount),
+    methodDistribution: normalizeDistributionList(src.methodDistribution),
+    outcomeDistribution: normalizeDistributionList(src.outcomeDistribution)
+  }
+}
+
+export function normalizeQualityMetrics(raw) {
+  const src = isObject(raw) ? raw : {}
+  return {
+    diagramReviewCount: toNumber(src.diagramReviewCount),
+    diagramReturnedCount: toNumber(src.diagramReturnedCount),
+    expertQuestionCount: toNumber(src.expertQuestionCount),
+    pendingExpertQuestionCount: toNumber(src.pendingExpertQuestionCount),
+    finalVersionCount: toNumber(src.finalVersionCount),
+    diagramCount: toNumber(src.diagramCount)
+  }
+}
+
 export function createEmptyAnnotationAnalytics() {
   return {
     generatedAt: '',
@@ -707,7 +940,9 @@ export function createEmptyAnnotationAnalytics() {
       otherRatio: null
     },
     reviewPriorities: [],
-    annotators: []
+    annotators: [],
+    decisionStats: normalizeDecisionStats(null),
+    qualityMetrics: normalizeQualityMetrics(null)
   }
 }
 
@@ -745,7 +980,9 @@ export function normalizeAnnotationAnalytics(raw) {
       otherRatio: finiteOrNull(metricsRaw.otherRatio)
     },
     reviewPriorities: safeArray(raw.reviewPriorities).map(normalizeReviewPriority),
-    annotators: safeArray(raw.annotators).map(normalizeAnnotatorProfile)
+    annotators: safeArray(raw.annotators).map(normalizeAnnotatorProfile),
+    decisionStats: normalizeDecisionStats(raw.decisionStats),
+    qualityMetrics: normalizeQualityMetrics(raw.qualityMetrics)
   }
 }
 
@@ -851,6 +1088,69 @@ export function buildStructureRatios(graphMetrics) {
   }))
 }
 
+/** 有效 AI 建议构成（严格采纳 / 修改后采纳 / 未采纳），用于堆叠条。 */
+export function buildAdoptionComposition(adoption) {
+  const info = normalizeAiAdoption(adoption)
+  if (!info.available || info.activeCount <= 0) return []
+  const items = [
+    { key: 'adopted', label: '严格采纳', value: info.adoptedCount, color: 'var(--success)' },
+    { key: 'modified', label: '修改后采纳', value: info.modifiedCount, color: 'var(--warning)' },
+    { key: 'discarded', label: '未采纳', value: info.discardedCount, color: 'var(--danger)' }
+  ]
+  return items.some((item) => item.value > 0) ? items : []
+}
+
+/** 按环节的 AI 建议采纳情况行：包含计数、比率与分段占比。 */
+export function buildAdoptionActionRows(adoption) {
+  const info = normalizeAiAdoption(adoption)
+  if (!info.available) return []
+  return info.byAction.map((row, index) => {
+    const parts = [
+      { key: 'adopted', label: '严格采纳', value: row.adoptedCount, color: 'var(--success)' },
+      { key: 'modified', label: '修改后采纳', value: row.modifiedCount, color: 'var(--warning)' },
+      { key: 'discarded', label: '未采纳', value: row.discardedCount, color: 'var(--danger)' }
+    ]
+    const sum = parts.reduce((total, part) => total + part.value, 0)
+    return {
+      action: row.action || row.label || index,
+      label: row.label,
+      generatedCount: row.generatedCount,
+      activeCount: row.activeCount,
+      appliedCount: row.appliedCount,
+      adoptedCount: row.adoptedCount,
+      modifiedCount: row.modifiedCount,
+      discardedCount: row.discardedCount,
+      strictAdoptionRate: row.strictAdoptionRate,
+      modifiedAdoptionRate: row.modifiedAdoptionRate,
+      utilizationRate: row.utilizationRate,
+      discardRate: row.discardRate,
+      segments: parts.map((part) => ({
+        ...part,
+        share: sum > 0 ? (part.value / sum) * 100 : 0
+      })),
+      metaText: `有效 ${row.activeCount} 条 · 已应用 ${row.appliedCount} 条 · 生成 ${row.generatedCount} 条`,
+      title: `${row.label}：严格采纳 ${row.adoptedCount} 条，修改后采纳 ${row.modifiedCount} 条，未采纳 ${row.discardedCount} 条`
+    }
+  })
+}
+
+export function buildDecisionMethodItems(list) {
+  return buildTypeDonutItems(list, DECISION_METHOD_COLORS)
+}
+
+export function buildDecisionOutcomeItems(list) {
+  return buildTypeDonutItems(list, DECISION_OUTCOME_COLORS)
+}
+
+const QUALITY_METRIC_KEYS = [
+  'diagramReviewCount',
+  'diagramReturnedCount',
+  'expertQuestionCount',
+  'pendingExpertQuestionCount',
+  'finalVersionCount',
+  'diagramCount'
+]
+
 /** 当前标注质量分析数据是否为空（用于整页空态）。 */
 export function isAnnotationAnalyticsEmpty(data) {
   const normalized = normalizeAnnotationAnalytics(data)
@@ -864,12 +1164,21 @@ export function isAnnotationAnalyticsEmpty(data) {
     overview.conflictCount
   ].some((value) => value > 0)
   if (hasOverview) return false
+  const hasAdoption = normalized.aiUsage.adoption.generatedBatches > 0
+    || normalized.aiUsage.adoption.generatedCount > 0
+    || normalized.aiUsage.adoption.activeCount > 0
+  const hasDecision = normalized.decisionStats.decidedCount > 0
+    || normalized.decisionStats.methodDistribution.length > 0
+    || normalized.decisionStats.outcomeDistribution.length > 0
+  const hasQuality = QUALITY_METRIC_KEYS.some((key) => normalized.qualityMetrics[key] > 0)
+  if (hasAdoption || hasDecision || hasQuality) return false
   return !normalized.reviewPriorities.length
     && !normalized.annotators.length
     && !normalized.relationTypes.length
     && !normalized.conflictTypes.length
     && !normalized.agreement.byStage.length
     && !normalized.aiUsage.byAction.length
+    && !normalized.aiUsage.byModel.length
 }
 
 // —— 标注员个人反馈：标准化 ——
@@ -887,6 +1196,7 @@ export function createEmptyAnnotatorAnalytics() {
       diagramCount: 0
     },
     aiByAction: [],
+    aiUsage: normalizeAiUsage(null),
     relationTypes: [],
     feedbackHints: [],
     recentSubmissions: []
@@ -896,6 +1206,9 @@ export function createEmptyAnnotatorAnalytics() {
 export function normalizeAnnotatorAnalytics(raw) {
   if (!isObject(raw)) return createEmptyAnnotatorAnalytics()
   const overviewRaw = isObject(raw.overview) ? raw.overview : {}
+  const aiUsageRaw = isObject(raw.aiUsage) ? raw.aiUsage : null
+  // 兼容旧接口：顶层 aiByAction 缺失时从 aiUsage.byAction 回退
+  const topAiByAction = safeArray(raw.aiByAction).length ? raw.aiByAction : safeArray(aiUsageRaw?.byAction)
   return {
     annotatorId: String(raw.annotatorId ?? ''),
     name: String(raw.name ?? ''),
@@ -907,7 +1220,7 @@ export function normalizeAnnotatorAnalytics(raw) {
       relationCount: toNumber(overviewRaw.relationCount),
       diagramCount: toNumber(overviewRaw.diagramCount)
     },
-    aiByAction: safeArray(raw.aiByAction).map((item, index) => {
+    aiByAction: topAiByAction.map((item, index) => {
       const action = isObject(item) ? item : {}
       const code = String(action.action ?? '')
       return {
@@ -916,6 +1229,7 @@ export function normalizeAnnotatorAnalytics(raw) {
         count: toNumber(action.count)
       }
     }),
+    aiUsage: normalizeAiUsage(aiUsageRaw),
     relationTypes: safeArray(raw.relationTypes).map((item, index) =>
       normalizeTypeItem(item, index, RELATION_TYPE_LABELS, '关系类型')),
     feedbackHints: safeArray(raw.feedbackHints).map((item) => {
@@ -954,7 +1268,10 @@ export function isAnnotatorAnalyticsEmpty(data) {
     overview.diagramCount
   ].some((value) => value > 0)
   if (hasOverview) return false
+  if (normalized.aiUsage.adoption.available && normalized.aiUsage.adoption.generatedCount > 0) return false
   return !normalized.aiByAction.length
+    && !normalized.aiUsage.byAction.length
+    && !normalized.aiUsage.byModel.length
     && !normalized.relationTypes.length
     && !normalized.feedbackHints.length
     && !normalized.recentSubmissions.length
