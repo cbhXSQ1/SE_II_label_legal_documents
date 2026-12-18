@@ -1,0 +1,162 @@
+name: CI/CD
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-cd-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  frontend:
+    name: Frontend · test & build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Run unit tests
+        run: npm run test:run
+
+      - name: Build production bundle
+        run: npm run build
+
+      - name: Package production bundle
+        if: github.event_name != 'pull_request'
+        run: zip -qr frontend-dist.zip dist
+
+      - name: Upload production bundle
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-dist
+          path: frontend/frontend-dist.zip
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Build mock bundle
+        run: npm run build:mock
+
+      - name: Package mock bundle
+        if: github.event_name != 'pull_request'
+        run: zip -qr frontend-mock-dist.zip dist
+
+      - name: Upload mock bundle
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: frontend-mock-dist
+          path: frontend/frontend-mock-dist.zip
+          if-no-files-found: error
+          retention-days: 14
+
+  backend:
+    name: Backend · test & package
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+          cache-dependency-path: |
+            backend/pom.xml
+            backend/*/pom.xml
+
+      - name: Run tests and package
+        run: mvn -B -ntp verify
+
+      - name: Stage backend jar
+        if: github.event_name != 'pull_request'
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          cp legal-app/target/legal-app-*.jar dist/legal-app.jar
+
+      - name: Upload backend jar
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-jar
+          path: backend/dist/legal-app.jar
+          if-no-files-found: error
+          retention-days: 14
+
+  deliver:
+    name: Deliver artifacts & release
+    needs: [frontend, backend]
+    if: >-
+      github.event_name != 'pull_request' &&
+      (
+        github.ref == 'refs/heads/main' ||
+        startsWith(github.ref, 'refs/tags/v') ||
+        github.event_name == 'workflow_dispatch'
+      )
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Package release files
+        run: |
+          set -euo pipefail
+          mkdir -p release
+          cp artifacts/frontend-dist/frontend-dist.zip release/frontend-dist.zip
+          cp artifacts/frontend-mock-dist/frontend-mock-dist.zip release/frontend-mock-dist.zip
+          cp artifacts/backend-jar/legal-app.jar release/legal-app.jar
+          ls -lh release
+
+      - name: Upload release bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: seii-legal-release-${{ github.sha }}
+          path: release/*
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          gh release create "${{ github.ref_name }}" release/* \
+            --repo "${{ github.repository }}" \
+            --title "${{ github.ref_name }}" \
+            --generate-notes
