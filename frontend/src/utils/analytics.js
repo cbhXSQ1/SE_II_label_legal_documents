@@ -652,7 +652,8 @@ export function buildStudyEffectPoints(students, threshold = 60) {
         : (level === 'low' || level === 'fair' ? masteryColor(level) : masteryColor('high'))
     }
   }).filter((item) => item.seconds > 0 && item.score !== null)
-  list.sort((left, right) => left.minutes - right.minutes || left.name.localeCompare(right.name))
+  list.sort((left, right) => left.minutes - right.minutes
+    || (left.studentId < right.studentId ? -1 : left.studentId > right.studentId ? 1 : 0))
   const validScores = list.map((item) => item.score)
   const validMinutes = list.map((item) => item.minutes)
   return {
