@@ -426,6 +426,22 @@ async function loadQuestionUsage(id) {
   }
 }
 
+function formatChoiceAnswerForInput(raw, type, options = []) {
+  if (raw === null || raw === undefined || raw === '') return ''
+  if (!CHOICE_TYPES.includes(type)) return String(raw)
+  if (typeof raw === 'number' && Number.isInteger(raw) && raw >= 0 && raw < Math.max(options.length, 26)) {
+    return String.fromCharCode(65 + raw)
+  }
+  const str = String(raw).trim()
+  if (/^\d+$/.test(str)) {
+    const idx = Number(str)
+    if (Number.isInteger(idx) && idx >= 0 && idx < options.length) {
+      return String.fromCharCode(65 + idx)
+    }
+  }
+  return str
+}
+
 async function openQuestion(row = null) {
   if (!row || typeof row !== 'object' || row instanceof Event) row = null
   if (!guideVersions.value.length) await loadGuides()
@@ -450,7 +466,11 @@ async function openQuestion(row = null) {
     difficulty: row?.difficulty || '中',
     pointIds,
     options: options.length ? options : ['', ''],
-    answer: row?.answer || standard.answer || '',
+    answer: formatChoiceAnswerForInput(
+      row?.answer !== undefined && row?.answer !== null && row?.answer !== '' ? row.answer : standard.answer,
+      row?.type || '单选',
+      options
+    ),
     standardCut: standardToText(standard, 'cut'),
     standardElement: standardToText(standard, 'element'),
     standardRelation: standardToText(standard, 'relation'),
@@ -572,18 +592,18 @@ onMounted(load)
       <el-tab-pane label="练习任务" name="exercises">
         <div class="mb"><el-button type="primary" @click="openExercise()">新建练习任务</el-button></div>
         <el-table :data="exercises" empty-text="暂无练习任务">
-          <el-table-column prop="name" label="任务名称" min-width="130" />
-          <el-table-column label="班级" width="96">
+          <el-table-column prop="name" label="任务名称" min-width="150" show-overflow-tooltip />
+          <el-table-column label="班级" width="94">
             <template #default="{ row }">{{ (classes.find((c) => c.classId === row.classId) || {}).name || row.classId || '—' }}</template>
           </el-table-column>
-          <el-table-column prop="guideVersion" label="指南版本" width="80" />
-          <el-table-column label="截止时间" width="140">
+          <el-table-column prop="guideVersion" label="指南" width="64" />
+          <el-table-column label="截止时间" width="132">
             <template #default="{ row }">{{ formatTime(row.deadline) }}</template>
           </el-table-column>
-          <el-table-column label="题目数" width="86" class-name="col-question-count">
+          <el-table-column label="题数" width="60" align="center" class-name="col-question-count">
             <template #default="{ row }">{{ (row.questionIds || []).length }}</template>
           </el-table-column>
-          <el-table-column label="状态 / 答案" width="120">
+          <el-table-column label="状态 / 答案" width="112">
             <template #default="{ row }">
               <div class="state-stack">
                 <el-tag :type="exerciseStatus(row).tag" size="small">{{ exerciseStatus(row).label }}</el-tag>
@@ -591,16 +611,16 @@ onMounted(load)
               </div>
             </template>
           </el-table-column>
-          <el-table-column label="操作" width="200">
+          <el-table-column label="操作" width="176" fixed="right">
             <template #default="{ row }">
               <div class="op-btns">
-                <el-button link type="primary" @click="openExercise(row)">修改</el-button>
-                <el-button v-if="isExercisePublished(row)" link type="warning" @click="toggleExerciseStatus(row)">撤回</el-button>
-                <el-button v-else link type="success" @click="toggleExerciseStatus(row)">
+                <el-button link type="primary" size="small" @click="openExercise(row)">修改</el-button>
+                <el-button v-if="isExercisePublished(row)" link type="warning" size="small" @click="toggleExerciseStatus(row)">撤回</el-button>
+                <el-button v-else link type="success" size="small" @click="toggleExerciseStatus(row)">
                   {{ /已下架|已撤回/.test(String(row.status || '')) ? '重新发布' : '发布' }}
                 </el-button>
-                <el-button v-if="isExercisePublished(row) || row.answersPublished" link type="primary" @click="toggleAnswers(row)">
-                  {{ row.answersPublished ? '取消发布答案' : '发布答案' }}
+                <el-button v-if="isExercisePublished(row) || row.answersPublished" link type="primary" size="small" @click="toggleAnswers(row)">
+                  {{ row.answersPublished ? '取消答案' : '发布答案' }}
                 </el-button>
               </div>
             </template>

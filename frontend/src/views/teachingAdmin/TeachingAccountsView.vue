@@ -112,18 +112,18 @@ onMounted(load)
     />
     <template v-if="!loadError">
     <el-table :data="list" empty-text="暂无账号">
-      <el-table-column prop="account" label="账号" width="150" show-overflow-tooltip />
-      <el-table-column prop="name" label="姓名" width="120" show-overflow-tooltip />
-      <el-table-column label="身份" width="120">
+      <el-table-column prop="account" label="账号" width="128" show-overflow-tooltip />
+      <el-table-column prop="name" label="姓名" width="96" show-overflow-tooltip />
+      <el-table-column label="身份" width="110">
         <template #default="{ row }">{{ IDENTITIES[row.identity] || row.identity }}</template>
       </el-table-column>
-      <el-table-column prop="className" label="班级" min-width="160" show-overflow-tooltip />
-      <el-table-column label="状态" width="90">
+      <el-table-column prop="className" label="班级" min-width="136" show-overflow-tooltip />
+      <el-table-column label="状态" width="80">
         <template #default="{ row }">
           <el-tag :type="row.status === 'ENABLED' ? 'success' : 'danger'" size="small">{{ row.status === 'ENABLED' ? '启用' : '停用' }}</el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="操作" width="130">
+      <el-table-column label="操作" width="104" fixed="right">
         <template #default="{ row }">
           <el-button
             link

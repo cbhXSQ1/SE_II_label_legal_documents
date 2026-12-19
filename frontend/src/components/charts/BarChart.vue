@@ -130,8 +130,8 @@ function titleOf(item) {
 .v-track { position: relative; width: 100%; }
 .v-bar { position: absolute; left: 50%; bottom: 0; width: min(46px, 72%); transform: translateX(-50%); border-radius: 8px 8px 3px 3px; transition: height .32s ease; }
 .v-value { position: absolute; left: 0; right: 0; transform: translateY(-4px); text-align: center; font-size: 12px; font-weight: 600; color: var(--ink); white-space: nowrap; font-variant-numeric: tabular-nums; }
-.v-label { margin-top: 9px; text-align: center; font-size: 12px; color: var(--ink-2); line-height: 1.45; word-break: break-word; }
-.v-extra { margin-top: 2px; text-align: center; font-size: 11px; color: var(--faint); line-height: 1.4; word-break: break-word; }
+.v-label { margin-top: 9px; text-align: center; font-size: 12px; color: var(--ink-2); line-height: 1.45; word-break: keep-all; overflow-wrap: break-word; }
+.v-extra { margin-top: 2px; text-align: center; font-size: 11px; color: var(--faint); line-height: 1.4; white-space: nowrap; }
 
 .chart-legend { display: flex; flex-wrap: wrap; gap: 8px 16px; margin-top: 14px; font-size: 12px; color: var(--muted); }
 .legend-item { display: inline-flex; align-items: center; gap: 6px; line-height: 1.5; }

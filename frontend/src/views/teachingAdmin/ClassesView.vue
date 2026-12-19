@@ -77,19 +77,19 @@ onMounted(load)
       学生人数按班级成员名单统计；点击“查看成员”可核对具体学生，人数与成员列表不一致时以成员列表为准。
     </el-alert>
     <el-table :data="list" empty-text="暂无班级">
-      <el-table-column prop="code" label="班级编号" width="140" />
-      <el-table-column prop="name" label="班级名称" min-width="160" />
-      <el-table-column prop="term" label="学期" width="140" />
-      <el-table-column prop="teacher" label="负责教师" width="110" />
-      <el-table-column label="学生人数" width="100">
+      <el-table-column prop="code" label="班级编号" width="120" />
+      <el-table-column prop="name" label="班级名称" min-width="136" show-overflow-tooltip />
+      <el-table-column prop="term" label="学期" width="124" />
+      <el-table-column prop="teacher" label="负责教师" width="96" />
+      <el-table-column label="人数" width="76" align="center">
         <template #header>
           <el-tooltip content="按班级成员名单统计，点击查看成员核对" placement="top">
-            <span>学生人数</span>
+            <span>人数</span>
           </el-tooltip>
         </template>
         <template #default="{ row }">{{ row.studentCount ?? 0 }}</template>
       </el-table-column>
-      <el-table-column label="操作" width="110">
+      <el-table-column label="操作" width="96" fixed="right">
         <template #default="{ row }">
           <el-button link type="primary" size="small" @click="openMembers(row)">查看成员</el-button>
         </template>
@@ -101,6 +101,7 @@ onMounted(load)
     v-model="membersVisible"
     :title="`班级成员${currentClass ? '：' + currentClass.name : ''}`"
     width="min(720px, 96vw)"
+    append-to-body
     @closed="onMembersClosed"
   >
     <div v-loading="membersLoading">

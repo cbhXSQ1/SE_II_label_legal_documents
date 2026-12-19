@@ -359,8 +359,8 @@ const seed = {
     { id: 'm1', materialId: 'm1', teacherId: 'u2', title: '指南讲解：命题要素', type: '指南讲解', guideVersion: 'v1.2', points: ['kp1'], pointIds: ['kp1'], classId: 'c1', content: '', fileId: 'f_m1', fileName: '指南讲解-命题要素.pdf', fileFormat: 'pdf', status: '已发布', publishedAt: '2026-09-20 10:00' }
   ],
   questions: [
-    { id: 'q1', classId: 'c1', teacherId: 'u2', type: '单选', stem: '“应当理解为”最可能对应哪一标签？', difficulty: '中', points: ['kp1'], options: ['GM-L 法律条文', 'GM-I 法律解释', 'GM-U 习惯与行业惯例'], answer: 1, version: 1, status: '已发布' },
-    { id: 'q2', classId: 'c1', teacherId: 'u2', type: '切割', stem: '请对裁判理由部分进行切分', difficulty: '中', points: ['kp3'], options: [], answer: null, version: 1, status: '已发布' }
+    { id: 'q1', classId: 'c1', teacherId: 'u2', type: '单选', stem: '“应当理解为”最可能对应哪一标签？', difficulty: '中', points: ['kp1'], options: ['GM-L 法律条文', 'GM-I 法律解释', 'GM-U 习惯与行业惯例'], answer: 'B', version: 1, status: '已发布' },
+    { id: 'q2', classId: 'c1', teacherId: 'u2', type: '切割', stem: '请对裁判理由部分进行切分', difficulty: '中', points: ['kp3'], documentId: 'D1', guideVersion: 'v1.2', options: [], answer: JSON.stringify({ cut: ['20', '39', '82', '131', '185', '244'] }), version: 1, status: '已发布' }
   ],
   exercises: [
     { id: 'e1', teacherId: 'u2', name: '第一次理解确认练习', description: '指南学习后确认理解', deadline: '2027-06-30 23:59', allowRedo: true, guideVersion: 'v1.2', classId: 'c1', questionIds: ['q1'], status: '已发布', publishedAt: '2026-09-21 09:00' }

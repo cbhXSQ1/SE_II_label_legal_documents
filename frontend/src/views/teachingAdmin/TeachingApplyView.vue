@@ -113,26 +113,26 @@ onMounted(load)
       </div>
     </template>
     <el-table :data="list" :empty-text="filter === 'PENDING' ? '暂无待审批申请' : '暂无申请记录'">
-      <el-table-column prop="name" label="姓名" width="110" show-overflow-tooltip />
-      <el-table-column prop="account" label="登录账号" width="140" show-overflow-tooltip>
+      <el-table-column prop="name" label="姓名" width="96" show-overflow-tooltip />
+      <el-table-column prop="account" label="登录账号" width="118" show-overflow-tooltip>
         <template #default="{ row }">{{ row.account || '—' }}</template>
       </el-table-column>
-      <el-table-column prop="unit" label="单位" width="130" show-overflow-tooltip />
-      <el-table-column label="申请身份" width="130">
+      <el-table-column prop="unit" label="单位" width="104" show-overflow-tooltip />
+      <el-table-column label="申请身份" width="104">
         <template #default="{ row }">{{ row.identityName || IDENTITIES[row.identity] || row.identity || '—' }}</template>
       </el-table-column>
-      <el-table-column label="状态" width="110">
+      <el-table-column label="状态" width="88">
         <template #default="{ row }">
           <el-tag :type="statusTag(row)" size="small">{{ statusText(row) }}</el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="申请时间" width="170" show-overflow-tooltip>
+      <el-table-column label="申请时间" width="144" show-overflow-tooltip>
         <template #default="{ row }">{{ applyTime(row) || '—' }}</template>
       </el-table-column>
-      <el-table-column prop="reason" label="说明/审批说明" min-width="160" show-overflow-tooltip>
+      <el-table-column prop="reason" label="说明" min-width="120" show-overflow-tooltip>
         <template #default="{ row }">{{ row.reason || '—' }}</template>
       </el-table-column>
-      <el-table-column label="操作" width="220">
+      <el-table-column label="操作" width="196" fixed="right">
         <template #default="{ row }">
           <template v-if="isPending(row)">
             <el-button type="success" size="small" :disabled="submitting" @click="openReview(row, 'APPROVE')">批准</el-button>
@@ -145,7 +145,7 @@ onMounted(load)
     </el-table>
   </el-card>
 
-  <el-dialog v-model="reviewVisible" :title="action === 'APPROVE' ? '批准申请' : action === 'REJECT' ? '拒绝申请' : '退回补充'" width="440px">
+  <el-dialog v-model="reviewVisible" :title="action === 'APPROVE' ? '批准申请' : action === 'REJECT' ? '拒绝申请' : '退回补充'" width="440px" append-to-body>
     <template v-if="current">
       <p>确认处理 <b>{{ current.name }}</b>（{{ current.account || '未填账号' }}）的
         {{ current.identityName || IDENTITIES[current.identity] || current.identity }} 申请？</p>

@@ -171,37 +171,37 @@ onMounted(load)
     <el-card shadow="never" class="mb">
       <template #header><span class="title">学习材料记录</span></template>
       <el-table :data="materials" empty-text="还没有学习材料记录">
-        <el-table-column prop="title" label="材料" min-width="200" />
-        <el-table-column prop="type" label="类型" width="100" />
-        <el-table-column label="首次学习时间" width="170">
+        <el-table-column prop="title" label="材料" min-width="130" show-overflow-tooltip />
+        <el-table-column prop="type" label="类型" width="84" />
+        <el-table-column label="首次学习" width="132">
           <template #default="{ row }">{{ formatTime(row.firstReadAt) }}</template>
         </el-table-column>
-        <el-table-column label="最后学习时间" width="170">
+        <el-table-column label="最后学习" width="132">
           <template #default="{ row }">{{ formatTime(row.readAt) }}</template>
         </el-table-column>
-        <el-table-column label="材料学习用时" width="130">
+        <el-table-column label="学习用时" width="96">
           <template #default="{ row }">{{ materialDuration(row) }}</template>
         </el-table-column>
-        <el-table-column prop="completionStatus" label="完成状态" width="110" />
+        <el-table-column prop="completionStatus" label="状态" width="84" />
       </el-table>
     </el-card>
 
     <el-card shadow="never">
       <template #header><span class="title">作答记录</span></template>
       <el-table :data="answers" empty-text="还没有作答记录">
-        <el-table-column label="任务" min-width="160">
+        <el-table-column label="任务" min-width="140" show-overflow-tooltip>
           <template #default="{ row }">{{ taskName(row) }}</template>
         </el-table-column>
-        <el-table-column label="提交时间" width="170">
+        <el-table-column label="提交时间" width="144">
           <template #default="{ row }">{{ formatTime(row.submittedAt) }}</template>
         </el-table-column>
-        <el-table-column label="得分" width="80">
+        <el-table-column label="得分" width="72">
           <template #default="{ row }">{{ scoreText(row.score) }}</template>
         </el-table-column>
-        <el-table-column label="作答用时" width="110">
+        <el-table-column label="作答用时" width="96">
           <template #default="{ row }">{{ durationText(row.answerDurationSeconds) }}</template>
         </el-table-column>
-        <el-table-column label="状态" width="120">
+        <el-table-column label="状态" width="104">
           <template #default="{ row }">
             <el-tag :type="answerStatus(row).tag" size="small">{{ answerStatus(row).label }}</el-tag>
           </template>

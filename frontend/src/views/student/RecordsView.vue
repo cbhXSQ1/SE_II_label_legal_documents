@@ -132,24 +132,24 @@ onMounted(load)
       @retry="load"
     />
     <el-table v-if="!loadError" :data="list" empty-text="暂无作答记录">
-      <el-table-column label="任务" min-width="160">
+      <el-table-column label="任务" min-width="140" show-overflow-tooltip>
         <template #default="{ row }">{{ taskName(row) }}</template>
       </el-table-column>
-      <el-table-column label="提交时间" width="170">
+      <el-table-column label="提交时间" width="144">
         <template #default="{ row }">{{ formatTime(row.submittedAt) }}</template>
       </el-table-column>
-      <el-table-column label="得分" width="80">
+      <el-table-column label="得分" width="68">
         <template #default="{ row }">{{ scoreText(row.score) }}</template>
       </el-table-column>
-      <el-table-column label="用时" width="110">
+      <el-table-column label="用时" width="96">
         <template #default="{ row }">{{ durationText(row.answerDurationSeconds) }}</template>
       </el-table-column>
-      <el-table-column label="状态" width="120">
+      <el-table-column label="状态" width="100">
         <template #default="{ row }">
           <el-tag :type="answerStatus(row).tag" size="small">{{ answerStatus(row).label }}</el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="操作" width="120">
+      <el-table-column label="操作" width="96" fixed="right">
         <template #default="{ row }">
           <el-button link type="primary" size="small" @click="openDetail(row)">查看差异</el-button>
         </template>
@@ -157,7 +157,7 @@ onMounted(load)
     </el-table>
   </el-card>
 
-  <el-dialog v-model="detailVisible" title="作答明细与反馈" width="min(1080px, 96vw)" class="records-detail-dialog">
+  <el-dialog v-model="detailVisible" title="作答明细与反馈" width="min(1080px, 96vw)" class="records-detail-dialog" append-to-body>
     <template v-if="detail">
       <div class="summary">
         <el-tag :type="answerStatus({ statusCode: detail.statusCode, statusLabel: detail.statusLabel }).tag" size="small">

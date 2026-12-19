@@ -332,24 +332,26 @@ onMounted(load)
       </el-table-column>
       <el-table-column label="操作" width="140" fixed="right">
         <template #default="{ row }">
-          <el-button link type="primary" @click="openEdit(row)">修改</el-button>
-          <el-dropdown trigger="click" @command="(command) => onRowCommand(command, row)">
-            <el-button link type="primary">更多</el-button>
-            <template #dropdown>
-              <el-dropdown-menu>
-                <el-dropdown-item v-if="attachmentOf(row).fileId" command="preview">预览</el-dropdown-item>
-                <el-dropdown-item v-if="attachmentOf(row).fileId" command="download">下载</el-dropdown-item>
-                <el-dropdown-item v-if="!isPublished(row)" command="publish">发布</el-dropdown-item>
-                <el-dropdown-item v-else command="unpublish">下架</el-dropdown-item>
-              </el-dropdown-menu>
-            </template>
-          </el-dropdown>
+          <div class="row-actions">
+            <el-button link type="primary" class="row-action-btn" @click="openEdit(row)">修改</el-button>
+            <el-dropdown trigger="click" class="row-action-dropdown" @command="(command) => onRowCommand(command, row)">
+              <el-button link type="primary" class="row-action-btn">更多</el-button>
+              <template #dropdown>
+                <el-dropdown-menu>
+                  <el-dropdown-item v-if="attachmentOf(row).fileId" command="preview">预览</el-dropdown-item>
+                  <el-dropdown-item v-if="attachmentOf(row).fileId" command="download">下载</el-dropdown-item>
+                  <el-dropdown-item v-if="!isPublished(row)" command="publish">发布</el-dropdown-item>
+                  <el-dropdown-item v-else command="unpublish">下架</el-dropdown-item>
+                </el-dropdown-menu>
+              </template>
+            </el-dropdown>
+          </div>
         </template>
       </el-table-column>
     </el-table>
   </el-card>
 
-  <el-dialog v-model="dialogVisible" :title="form.id ? '修改学习材料' : '新建学习材料'" width="560px">
+  <el-dialog v-model="dialogVisible" :title="form.id ? '修改学习材料' : '新建学习材料'" width="560px" append-to-body>
     <el-form label-width="90px">
       <el-form-item label="标题"><el-input v-model="form.title" /></el-form-item>
       <el-form-item label="材料类型">
@@ -429,4 +431,21 @@ onMounted(load)
 .file-meta { color: var(--faint); font-size: 12px; }
 .file-id { margin-left: 6px; }
 .file-actions { display: flex; align-items: center; gap: 4px; }
+.row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+.row-action-dropdown {
+  display: inline-flex;
+  align-items: center;
+}
+.row-action-btn {
+  margin: 0 !important;
+  padding: 2px 0;
+  height: auto;
+  line-height: 1.4;
+}
 </style>

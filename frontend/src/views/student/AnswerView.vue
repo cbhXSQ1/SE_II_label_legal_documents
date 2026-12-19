@@ -364,7 +364,7 @@ function objectiveOptionReview(q, idx) {
   const mine = letters.includes(letter)
   const std = stdLetters.includes(letter)
   if (!item?.standardAnswer) {
-    return { cls: '', tag: mine ? '我的选择' : '', tagCls: 'st-neutral' }
+    return { cls: mine ? 'selected' : '', tag: mine ? '我的选择' : '', tagCls: 'st-neutral' }
   }
   if (std) return { cls: 'correct', tag: mine ? '✓ 标准答案 · 我的选择' : '✓ 标准答案', tagCls: 'st-ok' }
   if (mine) return { cls: 'wrong', tag: '✗ 我的作答', tagCls: 'st-err' }
@@ -699,7 +699,8 @@ onBeforeUnmount(() => {
           </div>
         </div>
       </template>
-      <el-empty :description="emptyDescription">
+      <el-skeleton v-if="loading" :rows="6" animated />
+      <el-empty v-else :description="emptyDescription">
         <el-button type="primary" @click="router.push('/student/exercises')">去练习任务列表</el-button>
       </el-empty>
     </el-card>
@@ -1202,6 +1203,7 @@ onBeforeUnmount(() => {
   border: 1px solid var(--line);
   background: #fff;
 }
+.obj-review-row.selected { background: #faf8f3; border-color: #c8bc9f; }
 .obj-review-row.correct { background: #f1faf4; border-color: #b7dfc4; }
 .obj-review-row.wrong { background: #fff5f5; border-color: #fecaca; }
 .obj-review-left { display: flex; align-items: center; gap: 10px; }
@@ -1214,6 +1216,8 @@ onBeforeUnmount(() => {
   place-items: center;
   flex: none;
 }
+.obj-review-row.selected .obj-radio { border-color: #1b1a17; }
+.obj-review-row.selected .obj-radio::after { content: ""; width: 8px; height: 8px; border-radius: 50%; background: #1b1a17; }
 .obj-review-row.correct .obj-radio { border-color: #15803d; }
 .obj-review-row.correct .obj-radio::after { content: ""; width: 8px; height: 8px; border-radius: 50%; background: #15803d; }
 .obj-review-row.wrong .obj-radio { border-color: #b91c1c; }

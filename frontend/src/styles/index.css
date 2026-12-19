@@ -176,6 +176,25 @@ h1, h2, h3, h4, .display {
   border-bottom: 1px solid var(--line);
 }
 .el-table td.el-table__cell { padding: 13px 0; border-bottom: 1px solid #f1ede5; }
+/* 固定列必须使用不透明底色与微弱阴影分隔，防止横向滚动时底层文字穿透叠压 */
+.el-table th.el-table-fixed-column--left,
+.el-table th.el-table-fixed-column--right,
+.el-table td.el-table-fixed-column--left,
+.el-table td.el-table-fixed-column--right {
+  background-color: var(--surface) !important;
+}
+.el-table__body tr:hover > td.el-table-fixed-column--left,
+.el-table__body tr:hover > td.el-table-fixed-column--right,
+.el-table__body tr.hover-row > td.el-table-fixed-column--left,
+.el-table__body tr.hover-row > td.el-table-fixed-column--right {
+  background-color: var(--el-table-row-hover-bg-color) !important;
+}
+.el-table .el-table-fixed-column--right.is-first-column::before {
+  box-shadow: inset -10px 0 10px -10px rgba(27, 26, 23, .12);
+}
+.el-table .el-table-fixed-column--left.is-last-column::before {
+  box-shadow: inset 10px 0 10px -10px rgba(27, 26, 23, .12);
+}
 .el-table__inner-wrapper::before { display: none; }
 .el-table .cell { line-height: 1.55; }
 .el-table__empty-block { min-height: 120px; }
@@ -302,8 +321,8 @@ h1, h2, h3, h4, .display {
 .title-enter-from { opacity: 0; transform: translateY(6px); }
 .title-leave-to { opacity: 0; transform: translateY(-6px); }
 
-/* 表格行错峰进入 */
-.el-table__body tr.el-table__row { animation: row-in 340ms var(--ease-out) both; }
+/* 表格行错峰进入（用 backwards 避免终态锁死 transform 层叠上下文，影响弹窗遮罩与固定列） */
+.el-table__body tr.el-table__row { animation: row-in 340ms var(--ease-out) backwards; }
 .el-table__body tr.el-table__row:nth-child(1) { animation-delay: 10ms; }
 .el-table__body tr.el-table__row:nth-child(2) { animation-delay: 35ms; }
 .el-table__body tr.el-table__row:nth-child(3) { animation-delay: 60ms; }
