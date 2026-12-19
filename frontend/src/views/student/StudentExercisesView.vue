@@ -127,8 +127,9 @@ onMounted(load)
       </el-table>
 
       <div v-if="historyRows.length" class="history-toggle">
-        <el-button link type="primary" class="history-toggle-btn" @click="showHistory = !showHistory">
-          {{ showHistory ? '收起已提交任务' : `展开已提交（历史）任务（${historyRows.length}）` }}
+        <el-button size="small" plain class="history-toggle-btn" @click="showHistory = !showHistory">
+          <span>{{ showHistory ? '收起已提交任务' : `展开已提交（历史）任务（${historyRows.length}）` }}</span>
+          <span class="history-arrow" :class="{ open: showHistory }">▾</span>
         </el-button>
       </div>
 
@@ -186,8 +187,28 @@ onMounted(load)
   font-size: 13px;
 }
 .history-toggle-btn {
-  padding: 0;
-  height: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 14px;
+  border-radius: 8px;
+  border-color: var(--line-strong);
+  background: #faf8f3;
+  color: var(--ink-2);
+  font-weight: 500;
+}
+.history-toggle-btn:hover {
+  background: #f1ede4;
+  border-color: var(--ink);
+  color: var(--ink);
+}
+.history-arrow {
+  display: inline-block;
+  font-size: 12px;
+  transition: transform var(--dur-fast) var(--ease-out);
+}
+.history-arrow.open {
+  transform: rotate(180deg);
 }
 .title { font-weight: 600; }
 .sub { color: var(--faint); font-size: 12px; margin-top: 2px; }

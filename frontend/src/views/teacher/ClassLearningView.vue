@@ -193,27 +193,27 @@ onMounted(async () => {
           @retry="load"
         />
         <el-table v-if="!loadError" :data="students" empty-text="暂无学生">
-        <el-table-column prop="name" label="姓名" width="90" fixed="left" />
-        <el-table-column label="完成情况" min-width="150">
+        <el-table-column prop="name" label="姓名" width="84" fixed="left" />
+        <el-table-column label="完成情况" min-width="138">
           <template #default="{ row }">
             <div class="stack-line">{{ row.materialsCompleted }} / {{ row.materialsTotal }} 材料</div>
             <div class="stack-line">{{ row.exercisesCompleted }} / {{ row.exercisesTotal }} 练习</div>
             <div class="stack-line">练习 {{ row.practiceCount ?? 0 }} 次 · 提交 {{ row.submittedCount ?? 0 }} 次</div>
           </template>
         </el-table-column>
-        <el-table-column label="分数（最高 / 最近 / 平均）" min-width="170">
+        <el-table-column label="分数（高/近/均）" min-width="136">
           <template #default="{ row }">
             <div class="stack-line">{{ scoreText(row.bestScore) }} / {{ scoreText(row.recentScore) }} / {{ scoreText(row.averageScore) }}</div>
           </template>
         </el-table-column>
-        <el-table-column label="用时（作答 / 材料 / 总）" min-width="170">
+        <el-table-column label="用时（答/材/总）" min-width="132">
           <template #default="{ row }">
             <div class="stack-line">作答 {{ durationText(row.answerDurationSeconds) }}</div>
             <div class="stack-line">材料 {{ durationText(row.materialDurationSeconds) }}</div>
             <div class="stack-line">总计 {{ durationText(row.totalLearningSeconds) }}</div>
           </template>
         </el-table-column>
-        <el-table-column label="完成状态" width="120">
+        <el-table-column label="状态" width="96">
           <template #default="{ row }">
             <el-tag :type="completionStatus({
               completionCode: row.completionCode,

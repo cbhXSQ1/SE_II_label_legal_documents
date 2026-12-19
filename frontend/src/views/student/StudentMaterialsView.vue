@@ -146,7 +146,7 @@ onMounted(load)
     </el-table>
   </el-card>
 
-  <el-dialog v-model="detailVisible" title="学习材料" width="min(520px, 94vw)">
+  <el-dialog v-model="detailVisible" title="学习材料" width="min(520px, 94vw)" append-to-body>
     <template v-if="current">
       <p><b>标题：</b>{{ current.title }}</p>
       <p><b>类型：</b>{{ current.type }}</p>

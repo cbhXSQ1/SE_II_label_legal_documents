@@ -140,6 +140,8 @@ async function openFeedback(row) {
   detailLoading.value = true
   try {
     detail.value = await teacherApi.answerDetail(row.answerId || row.id)
+    // 回显已有教师反馈，避免重新打开弹窗时输入框为空误覆盖旧评语
+    feedback.value = detail.value?.teacherFeedback?.content || detail.value?.teacherFeedback?.text || ''
     const filled = {}
     for (const item of detail.value?.items || []) {
       if (item && item.questionId) {
@@ -303,25 +305,25 @@ onMounted(() => {
       </el-form-item>
     </el-form>
     <el-table v-if="!loadError" :data="list" empty-text="暂无作答记录">
-      <el-table-column label="学生 / 班级" width="150">
+      <el-table-column label="学生 / 班级" width="136">
         <template #default="{ row }">
           <div>{{ row.student }}</div>
           <div class="sub">{{ row.className || row.classId || '—' }}</div>
         </template>
       </el-table-column>
-      <el-table-column prop="task" label="任务" min-width="180" />
-      <el-table-column label="提交时间" width="170">
+      <el-table-column prop="task" label="任务" min-width="150" show-overflow-tooltip />
+      <el-table-column label="提交时间" width="144">
         <template #default="{ row }">{{ formatTime(row.submittedAt) }}</template>
       </el-table-column>
-      <el-table-column prop="score" label="当前得分" width="90">
+      <el-table-column prop="score" label="得分" width="76">
         <template #default="{ row }">{{ scoreText(row.score) }}</template>
       </el-table-column>
-      <el-table-column label="状态" width="120">
+      <el-table-column label="状态" width="104">
         <template #default="{ row }">
           <el-tag :type="answerStatus(row).tag" size="small">{{ answerStatus(row).label }}</el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="操作" width="120">
+      <el-table-column label="操作" width="104" fixed="right">
         <template #default="{ row }">
           <el-button link type="primary" size="small" @click="openFeedback(row)">批改与反馈</el-button>
         </template>
@@ -345,6 +347,7 @@ onMounted(() => {
     v-model="dialogVisible"
     :title="'反馈：' + (current?.student || '')"
     width="min(920px, 94vw)"
+    append-to-body
     :show-close="!saving"
     :close-on-click-modal="!saving"
     :close-on-press-escape="!saving"
@@ -406,7 +409,7 @@ onMounted(() => {
             </template>
           </el-table-column>
           <el-table-column label="标准答案" min-width="110">
-            <template #default="{ row }">{{ formatAnswer(row.standardAnswer) }}</template>
+            <template #default="{ row }">{{ row.standardAnswer != null && row.standardAnswer !== '' ? formatAnswer(row.standardAnswer) : '未发布' }}</template>
           </el-table-column>
         </el-table>
       </template>
